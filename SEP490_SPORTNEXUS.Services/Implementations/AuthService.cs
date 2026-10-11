@@ -8,6 +8,10 @@ using System.Collections.Generic;
 using System.Text;
 using System.Threading.Tasks;
 using System.Text.RegularExpressions;
+using System.Security.Claims;
+using System.IdentityModel.Tokens.Jwt;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.Extensions.Configuration;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 
@@ -15,11 +19,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     public class AuthService : IAuthService
     {
-        private readonly ApplicationDbContext _context; // <-- replace YourDbContext with your actual DbContext type
+        private readonly ApplicationDbContext _context;
+        private readonly IConfiguration _configuration;
 
-        public AuthService(ApplicationDbContext context)
+        public AuthService(ApplicationDbContext context, IConfiguration configuration)
         {
             _context = context;
+            _configuration = configuration;
         }
         public async Task<ApiResponse<object?>> RegisterAsync(RegisterRequest request)
         {
@@ -185,20 +191,54 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Data = null
                 };
             }
-            var mockToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.MockPayload.MockSignature_"
-                            + Guid.NewGuid().ToString("N");
+            var token = GenerateJwtToken(account);
             return new ApiResponse<LoginResponse?>
             {
                 StatusCode = 200,
                 Message = "Login successful",
                 Data = new LoginResponse 
                 { 
-                    Token = mockToken, 
+                    Token = token, 
                     UserId = account.Id, 
                     FullName = account.FullName, 
                     Role = account.Role?.Name ?? "Player" 
                 }
             };
+        }
+
+        private string GenerateJwtToken(Account account)
+        {
+            var jwtKey = _configuration["Jwt:Key"] ?? "SportNexus_Super_Secret_Key_SEP490_FPTU_2026_Secure_JWT_Key_!@#$%";
+            var jwtIssuer = _configuration["Jwt:Issuer"] ?? "SportNexusAPI";
+            var jwtAudience = _configuration["Jwt:Audience"] ?? "SportNexusClients";
+            var expireDays = 7;
+            if (int.TryParse(_configuration["Jwt:ExpireDays"], out int days))
+            {
+                expireDays = days;
+            }
+
+            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
+            var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+
+            var roleName = account.Role?.Name ?? "Player";
+            var claims = new List<Claim>
+            {
+                new Claim(ClaimTypes.NameIdentifier, account.Id.ToString()),
+                new Claim(ClaimTypes.Name, account.Username),
+                new Claim(ClaimTypes.Role, roleName),
+                new Claim(ClaimTypes.Email, account.Email ?? ""),
+                new Claim("fullName", account.FullName ?? "")
+            };
+
+            var token = new JwtSecurityToken(
+                issuer: jwtIssuer,
+                audience: jwtAudience,
+                claims: claims,
+                expires: DateTime.UtcNow.AddDays(expireDays),
+                signingCredentials: creds
+            );
+
+            return new JwtSecurityTokenHandler().WriteToken(token);
         }
         private string HashPassword(string password)
         {
