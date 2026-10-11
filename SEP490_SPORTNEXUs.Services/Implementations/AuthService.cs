@@ -31,14 +31,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Data = null
                 };
             }
-            var playerRole = await _context.Roles
-                .FirstOrDefaultAsync(r => r.Id == RoleIds.Player || r.Name == "Player");
-            if (playerRole == null)
+            Guid targetRoleId = RoleIds.Player;
+            if (!string.IsNullOrWhiteSpace(request.Role))
+            {
+                var roleNormalized = request.Role.Trim().ToLowerInvariant();
+                if (roleNormalized == "courtowner" || roleNormalized == "owner")
+                {
+                    targetRoleId = RoleIds.Owner;
+                }
+            }
+
+            var assignedRole = await _context.Roles
+                .FirstOrDefaultAsync(r => r.Id == targetRoleId);
+            if (assignedRole == null)
             {
                 return new ApiResponse<object?>
                 {
                     StatusCode = 500,
-                    Message = "Default role is not configured",
+                    Message = "Target role is not configured",
                     Data = null
                 };
             }
@@ -50,7 +60,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 FullName = request.FullName,
                 Phone = request.Phone,
                 Email = request.Email,
-                RoleId = playerRole.Id,
+                RoleId = assignedRole.Id,
                 WalletBalance = 0
             });
             await _context.SaveChangesAsync();

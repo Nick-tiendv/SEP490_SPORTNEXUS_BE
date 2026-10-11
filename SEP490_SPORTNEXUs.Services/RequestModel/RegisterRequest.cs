@@ -11,5 +11,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string FullName { get; set; } = null!;
         public string Phone { get; set; } = null!;
         public string Email { get; set; } = null!;
+        public string? Role { get; set; }
     }
 }
