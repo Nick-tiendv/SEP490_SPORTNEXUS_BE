@@ -7,8 +7,9 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Threading.Tasks;
+using System.Text.RegularExpressions;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
-using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities; // add if Task isn't already in scope
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
@@ -22,12 +23,87 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
         public async Task<ApiResponse<object?>> RegisterAsync(RegisterRequest request)
         {
+            // 1. Validate Username (Instagram-like: letters, numbers, '.', '_', no spaces, 3-30 chars)
+            if (string.IsNullOrWhiteSpace(request.Username) || !Regex.IsMatch(request.Username, @"^[a-zA-Z0-9._]{3,30}$"))
+            {
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Tên đăng nhập không hợp lệ. Phải viết liền không dấu, từ 3-30 ký tự, chỉ chứa chữ cái, số, dấu chấm (.) hoặc gạch dưới (_).",
+                    Data = null
+                };
+            }
+
+            // 2. Validate Phone (Vietnam phone number: 03x, 05x, 07x, 08x, 09x or +84 / 84)
+            if (string.IsNullOrWhiteSpace(request.Phone) || !Regex.IsMatch(request.Phone.Trim(), @"^(0|\+84|84)(3|5|7|8|9)[0-9]{8}$"))
+            {
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Số điện thoại không đúng định dạng Việt Nam (ví dụ: 0912345678 hoặc +84912345678).",
+                    Data = null
+                };
+            }
+
+            // 3. Validate Email (must have @ and valid domain extension like .com)
+            if (string.IsNullOrWhiteSpace(request.Email) || !Regex.IsMatch(request.Email.Trim(), @"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"))
+            {
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Email không đúng định dạng (phải chứa ký tự '@' và tên miền hợp lệ như .com).",
+                    Data = null
+                };
+            }
+
+            // 4. Validate FullName and Password
+            if (string.IsNullOrWhiteSpace(request.FullName))
+            {
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Họ và tên không được để trống.",
+                    Data = null
+                };
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6)
+            {
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Mật khẩu phải có ít nhất 6 ký tự.",
+                    Data = null
+                };
+            }
+
+            // 5. Check Duplicates (Username, Phone, Email)
             if (await _context.Accounts.AnyAsync(a => a.Username == request.Username))
             {
                 return new ApiResponse<object?>
                 {
                     StatusCode = 400,
-                    Message = "Username already exists",
+                    Message = "Tên đăng nhập đã tồn tại.",
+                    Data = null
+                };
+            }
+
+            if (await _context.Accounts.AnyAsync(a => a.Phone == request.Phone.Trim()))
+            {
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Số điện thoại này đã được sử dụng.",
+                    Data = null
+                };
+            }
+
+            if (await _context.Accounts.AnyAsync(a => a.Email.ToLower() == request.Email.Trim().ToLower()))
+            {
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Email này đã được sử dụng.",
                     Data = null
                 };
             }
