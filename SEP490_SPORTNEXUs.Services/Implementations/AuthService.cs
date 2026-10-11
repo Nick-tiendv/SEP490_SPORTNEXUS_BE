@@ -81,7 +81,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 StatusCode = 200,
                 Message = "Login successful",
-                Data = new LoginResponse { Token = mockToken, FullName = account.FullName }
+                Data = new LoginResponse 
+                { 
+                    Token = mockToken, 
+                    UserId = account.Id, 
+                    FullName = account.FullName, 
+                    Role = account.Role?.Name ?? "Player" 
+                }
             };
         }
         private string HashPassword(string password)
