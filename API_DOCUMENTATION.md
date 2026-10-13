@@ -11,9 +11,12 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 
 ## 2. Quản lý Cơ sở vật chất (Facility & Court) - *Dành cho Court Owner*
 - **FacilityController**:
-  - `GET /api/v1/facilities`: Lấy danh sách khu sân (có lọc theo tên, địa chỉ).
+  - `GET /api/v1/facilities`: Lấy danh sách khu sân (có lọc theo tên, địa chỉ, vị trí, danh mục, tiện ích).
+  - `GET /api/v1/facilities/my-facilities`: (Owner) Lấy danh sách các cơ sở thể thao thuộc sở hữu của tôi.
+  - `GET /api/v1/facilities/{id}`: Xem chi tiết khu sân.
   - `POST /api/v1/facilities`: Đăng ký khu sân mới.
   - `PUT /api/v1/facilities/{id}`: Cập nhật thông tin khu sân.
+  - `GET /api/v1/facilities/{facilityId}/bookings`: (Owner) Xem danh sách các đơn đặt sân tại cơ sở (lọc theo ngày, trạng thái).
 - **CourtController**:
   - `POST /api/v1/courts`: Thêm một sân lẻ (Court) vào khu sân (Facility).
 - **MasterDataController**:
@@ -152,8 +155,11 @@ Dưới đây là danh sách toàn bộ các API đã được code trong Backen
 
 ### 🏢 FacilityController
 - **GET** `/api/v1/facilities` : Tìm kiếm khu thể thao
+- **GET** `/api/v1/facilities/my-facilities` : (Owner) Xem danh sách cơ sở của tôi
 - **GET** `/api/v1/facilities/{id}` : Xem chi tiết khu thể thao
+- **POST** `/api/v1/facilities` : Đăng ký khu sân mới
 - **PUT** `/api/v1/facilities/{id}` : Cập nhật thông tin
+- **GET** `/api/v1/facilities/{facilityId}/bookings` : (Owner) Xem danh sách khách đặt sân tại cơ sở (hỗ trợ lọc theo `date`, `status`)
 
 ### 📚 MasterDataController
 - **GET** `/api/v1/master-data/sports` : Danh sách môn thể thao
