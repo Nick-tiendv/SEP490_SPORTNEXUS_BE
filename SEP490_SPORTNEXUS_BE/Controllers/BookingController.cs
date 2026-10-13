@@ -51,6 +51,28 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        [HttpGet("my-bookings")]
+        [Authorize]
+        public async Task<IActionResult> GetMyBookings([FromQuery] string? status)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.GetMyBookingsAsync(userId, status);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("{bookingId:guid}")]
+        [Authorize]
+        public async Task<IActionResult> GetBookingDetail(Guid bookingId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.GetBookingDetailAsync(userId, bookingId);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpGet("cancellation-reasons")]
         public IActionResult GetCancellationReasons()
         {
