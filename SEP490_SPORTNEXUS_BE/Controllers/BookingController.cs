@@ -51,6 +51,13 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        [HttpGet("cancellation-reasons")]
+        public IActionResult GetCancellationReasons()
+        {
+            var res = _service.GetCancellationReasons();
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpPost("{bookingId}/cancel")]
         [Authorize]
         public async Task<IActionResult> CancelBooking(Guid bookingId, [FromBody] CancelBookingRequest? request)
@@ -58,8 +65,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
 
-            var reason = request?.Reason ?? "Người dùng hủy đơn";
-            var res = await _service.CancelBookingAsync(bookingId, userId, reason);
+            var res = await _service.CancelBookingAsync(bookingId, userId, request);
             return StatusCode(res.StatusCode, res);
         }
     }
