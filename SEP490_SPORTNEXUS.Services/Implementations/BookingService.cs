@@ -295,6 +295,124 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        public async Task<ApiResponse<IEnumerable<BookingSummaryResponse>>> GetMyBookingsAsync(Guid userId, string? status)
+        {
+            var query = _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants)
+                .Where(b => b.HostId == userId || b.Participants.Any(p => p.UserId == userId));
+
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                if (!Enum.TryParse<BookingStatus>(status.Trim(), true, out var parsedStatus))
+                    return new ApiResponse<IEnumerable<BookingSummaryResponse>> { StatusCode = 400, Message = "Trạng thái không hợp lệ. Hỗ trợ: PENDING, PAID, CHECKED_IN, CANCELLED", Data = null };
+                query = query.Where(b => b.Status == parsedStatus);
+            }
+
+            var bookings = await query.OrderByDescending(b => b.CreatedAt).ToListAsync();
+
+            var result = bookings.Select(b =>
+            {
+                var myPart = b.Participants.FirstOrDefault(p => p.UserId == userId);
+                var court = b.CourtSlot.Court;
+                return new BookingSummaryResponse
+                {
+                    BookingId = b.Id,
+                    MyRole = b.HostId == userId ? "Host" : "Participant",
+                    BookingStatus = b.Status.ToString(),
+                    FacilityName = court.Facility.Name,
+                    FacilityAddress = court.Facility.Address,
+                    CourtName = court.Name,
+                    SportName = court.Category?.Name,
+                    StartTime = b.CourtSlot.StartTime,
+                    EndTime = b.CourtSlot.EndTime,
+                    TotalAmount = b.TotalAmount,
+                    MyAmount = myPart?.AmountContributed ?? 0,
+                    MyPaymentStatus = myPart?.PaymentStatus.ToString() ?? PaymentStatus.PAID.ToString(),
+                    ParticipantCount = b.Participants.Count,
+                    CreatedAt = b.CreatedAt
+                };
+            }).ToList();
+
+            return new ApiResponse<IEnumerable<BookingSummaryResponse>>
+            {
+                StatusCode = 200,
+                Message = result.Count == 0 ? "Bạn chưa có đơn đặt sân nào" : "Success",
+                Data = result
+            };
+        }
+
+        public async Task<ApiResponse<BookingDetailResponse?>> GetBookingDetailAsync(Guid userId, Guid bookingId)
+        {
+            var booking = await _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.Host)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants).ThenInclude(p => p.User)
+                .FirstOrDefaultAsync(b => b.Id == bookingId);
+
+            if (booking == null)
+                return new ApiResponse<BookingDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+            bool isHost = booking.HostId == userId;
+            if (!isHost && !booking.Participants.Any(p => p.UserId == userId))
+                return new ApiResponse<BookingDetailResponse?> { StatusCode = 403, Message = "Bạn không có quyền xem đơn đặt sân này", Data = null };
+
+            var court = booking.CourtSlot.Court;
+            var cancel = await _context.Set<BookingCancellation>()
+                .AsNoTracking()
+                .Where(c => c.BookingId == bookingId)
+                .OrderByDescending(c => c.CreatedAt)
+                .FirstOrDefaultAsync();
+
+            var detail = new BookingDetailResponse
+            {
+                BookingId = booking.Id,
+                BookingStatus = booking.Status.ToString(),
+                MyRole = isHost ? "Host" : "Participant",
+                HostId = booking.HostId,
+                HostName = booking.Host.FullName,
+                FacilityId = court.FacilityId,
+                FacilityName = court.Facility.Name,
+                FacilityAddress = court.Facility.Address,
+                CourtId = court.Id,
+                CourtName = court.Name,
+                SportName = court.Category?.Name,
+                CourtSlotId = booking.CourtSlotId,
+                StartTime = booking.CourtSlot.StartTime,
+                EndTime = booking.CourtSlot.EndTime,
+                TotalAmount = booking.TotalAmount,
+                PaidAmount = booking.Participants.Where(p => p.PaymentStatus == PaymentStatus.PAID).Sum(p => p.AmountContributed),
+                PendingAmount = booking.Participants.Where(p => p.PaymentStatus == PaymentStatus.PENDING).Sum(p => p.AmountContributed),
+                CreatedAt = booking.CreatedAt,
+                Participants = booking.Participants
+                    .OrderByDescending(p => p.UserId == booking.HostId)
+                    .Select(p => new BookingParticipantResponse
+                    {
+                        UserId = p.UserId,
+                        FullName = p.User.FullName,
+                        Phone = p.User.Phone,
+                        AvatarUrl = p.User.AvatarUrl,
+                        IsHost = p.UserId == booking.HostId,
+                        AmountContributed = p.AmountContributed,
+                        PaymentStatus = p.PaymentStatus.ToString(),
+                        IsCheckedIn = p.IsCheckedIn
+                    }).ToList(),
+                Cancellation = cancel == null ? null : new BookingCancellationInfo
+                {
+                    Reason = cancel.Reason,
+                    RefundAmount = cancel.RefundAmount,
+                    PenaltyAmount = cancel.PenaltyAmount,
+                    CancelledAt = cancel.CreatedAt
+                }
+            };
+
+            return new ApiResponse<BookingDetailResponse?> { StatusCode = 200, Message = "Success", Data = detail };
+        }
+
         public async Task<ApiResponse<string?>> GetDynamicQrTicketAsync(Guid userId, Guid bookingId)
         {
             long unixTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30; // 30 sec window

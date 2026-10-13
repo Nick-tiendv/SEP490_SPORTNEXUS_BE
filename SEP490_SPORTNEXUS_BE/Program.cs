@@ -51,6 +51,7 @@ builder.Services.AddScoped<ICourtSlotService, CourtSlotService>();
 builder.Services.AddScoped<IBookingRepository, BookingRepository>();
 builder.Services.AddScoped<IWalletRepository, WalletRepository>();
 builder.Services.AddScoped<IBookingService, BookingService>();
+builder.Services.AddScoped<IWalletService, WalletService>();
 builder.Services.AddScoped<ILfgCardRepository, LfgCardRepository>();
 builder.Services.AddScoped<ICommunityPostRepository, CommunityPostRepository>();
 builder.Services.AddScoped<ILfgService, LfgService>();
