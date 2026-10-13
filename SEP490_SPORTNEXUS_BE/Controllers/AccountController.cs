@@ -1,7 +1,10 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using SEP490_SPORTNEXUS_BE.Services.Implementations;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using System;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using static SEP490_SPORTNEXUS_BE.Services.RequestModel.AccountRequest;
 
@@ -30,6 +33,23 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         {
             var res = await _svc.GetByIdAsync(id);
             return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("admin/by-phone")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetByPhoneAdmin([FromQuery] string phone)
+        {
+            var result = await _svc.GetByPhoneAsync(phone);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        [HttpGet("lookup")]
+        [Authorize(Roles = "Player")]
+        public async Task<IActionResult> LookupByPhone([FromQuery] string phone)
+        {
+            var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+            var result = await _svc.LookupByPhoneAsync(phone, userId);
+            return StatusCode(result.StatusCode, result);
         }
 
         [HttpPost]

@@ -56,11 +56,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<AccountReponse?>> GetByIdAsync(Guid id)
         {
-            var a = await _context.Accounts
-                .Include(x => x.Role)
-                .FirstOrDefaultAsync(x => x.Id == id);
+            var account = await _context.Accounts
+                .AsNoTracking()
+                .Where(a => a.Id == id)
+                .Select(a => new AccountReponse
+                {
+                    Id = a.Id,
+                    Username = a.Username,
+                    FullName = a.FullName,
+                    RoleId = a.RoleId,
+                    RoleName = a.Role.Name,
+                    WalletBalance = a.WalletBalance,
+                    Phone = a.Phone,
+                    Email = a.Email,
+                    AvatarUrl = a.AvatarUrl,
+                    FairPlayScore = a.FairPlayScore,
+                    IsActive = a.IsActive,
+                    CreateAt = a.CreateAt,
+                    ModifiedAt = a.ModifiedAt
+                })
+                .FirstOrDefaultAsync();
 
-            if (a == null)
+            if (account == null)
             {
                 return new ApiResponse<AccountReponse?>
                 {
@@ -70,31 +87,98 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
-            var dto = new AccountReponse
-            {
-                Id = a.Id,
-                Username = a.Username,
-                FullName = a.FullName,
-                RoleId = a.RoleId,
-                RoleName = a.Role.Name,
-                WalletBalance = a.WalletBalance,
-                Phone = a.Phone,
-                Email = a.Email,
-                AvatarUrl = a.AvatarUrl,
-                FairPlayScore = a.FairPlayScore,
-                IsActive = a.IsActive,
-                CreateAt = a.CreateAt,
-                ModifiedAt = a.ModifiedAt
-            };
-
             return new ApiResponse<AccountReponse?>
             {
                 StatusCode = 200,
                 Message = "Success",
-                Data = dto
+                Data = account
             };
         }
+        public async Task<ApiResponse<IEnumerable<AccountReponse>>> GetByPhoneAsync(string phone)
+        {
+            if (string.IsNullOrWhiteSpace(phone))
+            {
+                return new ApiResponse<IEnumerable<AccountReponse>>
+                {
+                    StatusCode = 400,
+                    Message = "Phone is required",
+                    Data = null
+                };
+            }
 
+            phone = phone.Trim();
+
+            var accounts = await _context.Accounts
+                .AsNoTracking()
+                .Where(a => a.Phone == phone)
+                .Select(a => new AccountReponse
+                {
+                    Id = a.Id,
+                    Username = a.Username,
+                    FullName = a.FullName,
+                    RoleId = a.RoleId,
+                    RoleName = a.Role.Name,
+                    WalletBalance = a.WalletBalance,
+                    Phone = a.Phone,
+                    Email = a.Email,
+                    AvatarUrl = a.AvatarUrl,
+                    FairPlayScore = a.FairPlayScore,
+                    IsActive = a.IsActive,
+                    CreateAt = a.CreateAt,
+                    ModifiedAt = a.ModifiedAt
+                })
+                .ToListAsync();
+
+            return new() 
+            { 
+                StatusCode = 200, 
+                Message = "Success", 
+                Data = accounts 
+            };
+        }
+        public async Task<ApiResponse<AccountLookupResponse?>> LookupByPhoneAsync(string phone, Guid requesterId)
+        {
+            if (string.IsNullOrWhiteSpace(phone))
+                return new() 
+                { 
+                    StatusCode = 400, 
+                    Message = "Phone is required", 
+                    Data = null 
+                };
+
+            phone = phone.Trim();
+
+            var account = await _context.Accounts
+                .AsNoTracking()
+                .Where(a => a.Phone == phone
+                         && a.IsActive
+                         && a.Id != requesterId)       // don't return yourself
+                .Select(a => new AccountLookupResponse
+                {
+                    Id = a.Id,
+                    FullName = a.FullName,
+                    AvatarUrl = a.AvatarUrl,
+                    PhoneMasked = a.Phone.Length > 4
+                        ? new string('*', a.Phone.Length - 4) + a.Phone.Substring(a.Phone.Length - 4)
+                        : a.Phone
+                })
+                .FirstOrDefaultAsync();
+
+            if (account == null)
+                return new() 
+                { 
+                    StatusCode = 404, 
+                    Message = "Account not found", 
+                    Data = null 
+                };
+
+            return new() 
+            { 
+                StatusCode = 200, 
+                Message = "Success", 
+                Data = account 
+            };
+        }
         public async Task<ApiResponse<AccountReponse?>> CreateAsync(CreateAccountRequest request)
         {
             if (await _context.Accounts.AnyAsync(x => x.Username == request.Username))
