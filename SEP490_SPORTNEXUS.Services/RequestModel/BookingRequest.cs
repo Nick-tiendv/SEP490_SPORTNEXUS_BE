@@ -13,6 +13,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
     public class CancelBookingRequest
     {
+        public int? ReasonCode { get; set; }
         public string? Reason { get; set; }
     }
 }

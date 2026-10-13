@@ -153,7 +153,46 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
 
-        public async Task<ApiResponse<object?>> CancelBookingAsync(Guid bookingId, Guid userId, string reason)
+        private static readonly Dictionary<int, string> PresetCancellationReasons = new()
+        {
+            { 1, "Thay đổi lịch trình / Bận việc đột xuất" },
+            { 2, "Không đủ người chơi / Đồng đội hủy kèo" },
+            { 3, "Thời tiết xấu / Không thuận lợi di chuyển" },
+            { 4, "Đặt nhầm ngày, khung giờ hoặc nhầm sân" },
+            { 5, "Vấn đề sức khỏe / Chấn thương" }
+        };
+
+        public ApiResponse<object> GetCancellationReasons()
+        {
+            var reasons = PresetCancellationReasons
+                .Select(kvp => new { code = kvp.Key, label = kvp.Value, isCustom = false })
+                .Append(new { code = 6, label = "Khác (Tự nhập lý do)", isCustom = true })
+                .ToList();
+
+            return new ApiResponse<object>
+            {
+                StatusCode = 200,
+                Message = "Success",
+                Data = reasons
+            };
+        }
+
+        private static string ResolveCancellationReason(CancelBookingRequest? request)
+        {
+            if (request != null && request.ReasonCode.HasValue && PresetCancellationReasons.TryGetValue(request.ReasonCode.Value, out var presetReason))
+            {
+                return presetReason;
+            }
+
+            if (!string.IsNullOrWhiteSpace(request?.Reason))
+            {
+                return request.Reason.Trim();
+            }
+
+            return "Người dùng hủy đơn";
+        }
+
+        public async Task<ApiResponse<object?>> CancelBookingAsync(Guid bookingId, Guid userId, CancelBookingRequest? request)
         {
             using var tx = await _context.Database.BeginTransactionAsync();
             try
@@ -172,50 +211,55 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (booking.Status == BookingStatus.CANCELLED)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã được hủy trước đó", Data = null };
 
+                string finalReason = ResolveCancellationReason(request);
+
+                // Chính sách hoàn tiền: Hủy trước 24h được hoàn 100%, hủy sau mốc 24h (< 24h) không được hoàn tiền
                 var timeDiff = booking.CourtSlot!.StartTime - DateTime.UtcNow;
-                decimal refundPct = 0;
-                if (timeDiff.TotalHours >= 24) refundPct = 1.0m;
-                else if (timeDiff.TotalHours >= 12) refundPct = 0.5m;
-                else refundPct = 0m;
+                bool isEligibleForRefund = timeDiff.TotalHours >= 24;
+                decimal refundPct = isEligibleForRefund ? 1.0m : 0m;
 
                 decimal refundAmount = booking.TotalAmount * refundPct;
                 decimal penaltyAmount = booking.TotalAmount - refundAmount;
+                string refundTransactionStatus = isEligibleForRefund ? "REFUNDED" : "NO_REFUND_LATE_CANCEL";
 
                 var cancelLog = new BookingCancellation
                 {
                     Id = Guid.NewGuid(),
                     BookingId = bookingId,
                     CancelledBy = userId,
-                    Reason = string.IsNullOrWhiteSpace(reason) ? "Người dùng hủy đơn" : reason,
+                    Reason = finalReason,
                     RefundAmount = refundAmount,
                     PenaltyAmount = penaltyAmount
                 };
                 _context.Set<BookingCancellation>().Add(cancelLog);
 
-                // Refund to Host Wallet
-                if (refundAmount > 0)
+                // Cập nhật số dư Ví (nếu được hoàn tiền) và luôn ghi Log lịch sử giao dịch trạng thái hoàn tiền
+                var wallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+                if (isEligibleForRefund && refundAmount > 0)
                 {
-                    var wallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
                     wallet.Balance += refundAmount;
                     _context.Wallets.Update(wallet);
-
-                    _context.Transactions.Add(new Transaction
-                    {
-                        Id = Guid.NewGuid(),
-                        WalletId = wallet.Id,
-                        Type = TransactionType.REFUND,
-                        Amount = refundAmount,
-                        Status = "SUCCESS",
-                        ReferenceId = booking.Id
-                    });
                 }
 
-                // Update participants status
-                foreach (var participant in booking.Participants)
+                _context.Transactions.Add(new Transaction
                 {
-                    if (participant.PaymentStatus == PaymentStatus.PAID)
+                    Id = Guid.NewGuid(),
+                    WalletId = wallet.Id,
+                    Type = TransactionType.REFUND,
+                    Amount = refundAmount,
+                    Status = refundTransactionStatus,
+                    ReferenceId = booking.Id
+                });
+
+                // Cập nhật trạng thái thanh toán của người tham gia (nếu có hoàn tiền)
+                if (isEligibleForRefund)
+                {
+                    foreach (var participant in booking.Participants)
                     {
-                        participant.PaymentStatus = PaymentStatus.REFUNDED;
+                        if (participant.PaymentStatus == PaymentStatus.PAID)
+                        {
+                            participant.PaymentStatus = PaymentStatus.REFUNDED;
+                        }
                     }
                 }
 
@@ -224,14 +268,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
+
+                string policyMessage = isEligibleForRefund
+                    ? $"Hủy đơn thành công (trước 24h). Hoàn tiền 100%: {refundAmount:N0}đ."
+                    : $"Hủy đơn thành công (dưới 24h trước giờ chơi nên không được hoàn tiền). Phí phạt: {penaltyAmount:N0}đ.";
+
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Hủy đơn thành công. Hoàn tiền: {refundAmount:N0}, Phạt: {penaltyAmount:N0}",
+                    Message = policyMessage,
                     Data = new
                     {
                         bookingId = booking.Id,
                         status = booking.Status.ToString(),
+                        reason = finalReason,
+                        refundStatus = refundTransactionStatus,
                         refundAmount,
                         penaltyAmount
                     }
