@@ -12,3 +12,4 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<WalletTransactionPageResponse?>> GetMyTransactionsAsync(Guid userId, int page, int pageSize);
     }
 }
+

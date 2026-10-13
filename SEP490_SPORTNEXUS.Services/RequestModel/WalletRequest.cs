@@ -7,3 +7,4 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public decimal Amount { get; set; }
     }
 }
+

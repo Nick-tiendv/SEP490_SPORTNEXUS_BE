@@ -30,3 +30,4 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<WalletTransactionResponse> Items { get; set; } = new();
     }
 }
+
