@@ -74,3 +74,4 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public BookingCancellationInfo? Cancellation { get; set; }
     }
 }
+

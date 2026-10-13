@@ -129,6 +129,11 @@ Dưới đây là danh sách toàn bộ các API đã được code trong Backen
 - **GET** `/api/v1/bookings/cancellation-reasons` : Lấy danh sách 5 lý do hủy sân có sẵn + tùy chọn Khác
 - **POST** `/api/v1/bookings/{bookingId}/cancel` : Hủy đơn đặt sân (Hủy trước 24h hoàn 100%, dưới 24h không hoàn tiền)
 
+### 💰 WalletController (Ví tiền)
+- **GET** `/api/v1/wallet` : Xem số dư ví của tôi (`balance`, `frozenBalance`, `availableBalance`)
+- **POST** `/api/v1/wallet/deposit` : Nạp tiền vào ví (giả lập, từ 10.000đ đến 50.000.000đ). Body: `{ "amount": 200000 }`. Có thể tắt bằng cấu hình `Wallet:AllowMockDeposit`
+- **GET** `/api/v1/wallet/transactions?page=1&pageSize=20` : Lịch sử giao dịch ví (DEPOSIT / PAYOUT / REFUND...)
+
 ### 📸 CheckInController
 - **POST** `/api/v1/checkin/scan` : Quét mã QR tại sân
 - **POST** `/api/v1/checkin/fair-play` : Đánh giá người chơi sau trận
