@@ -25,13 +25,42 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> GenerateCourtSlotsAsync(Guid courtId, Guid ownerId, GenerateCourtSlotsRequest request)
         {
+            if (request.DateFrom.Date > request.DateTo.Date)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "DateFrom không được lớn hơn DateTo", Data = null };
+            }
+
+            if (request.DurationMinutes <= 0)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "DurationMinutes phải lớn hơn 0", Data = null };
+            }
+
+            if (request.OpenTime >= request.CloseTime)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "OpenTime phải nhỏ hơn CloseTime", Data = null };
+            }
+
+            if (request.Price < 0)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Price không được âm", Data = null };
+            }
+
             var court = await _courtRepo.GetByIdAsync(courtId);
             if (court == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Court not found", Data = null };
             
             var facility = await _facilityRepo.GetByIdAsync(court.FacilityId);
             if (facility == null || facility.OwnerId != ownerId) return new ApiResponse<object?> { StatusCode = 403, Message = "Forbidden", Data = null };
 
+            // Query existing slots in the range to prevent duplicates and overlaps
+            DateTime rangeStart = DateTime.SpecifyKind(request.DateFrom.Date, DateTimeKind.Utc);
+            DateTime rangeEnd = DateTime.SpecifyKind(request.DateTo.Date.AddDays(1), DateTimeKind.Utc);
+
+            var existingSlots = (await _slotRepo.GetSlotsByDateRangeAsync(courtId, rangeStart, rangeEnd)).ToList();
+
             var newSlots = new List<CourtSlot>();
+            int createdCount = 0;
+            int updatedCount = 0;
+            int skippedCount = 0;
 
             // Normalize dates to UTC start of day to avoid timezone confusion during loop
             DateTime currentDate = request.DateFrom.Date;
@@ -46,19 +75,52 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     DateTime startDateTime = DateTime.SpecifyKind(currentDate.Add(currentTime), DateTimeKind.Utc);
                     DateTime endDateTime = startDateTime.AddMinutes(request.DurationMinutes);
 
-                    // Optional: check overlap per slot or just assume owner knows what they are doing.
-                    // For performance, we can skip individual overlap checks if we clear existing slots, 
-                    // or we just do a bulk overlap check.
-                    
-                    newSlots.Add(new CourtSlot
+                    // Check if any existing slot overlaps with this candidate slot
+                    var overlapping = existingSlots.Where(s => s.StartTime < endDateTime && s.EndTime > startDateTime).ToList();
+
+                    if (!overlapping.Any())
                     {
-                        Id = Guid.NewGuid(),
-                        CourtId = courtId,
-                        StartTime = startDateTime,
-                        EndTime = endDateTime,
-                        Price = request.Price,
-                        Status = Repositories.Enums.CourtSlotStatus.Available
-                    });
+                        var newSlot = new CourtSlot
+                        {
+                            Id = Guid.NewGuid(),
+                            CourtId = courtId,
+                            StartTime = startDateTime,
+                            EndTime = endDateTime,
+                            Price = request.Price,
+                            Status = Repositories.Enums.CourtSlotStatus.Available
+                        };
+                        newSlots.Add(newSlot);
+                        existingSlots.Add(newSlot); // track to avoid duplicates within same generation
+                        createdCount++;
+                    }
+                    else if (overlapping.Count == 1 && overlapping[0].StartTime == startDateTime && overlapping[0].EndTime == endDateTime)
+                    {
+                        // Exact match: if Available, update price if different
+                        var existingSlot = overlapping[0];
+                        if (existingSlot.Status == Repositories.Enums.CourtSlotStatus.Available)
+                        {
+                            if (existingSlot.Price != request.Price)
+                            {
+                                existingSlot.Price = request.Price;
+                                _slotRepo.Update(existingSlot);
+                                updatedCount++;
+                            }
+                            else
+                            {
+                                skippedCount++; // already exists with same price
+                            }
+                        }
+                        else
+                        {
+                            // Slot is Booked or Locked, do not touch
+                            skippedCount++;
+                        }
+                    }
+                    else
+                    {
+                        // Overlaps partially with different slot duration or timing
+                        skippedCount++;
+                    }
 
                     currentTime = currentTime.Add(TimeSpan.FromMinutes(request.DurationMinutes));
                 }
@@ -69,8 +131,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 await _slotRepo.BulkInsertSlotsAsync(newSlots);
             }
+            else if (updatedCount > 0)
+            {
+                await _slotRepo.SaveChangesAsync();
+            }
 
-            return new ApiResponse<object?> { StatusCode = 201, Message = $"Generated {newSlots.Count} slots", Data = null };
+            return new ApiResponse<object?>
+            {
+                StatusCode = createdCount > 0 ? 201 : 200,
+                Message = $"Sinh ca thành công: tạo mới {createdCount}, cập nhật {updatedCount}, bỏ qua {skippedCount} ca trùng/đã đặt.",
+                Data = new
+                {
+                    CreatedSlots = createdCount,
+                    UpdatedSlots = updatedCount,
+                    SkippedSlots = skippedCount,
+                    TotalProcessed = createdCount + updatedCount + skippedCount
+                }
+            };
         }
 
         public async Task<ApiResponse<IEnumerable<CourtSlotResponse>>> GetTimeGridAsync(Guid courtId, DateTime date)
