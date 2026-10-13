@@ -10,4 +10,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public bool IsSplitPayment { get; set; }
         public List<Guid>? ParticipantIds { get; set; }
     }
+
+    public class CancelBookingRequest
+    {
+        public string? Reason { get; set; }
+    }
 }

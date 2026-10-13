@@ -50,5 +50,17 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var res = await _service.GetDynamicQrTicketAsync(userId, bookingId);
             return StatusCode(res.StatusCode, res);
         }
+
+        [HttpPost("{bookingId}/cancel")]
+        [Authorize]
+        public async Task<IActionResult> CancelBooking(Guid bookingId, [FromBody] CancelBookingRequest? request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var reason = request?.Reason ?? "Người dùng hủy đơn";
+            var res = await _service.CancelBookingAsync(bookingId, userId, reason);
+            return StatusCode(res.StatusCode, res);
+        }
     }
 }

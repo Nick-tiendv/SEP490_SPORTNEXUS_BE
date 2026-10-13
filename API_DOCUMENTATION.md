@@ -124,6 +124,7 @@ Dưới đây là danh sách toàn bộ các API đã được code trong Backen
 - **POST** `/api/v1/bookings` : Tạo đơn đặt sân
 - **POST** `/api/v1/bookings/{bookingId}/join` : Tham gia vào đơn đặt sân (Split Payment)
 - **GET** `/api/v1/bookings/{bookingId}/qr-ticket` : Lấy vé QR Code
+- **POST** `/api/v1/bookings/{bookingId}/cancel` : Hủy đơn đặt sân (Hoàn tiền theo mốc 24h / 12h)
 
 ### 📸 CheckInController
 - **POST** `/api/v1/checkin/scan` : Quét mã QR tại sân

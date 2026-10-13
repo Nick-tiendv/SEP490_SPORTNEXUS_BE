@@ -156,9 +156,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<object?>> CancelBookingAsync(Guid bookingId, Guid userId, string reason)
         {
             using var tx = await _context.Database.BeginTransactionAsync();
-            try {
-                var booking = await _context.Bookings.Include(b => b.CourtSlot).FirstOrDefaultAsync(b => b.Id == bookingId);
-                if (booking == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Booking not found" };
+            try
+            {
+                var booking = await _context.Bookings
+                    .Include(b => b.CourtSlot)
+                    .Include(b => b.Participants)
+                    .FirstOrDefaultAsync(b => b.Id == bookingId);
+
+                if (booking == null)
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+                if (booking.HostId != userId)
+                    return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ người tạo đơn (Host) mới có quyền hủy đặt sân", Data = null };
+
+                if (booking.Status == BookingStatus.CANCELLED)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã được hủy trước đó", Data = null };
 
                 var timeDiff = booking.CourtSlot!.StartTime - DateTime.UtcNow;
                 decimal refundPct = 0;
@@ -169,25 +181,66 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 decimal refundAmount = booking.TotalAmount * refundPct;
                 decimal penaltyAmount = booking.TotalAmount - refundAmount;
 
-                var cancelLog = new SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings.BookingCancellation {
-                    Id = Guid.NewGuid(), BookingId = bookingId, CancelledBy = userId, Reason = reason,
-                    RefundAmount = refundAmount, PenaltyAmount = penaltyAmount
+                var cancelLog = new BookingCancellation
+                {
+                    Id = Guid.NewGuid(),
+                    BookingId = bookingId,
+                    CancelledBy = userId,
+                    Reason = string.IsNullOrWhiteSpace(reason) ? "Người dùng hủy đơn" : reason,
+                    RefundAmount = refundAmount,
+                    PenaltyAmount = penaltyAmount
                 };
-                _context.Set<SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings.BookingCancellation>().Add(cancelLog);
+                _context.Set<BookingCancellation>().Add(cancelLog);
 
-                // Refund to Wallet
-                var wallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
-                wallet.Balance += refundAmount;
-                _context.Wallets.Update(wallet);
+                // Refund to Host Wallet
+                if (refundAmount > 0)
+                {
+                    var wallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+                    wallet.Balance += refundAmount;
+                    _context.Wallets.Update(wallet);
+
+                    _context.Transactions.Add(new Transaction
+                    {
+                        Id = Guid.NewGuid(),
+                        WalletId = wallet.Id,
+                        Type = TransactionType.REFUND,
+                        Amount = refundAmount,
+                        Status = "SUCCESS",
+                        ReferenceId = booking.Id
+                    });
+                }
+
+                // Update participants status
+                foreach (var participant in booking.Participants)
+                {
+                    if (participant.PaymentStatus == PaymentStatus.PAID)
+                    {
+                        participant.PaymentStatus = PaymentStatus.REFUNDED;
+                    }
+                }
 
                 booking.Status = BookingStatus.CANCELLED;
                 booking.CourtSlot.Status = CourtSlotStatus.Available;
 
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
-                return new ApiResponse<object?> { StatusCode = 200, Message = $"Hủy đơn thành công. Hoàn tiền: {refundAmount}, Phạt: {penaltyAmount}" };
-            } catch (Exception ex) {
-                await tx.RollbackAsync(); return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = $"Hủy đơn thành công. Hoàn tiền: {refundAmount:N0}, Phạt: {penaltyAmount:N0}",
+                    Data = new
+                    {
+                        bookingId = booking.Id,
+                        status = booking.Status.ToString(),
+                        refundAmount,
+                        penaltyAmount
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
             }
         }
 
