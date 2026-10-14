@@ -37,6 +37,34 @@ builder.Services.AddAuthentication(options =>
         IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
         ClockSkew = TimeSpan.Zero
     };
+    options.Events = new JwtBearerEvents
+    {
+        OnChallenge = async context =>
+        {
+            context.HandleResponse();
+            context.Response.StatusCode = 401;
+            context.Response.ContentType = "application/json";
+            var response = new SEP490_SPORTNEXUS_BE.Services.ResponseModel.ApiResponse<object?>
+            {
+                StatusCode = 401,
+                Message = "Bạn chưa đăng nhập hoặc phiên làm việc đã hết hạn. Vui lòng đăng nhập để tiếp tục.",
+                Data = null
+            };
+            await context.Response.WriteAsJsonAsync(response);
+        },
+        OnForbidden = async context =>
+        {
+            context.Response.StatusCode = 403;
+            context.Response.ContentType = "application/json";
+            var response = new SEP490_SPORTNEXUS_BE.Services.ResponseModel.ApiResponse<object?>
+            {
+                StatusCode = 403,
+                Message = "Bạn không có quyền truy cập vào tài nguyên này.",
+                Data = null
+            };
+            await context.Response.WriteAsJsonAsync(response);
+        }
+    };
 });
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IAccountService, AccountService>();

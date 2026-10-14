@@ -175,7 +175,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        public async Task<ApiResponse<AccountLookupResponse?>> LookupByPhoneAsync(string phone, Guid requesterId)
+        public async Task<ApiResponse<AccountLookupResponse?>> LookupByPhoneAsync(string phone, Guid? requesterId = null)
         {
             if (string.IsNullOrWhiteSpace(phone))
             {
@@ -189,11 +189,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var phoneFormats = GeneratePossiblePhoneFormats(phone);
 
-            var account = await _context.Accounts
+            var query = _context.Accounts
                 .AsNoTracking()
-                .Where(a => phoneFormats.Contains(a.Phone)
-                         && a.IsActive
-                         && a.Id != requesterId) // Không tự tìm chính mình
+                .Where(a => phoneFormats.Contains(a.Phone) && a.IsActive);
+
+            if (requesterId.HasValue && requesterId.Value != Guid.Empty)
+            {
+                query = query.Where(a => a.Id != requesterId.Value);
+            }
+
+            var account = await query
                 .Select(a => new AccountLookupResponse
                 {
                     Id = a.Id,
