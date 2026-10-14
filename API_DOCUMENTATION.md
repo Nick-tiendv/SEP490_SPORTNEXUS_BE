@@ -101,11 +101,13 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 Dưới đây là danh sách toàn bộ các API đã được code trong Backend:
 
 ### 👤 AccountController
-- **GET** `/api/accounts`
-- **GET** `/api/accounts/{id:guid}`
-- **POST** `/api/accounts`
-- **PUT** `/api/accounts/{id:guid}`
-- **DELETE** `/api/accounts/{id:guid}`
+- **GET** `/api/accounts` : Danh sách tất cả tài khoản
+- **GET** `/api/accounts/{id:guid}` : Chi tiết tài khoản theo ID
+- **GET** `/api/accounts/lookup?phone={phone}` : Tra cứu người dùng bằng SĐT (ẩn số `PhoneMasked`, trả về Id, Họ tên, Avatar để mời đặt sân/chia tiền)
+- **GET** `/api/accounts/admin/by-phone?phone={phone}` : (Admin) Tra cứu đầy đủ thông tin tài khoản bằng SĐT
+- **POST** `/api/accounts` : Tạo tài khoản
+- **PUT** `/api/accounts/{id:guid}` : Cập nhật tài khoản
+- **DELETE** `/api/accounts/{id:guid}` : Xóa tài khoản
 
 ### 🤖 AiAssistantController
 - **POST** `/api/v1/ai/sessions` : Tạo phiên chat mới
