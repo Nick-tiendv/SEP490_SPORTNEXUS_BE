@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.Implementations;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -36,21 +37,44 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpGet("admin/by-phone")]
-        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> GetByPhoneAdmin([FromQuery] string phone)
         {
+            if (User.Identity == null || !User.Identity.IsAuthenticated)
+            {
+                return StatusCode(401, new ApiResponse<object?>
+                {
+                    StatusCode = 401,
+                    Message = "Bạn cần đăng nhập tài khoản Quản trị viên (Admin) để tra cứu thông tin này",
+                    Data = null
+                });
+            }
+
+            if (!User.IsInRole("Admin"))
+            {
+                return StatusCode(403, new ApiResponse<object?>
+                {
+                    StatusCode = 403,
+                    Message = "Bạn không có quyền Admin để tra cứu thông tin này",
+                    Data = null
+                });
+            }
+
             var result = await _svc.GetByPhoneAsync(phone);
             return StatusCode(result.StatusCode, result);
         }
 
         [HttpGet("lookup")]
-        [Authorize]
+        [AllowAnonymous]
         public async Task<IActionResult> LookupByPhone([FromQuery] string phone)
         {
+            Guid? requesterId = null;
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+            if (Guid.TryParse(userIdStr, out Guid userId))
+            {
+                requesterId = userId;
+            }
 
-            var result = await _svc.LookupByPhoneAsync(phone, userId);
+            var result = await _svc.LookupByPhoneAsync(phone, requesterId);
             return StatusCode(result.StatusCode, result);
         }
 

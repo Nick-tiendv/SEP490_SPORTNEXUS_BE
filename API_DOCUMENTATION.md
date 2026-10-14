@@ -103,8 +103,8 @@ Dưới đây là danh sách toàn bộ các API đã được code trong Backen
 ### 👤 AccountController
 - **GET** `/api/accounts` : Danh sách tất cả tài khoản
 - **GET** `/api/accounts/{id:guid}` : Chi tiết tài khoản theo ID
-- **GET** `/api/accounts/lookup?phone={phone}` : Tra cứu người dùng bằng SĐT (ẩn số `PhoneMasked`, trả về Id, Họ tên, Avatar để mời đặt sân/chia tiền)
-- **GET** `/api/accounts/admin/by-phone?phone={phone}` : (Admin) Tra cứu đầy đủ thông tin tài khoản bằng SĐT
+- **GET** `/api/accounts/lookup?phone={phone}` : Tra cứu người dùng bằng SĐT (Công khai / không bắt buộc đăng nhập, ẩn số `PhoneMasked`, trả về Id, Họ tên, Avatar để mời đặt sân/chia tiền)
+- **GET** `/api/accounts/admin/by-phone?phone={phone}` : (Yêu cầu quyền Admin) Tra cứu đầy đủ thông tin tài khoản bằng SĐT (trả về JSON thông báo nếu chưa đăng nhập hoặc không có quyền)
 - **POST** `/api/accounts` : Tạo tài khoản
 - **PUT** `/api/accounts/{id:guid}` : Cập nhật tài khoản
 - **DELETE** `/api/accounts/{id:guid}` : Xóa tài khoản
