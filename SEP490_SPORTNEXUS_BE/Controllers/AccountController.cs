@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.Implementations;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
@@ -44,10 +44,12 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpGet("lookup")]
-        [Authorize(Roles = "Player")]
+        [Authorize]
         public async Task<IActionResult> LookupByPhone([FromQuery] string phone)
         {
-            var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
             var result = await _svc.LookupByPhoneAsync(phone, userId);
             return StatusCode(result.StatusCode, result);
         }

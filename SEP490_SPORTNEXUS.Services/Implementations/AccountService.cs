@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using static SEP490_SPORTNEXUS_BE.Services.RequestModel.AccountRequest;
 
@@ -94,6 +95,43 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Data = account
             };
         }
+        private static List<string> GeneratePossiblePhoneFormats(string rawPhone)
+        {
+            var list = new List<string>();
+            if (string.IsNullOrWhiteSpace(rawPhone)) return list;
+
+            string trimmed = rawPhone.Trim();
+            list.Add(trimmed);
+
+            // Xóa khoảng trắng, dấu gạch nối, dấu chấm, ngoặc đơn
+            string clean = Regex.Replace(trimmed, @"[\s\.\-\(\)]", "");
+            if (!string.IsNullOrEmpty(clean))
+            {
+                list.Add(clean);
+
+                if (clean.StartsWith("+84") && clean.Length >= 11)
+                {
+                    string rest = clean.Substring(3);
+                    list.Add("0" + rest);
+                    list.Add("84" + rest);
+                }
+                else if (clean.StartsWith("84") && clean.Length >= 11)
+                {
+                    string rest = clean.Substring(2);
+                    list.Add("0" + rest);
+                    list.Add("+84" + rest);
+                }
+                else if (clean.StartsWith("0") && clean.Length >= 10)
+                {
+                    string rest = clean.Substring(1);
+                    list.Add("+84" + rest);
+                    list.Add("84" + rest);
+                }
+            }
+
+            return list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
         public async Task<ApiResponse<IEnumerable<AccountReponse>>> GetByPhoneAsync(string phone)
         {
             if (string.IsNullOrWhiteSpace(phone))
@@ -101,16 +139,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<IEnumerable<AccountReponse>>
                 {
                     StatusCode = 400,
-                    Message = "Phone is required",
+                    Message = "Số điện thoại không được để trống",
                     Data = null
                 };
             }
 
-            phone = phone.Trim();
+            var phoneFormats = GeneratePossiblePhoneFormats(phone);
 
             var accounts = await _context.Accounts
                 .AsNoTracking()
-                .Where(a => a.Phone == phone)
+                .Where(a => phoneFormats.Contains(a.Phone))
                 .Select(a => new AccountReponse
                 {
                     Id = a.Id,
@@ -129,30 +167,33 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 })
                 .ToListAsync();
 
-            return new() 
+            return new ApiResponse<IEnumerable<AccountReponse>>
             { 
                 StatusCode = 200, 
-                Message = "Success", 
+                Message = accounts.Count == 0 ? "Không tìm thấy tài khoản nào" : "Success", 
                 Data = accounts 
             };
         }
+
         public async Task<ApiResponse<AccountLookupResponse?>> LookupByPhoneAsync(string phone, Guid requesterId)
         {
             if (string.IsNullOrWhiteSpace(phone))
-                return new() 
+            {
+                return new ApiResponse<AccountLookupResponse?>
                 { 
                     StatusCode = 400, 
-                    Message = "Phone is required", 
+                    Message = "Số điện thoại không được để trống", 
                     Data = null 
                 };
+            }
 
-            phone = phone.Trim();
+            var phoneFormats = GeneratePossiblePhoneFormats(phone);
 
             var account = await _context.Accounts
                 .AsNoTracking()
-                .Where(a => a.Phone == phone
+                .Where(a => phoneFormats.Contains(a.Phone)
                          && a.IsActive
-                         && a.Id != requesterId)       // don't return yourself
+                         && a.Id != requesterId) // Không tự tìm chính mình
                 .Select(a => new AccountLookupResponse
                 {
                     Id = a.Id,
@@ -165,14 +206,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync();
 
             if (account == null)
-                return new() 
+            {
+                return new ApiResponse<AccountLookupResponse?>
                 { 
                     StatusCode = 404, 
-                    Message = "Account not found", 
+                    Message = "Không tìm thấy người dùng phù hợp với số điện thoại này", 
                     Data = null 
                 };
+            }
 
-            return new() 
+            return new ApiResponse<AccountLookupResponse?>
             { 
                 StatusCode = 200, 
                 Message = "Success", 
