@@ -13,57 +13,194 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
     public class TournamentController : ControllerBase
     {
         private readonly ITournamentService _service;
-        public TournamentController(ITournamentService service) { _service = service; }
+        public TournamentController(ITournamentService service)
+        {
+            _service = service;
+        }
 
+        #region CourtOwner Endpoints
 
+        /// <summary>
+        /// Tạo giải đấu mới (Giải mẹ kèm các bảng đấu con và cơ cấu giải thưởng)
+        /// </summary>
         [HttpPost]
         [Authorize(Roles = "Owner")]
         public async Task<IActionResult> CreateTournament([FromBody] CreateTournamentRequest request)
         {
-            var res = await _service.CreateTournamentAsync(request);
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId))
+                return Unauthorized();
+
+            var res = await _service.CreateTournamentAsync(ownerId, request);
             return StatusCode(res.StatusCode, res);
         }
 
-        [HttpGet]
-        public async Task<IActionResult> GetTournaments()
+        /// <summary>
+        /// Lấy danh sách các giải đấu do CourtOwner đang đăng nhập tổ chức
+        /// </summary>
+        [HttpGet("my-tournaments")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> GetMyTournaments()
         {
-            var res = await _service.GetTournamentsAsync();
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId))
+                return Unauthorized();
+
+            var res = await _service.GetMyTournamentsAsync(ownerId);
             return StatusCode(res.StatusCode, res);
         }
 
-        [HttpGet("{id}/bracket")]
+        /// <summary>
+        /// Lấy danh sách giải đấu theo cơ sở thể thao
+        /// </summary>
+        [HttpGet("/api/v1/facilities/{facilityId:guid}/tournaments")]
+        public async Task<IActionResult> GetTournamentsByFacility(Guid facilityId)
+        {
+            var res = await _service.GetTournamentsAsync(facilityId: facilityId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Bốc thăm ghép cặp ngẫu nhiên cho bảng đấu RANDOM_DOUBLES
+        /// </summary>
+        [HttpPost("{id:guid}/execute-random-pairing")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> ExecutePairing(Guid id)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId))
+                return Unauthorized();
+
+            var res = await _service.ExecuteRandomPairingAsync(id, ownerId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Chốt danh sách VĐV, sinh sơ đồ nhánh đấu loại trực tiếp và chuyển giải sang IN_PROGRESS
+        /// </summary>
+        [HttpPost("{id:guid}/generate-bracket")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> GenerateBracket(Guid id)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId))
+                return Unauthorized();
+
+            var res = await _service.GenerateBracketAsync(id, ownerId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        #endregion
+
+        #region General & Player Endpoints
+
+        /// <summary>
+        /// Lấy danh sách giải đấu công khai (hỗ trợ lọc theo facilityId, categoryId, status)
+        /// </summary>
+        [HttpGet]
+        public async Task<IActionResult> GetTournaments(
+            [FromQuery] Guid? facilityId,
+            [FromQuery] Guid? categoryId,
+            [FromQuery] string? status)
+        {
+            var res = await _service.GetTournamentsAsync(facilityId, categoryId, status);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Lấy danh sách các giải đấu mà Player đang đăng nhập đã đăng ký tham gia
+        /// </summary>
+        [HttpGet("my-registrations")]
+        [Authorize]
+        public async Task<IActionResult> GetMyRegistrations()
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId))
+                return Unauthorized();
+
+            var res = await _service.GetMyRegistrationsAsync(userId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Xem chi tiết giải đấu (giải mẹ & các bảng con hoặc bảng con cụ thể)
+        /// </summary>
+        [HttpGet("{id:guid}")]
+        public async Task<IActionResult> GetTournamentDetail(Guid id)
+        {
+            var res = await _service.GetTournamentDetailAsync(id);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Xem danh sách VĐV đã đăng ký tham gia giải đấu
+        /// </summary>
+        [HttpGet("{id:guid}/participants")]
+        public async Task<IActionResult> GetParticipants(Guid id)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            Guid? currentUserId = Guid.TryParse(userIdStr, out Guid uid) ? uid : null;
+
+            var res = await _service.GetTournamentParticipantsAsync(id, currentUserId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Lấy mã QR vé tham dự của VĐV để quét điểm danh tại cơ sở thi đấu
+        /// </summary>
+        [HttpGet("{id:guid}/qr-ticket")]
+        [Authorize]
+        public async Task<IActionResult> GetQrTicket(Guid id)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId))
+                return Unauthorized();
+
+            var res = await _service.GetQrTicketAsync(userId, id);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Đăng ký tham gia bảng đấu (khấu trừ lệ phí và đóng băng vào ví)
+        /// </summary>
+        [HttpPost("{id:guid}/join")]
+        [Authorize]
+        public async Task<IActionResult> JoinTournament(Guid id, [FromQuery] Guid? teamId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId))
+                return Unauthorized();
+
+            var res = await _service.RegisterTournamentAsync(userId, id, teamId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Hủy đăng ký / Rút lui khỏi giải đấu và hoàn lại lệ phí về ví (khi giải còn OPEN)
+        /// </summary>
+        [HttpPost("{id:guid}/cancel")]
+        [Authorize]
+        public async Task<IActionResult> CancelRegistration(Guid id)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId))
+                return Unauthorized();
+
+            var res = await _service.CancelRegistrationAsync(userId, id);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Xem sơ đồ nhánh đấu trực tiếp
+        /// </summary>
+        [HttpGet("{id:guid}/bracket")]
         public async Task<IActionResult> GetBracket(Guid id)
         {
             var res = await _service.GetBracketAsync(id);
             return StatusCode(res.StatusCode, res);
         }
 
-        [HttpPost("{id}/join")]
-        [Authorize]
-        public async Task<IActionResult> JoinTournament(Guid id, [FromQuery] Guid? teamId)
-        {
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
-
-            var res = await _service.RegisterTournamentAsync(userId, id, teamId);
-            return StatusCode(res.StatusCode, res);
-        }
-
-        [HttpPost("{id}/execute-random-pairing")]
-        [Authorize]
-        public async Task<IActionResult> ExecutePairing(Guid id)
-        {
-            var res = await _service.ExecuteRandomPairingAsync(id);
-            return StatusCode(res.StatusCode, res);
-        }
-
-        [HttpPost("{id}/generate-bracket")]
-        [Authorize]
-        public async Task<IActionResult> GenerateBracket(Guid id)
-        {
-            var res = await _service.GenerateBracketAsync(id);
-            return StatusCode(res.StatusCode, res);
-        }
+        #endregion
     }
 
     [Route("api/v1/matches")]
@@ -71,13 +208,60 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
     public class MatchController : ControllerBase
     {
         private readonly ITournamentService _service;
-        public MatchController(ITournamentService service) { _service = service; }
-
-        [HttpPut("{matchId}/score")]
-        [Authorize]
-        public async Task<IActionResult> UpdateScore(Guid matchId, [FromQuery] int scoreP1, [FromQuery] int scoreP2, [FromQuery] Guid winnerId)
+        public MatchController(ITournamentService service)
         {
-            var res = await _service.UpdateScoreAndAdvanceAsync(matchId, scoreP1, scoreP2, winnerId);
+            _service = service;
+        }
+
+        /// <summary>
+        /// Xem chi tiết trận đấu (đối thủ, tỉ số các hiệp, sân đấu, người chiến thắng)
+        /// </summary>
+        [HttpGet("{matchId:guid}")]
+        public async Task<IActionResult> GetMatchDetail(Guid matchId)
+        {
+            var res = await _service.GetMatchDetailAsync(matchId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Nhập điểm trận đấu và tự động tiến đội thắng lên vòng tiếp theo (dành cho CourtOwner sở hữu cơ sở)
+        /// Hỗ trợ cả Request Body (nhiều hiệp/sets) hoặc Query Params (1 hiệp)
+        /// Áp dụng bộ thẩm định luật điểm cho từng môn (Cầu lông max 30 theo BWF, Pickleball, Bóng bàn, Tennis,...)
+        /// </summary>
+        [HttpPut("{matchId:guid}/score")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> UpdateScore(
+            Guid matchId,
+            [FromBody] UpdateMatchScoreRequest? body,
+            [FromQuery] int? scoreP1,
+            [FromQuery] int? scoreP2,
+            [FromQuery] Guid? winnerId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId))
+                return Unauthorized();
+
+            var request = body ?? new UpdateMatchScoreRequest();
+            if (scoreP1.HasValue) request.ScoreP1 = scoreP1.Value;
+            if (scoreP2.HasValue) request.ScoreP2 = scoreP2.Value;
+            if (winnerId.HasValue) request.WinnerId = winnerId.Value;
+
+            var res = await _service.UpdateScoreAndAdvanceAsync(ownerId, matchId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Phân sân đấu và khung giờ cho trận đấu (CourtSlot)
+        /// </summary>
+        [HttpPut("{matchId:guid}/assign-court")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> AssignCourt(Guid matchId, [FromBody] AssignMatchCourtRequest request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId))
+                return Unauthorized();
+
+            var res = await _service.AssignMatchCourtAsync(ownerId, matchId, request.CourtSlotId);
             return StatusCode(res.StatusCode, res);
         }
     }
