@@ -4,6 +4,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Enums
     {
         PENDING = 0,
         PAID = 1,
-        REFUNDED = 2
+        REFUNDED = 2,
+        CHECKED_IN = 3
     }
 }
