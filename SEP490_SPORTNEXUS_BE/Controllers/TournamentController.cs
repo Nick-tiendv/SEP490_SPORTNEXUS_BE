@@ -90,6 +90,51 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Ban tổ chức / Chủ sân thêm VĐV hoặc Đội vào danh sách bảng đấu thủ công
+        /// </summary>
+        [HttpPost("{id:guid}/participants")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> AddParticipant(Guid id, [FromBody] AddTournamentParticipantRequest request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId))
+                return Unauthorized();
+
+            var res = await _service.AddParticipantAsync(ownerId, id, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Ban tổ chức / Chủ sân xóa VĐV hoặc Đội khỏi danh sách bảng đấu (khi giải còn OPEN)
+        /// </summary>
+        [HttpDelete("{id:guid}/participants/{participantId:guid}")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> RemoveParticipant(Guid id, Guid participantId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId))
+                return Unauthorized();
+
+            var res = await _service.RemoveParticipantAsync(ownerId, id, participantId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Điểm danh VĐV / Đội vào ngày thi đấu (quét QR code hoặc nhập participantId)
+        /// </summary>
+        [HttpPost("{id:guid}/check-in")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> CheckInParticipant(Guid id, [FromBody] CheckInTournamentRequest request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId))
+                return Unauthorized();
+
+            var res = await _service.CheckInParticipantAsync(ownerId, id, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
         #endregion
 
         #region General & Player Endpoints

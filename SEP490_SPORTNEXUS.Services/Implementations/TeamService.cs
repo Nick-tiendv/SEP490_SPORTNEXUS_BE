@@ -193,6 +193,34 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        public async Task<ApiResponse<IEnumerable<TeamMemberResponse>>> GetTeamMembersAsync(Guid teamId)
+        {
+            try
+            {
+                var team = await _context.Teams
+                    .Include(t => t.Members.Where(m => !m.IsDeleted)).ThenInclude(m => m.Account)
+                    .FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
+
+                if (team == null)
+                    return new ApiResponse<IEnumerable<TeamMemberResponse>> { StatusCode = 404, Message = "Đội không tồn tại." };
+
+                var members = team.Members.Select(m => new TeamMemberResponse
+                {
+                    AccountId = m.AccountId,
+                    FullName = m.Account?.FullName ?? "",
+                    Phone = m.Account?.Phone,
+                    AvatarUrl = m.Account?.AvatarUrl,
+                    JoinedAt = m.JoinedAt
+                }).ToList();
+
+                return new ApiResponse<IEnumerable<TeamMemberResponse>> { StatusCode = 200, Message = "Success", Data = members };
+            }
+            catch (Exception ex)
+            {
+                return new ApiResponse<IEnumerable<TeamMemberResponse>> { StatusCode = 500, Message = ex.Message };
+            }
+        }
+
         public async Task<ApiResponse<object?>> AddTeamMemberAsync(Guid captainUserId, Guid teamId, AddTeamMemberRequest request)
         {
             var team = await _context.Teams.FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);

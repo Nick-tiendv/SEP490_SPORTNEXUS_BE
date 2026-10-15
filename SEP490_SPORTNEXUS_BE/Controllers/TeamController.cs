@@ -60,6 +60,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Lấy danh sách thành viên của Đội
+        /// </summary>
+        [HttpGet("{id:guid}/members")]
+        public async Task<IActionResult> GetTeamMembers(Guid id)
+        {
+            var res = await _service.GetTeamMembersAsync(id);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
         /// Thêm thành viên vào Đội (qua AccountId hoặc số điện thoại)
         /// </summary>
         [HttpPost("{id:guid}/members")]

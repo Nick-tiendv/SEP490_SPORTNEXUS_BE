@@ -58,5 +58,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     {
         public Guid CourtSlotId { get; set; }
     }
+
+    public class AddTournamentParticipantRequest
+    {
+        public Guid? UserId { get; set; }
+        public string? Phone { get; set; }
+        public Guid? TeamId { get; set; }
+    }
+
+    public class CheckInTournamentRequest
+    {
+        public Guid? ParticipantId { get; set; }
+        public string? QrCode { get; set; }
+    }
 }
 
