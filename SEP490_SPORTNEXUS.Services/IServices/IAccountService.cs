@@ -15,5 +15,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<AccountReponse?>> CreateAsync(CreateAccountRequest request);
         Task<ApiResponse<AccountReponse?>> UpdateAsync(Guid id, UpdateAccountRequest request);
         Task<ApiResponse<object?>> DeleteAsync(Guid id);
+        Task<ApiResponse<AccountReponse?>> ToggleStatusAsync(Guid id);
     }
 }

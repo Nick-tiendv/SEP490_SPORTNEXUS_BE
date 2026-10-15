@@ -20,6 +20,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
 
         public DbSet<Account> Accounts { get; set; }
         public DbSet<Role> Roles { get; set; }
+        public DbSet<OtpVerification> OtpVerifications { get; set; }
+        public DbSet<RefreshToken> RefreshTokens { get; set; }
         public DbSet<Court> Courts { get; set; }
         public DbSet<CourtSlot> CourtSlots { get; set; }
         public DbSet<Booking> Bookings { get; set; }

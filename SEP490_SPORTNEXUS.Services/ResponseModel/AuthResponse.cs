@@ -1,0 +1,31 @@
+using System;
+
+namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
+{
+    public class VerifyOtpResponse
+    {
+        public bool Verified { get; set; }
+        public string Phone { get; set; } = null!;
+        public string? VerificationToken { get; set; }
+        public string Message { get; set; } = null!;
+    }
+
+    public class UserProfileResponse
+    {
+        public Guid Id { get; set; }
+        public string Username { get; set; } = null!;
+        public string FullName { get; set; } = null!;
+        public string Phone { get; set; } = null!;
+        public string Email { get; set; } = null!;
+        public string? AvatarUrl { get; set; }
+        public decimal FairPlayScore { get; set; }
+        public decimal WalletBalance { get; set; }
+        public Guid RoleId { get; set; }
+        public string RoleName { get; set; } = null!;
+        public bool IsActive { get; set; }
+        public bool IsPhoneVerified { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+        public DateTimeOffset? ModifiedAt { get; set; }
+    }
+}
+

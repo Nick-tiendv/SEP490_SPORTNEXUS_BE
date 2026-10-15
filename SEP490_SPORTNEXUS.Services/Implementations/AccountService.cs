@@ -227,6 +227,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Data = account 
             };
         }
+
         public async Task<ApiResponse<AccountReponse?>> CreateAsync(CreateAccountRequest request)
         {
             if (await _context.Accounts.AnyAsync(x => x.Username == request.Username))
@@ -409,6 +410,63 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 StatusCode = 200,
                 Message = "Deleted",
                 Data = null
+            };
+        }
+
+        public async Task<ApiResponse<AccountReponse?>> ToggleStatusAsync(Guid id)
+        {
+            var account = await _context.Accounts
+                .Include(a => a.Role)
+                .FirstOrDefaultAsync(a => a.Id == id);
+
+            if (account == null)
+            {
+                return new ApiResponse<AccountReponse?>
+                {
+                    StatusCode = 404,
+                    Message = "Account not found",
+                    Data = null
+                };
+            }
+
+            account.IsActive = !account.IsActive;
+            account.ModifiedAt = DateTimeOffset.UtcNow;
+
+            if (!account.IsActive)
+            {
+                // Khi khóa tài khoản, thu hồi mọi token hiện tại
+                account.TokenRevokedAt = DateTimeOffset.UtcNow;
+                var tokens = await _context.RefreshTokens.Where(r => r.AccountId == account.Id && !r.IsRevoked).ToListAsync();
+                foreach (var t in tokens)
+                {
+                    t.IsRevoked = true;
+                }
+            }
+
+            await _context.SaveChangesAsync();
+
+            var dto = new AccountReponse
+            {
+                Id = account.Id,
+                Username = account.Username,
+                FullName = account.FullName,
+                RoleId = account.RoleId,
+                RoleName = account.Role.Name,
+                WalletBalance = account.WalletBalance,
+                Phone = account.Phone,
+                Email = account.Email,
+                AvatarUrl = account.AvatarUrl,
+                FairPlayScore = account.FairPlayScore,
+                IsActive = account.IsActive,
+                CreateAt = account.CreateAt,
+                ModifiedAt = account.ModifiedAt
+            };
+
+            return new ApiResponse<AccountReponse?>
+            {
+                StatusCode = 200,
+                Message = account.IsActive ? "Đã kích hoạt tài khoản." : "Đã khóa tài khoản thành công và thu hồi phiên đăng nhập.",
+                Data = dto
             };
         }
 

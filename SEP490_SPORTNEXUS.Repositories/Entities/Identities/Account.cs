@@ -31,6 +31,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         public decimal FairPlayScore { get; set; } = 100.0m;
 
         public bool IsActive { get; set; } = true;
+        public bool IsPhoneVerified { get; set; } = false;
+        public DateTimeOffset? TokenRevokedAt { get; set; }
 
         public Guid RoleId { get; set; }
         public Role Role { get; set; } = null!;

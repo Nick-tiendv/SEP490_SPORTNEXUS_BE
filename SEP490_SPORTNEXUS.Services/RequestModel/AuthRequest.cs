@@ -1,0 +1,76 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
+{
+    public class SendOtpRequest
+    {
+        [Required(ErrorMessage = "Số điện thoại là bắt buộc.")]
+        public string Phone { get; set; } = null!;
+
+        /// <summary>
+        /// Loại xác thực: "REGISTER", "FORGOT_PASSWORD", "CHANGE_PHONE"
+        /// </summary>
+        [Required(ErrorMessage = "Loại yêu cầu OTP là bắt buộc.")]
+        public string Type { get; set; } = "REGISTER";
+    }
+
+    public class VerifyOtpRequest
+    {
+        [Required(ErrorMessage = "Số điện thoại là bắt buộc.")]
+        public string Phone { get; set; } = null!;
+
+        [Required(ErrorMessage = "Mã OTP là bắt buộc.")]
+        public string OtpCode { get; set; } = null!;
+
+        [Required(ErrorMessage = "Loại OTP là bắt buộc.")]
+        public string Type { get; set; } = "REGISTER";
+    }
+
+    public class ForgotPasswordRequest
+    {
+        [Required(ErrorMessage = "Số điện thoại hoặc Email là bắt buộc.")]
+        public string Identifier { get; set; } = null!;
+    }
+
+    public class ResetPasswordRequest
+    {
+        [Required(ErrorMessage = "Số điện thoại là bắt buộc.")]
+        public string Phone { get; set; } = null!;
+
+        [Required(ErrorMessage = "Mã OTP là bắt buộc.")]
+        public string OtpCode { get; set; } = null!;
+
+        [Required(ErrorMessage = "Mật khẩu mới là bắt buộc.")]
+        [MinLength(6, ErrorMessage = "Mật khẩu mới phải có ít nhất 6 ký tự.")]
+        public string NewPassword { get; set; } = null!;
+
+        [Required(ErrorMessage = "Xác nhận mật khẩu là bắt buộc.")]
+        public string ConfirmPassword { get; set; } = null!;
+    }
+
+    public class ChangePasswordRequest
+    {
+        [Required(ErrorMessage = "Mật khẩu hiện tại là bắt buộc.")]
+        public string OldPassword { get; set; } = null!;
+
+        [Required(ErrorMessage = "Mật khẩu mới là bắt buộc.")]
+        [MinLength(6, ErrorMessage = "Mật khẩu mới phải có ít nhất 6 ký tự.")]
+        public string NewPassword { get; set; } = null!;
+
+        [Required(ErrorMessage = "Xác nhận mật khẩu là bắt buộc.")]
+        public string ConfirmPassword { get; set; } = null!;
+    }
+
+    public class RefreshTokenRequest
+    {
+        [Required(ErrorMessage = "Refresh Token là bắt buộc.")]
+        public string RefreshToken { get; set; } = null!;
+    }
+
+    public class UpdateProfileRequest
+    {
+        public string? FullName { get; set; }
+        public string? AvatarUrl { get; set; }
+    }
+}
+

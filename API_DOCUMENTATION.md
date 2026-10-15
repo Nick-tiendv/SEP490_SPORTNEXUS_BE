@@ -4,10 +4,31 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 
 ---
 -acc: admin1 mk: admin1/acc: User1 mk: user1/acc: CourtOwner1 mk: courtowner1.
-## 1. Authentication (Xác thực & Phân quyền)
-- `POST /api/auth/login`: Đăng nhập hệ thống, trả về JWT Token.
-- `POST /api/auth/register`: Đăng ký tài khoản (Mặc định Role: User).
-- `POST /api/auth/register-admin`: Đăng ký tài khoản Admin (Dùng để test).
+## 1. Authentication & Quản lý Tài khoản (Auth & Accounts)
+
+### A. Xác thực người dùng (`/api/auth`)
+- `POST /api/auth/register`: Đăng ký tài khoản (Hỗ trợ xác thực SĐT qua OTP, mặc định Role: Player hoặc CourtOwner, tự động khởi tạo Ví).
+- `POST /api/auth/register-admin`: Tạo tài khoản Quản trị viên (Chỉ Admin mới có quyền gọi, chặn truy cập trái phép).
+- `POST /api/auth/login`: Đăng nhập hệ thống (Hỗ trợ Username / Số điện thoại / Email + Mật khẩu, chặn tài khoản bị khóa `isActive == false`, cấp Access Token + Refresh Token).
+- `POST /api/auth/send-otp`: Gửi mã OTP xác thực SĐT (Hỗ trợ loại `REGISTER` và `FORGOT_PASSWORD`, tự động chặn spam gửi liên tục < 60s, OTP hiệu lực 5 phút).
+- `POST /api/auth/verify-otp`: Xác thực mã OTP (Kiểm tra tính hợp lệ, trả về `verificationToken` và đánh dấu số điện thoại đã xác thực).
+- `POST /api/auth/forgot-password`: Yêu cầu gửi OTP quên mật khẩu về SĐT hoặc Email.
+- `POST /api/auth/reset-password`: Đặt lại mật khẩu mới bằng mã OTP (Tự động thu hồi và đăng xuất tất cả các phiên đăng nhập cũ).
+- `POST /api/auth/refresh-token`: Làm mới mã truy cập JWT bằng Refresh Token (Cơ chế Rotating Refresh Token).
+- `POST /api/auth/change-password`: Đổi mật khẩu cho người dùng hiện tại (`[Authorize]`, yêu cầu mật khẩu cũ).
+- `POST /api/auth/logout`: Đăng xuất (`[Authorize]`, thu hồi Refresh Token và vô hiệu hóa JWT trên máy chủ thông qua sự kiện `OnTokenValidated`).
+- `GET /api/auth/me`: Lấy thông tin hồ sơ của tài khoản đang đăng nhập (`[Authorize]`).
+- `PUT /api/auth/me`: Cập nhật thông tin hồ sơ của tài khoản đang đăng nhập (`[Authorize]`, cho phép cập nhật FullName, AvatarUrl).
+
+### B. Quản trị & Tra cứu Tài khoản (`/api/accounts`)
+- `GET /api/accounts/lookup?phone={phone}`: **Người dùng / Khách** tra cứu bạn bè bằng SĐT để mời vào đội, chia tiền đặt sân (SĐT trả về đã được che `phoneMasked`: `******1234` để bảo vệ quyền riêng tư, an toàn cho người dùng thông thường).
+- `GET /api/accounts/admin/by-phone?phone={phone}`: (`Admin`) Tra cứu thông tin tài khoản đầy đủ bằng SĐT.
+- `GET /api/accounts`: (`Admin`) Xem danh sách toàn bộ tài khoản trong hệ thống.
+- `GET /api/accounts/{id}`: (`Admin`) Xem thông tin chi tiết một tài khoản bất kỳ.
+- `POST /api/accounts`: (`Admin`) Tạo tài khoản mới.
+- `PUT /api/accounts/{id}`: (`Admin`) Cập nhật thông tin tài khoản (Vai trò, Trạng thái, Số dư ví,...).
+- `DELETE /api/accounts/{id}`: (`Admin`) Xóa tài khoản.
+- `PATCH /api/accounts/{id}/toggle-status`: (`Admin`) Khóa hoặc Mở khóa tài khoản (Khi khóa sẽ lập tức thu hồi mọi token và ép đăng xuất).
 
 ## 2. Quản lý Cơ sở vật chất (Facility & Court) - *Dành cho Court Owner*
 - **FacilityController**:
