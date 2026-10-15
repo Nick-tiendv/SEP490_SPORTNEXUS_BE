@@ -45,8 +45,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 // 3. Check TournamentParticipants
                 var tp = await _context.TournamentParticipants.FirstOrDefaultAsync(x => x.QrCode == qrCode);
                 if (tp != null) {
-                    if (tp.IsCheckedIn) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
+                    if (tp.IsCheckedIn || tp.PaymentStatus == Repositories.Enums.PaymentStatus.CHECKED_IN) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
                     tp.IsCheckedIn = true;
+                    tp.PaymentStatus = Repositories.Enums.PaymentStatus.CHECKED_IN;
                     _context.TournamentParticipants.Update(tp);
                     _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, TournamentParticipantId = tp.Id });
                     await _context.SaveChangesAsync(); await tx.CommitAsync();

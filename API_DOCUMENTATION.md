@@ -54,16 +54,35 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 
 ---
 
-## 5. Tổ chức Giải đấu (Tournament)
+## 5. Tổ chức Giải đấu (Tournament), Đội thi đấu (Team) & Trận đấu (Match)
+- **TeamController**:
+  - `POST /api/v1/teams`: Tạo đội thi đấu mới.
+  - `GET /api/v1/teams/my-teams`: Lấy danh sách các đội của tôi (làm đội trưởng hoặc thành viên).
+  - `GET /api/v1/teams/{id}`: Xem chi tiết đội và danh sách thành viên.
+  - `GET /api/v1/teams/{id}/members`: Lấy danh sách thành viên trong đội.
+  - `POST /api/v1/teams/{id}/members`: Đội trưởng thêm thành viên qua accountId hoặc phone.
+  - `DELETE /api/v1/teams/{id}/members/{accountId}`: Xóa thành viên khỏi đội hoặc thành viên tự rời đội.
 - **TournamentController**:
-  - `POST /api/v1/tournaments`: Tạo giải đấu mới.
-  - `POST /api/v1/tournaments/{id}/join`: Đăng ký tham gia giải đấu.
-  - `POST /api/v1/tournaments/{id}/generate-bracket`: Random chia bảng/nhánh đấu.
-
-**🔄 Luồng hoạt động Bracket (Nhánh đấu Binary Tree):**
-1. Admin / Chủ giải đấu ấn chốt danh sách.
-2. Hệ thống đếm số người/đội tham gia, sinh ra cây nhánh đấu (Bracket Matches).
-3. Index 1 là Chung kết, Index 2-3 là Bán kết. Người chiến thắng ở vòng ngoài sẽ tiến vào vòng trong (công thức `CurrentIndex / 2`).
+  - `POST /api/v1/tournaments`: (Owner) Tạo giải đấu mẹ kèm các bảng con & cơ cấu giải thưởng.
+  - `GET /api/v1/tournaments/my-tournaments`: (Owner) Danh sách các giải do cơ sở tôi tổ chức.
+  - `POST /api/v1/tournaments/{id}/execute-random-pairing`: (Owner) Bốc thăm ghép đôi ngẫu nhiên.
+  - `POST /api/v1/tournaments/{id}/generate-bracket`: (Owner) Chốt danh sách, sinh nhánh Knockout, chuyển giải sang `IN_PROGRESS`.
+  - `POST /api/v1/tournaments/{id}/participants`: (Owner) Thêm VĐV hoặc Đội vào giải thủ công.
+  - `DELETE /api/v1/tournaments/{id}/participants/{participantId}`: (Owner) Xóa VĐV/Đội khỏi giải khi còn `OPEN`.
+  - `POST /api/v1/tournaments/{id}/check-in`: (Owner) Điểm danh VĐV tại bàn giải qua mã QR hoặc `participantId`.
+  - `GET /api/v1/tournaments`: Xem danh sách giải đấu công khai (lọc `facilityId`, `categoryId`, `status`).
+  - `GET /api/v1/facilities/{facilityId}/tournaments`: Xem các giải đấu tại cụm sân cụ thể.
+  - `GET /api/v1/tournaments/{id}`: Xem chi tiết giải, luật môn, bảng con, giải thưởng, chỗ trống còn lại.
+  - `GET /api/v1/tournaments/{id}/participants`: Xem danh sách VĐV đã đăng ký, thanh toán, trạng thái điểm danh.
+  - `POST /api/v1/tournaments/{id}/join`: Đăng ký tham gia (đấu đơn hoặc đấu đội kèm `teamId`), trừ tiền ví `FrozenBalance`, tự động đồng bộ vé cho từng thành viên.
+  - `GET /api/v1/tournaments/{id}/qr-ticket`: Lấy mã QR vé tham dự của VĐV.
+  - `POST /api/v1/tournaments/{id}/cancel`: Hủy đăng ký rút lui và hoàn lệ phí về ví (khi giải còn `OPEN`).
+  - `GET /api/v1/tournaments/my-registrations`: Lịch sử các giải tôi / đội tôi đã đăng ký.
+  - `GET /api/v1/tournaments/{id}/bracket`: Xem sơ đồ nhánh đấu trực tiếp Knockout.
+- **MatchController**:
+  - `GET /api/v1/matches/{matchId}`: Xem chi tiết trận đấu (đối thủ, tỉ số, sân đấu).
+  - `PUT /api/v1/matches/{matchId}/score`: (Owner) Nhập điểm trận đấu, thẩm định luật môn thể thao (Cầu lông max 30 theo BWF, bóng rổ, bóng đá,...), tự động tiến đội thắng lên vòng sau và tự động giải ngân giải thưởng khi xong trận Chung kết.
+  - `PUT /api/v1/matches/{matchId}/assign-court`: (Owner) Phân sân thi đấu (`courtSlotId`) cho trận đấu.
 
 ---
 

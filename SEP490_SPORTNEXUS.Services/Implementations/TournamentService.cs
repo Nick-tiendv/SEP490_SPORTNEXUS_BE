@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
@@ -462,13 +462,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var addedParticipants = new List<TournamentParticipant>();
                 foreach (var mId in memberIds)
                 {
+                    var pId = Guid.NewGuid();
                     var p = new TournamentParticipant
                     {
-                        Id = Guid.NewGuid(),
+                        Id = pId,
                         TournamentId = tournamentId,
                         UserId = mId,
                         TeamId = team.Id,
                         PaymentStatus = PaymentStatus.PAID,
+                        QrCode = $"TOURNAMENT:{tournamentId}:{pId}:{mId}",
+                        IsCheckedIn = false,
                         IsDeleted = false
                     };
                     _context.TournamentParticipants.Add(p);
@@ -518,6 +521,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     UserId = user.Id,
                     TeamId = null,
                     PaymentStatus = PaymentStatus.PAID,
+                    QrCode = $"TOURNAMENT:{tournamentId}:{pId}:{user.Id}",
+                    IsCheckedIn = false,
                     IsDeleted = false
                 };
                 _context.TournamentParticipants.Add(participant);
@@ -638,14 +643,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (participant == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Kh├┤ng t├¼m thß║Ñy th├┤ng tin ─æ─âng k├╜ hß╗úp lß╗ç trong bß║úng ─æß║Ñu n├áy." };
 
-            if (participant.PaymentStatus == PaymentStatus.CHECKED_IN)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Ng╞░ß╗¥i tham gia n├áy ─æ├ú ─æ╞░ß╗úc ─æiß╗âm danh tr╞░ß╗¢c ─æ├│." };
+            if (participant.IsCheckedIn || participant.PaymentStatus == PaymentStatus.CHECKED_IN)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Người tham gia này đã được điểm danh trước đó." };
 
             if (participant.PaymentStatus != PaymentStatus.PAID)
-                return new ApiResponse<object?> { StatusCode = 400, Message = $"Trß║íng th├íi thanh to├ín cß╗ºa ng╞░ß╗¥i tham gia l├á '{participant.PaymentStatus}', ch╞░a thß╗â ─æiß╗âm danh thi ─æß║Ñu." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = $"Trạng thái thanh toán của người tham gia là '{participant.PaymentStatus}', chưa thể điểm danh thi đấu." };
 
             participant.PaymentStatus = PaymentStatus.CHECKED_IN;
+            participant.IsCheckedIn = true;
             _context.TournamentParticipants.Update(participant);
+
+            _context.CheckInLogs.Add(new SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.CheckInLog
+            {
+                Id = Guid.NewGuid(),
+                FacilityId = tour.FacilityId,
+                TournamentParticipantId = participant.Id,
+                CheckedInAt = DateTimeOffset.UtcNow
+            });
+
             await _context.SaveChangesAsync();
 
             var displayName = participant.User?.FullName ?? participant.Team?.Name ?? "V─ÉV";
@@ -1083,6 +1098,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         var pId = Guid.NewGuid();
                         if (memberId == userId) callerParticipantId = pId;
 
+                        var mQr = $"TOURNAMENT:{tournamentId}:{pId}:{memberId}";
                         _context.TournamentParticipants.Add(new TournamentParticipant
                         {
                             Id = pId,
@@ -1090,6 +1106,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             UserId = memberId,
                             TeamId = teamId.Value,
                             PaymentStatus = PaymentStatus.PAID,
+                            QrCode = mQr,
+                            IsCheckedIn = false,
                             IsDeleted = false
                         });
                     }
@@ -1100,6 +1118,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 else
                 {
                     callerParticipantId = Guid.NewGuid();
+                    var soloQr = $"TOURNAMENT:{tour.Id}:{callerParticipantId}:{userId}";
                     var participant = new TournamentParticipant
                     {
                         Id = callerParticipantId,
@@ -1107,6 +1126,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         UserId = userId,
                         TeamId = null,
                         PaymentStatus = PaymentStatus.PAID,
+                        QrCode = soloQr,
+                        IsCheckedIn = false,
                         IsDeleted = false
                     };
                     _context.TournamentParticipants.Add(participant);
