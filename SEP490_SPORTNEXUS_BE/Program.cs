@@ -7,6 +7,9 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
 
+using System.Security.Claims;
+using System.IdentityModel.Tokens.Jwt;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
@@ -36,6 +39,37 @@ builder.Services.AddAuthentication(options =>
         ValidAudience = jwtAudience,
         IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
         ClockSkew = TimeSpan.Zero
+    };
+    options.Events = new JwtBearerEvents
+    {
+        OnTokenValidated = async context =>
+        {
+            var dbContext = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
+            var userIdStr = context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (Guid.TryParse(userIdStr, out var userId))
+            {
+                var account = await dbContext.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == userId);
+                if (account == null || !account.IsActive)
+                {
+                    context.Fail("Tài khoản của bạn đã bị vô hiệu hóa hoặc không tồn tại.");
+                    return;
+                }
+
+                if (account.TokenRevokedAt.HasValue)
+                {
+                    var iatClaim = context.Principal?.FindFirst(JwtRegisteredClaimNames.Iat)?.Value;
+                    if (long.TryParse(iatClaim, out var iatSeconds))
+                    {
+                        var issuedAt = DateTimeOffset.FromUnixTimeSeconds(iatSeconds);
+                        if (issuedAt < account.TokenRevokedAt.Value.AddSeconds(-1))
+                        {
+                            context.Fail("Phiên đăng nhập đã hết hạn hoặc đã bị đăng xuất.");
+                            return;
+                        }
+                    }
+                }
+            }
+        }
     };
 });
 builder.Services.AddScoped<IAuthService, AuthService>();

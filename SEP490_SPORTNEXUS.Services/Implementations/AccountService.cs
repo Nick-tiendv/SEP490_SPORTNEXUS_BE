@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using static SEP490_SPORTNEXUS_BE.Services.RequestModel.AccountRequest;
 
@@ -92,6 +93,139 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 StatusCode = 200,
                 Message = "Success",
                 Data = dto
+            };
+        }
+
+        private static List<string> GeneratePossiblePhoneFormats(string rawPhone)
+        {
+            var list = new List<string>();
+            if (string.IsNullOrWhiteSpace(rawPhone)) return list;
+
+            string trimmed = rawPhone.Trim();
+            list.Add(trimmed);
+
+            // Xóa khoảng trắng, dấu gạch nối, dấu chấm, ngoặc đơn
+            string clean = Regex.Replace(trimmed, @"[\s\.\-\(\)]", "");
+            if (!string.IsNullOrEmpty(clean))
+            {
+                list.Add(clean);
+
+                if (clean.StartsWith("+84") && clean.Length >= 11)
+                {
+                    string rest = clean.Substring(3);
+                    list.Add("0" + rest);
+                    list.Add("84" + rest);
+                }
+                else if (clean.StartsWith("84") && clean.Length >= 11)
+                {
+                    string rest = clean.Substring(2);
+                    list.Add("0" + rest);
+                    list.Add("+84" + rest);
+                }
+                else if (clean.StartsWith("0") && clean.Length >= 10)
+                {
+                    string rest = clean.Substring(1);
+                    list.Add("+84" + rest);
+                    list.Add("84" + rest);
+                }
+            }
+
+            return list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        public async Task<ApiResponse<IEnumerable<AccountReponse>>> GetByPhoneAsync(string phone)
+        {
+            if (string.IsNullOrWhiteSpace(phone))
+            {
+                return new ApiResponse<IEnumerable<AccountReponse>>
+                {
+                    StatusCode = 400,
+                    Message = "Số điện thoại không được để trống",
+                    Data = null
+                };
+            }
+
+            var phoneFormats = GeneratePossiblePhoneFormats(phone);
+
+            var accounts = await _context.Accounts
+                .AsNoTracking()
+                .Where(a => phoneFormats.Contains(a.Phone))
+                .Select(a => new AccountReponse
+                {
+                    Id = a.Id,
+                    Username = a.Username,
+                    FullName = a.FullName,
+                    RoleId = a.RoleId,
+                    RoleName = a.Role.Name,
+                    WalletBalance = a.WalletBalance,
+                    Phone = a.Phone,
+                    Email = a.Email,
+                    AvatarUrl = a.AvatarUrl,
+                    FairPlayScore = a.FairPlayScore,
+                    IsActive = a.IsActive,
+                    CreateAt = a.CreateAt,
+                    ModifiedAt = a.ModifiedAt
+                })
+                .ToListAsync();
+
+            return new ApiResponse<IEnumerable<AccountReponse>>
+            { 
+                StatusCode = 200, 
+                Message = accounts.Count == 0 ? "Không tìm thấy tài khoản nào" : "Success", 
+                Data = accounts 
+            };
+        }
+
+        public async Task<ApiResponse<AccountLookupResponse?>> LookupByPhoneAsync(string phone, Guid? requesterId = null)
+        {
+            if (string.IsNullOrWhiteSpace(phone))
+            {
+                return new ApiResponse<AccountLookupResponse?>
+                { 
+                    StatusCode = 400, 
+                    Message = "Số điện thoại không được để trống", 
+                    Data = null 
+                };
+            }
+
+            var phoneFormats = GeneratePossiblePhoneFormats(phone);
+
+            var query = _context.Accounts
+                .AsNoTracking()
+                .Where(a => phoneFormats.Contains(a.Phone) && a.IsActive);
+
+            if (requesterId.HasValue && requesterId.Value != Guid.Empty)
+            {
+                query = query.Where(a => a.Id != requesterId.Value);
+            }
+
+            var account = await query
+                .Select(a => new AccountLookupResponse
+                {
+                    Id = a.Id,
+                    FullName = a.FullName,
+                    AvatarUrl = a.AvatarUrl,
+                    PhoneMasked = a.Phone.Length > 4
+                        ? new string('*', a.Phone.Length - 4) + a.Phone.Substring(a.Phone.Length - 4)
+                        : a.Phone
+                })
+                .FirstOrDefaultAsync();
+
+            if (account == null)
+            {
+                return new ApiResponse<AccountLookupResponse?>
+                { 
+                    StatusCode = 404, 
+                    Message = "Không tìm thấy người dùng phù hợp với số điện thoại này", 
+                    Data = null 
+                };
+            }
+
+            return new ApiResponse<AccountLookupResponse?>
+            { 
+                StatusCode = 200, 
+                Message = "Success", 
+                Data = account 
             };
         }
 
@@ -277,6 +411,63 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 StatusCode = 200,
                 Message = "Deleted",
                 Data = null
+            };
+        }
+
+        public async Task<ApiResponse<AccountReponse?>> ToggleStatusAsync(Guid id)
+        {
+            var account = await _context.Accounts
+                .Include(a => a.Role)
+                .FirstOrDefaultAsync(a => a.Id == id);
+
+            if (account == null)
+            {
+                return new ApiResponse<AccountReponse?>
+                {
+                    StatusCode = 404,
+                    Message = "Account not found",
+                    Data = null
+                };
+            }
+
+            account.IsActive = !account.IsActive;
+            account.ModifiedAt = DateTimeOffset.UtcNow;
+
+            if (!account.IsActive)
+            {
+                // Khi khóa tài khoản, thu hồi mọi token hiện tại
+                account.TokenRevokedAt = DateTimeOffset.UtcNow;
+                var tokens = await _context.RefreshTokens.Where(r => r.AccountId == account.Id && !r.IsRevoked).ToListAsync();
+                foreach (var t in tokens)
+                {
+                    t.IsRevoked = true;
+                }
+            }
+
+            await _context.SaveChangesAsync();
+
+            var dto = new AccountReponse
+            {
+                Id = account.Id,
+                Username = account.Username,
+                FullName = account.FullName,
+                RoleId = account.RoleId,
+                RoleName = account.Role.Name,
+                WalletBalance = account.WalletBalance,
+                Phone = account.Phone,
+                Email = account.Email,
+                AvatarUrl = account.AvatarUrl,
+                FairPlayScore = account.FairPlayScore,
+                IsActive = account.IsActive,
+                CreateAt = account.CreateAt,
+                ModifiedAt = account.ModifiedAt
+            };
+
+            return new ApiResponse<AccountReponse?>
+            {
+                StatusCode = 200,
+                Message = account.IsActive ? "Đã kích hoạt tài khoản." : "Đã khóa tài khoản thành công và thu hồi phiên đăng nhập.",
+                Data = dto
             };
         }
 
