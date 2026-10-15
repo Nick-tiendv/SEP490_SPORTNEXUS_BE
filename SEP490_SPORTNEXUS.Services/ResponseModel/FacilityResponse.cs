@@ -1,0 +1,47 @@
+using System;
+using System.Collections.Generic;
+
+namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
+{
+    public class FacilityResponse
+    {
+        public Guid Id { get; set; }
+        public Guid OwnerId { get; set; }
+        public string Name { get; set; } = null!;
+        public string? Address { get; set; }
+        public double? Latitude { get; set; }
+        public double? Longitude { get; set; }
+        public string Status { get; set; } = null!;
+        public List<string> Images { get; set; } = new List<string>();
+        public List<AmenityResponse> Amenities { get; set; } = new List<AmenityResponse>();
+        public List<CourtResponse> Courts { get; set; } = new List<CourtResponse>();
+    }
+
+    public class FacilityBookingResponse
+    {
+        public Guid BookingId { get; set; }
+        public Guid CourtId { get; set; }
+        public string CourtName { get; set; } = null!;
+        public string? SportName { get; set; }
+        public DateTimeOffset StartTime { get; set; }
+        public DateTimeOffset EndTime { get; set; }
+        public decimal TotalAmount { get; set; }
+        public string Status { get; set; } = null!;
+        public Guid HostId { get; set; }
+        public string HostName { get; set; } = null!;
+        public string? HostPhone { get; set; }
+        public int ParticipantCount { get; set; }
+        public List<FacilityBookingParticipantDto> Participants { get; set; } = new();
+        public DateTimeOffset CreatedAt { get; set; }
+    }
+
+    public class FacilityBookingParticipantDto
+    {
+        public Guid UserId { get; set; }
+        public string FullName { get; set; } = null!;
+        public string? Phone { get; set; }
+        public decimal AmountContributed { get; set; }
+        public string PaymentStatus { get; set; } = null!;
+        public bool IsCheckedIn { get; set; }
+    }
+}
