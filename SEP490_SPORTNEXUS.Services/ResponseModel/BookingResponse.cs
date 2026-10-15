@@ -1,0 +1,77 @@
+using System;
+using System.Collections.Generic;
+
+namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
+{
+    /// <summary>Item hiển thị trong danh sách "Lịch sử đặt sân / Vé của tôi".</summary>
+    public class BookingSummaryResponse
+    {
+        public Guid BookingId { get; set; }
+        /// <summary>"Host" nếu mình là người đặt, "Participant" nếu được bạn bè mời.</summary>
+        public string MyRole { get; set; } = null!;
+        public string BookingStatus { get; set; } = null!;
+        public string FacilityName { get; set; } = null!;
+        public string? FacilityAddress { get; set; }
+        public string CourtName { get; set; } = null!;
+        public string? SportName { get; set; }
+        public DateTimeOffset StartTime { get; set; }
+        public DateTimeOffset EndTime { get; set; }
+        public decimal TotalAmount { get; set; }
+        /// <summary>Số tiền phần của mình trong đơn.</summary>
+        public decimal MyAmount { get; set; }
+        public string MyPaymentStatus { get; set; } = null!;
+        public int ParticipantCount { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+    }
+
+    public class BookingParticipantResponse
+    {
+        public Guid UserId { get; set; }
+        public string FullName { get; set; } = null!;
+        public string? Phone { get; set; }
+        public string? AvatarUrl { get; set; }
+        public bool IsHost { get; set; }
+        public decimal AmountContributed { get; set; }
+        public string PaymentStatus { get; set; } = null!;
+        public bool IsCheckedIn { get; set; }
+    }
+
+    public class BookingCancellationInfo
+    {
+        public string Reason { get; set; } = null!;
+        public decimal RefundAmount { get; set; }
+        public decimal PenaltyAmount { get; set; }
+        public DateTimeOffset CancelledAt { get; set; }
+    }
+
+    /// <summary>Chi tiết 1 đơn đặt sân.</summary>
+    public class BookingDetailResponse
+    {
+        public Guid BookingId { get; set; }
+        public string BookingStatus { get; set; } = null!;
+        public string MyRole { get; set; } = null!;
+
+        public Guid HostId { get; set; }
+        public string HostName { get; set; } = null!;
+
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public string? FacilityAddress { get; set; }
+        public Guid CourtId { get; set; }
+        public string CourtName { get; set; } = null!;
+        public string? SportName { get; set; }
+
+        public Guid CourtSlotId { get; set; }
+        public DateTimeOffset StartTime { get; set; }
+        public DateTimeOffset EndTime { get; set; }
+
+        public decimal TotalAmount { get; set; }
+        public decimal PaidAmount { get; set; }
+        public decimal PendingAmount { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+
+        public List<BookingParticipantResponse> Participants { get; set; } = new();
+        public BookingCancellationInfo? Cancellation { get; set; }
+    }
+}
+

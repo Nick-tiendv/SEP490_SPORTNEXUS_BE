@@ -57,11 +57,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<AccountReponse?>> GetByIdAsync(Guid id)
         {
-            var a = await _context.Accounts
-                .Include(x => x.Role)
-                .FirstOrDefaultAsync(x => x.Id == id);
+            var account = await _context.Accounts
+                .AsNoTracking()
+                .Where(a => a.Id == id)
+                .Select(a => new AccountReponse
+                {
+                    Id = a.Id,
+                    Username = a.Username,
+                    FullName = a.FullName,
+                    RoleId = a.RoleId,
+                    RoleName = a.Role.Name,
+                    WalletBalance = a.WalletBalance,
+                    Phone = a.Phone,
+                    Email = a.Email,
+                    AvatarUrl = a.AvatarUrl,
+                    FairPlayScore = a.FairPlayScore,
+                    IsActive = a.IsActive,
+                    CreateAt = a.CreateAt,
+                    ModifiedAt = a.ModifiedAt
+                })
+                .FirstOrDefaultAsync();
 
-            if (a == null)
+            if (account == null)
             {
                 return new ApiResponse<AccountReponse?>
                 {
@@ -71,31 +88,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
-            var dto = new AccountReponse
-            {
-                Id = a.Id,
-                Username = a.Username,
-                FullName = a.FullName,
-                RoleId = a.RoleId,
-                RoleName = a.Role.Name,
-                WalletBalance = a.WalletBalance,
-                Phone = a.Phone,
-                Email = a.Email,
-                AvatarUrl = a.AvatarUrl,
-                FairPlayScore = a.FairPlayScore,
-                IsActive = a.IsActive,
-                CreateAt = a.CreateAt,
-                ModifiedAt = a.ModifiedAt
-            };
-
             return new ApiResponse<AccountReponse?>
             {
                 StatusCode = 200,
                 Message = "Success",
-                Data = dto
+                Data = account
             };
         }
-
         private static List<string> GeneratePossiblePhoneFormats(string rawPhone)
         {
             var list = new List<string>();

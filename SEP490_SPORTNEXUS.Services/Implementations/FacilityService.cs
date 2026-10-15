@@ -6,6 +6,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -137,6 +138,95 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             facility.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
             return await GetFacilityDetailsAsync(facility.Id);
+        }
+
+        public async Task<ApiResponse<IEnumerable<FacilityResponse>>> GetMyFacilitiesAsync(Guid ownerId)
+        {
+            var facilities = await _context.Facilities
+                .AsNoTracking()
+                .Include(f => f.Images)
+                .Include(f => f.FacilityAmenities).ThenInclude(fa => fa.Amenity)
+                .Include(f => f.Courts).ThenInclude(c => c.Category)
+                .Where(f => f.OwnerId == ownerId)
+                .OrderByDescending(f => f.CreateAt)
+                .ToListAsync();
+
+            var result = facilities.Select(MapToResponse).ToList();
+            return new ApiResponse<IEnumerable<FacilityResponse>>
+            {
+                StatusCode = 200,
+                Message = result.Count == 0 ? "Bạn chưa có cơ sở nào" : "Success",
+                Data = result
+            };
+        }
+
+        public async Task<ApiResponse<IEnumerable<FacilityBookingResponse>>> GetFacilityBookingsAsync(Guid facilityId, Guid ownerId, DateTime? date, string? status)
+        {
+            var facility = await _context.Facilities.AsNoTracking().FirstOrDefaultAsync(f => f.Id == facilityId);
+            if (facility == null)
+                return new ApiResponse<IEnumerable<FacilityBookingResponse>> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
+
+            if (facility.OwnerId != ownerId)
+                return new ApiResponse<IEnumerable<FacilityBookingResponse>> { StatusCode = 403, Message = "Bạn không có quyền quản lý cơ sở này", Data = null };
+
+            var query = _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.Host)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants).ThenInclude(p => p.User)
+                .Where(b => b.CourtSlot.Court.FacilityId == facilityId);
+
+            if (date.HasValue)
+            {
+                var startDay = DateTime.SpecifyKind(date.Value.Date, DateTimeKind.Utc);
+                var endDay = startDay.AddDays(1);
+                query = query.Where(b => b.CourtSlot.StartTime >= startDay && b.CourtSlot.StartTime < endDay);
+            }
+
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                if (Enum.TryParse<BookingStatus>(status.Trim(), true, out var parsedStatus))
+                {
+                    query = query.Where(b => b.Status == parsedStatus);
+                }
+            }
+
+            var bookings = await query.OrderByDescending(b => b.CourtSlot.StartTime).ToListAsync();
+
+            var result = bookings.Select(b => new FacilityBookingResponse
+            {
+                BookingId = b.Id,
+                CourtId = b.CourtSlot.CourtId,
+                CourtName = b.CourtSlot.Court.Name,
+                SportName = b.CourtSlot.Court.Category?.Name,
+                StartTime = b.CourtSlot.StartTime,
+                EndTime = b.CourtSlot.EndTime,
+                TotalAmount = b.TotalAmount,
+                Status = b.Status.ToString(),
+                HostId = b.HostId,
+                HostName = b.Host.FullName,
+                HostPhone = b.Host.Phone,
+                ParticipantCount = b.Participants.Count,
+                Participants = b.Participants
+                    .OrderByDescending(p => p.UserId == b.HostId)
+                    .Select(p => new FacilityBookingParticipantDto
+                    {
+                        UserId = p.UserId,
+                        FullName = p.User.FullName,
+                        Phone = p.User.Phone,
+                        AmountContributed = p.AmountContributed,
+                        PaymentStatus = p.PaymentStatus.ToString(),
+                        IsCheckedIn = p.IsCheckedIn
+                    }).ToList(),
+                CreatedAt = b.CreatedAt
+            }).ToList();
+
+            return new ApiResponse<IEnumerable<FacilityBookingResponse>>
+            {
+                StatusCode = 200,
+                Message = result.Count == 0 ? "Chưa có lượt đặt sân nào" : "Success",
+                Data = result
+            };
         }
     }
 }

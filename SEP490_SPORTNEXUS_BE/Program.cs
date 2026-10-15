@@ -69,6 +69,31 @@ builder.Services.AddAuthentication(options =>
                     }
                 }
             }
+        },
+        OnChallenge = async context =>
+        {
+            context.HandleResponse();
+            context.Response.StatusCode = 401;
+            context.Response.ContentType = "application/json";
+            var response = new SEP490_SPORTNEXUS_BE.Services.ResponseModel.ApiResponse<object?>
+            {
+                StatusCode = 401,
+                Message = "Bạn chưa đăng nhập hoặc phiên làm việc đã hết hạn. Vui lòng đăng nhập để tiếp tục.",
+                Data = null
+            };
+            await context.Response.WriteAsJsonAsync(response);
+        },
+        OnForbidden = async context =>
+        {
+            context.Response.StatusCode = 403;
+            context.Response.ContentType = "application/json";
+            var response = new SEP490_SPORTNEXUS_BE.Services.ResponseModel.ApiResponse<object?>
+            {
+                StatusCode = 403,
+                Message = "Bạn không có quyền truy cập vào tài nguyên này.",
+                Data = null
+            };
+            await context.Response.WriteAsJsonAsync(response);
         }
     };
 });
@@ -85,6 +110,7 @@ builder.Services.AddScoped<ICourtSlotService, CourtSlotService>();
 builder.Services.AddScoped<IBookingRepository, BookingRepository>();
 builder.Services.AddScoped<IWalletRepository, WalletRepository>();
 builder.Services.AddScoped<IBookingService, BookingService>();
+builder.Services.AddScoped<IWalletService, WalletService>();
 builder.Services.AddScoped<ILfgCardRepository, LfgCardRepository>();
 builder.Services.AddScoped<ICommunityPostRepository, CommunityPostRepository>();
 builder.Services.AddScoped<ILfgService, LfgService>();
@@ -92,6 +118,7 @@ builder.Services.AddScoped<ICommunityService, CommunityService>();
 builder.Services.AddScoped<ITournamentRepository, TournamentRepository>();
 builder.Services.AddScoped<IBracketMatchRepository, BracketMatchRepository>();
 builder.Services.AddScoped<ITournamentService, TournamentService>();
+builder.Services.AddScoped<ITeamService, TeamService>();
 builder.Services.AddScoped<ICheckInService, CheckInService>();
 builder.Services.AddScoped<IAiAssistantService, AiAssistantService>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();

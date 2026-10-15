@@ -25,10 +25,32 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        [HttpGet("{id}")]
+        [HttpGet("my-facilities")]
+        [Authorize]
+        public async Task<IActionResult> GetMyFacilities()
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.GetMyFacilitiesAsync(ownerId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("{id:guid}")]
         public async Task<IActionResult> GetDetails(Guid id)
         {
             var res = await _service.GetFacilityDetailsAsync(id);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("{facilityId:guid}/bookings")]
+        [Authorize]
+        public async Task<IActionResult> GetFacilityBookings(Guid facilityId, [FromQuery] DateTime? date, [FromQuery] string? status)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.GetFacilityBookingsAsync(facilityId, ownerId, date, status);
             return StatusCode(res.StatusCode, res);
         }
 

@@ -12,4 +12,3 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string PhoneMasked { get; set; } = default!;
     }
 }
-

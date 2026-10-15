@@ -32,9 +32,12 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 
 ## 2. Quản lý Cơ sở vật chất (Facility & Court) - *Dành cho Court Owner*
 - **FacilityController**:
-  - `GET /api/v1/facilities`: Lấy danh sách khu sân (có lọc theo tên, địa chỉ).
+  - `GET /api/v1/facilities`: Lấy danh sách khu sân (có lọc theo tên, địa chỉ, vị trí, danh mục, tiện ích).
+  - `GET /api/v1/facilities/my-facilities`: (Owner) Lấy danh sách các cơ sở thể thao thuộc sở hữu của tôi.
+  - `GET /api/v1/facilities/{id}`: Xem chi tiết khu sân.
   - `POST /api/v1/facilities`: Đăng ký khu sân mới.
   - `PUT /api/v1/facilities/{id}`: Cập nhật thông tin khu sân.
+  - `GET /api/v1/facilities/{facilityId}/bookings`: (Owner) Xem danh sách các đơn đặt sân tại cơ sở (lọc theo ngày, trạng thái).
 - **CourtController**:
   - `POST /api/v1/courts`: Thêm một sân lẻ (Court) vào khu sân (Facility).
 - **MasterDataController**:
@@ -72,16 +75,35 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 
 ---
 
-## 5. Tổ chức Giải đấu (Tournament)
+## 5. Tổ chức Giải đấu (Tournament), Đội thi đấu (Team) & Trận đấu (Match)
+- **TeamController**:
+  - `POST /api/v1/teams`: Tạo đội thi đấu mới.
+  - `GET /api/v1/teams/my-teams`: Lấy danh sách các đội của tôi (làm đội trưởng hoặc thành viên).
+  - `GET /api/v1/teams/{id}`: Xem chi tiết đội và danh sách thành viên.
+  - `GET /api/v1/teams/{id}/members`: Lấy danh sách thành viên trong đội.
+  - `POST /api/v1/teams/{id}/members`: Đội trưởng thêm thành viên qua accountId hoặc phone.
+  - `DELETE /api/v1/teams/{id}/members/{accountId}`: Xóa thành viên khỏi đội hoặc thành viên tự rời đội.
 - **TournamentController**:
-  - `POST /api/v1/tournaments`: Tạo giải đấu mới.
-  - `POST /api/v1/tournaments/{id}/join`: Đăng ký tham gia giải đấu.
-  - `POST /api/v1/tournaments/{id}/generate-bracket`: Random chia bảng/nhánh đấu.
-
-**🔄 Luồng hoạt động Bracket (Nhánh đấu Binary Tree):**
-1. Admin / Chủ giải đấu ấn chốt danh sách.
-2. Hệ thống đếm số người/đội tham gia, sinh ra cây nhánh đấu (Bracket Matches).
-3. Index 1 là Chung kết, Index 2-3 là Bán kết. Người chiến thắng ở vòng ngoài sẽ tiến vào vòng trong (công thức `CurrentIndex / 2`).
+  - `POST /api/v1/tournaments`: (Owner) Tạo giải đấu mẹ kèm các bảng con & cơ cấu giải thưởng.
+  - `GET /api/v1/tournaments/my-tournaments`: (Owner) Danh sách các giải do cơ sở tôi tổ chức.
+  - `POST /api/v1/tournaments/{id}/execute-random-pairing`: (Owner) Bốc thăm ghép đôi ngẫu nhiên.
+  - `POST /api/v1/tournaments/{id}/generate-bracket`: (Owner) Chốt danh sách, sinh nhánh Knockout, chuyển giải sang `IN_PROGRESS`.
+  - `POST /api/v1/tournaments/{id}/participants`: (Owner) Thêm VĐV hoặc Đội vào giải thủ công.
+  - `DELETE /api/v1/tournaments/{id}/participants/{participantId}`: (Owner) Xóa VĐV/Đội khỏi giải khi còn `OPEN`.
+  - `POST /api/v1/tournaments/{id}/check-in`: (Owner) Điểm danh VĐV tại bàn giải qua mã QR hoặc `participantId`.
+  - `GET /api/v1/tournaments`: Xem danh sách giải đấu công khai (lọc `facilityId`, `categoryId`, `status`).
+  - `GET /api/v1/facilities/{facilityId}/tournaments`: Xem các giải đấu tại cụm sân cụ thể.
+  - `GET /api/v1/tournaments/{id}`: Xem chi tiết giải, luật môn, bảng con, giải thưởng, chỗ trống còn lại.
+  - `GET /api/v1/tournaments/{id}/participants`: Xem danh sách VĐV đã đăng ký, thanh toán, trạng thái điểm danh.
+  - `POST /api/v1/tournaments/{id}/join`: Đăng ký tham gia (đấu đơn hoặc đấu đội kèm `teamId`), trừ tiền ví `FrozenBalance`, tự động đồng bộ vé cho từng thành viên.
+  - `GET /api/v1/tournaments/{id}/qr-ticket`: Lấy mã QR vé tham dự của VĐV.
+  - `POST /api/v1/tournaments/{id}/cancel`: Hủy đăng ký rút lui và hoàn lệ phí về ví (khi giải còn `OPEN`).
+  - `GET /api/v1/tournaments/my-registrations`: Lịch sử các giải tôi / đội tôi đã đăng ký.
+  - `GET /api/v1/tournaments/{id}/bracket`: Xem sơ đồ nhánh đấu trực tiếp Knockout.
+- **MatchController**:
+  - `GET /api/v1/matches/{matchId}`: Xem chi tiết trận đấu (đối thủ, tỉ số, sân đấu).
+  - `PUT /api/v1/matches/{matchId}/score`: (Owner) Nhập điểm trận đấu, thẩm định luật môn thể thao (Cầu lông max 30 theo BWF, bóng rổ, bóng đá,...), tự động tiến đội thắng lên vòng sau và tự động giải ngân giải thưởng khi xong trận Chung kết.
+  - `PUT /api/v1/matches/{matchId}/assign-court`: (Owner) Phân sân thi đấu (`courtSlotId`) cho trận đấu.
 
 ---
 
@@ -119,11 +141,13 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 Dưới đây là danh sách toàn bộ các API đã được code trong Backend:
 
 ### 👤 AccountController
-- **GET** `/api/accounts`
-- **GET** `/api/accounts/{id:guid}`
-- **POST** `/api/accounts`
-- **PUT** `/api/accounts/{id:guid}`
-- **DELETE** `/api/accounts/{id:guid}`
+- **GET** `/api/accounts` : Danh sách tất cả tài khoản
+- **GET** `/api/accounts/{id:guid}` : Chi tiết tài khoản theo ID
+- **GET** `/api/accounts/lookup?phone={phone}` : Tra cứu người dùng bằng SĐT (Công khai / không bắt buộc đăng nhập, ẩn số `PhoneMasked`, trả về Id, Họ tên, Avatar để mời đặt sân/chia tiền)
+- **GET** `/api/accounts/admin/by-phone?phone={phone}` : (Yêu cầu quyền Admin) Tra cứu đầy đủ thông tin tài khoản bằng SĐT (trả về JSON thông báo nếu chưa đăng nhập hoặc không có quyền)
+- **POST** `/api/accounts` : Tạo tài khoản
+- **PUT** `/api/accounts/{id:guid}` : Cập nhật tài khoản
+- **DELETE** `/api/accounts/{id:guid}` : Xóa tài khoản
 
 ### 🤖 AiAssistantController
 - **POST** `/api/v1/ai/sessions` : Tạo phiên chat mới
@@ -145,6 +169,15 @@ Dưới đây là danh sách toàn bộ các API đã được code trong Backen
 - **POST** `/api/v1/bookings` : Tạo đơn đặt sân
 - **POST** `/api/v1/bookings/{bookingId}/join` : Tham gia vào đơn đặt sân (Split Payment)
 - **GET** `/api/v1/bookings/{bookingId}/qr-ticket` : Lấy vé QR Code
+- **GET** `/api/v1/bookings/my-bookings` : Lịch sử đặt sân của tôi (đơn mình đặt + đơn được mời). Query tùy chọn `?status=PAID|PENDING|CHECKED_IN|CANCELLED`
+- **GET** `/api/v1/bookings/{bookingId}` : Chi tiết đơn đặt sân (sân, giờ, danh sách người tham gia và trạng thái PAID/PENDING, thông tin hủy nếu có)
+- **GET** `/api/v1/bookings/cancellation-reasons` : Lấy danh sách 5 lý do hủy sân có sẵn + tùy chọn Khác
+- **POST** `/api/v1/bookings/{bookingId}/cancel` : Hủy đơn đặt sân (Hủy trước 24h hoàn 100%, dưới 24h không hoàn tiền)
+
+### 💰 WalletController (Ví tiền)
+- **GET** `/api/v1/wallet` : Xem số dư ví của tôi (`balance`, `frozenBalance`, `availableBalance`)
+- **POST** `/api/v1/wallet/deposit` : Nạp tiền vào ví (giả lập, từ 10.000đ đến 50.000.000đ). Body: `{ "amount": 200000 }`. Có thể tắt bằng cấu hình `Wallet:AllowMockDeposit`
+- **GET** `/api/v1/wallet/transactions?page=1&pageSize=20` : Lịch sử giao dịch ví (DEPOSIT / PAYOUT / REFUND...)
 
 ### 📸 CheckInController
 - **POST** `/api/v1/checkin/scan` : Quét mã QR tại sân
@@ -164,8 +197,11 @@ Dưới đây là danh sách toàn bộ các API đã được code trong Backen
 
 ### 🏢 FacilityController
 - **GET** `/api/v1/facilities` : Tìm kiếm khu thể thao
+- **GET** `/api/v1/facilities/my-facilities` : (Owner) Xem danh sách cơ sở của tôi
 - **GET** `/api/v1/facilities/{id}` : Xem chi tiết khu thể thao
+- **POST** `/api/v1/facilities` : Đăng ký khu sân mới
 - **PUT** `/api/v1/facilities/{id}` : Cập nhật thông tin
+- **GET** `/api/v1/facilities/{facilityId}/bookings` : (Owner) Xem danh sách khách đặt sân tại cơ sở (hỗ trợ lọc theo `date`, `status`)
 
 ### 📚 MasterDataController
 - **GET** `/api/v1/master-data/sports` : Danh sách môn thể thao
