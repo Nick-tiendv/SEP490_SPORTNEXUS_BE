@@ -89,6 +89,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset CreatedAt { get; set; }
     }
 
+    public class MyFacilityReviewResponse : FacilityReviewResponse
+    {
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public string? FacilityAddress { get; set; }
+        public string? FacilityThumbnailUrl { get; set; }
+    }
+
+    public class FacilityReviewEligibilityResponse
+    {
+        public bool CanReview { get; set; }
+        public string? Reason { get; set; }
+        /// <summary>Review hiện có của user tại sân này (nếu đã đánh giá) để FE chuyển sang chế độ sửa</summary>
+        public Guid? ExistingReviewId { get; set; }
+    }
+
     public class FacilityReviewPageResponse : PagedResponse<FacilityReviewResponse>
     {
         public double AverageRating { get; set; }
