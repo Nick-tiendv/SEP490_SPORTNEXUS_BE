@@ -45,6 +45,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<PaymentGatewayLog> PaymentGatewayLogs { get; set; }
         public DbSet<BookingCancellation> BookingCancellations { get; set; }
         public DbSet<NotificationLog> NotificationLogs { get; set; }
+        public DbSet<NotificationBroadcast> NotificationBroadcasts { get; set; }
         public DbSet<AuditLog> AuditLogs { get; set; }
         public DbSet<SystemReport> SystemReports { get; set; }
 
@@ -70,6 +71,18 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .IsUnique();
             modelBuilder.Entity<NotificationLog>()
                 .HasIndex(n => new { n.UserId, n.IsRead, n.CreatedAt });
+
+            modelBuilder.Entity<NotificationLog>()
+                .HasIndex(n => n.BroadcastId);
+
+            modelBuilder.Entity<NotificationBroadcast>()
+                .HasOne(b => b.CreatedBy)
+                .WithMany()
+                .HasForeignKey(b => b.CreatedById)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<NotificationBroadcast>()
+                .HasIndex(b => new { b.Status, b.ScheduledAt });
 
             modelBuilder.Entity<Account>()
                 .HasIndex(a => a.Username)

@@ -26,6 +26,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.System
         public string? ReferenceType { get; set; }
         public Guid? ReferenceId { get; set; }
 
+        /// <summary>Đợt thông báo hệ thống của Admin sinh ra thông báo này (null = thông báo nghiệp vụ)</summary>
+        public Guid? BroadcastId { get; set; }
+
         public bool IsRead { get; set; } = false;
         public DateTimeOffset? ReadAt { get; set; }
 
