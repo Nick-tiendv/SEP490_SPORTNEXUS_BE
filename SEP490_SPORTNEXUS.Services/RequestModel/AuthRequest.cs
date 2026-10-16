@@ -72,5 +72,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? FullName { get; set; }
         public string? AvatarUrl { get; set; }
     }
+
+    public class DeleteMyAccountRequest
+    {
+        [Required(ErrorMessage = "Vui lòng nhập mật khẩu để xác nhận xóa tài khoản.")]
+        public string Password { get; set; } = null!;
+
+        [MaxLength(500)]
+        public string? Reason { get; set; }
+    }
 }
 

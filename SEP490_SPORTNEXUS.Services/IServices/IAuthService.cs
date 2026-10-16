@@ -20,6 +20,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> LogoutAsync(Guid userId);
         Task<ApiResponse<UserProfileResponse?>> GetProfileAsync(Guid userId);
         Task<ApiResponse<UserProfileResponse?>> UpdateProfileAsync(Guid userId, UpdateProfileRequest request);
+        Task<ApiResponse<UserProfileResponse?>> UploadAvatarAsync(Guid userId, System.IO.Stream fileStream, string fileName, string contentType, long length);
+        Task<ApiResponse<object?>> DeleteMyAccountAsync(Guid userId, DeleteMyAccountRequest request);
     }
 }
 

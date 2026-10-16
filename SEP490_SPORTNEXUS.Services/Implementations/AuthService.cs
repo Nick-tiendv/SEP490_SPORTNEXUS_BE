@@ -4,6 +4,9 @@ using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
+using System.IO;
+using System.Linq;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using System.Collections.Generic;
 using System.Text;
 using System.Threading.Tasks;
@@ -24,12 +27,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly ApplicationDbContext _context;
         private readonly IConfiguration _configuration;
         private readonly ILogger<AuthService> _logger;
+        private readonly IFileStorageService _fileStorage;
 
-        public AuthService(ApplicationDbContext context, IConfiguration configuration, ILogger<AuthService> logger)
+        private const long MaxAvatarBytes = 5 * 1024 * 1024;
+        private static readonly string[] AllowedAvatarTypes = { "image/jpeg", "image/png", "image/webp" };
+
+        public AuthService(ApplicationDbContext context, IConfiguration configuration, ILogger<AuthService> logger, IFileStorageService fileStorage)
         {
             _context = context;
             _configuration = configuration;
             _logger = logger;
+            _fileStorage = fileStorage;
         }
 
         public async Task<ApiResponse<object?>> RegisterAsync(RegisterRequest request)
@@ -291,7 +299,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                                          a.Email.ToLower() == identifier.ToLower() ||
                                          a.Phone == cleanPhone);
 
-            if (account == null || account.PasswordHash != HashPassword(request.Password))
+            if (account == null || account.IsDeleted || account.PasswordHash != HashPassword(request.Password))
             {
                 return new ApiResponse<LoginResponse?>
                 {
@@ -848,6 +856,109 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     ModifiedAt = account.ModifiedAt
                 }
             };
+        }
+
+        public async Task<ApiResponse<UserProfileResponse?>> UploadAvatarAsync(Guid userId, Stream fileStream, string fileName, string contentType, long length)
+        {
+            if (length <= 0)
+            {
+                return new ApiResponse<UserProfileResponse?> { StatusCode = 400, Message = "Vui lòng chọn ảnh để tải lên.", Data = null };
+            }
+
+            if (length > MaxAvatarBytes)
+            {
+                return new ApiResponse<UserProfileResponse?> { StatusCode = 400, Message = "Ảnh đại diện không được vượt quá 5MB.", Data = null };
+            }
+
+            if (!AllowedAvatarTypes.Contains(contentType?.ToLowerInvariant()))
+            {
+                return new ApiResponse<UserProfileResponse?> { StatusCode = 400, Message = "Chỉ hỗ trợ ảnh định dạng JPG, PNG hoặc WEBP.", Data = null };
+            }
+
+            var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == userId);
+            if (account == null)
+            {
+                return new ApiResponse<UserProfileResponse?> { StatusCode = 404, Message = "Không tìm thấy thông tin tài khoản.", Data = null };
+            }
+
+            try
+            {
+                // Dùng cố định publicId theo userId để ảnh mới ghi đè ảnh cũ, tránh rác trên Cloudinary
+                account.AvatarUrl = await _fileStorage.UploadImageAsync(fileStream, fileName, "sportnexus/avatars", userId.ToString());
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Upload avatar failed for user {UserId}", userId);
+                return new ApiResponse<UserProfileResponse?> { StatusCode = 500, Message = "Tải ảnh lên thất bại, vui lòng thử lại sau.", Data = null };
+            }
+
+            account.ModifiedAt = DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+
+            var profile = await GetProfileAsync(userId);
+            profile.Message = "Cập nhật ảnh đại diện thành công.";
+            return profile;
+        }
+
+        public async Task<ApiResponse<object?>> DeleteMyAccountAsync(Guid userId, DeleteMyAccountRequest request)
+        {
+            var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == userId && !a.IsDeleted);
+            if (account == null)
+            {
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin tài khoản.", Data = null };
+            }
+
+            if (account.RoleId == RoleIds.Admin)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Tài khoản Quản trị viên không thể tự xóa.", Data = null };
+            }
+
+            if (string.IsNullOrEmpty(request.Password) || account.PasswordHash != HashPassword(request.Password))
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Mật khẩu xác nhận không chính xác.", Data = null };
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var hasUpcomingBooking = await _context.Bookings.AnyAsync(b =>
+                b.HostId == userId && !b.IsDeleted &&
+                (b.Status == BookingStatus.PENDING || b.Status == BookingStatus.PAID) &&
+                b.CourtSlot.EndTime > now);
+            if (hasUpcomingBooking)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Bạn còn lịch đặt sân chưa diễn ra. Vui lòng hủy hoặc hoàn tất trước khi xóa tài khoản.", Data = null };
+            }
+
+            var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == userId);
+            if (wallet != null && (wallet.Balance > 0 || wallet.FrozenBalance > 0))
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Ví của bạn vẫn còn số dư. Vui lòng sử dụng hoặc rút hết tiền trước khi xóa tài khoản.", Data = null };
+            }
+
+            if (account.RoleId == RoleIds.Owner)
+            {
+                var ownsFacility = await _context.Facilities.AnyAsync(f => f.OwnerId == userId && !f.IsDeleted);
+                if (ownsFacility)
+                {
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Bạn đang sở hữu cơ sở thể thao. Vui lòng liên hệ Quản trị viên để xử lý trước khi xóa tài khoản.", Data = null };
+                }
+            }
+
+            // Xóa mềm: giữ lại lịch sử booking/giao dịch, vô hiệu hóa đăng nhập và thu hồi mọi phiên
+            account.IsDeleted = true;
+            account.IsActive = false;
+            account.TokenRevokedAt = now;
+            account.ModifiedAt = now;
+
+            var tokens = await _context.RefreshTokens.Where(r => r.AccountId == userId && !r.IsRevoked).ToListAsync();
+            foreach (var rt in tokens)
+            {
+                rt.IsRevoked = true;
+            }
+
+            await _context.SaveChangesAsync();
+            _logger.LogInformation("Account {UserId} self-deleted. Reason: {Reason}", userId, request.Reason);
+
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Tài khoản của bạn đã được xóa thành công.", Data = null };
         }
 
         private (string token, int expiresInSeconds) GenerateJwtToken(Account account)
