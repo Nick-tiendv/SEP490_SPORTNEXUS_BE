@@ -26,7 +26,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpPost]
-        [Authorize]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> Create(Guid facilityId, [FromBody] CreateCourtRequest request)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -37,25 +37,25 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpPut("{courtId}")]
-        [Authorize]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> Update(Guid facilityId, Guid courtId, [FromBody] UpdateCourtRequest request)
         {
             // FacilityId can be validated if needed, but omitted for simplicity
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
 
-            var res = await _service.UpdateCourtAsync(courtId, ownerId, request);
+            var res = await _service.UpdateCourtAsync(courtId, ownerId, request, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 
         [HttpDelete("{courtId}")]
-        [Authorize]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> Delete(Guid facilityId, Guid courtId)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
 
-            var res = await _service.DeleteCourtAsync(courtId, ownerId);
+            var res = await _service.DeleteCourtAsync(courtId, ownerId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
     }

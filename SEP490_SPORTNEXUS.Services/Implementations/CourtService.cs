@@ -60,13 +60,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }};
         }
 
-        public async Task<ApiResponse<CourtResponse?>> UpdateCourtAsync(Guid courtId, Guid ownerId, UpdateCourtRequest request)
+        public async Task<ApiResponse<CourtResponse?>> UpdateCourtAsync(Guid courtId, Guid ownerId, UpdateCourtRequest request, bool isAdmin = false)
         {
             var court = await _courtRepo.GetByIdAsync(courtId);
             if (court == null) return new ApiResponse<CourtResponse?> { StatusCode = 404, Message = "Court not found", Data = null };
             
             var facility = await _facilityRepo.GetByIdAsync(court.FacilityId);
-            if (facility == null || facility.OwnerId != ownerId) return new ApiResponse<CourtResponse?> { StatusCode = 403, Message = "Forbidden", Data = null };
+            if (facility == null || facility.OwnerId != ownerId && !isAdmin) return new ApiResponse<CourtResponse?> { StatusCode = 403, Message = "Forbidden", Data = null };
 
             if (request.CategoryId.HasValue) court.CategoryId = request.CategoryId.Value;
             if (!string.IsNullOrEmpty(request.Name)) court.Name = request.Name;
@@ -84,13 +84,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }};
         }
 
-        public async Task<ApiResponse<object?>> DeleteCourtAsync(Guid courtId, Guid ownerId)
+        public async Task<ApiResponse<object?>> DeleteCourtAsync(Guid courtId, Guid ownerId, bool isAdmin = false)
         {
             var court = await _courtRepo.GetByIdAsync(courtId);
             if (court == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Court not found", Data = null };
             
             var facility = await _facilityRepo.GetByIdAsync(court.FacilityId);
-            if (facility == null || facility.OwnerId != ownerId) return new ApiResponse<object?> { StatusCode = 403, Message = "Forbidden", Data = null };
+            if (facility == null || facility.OwnerId != ownerId && !isAdmin) return new ApiResponse<object?> { StatusCode = 403, Message = "Forbidden", Data = null };
 
             _courtRepo.Delete(court);
             await _courtRepo.SaveChangesAsync();

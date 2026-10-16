@@ -26,7 +26,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpGet("my-facilities")]
-        [Authorize]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> GetMyFacilities()
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -44,21 +44,20 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpGet("{facilityId:guid}/bookings")]
-        [Authorize]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> GetFacilityBookings(Guid facilityId, [FromQuery] DateTime? date, [FromQuery] string? status)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
 
-            var res = await _service.GetFacilityBookingsAsync(facilityId, ownerId, date, status);
+            var res = await _service.GetFacilityBookingsAsync(facilityId, ownerId, date, status, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 
         [HttpPost]
-        [Authorize] // Assuming they have token decoding
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> Create([FromBody] CreateFacilityRequest request)
         {
-            // Note: Replace with actual claim extraction logic
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
 
@@ -67,13 +66,13 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpPut("{id}")]
-        [Authorize]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> Update(Guid id, [FromBody] UpdateFacilityRequest request)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
 
-            var res = await _service.UpdateFacilityAsync(id, ownerId, request);
+            var res = await _service.UpdateFacilityAsync(id, ownerId, request, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
     }

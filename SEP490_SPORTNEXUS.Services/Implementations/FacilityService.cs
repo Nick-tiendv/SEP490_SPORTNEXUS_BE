@@ -106,11 +106,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<FacilityResponse?>> UpdateFacilityAsync(Guid facilityId, Guid ownerId, UpdateFacilityRequest request)
+        public async Task<ApiResponse<FacilityResponse?>> UpdateFacilityAsync(Guid facilityId, Guid ownerId, UpdateFacilityRequest request, bool isAdmin = false)
         {
             var facility = await _repo.GetFacilityDetailsAsync(facilityId);
             if (facility == null) return new ApiResponse<FacilityResponse?> { StatusCode = 404, Message = "Not found", Data = null };
-            if (facility.OwnerId != ownerId) return new ApiResponse<FacilityResponse?> { StatusCode = 403, Message = "Forbidden", Data = null };
+            if (facility.OwnerId != ownerId && !isAdmin) return new ApiResponse<FacilityResponse?> { StatusCode = 403, Message = "Forbidden", Data = null };
 
             if (!string.IsNullOrEmpty(request.Name)) facility.Name = request.Name;
             if (request.Address != null) facility.Address = request.Address;
@@ -160,13 +160,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        public async Task<ApiResponse<IEnumerable<FacilityBookingResponse>>> GetFacilityBookingsAsync(Guid facilityId, Guid ownerId, DateTime? date, string? status)
+        public async Task<ApiResponse<IEnumerable<FacilityBookingResponse>>> GetFacilityBookingsAsync(Guid facilityId, Guid ownerId, DateTime? date, string? status, bool isAdmin = false)
         {
             var facility = await _context.Facilities.AsNoTracking().FirstOrDefaultAsync(f => f.Id == facilityId);
             if (facility == null)
                 return new ApiResponse<IEnumerable<FacilityBookingResponse>> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
 
-            if (facility.OwnerId != ownerId)
+            if (facility.OwnerId != ownerId && !isAdmin)
                 return new ApiResponse<IEnumerable<FacilityBookingResponse>> { StatusCode = 403, Message = "Bạn không có quyền quản lý cơ sở này", Data = null };
 
             var query = _context.Bookings

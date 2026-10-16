@@ -233,7 +233,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<object?>> ExecuteRandomPairingAsync(Guid tournamentId, Guid ownerId)
+        public async Task<ApiResponse<object?>> ExecuteRandomPairingAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false)
         {
             var tour = await _context.Tournaments
                 .Include(t => t.Facility)
@@ -242,7 +242,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Giß║úi ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
 
-            if (tour.Facility.OwnerId != ownerId)
+            if (tour.Facility.OwnerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün thao t├íc tr├¬n giß║úi ─æß║Ñu cß╗ºa c╞í sß╗ƒ n├áy." };
 
             if (tour.Status != TournamentStatus.OPEN)
@@ -323,7 +323,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<object?>> GenerateBracketAsync(Guid tournamentId, Guid ownerId)
+        public async Task<ApiResponse<object?>> GenerateBracketAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false)
         {
             var tour = await _context.Tournaments
                 .Include(t => t.Facility)
@@ -332,7 +332,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Giß║úi ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
 
-            if (tour.Facility.OwnerId != ownerId)
+            if (tour.Facility.OwnerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün thao t├íc tr├¬n giß║úi ─æß║Ñu cß╗ºa c╞í sß╗ƒ n├áy." };
 
             if (tour.Status != TournamentStatus.OPEN)
@@ -415,7 +415,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<object?>> AddParticipantAsync(Guid ownerId, Guid tournamentId, AddTournamentParticipantRequest request)
+        public async Task<ApiResponse<object?>> AddParticipantAsync(Guid ownerId, Guid tournamentId, AddTournamentParticipantRequest request, bool isAdmin = false)
         {
             var tour = await _context.Tournaments
                 .Include(t => t.Facility)
@@ -424,7 +424,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Bß║úng ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
 
-            if (tour.Facility.OwnerId != ownerId)
+            if (tour.Facility.OwnerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün quß║ún l├╜ giß║úi ─æß║Ñu cß╗ºa c╞í sß╗ƒ n├áy." };
 
             if (tour.Status != TournamentStatus.OPEN)
@@ -544,7 +544,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<object?>> RemoveParticipantAsync(Guid ownerId, Guid tournamentId, Guid participantId)
+        public async Task<ApiResponse<object?>> RemoveParticipantAsync(Guid ownerId, Guid tournamentId, Guid participantId, bool isAdmin = false)
         {
             var tour = await _context.Tournaments
                 .Include(t => t.Facility)
@@ -553,7 +553,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Bß║úng ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
 
-            if (tour.Facility.OwnerId != ownerId)
+            if (tour.Facility.OwnerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün quß║ún l├╜ giß║úi ─æß║Ñu cß╗ºa c╞í sß╗ƒ n├áy." };
 
             if (tour.Status != TournamentStatus.OPEN)
@@ -595,7 +595,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        public async Task<ApiResponse<object?>> CheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request)
+        public async Task<ApiResponse<object?>> CheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request, bool isAdmin = false)
         {
             var tour = await _context.Tournaments
                 .Include(t => t.Facility)
@@ -604,7 +604,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Bß║úng ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
 
-            if (tour.Facility.OwnerId != ownerId)
+            if (tour.Facility.OwnerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün quß║ún l├╜ giß║úi ─æß║Ñu cß╗ºa c╞í sß╗ƒ n├áy." };
 
             Guid targetParticipantId = Guid.Empty;
@@ -1402,7 +1402,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return p.User?.FullName;
         }
 
-        public async Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request)
+        public async Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin = false)
         {
             var match = await _context.BracketMatches
                 .Include(m => m.Tournament).ThenInclude(t => t.Facility)
@@ -1416,7 +1416,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Trß║¡n ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
 
             // Ph├ón quyß╗ün: Chß╗ë CourtOwner sß╗ƒ hß╗»u c╞í sß╗ƒ thß╗â thao n├áy mß╗¢i ─æ╞░ß╗úc cß║¡p nhß║¡t ─æiß╗âm
-            if (match.Tournament.Facility.OwnerId != ownerId)
+            if (match.Tournament.Facility.OwnerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün cß║¡p nhß║¡t ─æiß╗âm cho trß║¡n ─æß║Ñu cß╗ºa giß║úi c╞í sß╗ƒ n├áy." };
 
             // Kiß╗âm tra hai ─æß║Ñu thß╗º ─æ├ú sß║╡n s├áng thi ─æß║Ñu ch╞░a
@@ -1677,7 +1677,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<object?>> AssignMatchCourtAsync(Guid ownerId, Guid matchId, Guid courtSlotId)
+        public async Task<ApiResponse<object?>> AssignMatchCourtAsync(Guid ownerId, Guid matchId, Guid courtSlotId, bool isAdmin = false)
         {
             var match = await _context.BracketMatches
                 .Include(m => m.Tournament).ThenInclude(t => t.Facility)
@@ -1686,7 +1686,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (match == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Trß║¡n ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
 
-            if (match.Tournament.Facility.OwnerId != ownerId)
+            if (match.Tournament.Facility.OwnerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün ph├ón s├ón cho trß║¡n ─æß║Ñu cß╗ºa c╞í sß╗ƒ n├áy." };
 
             var courtSlot = await _context.CourtSlots.Include(s => s.Court).FirstOrDefaultAsync(s => s.Id == courtSlotId && !s.IsDeleted);
