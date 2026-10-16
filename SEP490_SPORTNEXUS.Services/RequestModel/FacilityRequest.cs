@@ -9,6 +9,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? Address { get; set; }
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
+        /// <summary>Giới thiệu cơ sở (tối đa 2000 ký tự)</summary>
+        public string? Description { get; set; }
+        /// <summary>SĐT liên hệ của cơ sở</summary>
+        public string? Phone { get; set; }
+        /// <summary>Giờ mở cửa (giờ Việt Nam), vd "06:00:00". Truyền cùng CloseTime</summary>
+        public TimeSpan? OpenTime { get; set; }
+        /// <summary>Giờ đóng cửa (giờ Việt Nam), vd "22:00:00"; "1.00:00:00" = 24:00</summary>
+        public TimeSpan? CloseTime { get; set; }
         public List<Guid> AmenityIds { get; set; } = new List<Guid>();
         public List<string> ImageUrls { get; set; } = new List<string>();
     }
@@ -19,6 +27,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? Address { get; set; }
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
+        /// <summary>Giới thiệu cơ sở (tối đa 2000 ký tự). Chuỗi rỗng = xóa</summary>
+        public string? Description { get; set; }
+        /// <summary>SĐT liên hệ của cơ sở. Chuỗi rỗng = xóa</summary>
+        public string? Phone { get; set; }
+        /// <summary>Giờ mở cửa (giờ Việt Nam), vd "06:00:00". Truyền cùng CloseTime</summary>
+        public TimeSpan? OpenTime { get; set; }
+        /// <summary>Giờ đóng cửa (giờ Việt Nam), vd "22:00:00"; "1.00:00:00" = 24:00</summary>
+        public TimeSpan? CloseTime { get; set; }
+        /// <summary>ACTIVE | INACTIVE</summary>
         public string? Status { get; set; }
         public List<Guid>? AmenityIds { get; set; }
         public List<string>? ImageUrls { get; set; }

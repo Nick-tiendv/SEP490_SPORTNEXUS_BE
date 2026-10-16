@@ -25,6 +25,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Chi tiết 1 sân con: thông tin cơ sở, số ca trống 7 ngày tới, khoảng giá các ca sắp tới</summary>
+        [HttpGet("{courtId:guid}")]
+        public async Task<IActionResult> GetDetail(Guid facilityId, Guid courtId)
+        {
+            var res = await _service.GetCourtDetailAsync(facilityId, courtId);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpPost]
         [Authorize(Roles = "Owner")]
         public async Task<IActionResult> Create(Guid facilityId, [FromBody] CreateCourtRequest request)

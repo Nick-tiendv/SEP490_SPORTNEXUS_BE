@@ -17,5 +17,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<FacilityResponse?>> UpdateFacilityAsync(Guid facilityId, Guid ownerId, UpdateFacilityRequest request, bool isAdmin = false);
         Task<ApiResponse<IEnumerable<FacilityResponse>>> GetMyFacilitiesAsync(Guid ownerId);
         Task<ApiResponse<IEnumerable<FacilityBookingResponse>>> GetFacilityBookingsAsync(Guid facilityId, Guid ownerId, DateTime? date, string? status, bool isAdmin = false);
+        /// <summary>Chủ sân đóng (xóa mềm) cơ sở; bị chặn khi còn đơn đặt sắp tới hoặc giải đấu chưa kết thúc</summary>
+        Task<ApiResponse<object?>> CloseFacilityAsync(Guid facilityId, Guid ownerId);
+        Task<ApiResponse<List<FacilityImageResponse>?>> UploadImagesAsync(Guid facilityId, Guid ownerId, List<UploadFileRequest> files);
+        Task<ApiResponse<List<FacilityImageResponse>?>> DeleteImageAsync(Guid facilityId, Guid ownerId, Guid imageId);
+        Task<ApiResponse<List<FacilityImageResponse>?>> SetThumbnailAsync(Guid facilityId, Guid ownerId, Guid imageId);
+        Task<ApiResponse<List<AmenityResponse>?>> UpdateAmenitiesAsync(Guid facilityId, Guid ownerId, UpdateFacilityAmenitiesRequest request);
     }
 }

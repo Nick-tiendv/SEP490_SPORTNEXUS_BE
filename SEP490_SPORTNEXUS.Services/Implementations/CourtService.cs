@@ -50,6 +50,35 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<IEnumerable<CourtResponse>> { StatusCode = 200, Message = "Success", Data = mapped };
         }
 
+        public async Task<ApiResponse<CourtDetailResponse?>> GetCourtDetailAsync(Guid facilityId, Guid courtId)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var weekLater = now.AddDays(7);
+            var data = await _context.Courts.AsNoTracking()
+                .Where(c => c.Id == courtId && c.FacilityId == facilityId && !c.IsDeleted && !c.Facility.IsDeleted)
+                .Select(c => new CourtDetailResponse
+                {
+                    Id = c.Id,
+                    FacilityId = c.FacilityId,
+                    CategoryId = c.CategoryId,
+                    CategoryName = c.Category.Name,
+                    Name = c.Name,
+                    Status = c.Status,
+                    DefaultPrice = c.DefaultPrice,
+                    FacilityName = c.Facility.Name,
+                    FacilityAddress = c.Facility.Address,
+                    FacilityOpenTime = c.Facility.OpenTime,
+                    FacilityCloseTime = c.Facility.CloseTime,
+                    AvailableSlotsNext7Days = _context.CourtSlots.Count(s => s.CourtId == c.Id && !s.IsDeleted && s.Status == CourtSlotStatus.Available && s.StartTime > now && s.StartTime <= weekLater),
+                    MinUpcomingPrice = _context.CourtSlots.Where(s => s.CourtId == c.Id && !s.IsDeleted && s.StartTime > now).Min(s => (decimal?)s.Price),
+                    MaxUpcomingPrice = _context.CourtSlots.Where(s => s.CourtId == c.Id && !s.IsDeleted && s.StartTime > now).Max(s => (decimal?)s.Price)
+                })
+                .FirstOrDefaultAsync();
+
+            if (data == null) return new ApiResponse<CourtDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy sân con trong cơ sở này", Data = null };
+            return new ApiResponse<CourtDetailResponse?> { StatusCode = 200, Message = "Success", Data = data };
+        }
+
         public async Task<ApiResponse<CourtResponse?>> CreateCourtAsync(Guid facilityId, Guid ownerId, CreateCourtRequest request)
         {
             if (request == null) return Bad("Dữ liệu sân con không hợp lệ");

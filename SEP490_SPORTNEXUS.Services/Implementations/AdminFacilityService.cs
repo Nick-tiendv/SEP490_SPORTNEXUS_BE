@@ -143,6 +143,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Address = f.Address,
                 Latitude = f.Location?.Y,
                 Longitude = f.Location?.X,
+                Description = f.Description,
+                Phone = f.Phone,
+                OpenTime = f.OpenTime,
+                CloseTime = f.CloseTime,
                 Status = f.Status,
                 ApprovalStatus = f.ApprovalStatus,
                 RejectReason = f.RejectReason,
@@ -152,6 +156,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 ModifiedAt = f.ModifiedAt,
                 IsDeleted = f.IsDeleted,
                 Images = f.Images.OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).ToList(),
+                ImageItems = f.Images.OrderByDescending(i => i.IsThumbnail).Select(i => new FacilityImageResponse { Id = i.Id, Url = i.ImageUrl, IsThumbnail = i.IsThumbnail }).ToList(),
                 Amenities = f.FacilityAmenities.Select(fa => new AmenityResponse { Id = fa.AmenityId, Name = fa.Amenity.Name, IconCode = fa.Amenity.IconCode }).ToList(),
                 Courts = f.Courts.OrderBy(c => c.Name).Select(c => new CourtResponse
                 {
