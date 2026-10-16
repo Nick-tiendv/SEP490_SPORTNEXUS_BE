@@ -64,14 +64,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Bốc thăm ghép cặp ngẫu nhiên cho bảng đấu RANDOM_DOUBLES
         /// </summary>
         [HttpPost("{id:guid}/execute-random-pairing")]
-        [Authorize(Roles = "Owner")]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> ExecutePairing(Guid id)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId))
                 return Unauthorized();
 
-            var res = await _service.ExecuteRandomPairingAsync(id, ownerId);
+            var res = await _service.ExecuteRandomPairingAsync(id, ownerId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 
@@ -79,14 +79,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Chốt danh sách VĐV, sinh sơ đồ nhánh đấu loại trực tiếp và chuyển giải sang IN_PROGRESS
         /// </summary>
         [HttpPost("{id:guid}/generate-bracket")]
-        [Authorize(Roles = "Owner")]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> GenerateBracket(Guid id)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId))
                 return Unauthorized();
 
-            var res = await _service.GenerateBracketAsync(id, ownerId);
+            var res = await _service.GenerateBracketAsync(id, ownerId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 
@@ -94,14 +94,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Ban tổ chức / Chủ sân thêm VĐV hoặc Đội vào danh sách bảng đấu thủ công
         /// </summary>
         [HttpPost("{id:guid}/participants")]
-        [Authorize(Roles = "Owner")]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> AddParticipant(Guid id, [FromBody] AddTournamentParticipantRequest request)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId))
                 return Unauthorized();
 
-            var res = await _service.AddParticipantAsync(ownerId, id, request);
+            var res = await _service.AddParticipantAsync(ownerId, id, request, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 
@@ -109,14 +109,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Ban tổ chức / Chủ sân xóa VĐV hoặc Đội khỏi danh sách bảng đấu (khi giải còn OPEN)
         /// </summary>
         [HttpDelete("{id:guid}/participants/{participantId:guid}")]
-        [Authorize(Roles = "Owner")]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> RemoveParticipant(Guid id, Guid participantId)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId))
                 return Unauthorized();
 
-            var res = await _service.RemoveParticipantAsync(ownerId, id, participantId);
+            var res = await _service.RemoveParticipantAsync(ownerId, id, participantId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 
@@ -124,14 +124,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Điểm danh VĐV / Đội vào ngày thi đấu (quét QR code hoặc nhập participantId)
         /// </summary>
         [HttpPost("{id:guid}/check-in")]
-        [Authorize(Roles = "Owner")]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> CheckInParticipant(Guid id, [FromBody] CheckInTournamentRequest request)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId))
                 return Unauthorized();
 
-            var res = await _service.CheckInParticipantAsync(ownerId, id, request);
+            var res = await _service.CheckInParticipantAsync(ownerId, id, request, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 
@@ -274,7 +274,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Áp dụng bộ thẩm định luật điểm cho từng môn (Cầu lông max 30 theo BWF, Pickleball, Bóng bàn, Tennis,...)
         /// </summary>
         [HttpPut("{matchId:guid}/score")]
-        [Authorize(Roles = "Owner")]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> UpdateScore(
             Guid matchId,
             [FromBody] UpdateMatchScoreRequest? body,
@@ -291,7 +291,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (scoreP2.HasValue) request.ScoreP2 = scoreP2.Value;
             if (winnerId.HasValue) request.WinnerId = winnerId.Value;
 
-            var res = await _service.UpdateScoreAndAdvanceAsync(ownerId, matchId, request);
+            var res = await _service.UpdateScoreAndAdvanceAsync(ownerId, matchId, request, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 
@@ -299,14 +299,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Phân sân đấu và khung giờ cho trận đấu (CourtSlot)
         /// </summary>
         [HttpPut("{matchId:guid}/assign-court")]
-        [Authorize(Roles = "Owner")]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> AssignCourt(Guid matchId, [FromBody] AssignMatchCourtRequest request)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId))
                 return Unauthorized();
 
-            var res = await _service.AssignMatchCourtAsync(ownerId, matchId, request.CourtSlotId);
+            var res = await _service.AssignMatchCourtAsync(ownerId, matchId, request.CourtSlotId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
     }

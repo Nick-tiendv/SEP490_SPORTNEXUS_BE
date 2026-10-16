@@ -124,7 +124,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         // =========================================================================
 
         [HttpGet("owner")]
-        [Authorize]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> GetOwnerBookings([FromQuery] OwnerBookingFilterRequest filter)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -135,7 +135,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpGet("owner/{bookingId:guid}")]
-        [Authorize]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> GetOwnerBookingDetail(Guid bookingId)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -146,7 +146,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpPost("owner/walk-in")]
-        [Authorize]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> CreateWalkInBooking([FromBody] CreateWalkInBookingRequest request)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -157,7 +157,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpPost("owner/{bookingId:guid}/cancel")]
-        [Authorize]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> OwnerCancelBooking(Guid bookingId, [FromBody] OwnerCancelBookingRequest? request)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -168,7 +168,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpPost("owner/{bookingId:guid}/check-in")]
-        [Authorize]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> OwnerManualCheckIn(Guid bookingId, [FromBody] OwnerManualCheckInRequest? request)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);

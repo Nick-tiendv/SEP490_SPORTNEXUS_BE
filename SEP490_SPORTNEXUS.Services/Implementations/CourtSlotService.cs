@@ -172,14 +172,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<IEnumerable<CourtSlotResponse>> { StatusCode = 200, Message = "Success", Data = mapped };
         }
 
-        public async Task<ApiResponse<CourtSlotResponse?>> UpdateSlotStatusAsync(Guid slotId, Guid ownerId, UpdateSlotStatusRequest request)
+        public async Task<ApiResponse<CourtSlotResponse?>> UpdateSlotStatusAsync(Guid slotId, Guid ownerId, UpdateSlotStatusRequest request, bool isAdmin = false)
         {
             var slot = await _slotRepo.GetByIdAsync(slotId);
             if (slot == null) return new ApiResponse<CourtSlotResponse?> { StatusCode = 404, Message = "Slot not found", Data = null };
 
             var court = await _courtRepo.GetByIdAsync(slot.CourtId);
             var facility = await _facilityRepo.GetByIdAsync(court!.FacilityId);
-            if (facility!.OwnerId != ownerId) return new ApiResponse<CourtSlotResponse?> { StatusCode = 403, Message = "Forbidden", Data = null };
+            if (facility!.OwnerId != ownerId && !isAdmin) return new ApiResponse<CourtSlotResponse?> { StatusCode = 403, Message = "Forbidden", Data = null };
 
             if (slot.Status == Repositories.Enums.CourtSlotStatus.Booked && request.Status != Repositories.Enums.CourtSlotStatus.Booked)
             {

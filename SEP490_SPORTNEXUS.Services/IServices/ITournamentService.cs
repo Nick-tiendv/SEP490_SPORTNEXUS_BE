@@ -10,11 +10,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         // CourtOwner Flow
         Task<ApiResponse<object?>> CreateTournamentAsync(Guid ownerId, CreateTournamentRequest request);
         Task<ApiResponse<object?>> GetMyTournamentsAsync(Guid ownerId);
-        Task<ApiResponse<object?>> ExecuteRandomPairingAsync(Guid tournamentId, Guid ownerId);
-        Task<ApiResponse<object?>> GenerateBracketAsync(Guid tournamentId, Guid ownerId);
-        Task<ApiResponse<object?>> AddParticipantAsync(Guid ownerId, Guid tournamentId, AddTournamentParticipantRequest request);
-        Task<ApiResponse<object?>> RemoveParticipantAsync(Guid ownerId, Guid tournamentId, Guid participantId);
-        Task<ApiResponse<object?>> CheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request);
+        Task<ApiResponse<object?>> ExecuteRandomPairingAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false);
+        Task<ApiResponse<object?>> GenerateBracketAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false);
+        Task<ApiResponse<object?>> AddParticipantAsync(Guid ownerId, Guid tournamentId, AddTournamentParticipantRequest request, bool isAdmin = false);
+        Task<ApiResponse<object?>> RemoveParticipantAsync(Guid ownerId, Guid tournamentId, Guid participantId, bool isAdmin = false);
+        Task<ApiResponse<object?>> CheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request, bool isAdmin = false);
 
         // General & Player Flow
         Task<ApiResponse<object?>> GetTournamentsAsync(Guid? facilityId = null, Guid? categoryId = null, string? status = null);
@@ -28,7 +28,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         // Match & Bracket
         Task<ApiResponse<object?>> GetBracketAsync(Guid tournamentId);
         Task<ApiResponse<object?>> GetMatchDetailAsync(Guid matchId);
-        Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request);
-        Task<ApiResponse<object?>> AssignMatchCourtAsync(Guid ownerId, Guid matchId, Guid courtSlotId);
+        Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin = false);
+        Task<ApiResponse<object?>> AssignMatchCourtAsync(Guid ownerId, Guid matchId, Guid courtSlotId, bool isAdmin = false);
     }
 }

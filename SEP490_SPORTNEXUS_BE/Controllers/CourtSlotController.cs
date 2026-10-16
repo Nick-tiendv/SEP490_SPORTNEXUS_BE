@@ -26,7 +26,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpPost("{courtId}/slots/generate")]
-        [Authorize]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> GenerateSlots(Guid courtId, [FromBody] GenerateCourtSlotsRequest request)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -37,13 +37,13 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         [HttpPut("/api/v1/slots/{slotId}/status")]
-        [Authorize]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> UpdateSlotStatus(Guid slotId, [FromBody] UpdateSlotStatusRequest request)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
 
-            var res = await _service.UpdateSlotStatusAsync(slotId, ownerId, request);
+            var res = await _service.UpdateSlotStatusAsync(slotId, ownerId, request, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
     }
