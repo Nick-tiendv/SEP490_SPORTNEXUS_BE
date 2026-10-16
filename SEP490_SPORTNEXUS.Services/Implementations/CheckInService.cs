@@ -125,22 +125,5 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
             return new ApiResponse<object?> { StatusCode = 201, Message = "Đánh giá thành công!" };
         }
-
-        public async Task<ApiResponse<object?>> AddFacilityReviewAsync(Guid userId, Guid facilityId, int rating, string comment)
-        {
-            // Bảo vệ: User phải từng check-in ít nhất 1 lần tại sân này thông qua CheckInLogs
-            bool hasBeenThere = await _context.CheckInLogs.AnyAsync(c => c.FacilityId == facilityId && 
-                ( (c.BookingParticipant != null && c.BookingParticipant.UserId == userId) ||
-                  (c.LfgParticipant != null && c.LfgParticipant.UserId == userId) ||
-                  (c.TournamentParticipant != null && c.TournamentParticipant.UserId == userId) ));
-                  
-            if (!hasBeenThere) return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn chưa từng check-in tại sân này, không thể Review!" };
-
-            var fr = new FacilityReview { Id = Guid.NewGuid(), FacilityId = facilityId, UserId = userId, Rating = rating, Comment = comment, CreatedAt = DateTimeOffset.UtcNow };
-            _context.Set<FacilityReview>().Add(fr);
-            await _context.SaveChangesAsync();
-
-            return new ApiResponse<object?> { StatusCode = 201, Message = "Cảm ơn bạn đã đánh giá sân!" };
-        }
     }
 }

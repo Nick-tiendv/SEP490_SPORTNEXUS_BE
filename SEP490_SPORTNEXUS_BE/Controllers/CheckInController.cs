@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -28,7 +29,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
     public class ReviewController : ControllerBase
     {
         private readonly ICheckInService _service;
-        public ReviewController(ICheckInService service) { _service = service; }
+        private readonly IFacilityReviewService _reviewService;
+        public ReviewController(ICheckInService service, IFacilityReviewService reviewService) { _service = service; _reviewService = reviewService; }
 
         [HttpPost("fair-play")]
         [Authorize]
@@ -41,6 +43,9 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// [Giữ để tương thích] Tạo đánh giá sân. Nên dùng POST /api/v1/facility-reviews
+        /// </summary>
         [HttpPost("facility")]
         [Authorize]
         public async Task<IActionResult> RateFacility([FromBody] RateFacilityDto dto)
@@ -48,11 +53,11 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
 
-            var res = await _service.AddFacilityReviewAsync(userId, dto.FacilityId, dto.Rating, dto.Comment);
+            var res = await _reviewService.CreateAsync(userId, new CreateFacilityReviewRequest { FacilityId = dto.FacilityId, Rating = dto.Rating, Comment = dto.Comment });
             return StatusCode(res.StatusCode, res);
         }
     }
 
-    public class RateFairPlayDto { public Guid RevieweeId { get; set; } public Guid ContextId { get; set; } public int Score { get; set; } public string Comment { get; set; } = null!; }
-    public class RateFacilityDto { public Guid FacilityId { get; set; } public int Rating { get; set; } public string Comment { get; set; } = null!; }
+    public class RateFairPlayDto { public Guid RevieweeId { get; set; } public Guid ContextId { get; set; } public int Score { get; set; } public string? Comment { get; set; } }
+    public class RateFacilityDto { public Guid FacilityId { get; set; } public int Rating { get; set; } public string? Comment { get; set; } }
 }
