@@ -118,6 +118,7 @@ builder.Services.AddScoped<ILfgService, LfgService>();
 builder.Services.AddScoped<IAdminLfgService, AdminLfgService>();
 builder.Services.AddScoped<ILfgSettlementService, LfgSettlementService>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.LfgEscrowReleaseWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.NotificationBroadcastWorker>();
 builder.Services.AddScoped<ICommunityService, CommunityService>();
 builder.Services.AddScoped<ITournamentRepository, TournamentRepository>();
 builder.Services.AddScoped<IBracketMatchRepository, BracketMatchRepository>();
@@ -131,6 +132,7 @@ builder.Services.AddScoped<IAdminFacilityReviewService, AdminFacilityReviewServi
 builder.Services.AddScoped<IAiAssistantService, AiAssistantService>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
+builder.Services.AddScoped<IAdminNotificationService, AdminNotificationService>();
 builder.Services.AddScoped<IReportService, ReportService>();
 
 // Configure Swagger/OpenAPI
