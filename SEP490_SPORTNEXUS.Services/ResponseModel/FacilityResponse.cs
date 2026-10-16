@@ -12,6 +12,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
         public string Status { get; set; } = null!;
+        /// <summary>PENDING | APPROVED | REJECTED (Admin duyệt)</summary>
+        public string ApprovalStatus { get; set; } = null!;
+        public string? RejectReason { get; set; }
+        /// <summary>Admin đã khóa cơ sở</summary>
+        public bool IsLocked { get; set; }
+        public string? LockedReason { get; set; }
+        public DateTimeOffset CreateAt { get; set; }
         public List<string> Images { get; set; } = new List<string>();
         public List<AmenityResponse> Amenities { get; set; } = new List<AmenityResponse>();
         public List<CourtResponse> Courts { get; set; } = new List<CourtResponse>();

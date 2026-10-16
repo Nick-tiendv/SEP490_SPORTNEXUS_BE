@@ -108,6 +108,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün tß║ío giß║úi ─æß║Ñu cho c╞í sß╗ƒ n├áy." };
             }
 
+            // Cơ sở chưa được duyệt hoặc đang bị khóa thì không được tổ chức giải
+            if (facility.ApprovalStatus != FacilityApprovalStatuses.Approved || facility.IsLocked)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = facility.IsLocked ? "Cơ sở đang bị khóa, không thể tạo giải đấu." : "Cơ sở chưa được Quản trị viên duyệt, không thể tạo giải đấu." };
+            }
+
             if (request.Children == null || !request.Children.Any())
             {
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giß║úi ─æß║Ñu cß║ºn ├¡t nhß║Ñt mß╗Öt bß║úng ─æß║Ñu con (hß║íng mß╗Ñc thi ─æß║Ñu)." };
