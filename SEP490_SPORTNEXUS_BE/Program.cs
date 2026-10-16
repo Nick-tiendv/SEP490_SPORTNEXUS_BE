@@ -118,6 +118,7 @@ builder.Services.AddScoped<ICourtService, CourtService>();
 builder.Services.AddScoped<ICourtSlotService, CourtSlotService>();
 builder.Services.AddScoped<IAdminFacilityService, AdminFacilityService>();
 builder.Services.AddScoped<IAdminMasterDataService, AdminMasterDataService>();
+builder.Services.AddScoped<IOwnerDashboardService, OwnerDashboardService>();
 builder.Services.AddScoped<IBookingRepository, BookingRepository>();
 builder.Services.AddScoped<IWalletRepository, WalletRepository>();
 builder.Services.AddScoped<IBookingService, BookingService>();

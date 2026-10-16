@@ -1,0 +1,140 @@
+using System;
+using System.Collections.Generic;
+
+namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
+{
+    public class CourtDetailResponse : CourtResponse
+    {
+        public string FacilityName { get; set; } = null!;
+        public string? FacilityAddress { get; set; }
+        public TimeSpan? FacilityOpenTime { get; set; }
+        public TimeSpan? FacilityCloseTime { get; set; }
+        /// <summary>Số ca còn trống trong 7 ngày tới</summary>
+        public int AvailableSlotsNext7Days { get; set; }
+        /// <summary>Giá thấp / cao nhất của các ca sắp tới</summary>
+        public decimal? MinUpcomingPrice { get; set; }
+        public decimal? MaxUpcomingPrice { get; set; }
+    }
+
+    /// <summary>Lịch toàn bộ sân con của cơ sở trong 1 ngày (màn quản lý của chủ sân)</summary>
+    public class FacilityCalendarResponse
+    {
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public DateTime Date { get; set; }
+        public int TotalSlots { get; set; }
+        public int BookedSlots { get; set; }
+        public int AvailableSlots { get; set; }
+        public int LockedSlots { get; set; }
+        public List<CalendarCourtDto> Courts { get; set; } = new();
+    }
+
+    public class CalendarCourtDto
+    {
+        public Guid CourtId { get; set; }
+        public string CourtName { get; set; } = null!;
+        public string? SportName { get; set; }
+        public string Status { get; set; } = null!;
+        public List<CalendarSlotDto> Slots { get; set; } = new();
+    }
+
+    public class CalendarSlotDto : CourtSlotResponse
+    {
+        public Guid? BookingId { get; set; }
+        public string? BookingStatus { get; set; }
+        public string? CustomerName { get; set; }
+        public string? CustomerPhone { get; set; }
+        public bool IsWalkIn { get; set; }
+    }
+
+    public class BulkSlotResultResponse
+    {
+        /// <summary>Số ca khớp điều kiện lọc (chưa bắt đầu)</summary>
+        public int MatchedSlots { get; set; }
+        public int AffectedSlots { get; set; }
+        /// <summary>Ca bị bỏ qua vì đã có người đặt hoặc không đúng trạng thái</summary>
+        public int SkippedSlots { get; set; }
+    }
+
+    public class OwnerDashboardResponse
+    {
+        public Guid? FacilityId { get; set; }
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+
+        public int TotalBookings { get; set; }
+        /// <summary>Đơn đã thanh toán / đã check-in</summary>
+        public int CompletedBookings { get; set; }
+        public int CheckedInBookings { get; set; }
+        public int CancelledBookings { get; set; }
+        /// <summary>% đơn bị hủy</summary>
+        public double CancellationRate { get; set; }
+
+        /// <summary>Doanh thu từ đơn đã thanh toán / check-in</summary>
+        public decimal BookingRevenue { get; set; }
+        /// <summary>Phí hủy giữ lại từ các đơn bị hủy</summary>
+        public decimal CancellationFeeRevenue { get; set; }
+        public decimal TotalRevenue { get; set; }
+        public decimal OnlineRevenue { get; set; }
+        public decimal WalkInRevenue { get; set; }
+
+        /// <summary>Số ca mở bán trong kỳ (không tính ca khóa / bảo trì)</summary>
+        public int SellableSlots { get; set; }
+        public int BookedSlots { get; set; }
+        /// <summary>% ca đã có người đặt / ca mở bán</summary>
+        public double OccupancyRate { get; set; }
+
+        public double AverageRating { get; set; }
+        public int ReviewCount { get; set; }
+        /// <summary>Đơn hôm nay chưa tới giờ chơi</summary>
+        public int UpcomingTodayBookings { get; set; }
+        public int OpenReports { get; set; }
+
+        public List<DashboardDayItem> RevenueByDay { get; set; } = new();
+        public List<DashboardCourtItem> RevenueByCourt { get; set; } = new();
+        public List<DashboardFacilityItem> RevenueByFacility { get; set; } = new();
+        /// <summary>Số đơn theo giờ bắt đầu (0-23, giờ Việt Nam): xem khung giờ đông khách</summary>
+        public List<DashboardHourItem> BookingsByHour { get; set; } = new();
+        /// <summary>Số đơn theo thứ (0 = Chủ nhật ... 6 = Thứ 7)</summary>
+        public List<DashboardWeekdayItem> BookingsByWeekday { get; set; } = new();
+    }
+
+    public class DashboardDayItem
+    {
+        public DateTime Date { get; set; }
+        public int Bookings { get; set; }
+        public decimal Revenue { get; set; }
+    }
+
+    public class DashboardCourtItem
+    {
+        public Guid CourtId { get; set; }
+        public string CourtName { get; set; } = null!;
+        public string FacilityName { get; set; } = null!;
+        public int Bookings { get; set; }
+        public decimal Revenue { get; set; }
+        public int SellableSlots { get; set; }
+        public int BookedSlots { get; set; }
+        public double OccupancyRate { get; set; }
+    }
+
+    public class DashboardFacilityItem
+    {
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public int Bookings { get; set; }
+        public decimal Revenue { get; set; }
+    }
+
+    public class DashboardHourItem
+    {
+        public int Hour { get; set; }
+        public int Bookings { get; set; }
+    }
+
+    public class DashboardWeekdayItem
+    {
+        public DayOfWeek DayOfWeek { get; set; }
+        public int Bookings { get; set; }
+    }
+}

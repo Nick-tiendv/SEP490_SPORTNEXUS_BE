@@ -11,6 +11,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? Address { get; set; }
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
+        public string? Description { get; set; }
+        public string? Phone { get; set; }
+        /// <summary>Giờ mở / đóng cửa (giờ Việt Nam)</summary>
+        public TimeSpan? OpenTime { get; set; }
+        public TimeSpan? CloseTime { get; set; }
         public string Status { get; set; } = null!;
         /// <summary>PENDING | APPROVED | REJECTED (Admin duyệt)</summary>
         public string ApprovalStatus { get; set; } = null!;
@@ -20,10 +25,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? LockedReason { get; set; }
         public DateTimeOffset CreateAt { get; set; }
         public List<string> Images { get; set; } = new List<string>();
+        /// <summary>Ảnh kèm Id (dùng để xóa / đặt ảnh đại diện); ảnh đại diện đứng đầu</summary>
+        public List<FacilityImageResponse> ImageItems { get; set; } = new List<FacilityImageResponse>();
         public List<AmenityResponse> Amenities { get; set; } = new List<AmenityResponse>();
         public List<CourtResponse> Courts { get; set; } = new List<CourtResponse>();
         public double AverageRating { get; set; }
         public int ReviewCount { get; set; }
+    }
+
+    public class FacilityImageResponse
+    {
+        public Guid Id { get; set; }
+        public string Url { get; set; } = null!;
+        public bool IsThumbnail { get; set; }
     }
 
     public class FacilityBookingResponse
@@ -74,6 +88,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public double? Longitude { get; set; }
         public string Status { get; set; } = null!;
         public string? ThumbnailUrl { get; set; }
+        public TimeSpan? OpenTime { get; set; }
+        public TimeSpan? CloseTime { get; set; }
         /// <summary>Khoảng cách tới vị trí người dùng (km), chỉ có khi truyền lat/lng</summary>
         public double? DistanceKm { get; set; }
         public decimal? MinPrice { get; set; }

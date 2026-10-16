@@ -26,7 +26,10 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Sinh ca hàng loạt theo giờ Việt Nam. Price bỏ trống = giá mặc định của sân con</summary>
+        /// <summary>
+        /// Sinh ca hàng loạt theo giờ Việt Nam. OpenTime / CloseTime bỏ trống = giờ mở cửa của cơ sở;
+        /// Price bỏ trống = giá mặc định của sân con; priceRules = giá riêng theo khung giờ / thứ
+        /// </summary>
         [HttpPost("{courtId:guid}/slots/generate")]
         [Authorize(Roles = "Owner")]
         public async Task<IActionResult> GenerateSlots(Guid courtId, [FromBody] GenerateCourtSlotsRequest request)
@@ -35,6 +38,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
 
             var res = await _service.GenerateCourtSlotsAsync(courtId, ownerId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Xóa 1 ca chưa bắt đầu và chưa có người đặt</summary>
+        [HttpDelete("/api/v1/slots/{slotId:guid}")]
+        [Authorize(Roles = "Owner,Admin")]
+        public async Task<IActionResult> DeleteSlot(Guid slotId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.DeleteSlotAsync(slotId, ownerId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 

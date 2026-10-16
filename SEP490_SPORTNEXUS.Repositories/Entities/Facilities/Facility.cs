@@ -24,6 +24,20 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
 
         public Point? Location { get; set; }
 
+        /// <summary>Giới thiệu cơ sở</summary>
+        [MaxLength(2000)]
+        public string? Description { get; set; }
+
+        /// <summary>SĐT liên hệ của cơ sở</summary>
+        [MaxLength(20)]
+        public string? Phone { get; set; }
+
+        /// <summary>Giờ mở / đóng cửa (giờ Việt Nam). Dùng làm mặc định khi sinh ca</summary>
+        [Column(TypeName = "time")]
+        public TimeSpan? OpenTime { get; set; }
+        [Column(TypeName = "time")]
+        public TimeSpan? CloseTime { get; set; }
+
         [MaxLength(50)]
         public string Status { get; set; } = SEP490_SPORTNEXUS_BE.Repositories.Enums.FacilityStatuses.Active;
 
