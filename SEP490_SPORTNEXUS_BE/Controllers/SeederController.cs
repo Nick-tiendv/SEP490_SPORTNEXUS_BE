@@ -90,7 +90,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
                         Name = "Sân " + i,
                         Address = "Hồ Chí Minh",
                         Location = new Point(106.6 + rand.NextDouble(), 10.7 + rand.NextDouble()) { SRID = 4326 },
-                        Status = "Active"
+                        Status = FacilityStatuses.Active
                     };
                     facilities.Add(fac);
                     images.Add(new FacilityImage { Id = Guid.NewGuid(), FacilityId = fac.Id, ImageUrl = "url" });

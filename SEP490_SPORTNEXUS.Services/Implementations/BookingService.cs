@@ -7,6 +7,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -78,7 +79,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     var seedSlot = await _context.CourtSlots
                         .AsNoTracking()
-                        .FirstOrDefaultAsync(s => s.Id == seedId);
+                        .FirstOrDefaultAsync(s => s.Id == seedId && !s.IsDeleted);
 
                     if (seedSlot == null)
                     {
@@ -92,7 +93,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                     var consecutiveSlots = await _context.CourtSlots
                         .AsNoTracking()
-                        .Where(s => s.CourtId == seedSlot.CourtId && s.StartTime >= seedSlot.StartTime)
+                        .Where(s => s.CourtId == seedSlot.CourtId && !s.IsDeleted && s.StartTime >= seedSlot.StartTime)
                         .OrderBy(s => s.StartTime)
                         .Take(effectiveSlots)
                         .ToListAsync();
@@ -102,7 +103,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         return (null, new ApiResponse<object?>
                         {
                             StatusCode = 400,
-                            Message = $"Không đủ {effectiveSlots} ca liên tiếp từ khung giờ {seedSlot.StartTime:HH:mm dd/MM/yyyy} (chỉ còn {consecutiveSlots.Count} ca được tạo trên sân này)",
+                            Message = $"Không đủ {effectiveSlots} ca liên tiếp từ khung giờ {VietnamTime.Format(seedSlot.StartTime)} (chỉ còn {consecutiveSlots.Count} ca được tạo trên sân này)",
                             Data = null
                         });
                     }
@@ -114,7 +115,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             return (null, new ApiResponse<object?>
                             {
                                 StatusCode = 400,
-                                Message = $"Các ca từ {seedSlot.StartTime:HH:mm dd/MM/yyyy} không liên tiếp nhau (bị ngắt quãng giữa {consecutiveSlots[i - 1].EndTime:HH:mm} và {consecutiveSlots[i].StartTime:HH:mm})",
+                                Message = $"Các ca từ {VietnamTime.Format(seedSlot.StartTime)} không liên tiếp nhau (bị ngắt quãng giữa {VietnamTime.Format(consecutiveSlots[i - 1].EndTime, "HH:mm")} và {VietnamTime.Format(consecutiveSlots[i].StartTime, "HH:mm")})",
                                 Data = null
                             });
                         }
@@ -156,7 +157,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     b.CourtSlot.Court.Facility.Name, b.CourtSlot.Court.Name, b.CourtSlot.StartTime))
                 .FirstOrDefaultAsync();
 
-        private static string PlayTime(DateTimeOffset start) => start.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm dd/MM/yyyy");
+        private const string CourtNotBookableMessage = "Sân này hiện đang tạm ngưng nhận đặt (sân con hoặc cơ sở đang bảo trì / ngưng hoạt động)";
+
+        private Task<bool> IsCourtBookableAsync(Guid courtId) =>
+            _context.Courts.Where(c => c.Id == courtId).Where(FacilityRules.IsBookable).AnyAsync();
+
+        private static string PlayTime(DateTimeOffset start) => VietnamTime.Format(start);
 
         /// <summary>Thông báo nhóm BOOKING trỏ tới đơn đặt sân; lỗi gửi không làm hỏng nghiệp vụ</summary>
         private async Task NotifyBookingAsync(Guid userId, string title, string body, Guid bookingId)
@@ -210,7 +216,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         return new ApiResponse<object?>
                         {
                             StatusCode = 400,
-                            Message = $"Ca sân ({slot.StartTime:HH:mm} - {slot.EndTime:HH:mm} ngày {slot.StartTime:dd/MM/yyyy}) đã qua giờ bắt đầu, không thể đặt",
+                            Message = $"Ca sân ({VietnamTime.Format(slot.StartTime, "HH:mm")} - {VietnamTime.Format(slot.EndTime, "HH:mm")} ngày {VietnamTime.Format(slot.StartTime, "dd/MM/yyyy")}) đã qua giờ bắt đầu, không thể đặt",
                             Data = null
                         };
                     }
@@ -221,7 +227,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         return new ApiResponse<object?>
                         {
                             StatusCode = 400,
-                            Message = $"Ca sân ({slot.StartTime:HH:mm} - {slot.EndTime:HH:mm} ngày {slot.StartTime:dd/MM/yyyy}) đã có người đặt hoặc đang bảo trì",
+                            Message = $"Ca sân ({VietnamTime.Format(slot.StartTime, "HH:mm")} - {VietnamTime.Format(slot.EndTime, "HH:mm")} ngày {VietnamTime.Format(slot.StartTime, "dd/MM/yyyy")}) đã có người đặt hoặc đang bảo trì",
                             Data = null
                         };
                     }
@@ -230,6 +236,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     {
                         await transaction.RollbackAsync();
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Giá ca sân trong hệ thống không hợp lệ", Data = null };
+                    }
+
+                    if (!await IsCourtBookableAsync(slot.CourtId))
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?> { StatusCode = 400, Message = CourtNotBookableMessage, Data = null };
                     }
 
                     lockedSlots.Add(slot);
@@ -1077,7 +1089,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (filter.Date.HasValue)
             {
-                var startDay = DateTime.SpecifyKind(filter.Date.Value.Date, DateTimeKind.Utc);
+                var startDay = VietnamTime.StartOfDayUtc(filter.Date.Value);
                 var endDay = startDay.AddDays(1);
                 query = query.Where(b => b.CourtSlot.StartTime >= startDay && b.CourtSlot.StartTime < endDay);
             }
@@ -1085,12 +1097,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 if (filter.DateFrom.HasValue)
                 {
-                    var fromUtc = DateTime.SpecifyKind(filter.DateFrom.Value.Date, DateTimeKind.Utc);
+                    var fromUtc = VietnamTime.StartOfDayUtc(filter.DateFrom.Value);
                     query = query.Where(b => b.CourtSlot.StartTime >= fromUtc);
                 }
                 if (filter.DateTo.HasValue)
                 {
-                    var toUtc = DateTime.SpecifyKind(filter.DateTo.Value.Date.AddDays(1), DateTimeKind.Utc);
+                    var toUtc = VietnamTime.StartOfDayUtc(filter.DateTo.Value.Date.AddDays(1));
                     query = query.Where(b => b.CourtSlot.StartTime < toUtc);
                 }
             }
@@ -1231,9 +1243,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         return new ApiResponse<object?>
                         {
                             StatusCode = 400,
-                            Message = $"Ca sân ({slot.StartTime:HH:mm} - {slot.EndTime:HH:mm} ngày {slot.StartTime:dd/MM/yyyy}) đã có người đặt hoặc đang bảo trì",
+                            Message = $"Ca sân ({VietnamTime.Format(slot.StartTime, "HH:mm")} - {VietnamTime.Format(slot.EndTime, "HH:mm")} ngày {VietnamTime.Format(slot.StartTime, "dd/MM/yyyy")}) đã có người đặt hoặc đang bảo trì",
                             Data = null
                         };
+                    }
+
+                    if (!await IsCourtBookableAsync(slot.CourtId))
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?> { StatusCode = 400, Message = CourtNotBookableMessage, Data = null };
                     }
 
                     lockedSlots.Add(slot);
@@ -1649,7 +1667,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (filter.Date.HasValue)
             {
-                var startDay = DateTime.SpecifyKind(filter.Date.Value.Date, DateTimeKind.Utc);
+                var startDay = VietnamTime.StartOfDayUtc(filter.Date.Value);
                 var endDay = startDay.AddDays(1);
                 query = query.Where(b => b.CourtSlot.StartTime >= startDay && b.CourtSlot.StartTime < endDay);
             }
@@ -1657,12 +1675,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 if (filter.DateFrom.HasValue)
                 {
-                    var fromUtc = DateTime.SpecifyKind(filter.DateFrom.Value.Date, DateTimeKind.Utc);
+                    var fromUtc = VietnamTime.StartOfDayUtc(filter.DateFrom.Value);
                     query = query.Where(b => b.CourtSlot.StartTime >= fromUtc);
                 }
                 if (filter.DateTo.HasValue)
                 {
-                    var toUtc = DateTime.SpecifyKind(filter.DateTo.Value.Date.AddDays(1), DateTimeKind.Utc);
+                    var toUtc = VietnamTime.StartOfDayUtc(filter.DateTo.Value.Date.AddDays(1));
                     query = query.Where(b => b.CourtSlot.StartTime < toUtc);
                 }
             }
@@ -1863,13 +1881,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (filter.DateFrom.HasValue)
             {
-                var fromUtc = DateTime.SpecifyKind(filter.DateFrom.Value.Date, DateTimeKind.Utc);
+                var fromUtc = VietnamTime.StartOfDayUtc(filter.DateFrom.Value);
                 query = query.Where(b => b.CourtSlot.StartTime >= fromUtc);
             }
 
             if (filter.DateTo.HasValue)
             {
-                var toUtc = DateTime.SpecifyKind(filter.DateTo.Value.Date.AddDays(1), DateTimeKind.Utc);
+                var toUtc = VietnamTime.StartOfDayUtc(filter.DateTo.Value.Date.AddDays(1));
                 query = query.Where(b => b.CourtSlot.StartTime < toUtc);
             }
 
