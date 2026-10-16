@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
@@ -21,12 +22,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly ApplicationDbContext _context;
         private readonly ICourtSlotRepository _slotRepo;
         private readonly IWalletRepository _walletRepo;
+        private readonly INotificationService _notificationService;
+        private readonly ILogger<BookingService> _logger;
 
-        public BookingService(ApplicationDbContext context, ICourtSlotRepository slotRepo, IWalletRepository walletRepo)
+        public BookingService(ApplicationDbContext context, ICourtSlotRepository slotRepo, IWalletRepository walletRepo, INotificationService notificationService, ILogger<BookingService> logger)
         {
             _context = context;
             _slotRepo = slotRepo;
             _walletRepo = walletRepo;
+            _notificationService = notificationService;
+            _logger = logger;
         }
 
         private async Task<(List<Guid>? SlotIds, ApiResponse<object?>? Error)> ResolveTargetSlotIdsAsync(
@@ -596,7 +601,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> CancelBookingAsync(Guid bookingId, Guid userId, CancelBookingRequest? request)
         {
-            using var tx = await _context.Database.BeginTransactionAsync();
+            // Dùng chung transaction nếu được gọi bên trong một luồng lớn hơn (vd: hủy kèo LFG)
+            var ownsTransaction = _context.Database.CurrentTransaction == null;
+            using var tx = ownsTransaction ? await _context.Database.BeginTransactionAsync() : null;
             try
             {
                 var booking = await _context.Bookings
@@ -615,6 +622,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (booking.Status == BookingStatus.CHECKED_IN)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân đã check-in, không thể hủy", Data = null };
+
+                // Booking đang gắn với kèo LFG còn hoạt động: phải hủy qua kèo để hoàn tiền cho người tham gia
+                var activeLfgId = await _context.LfgCards
+                    .Where(c => c.BookingId == bookingId && !c.IsDeleted && c.Status != LfgCardStatus.CANCELLED)
+                    .Select(c => (Guid?)c.Id)
+                    .FirstOrDefaultAsync();
+                if (activeLfgId.HasValue)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Đơn đặt sân đang dùng cho kèo LFG. Vui lòng hủy kèo (POST /api/v1/lfgs/{activeLfgId}/cancel) để hoàn tiền cho người tham gia.", Data = null };
 
                 string finalReason = ResolveCancellationReason(request);
                 bool isWalkIn = ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn;
@@ -716,7 +731,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 booking.CourtSlot.Status = CourtSlotStatus.Available;
 
                 await _context.SaveChangesAsync();
-                await tx.CommitAsync();
+                if (tx != null) await tx.CommitAsync();
 
                 string policyMessage = isWalkIn
                     ? "Đã hủy đơn đặt sân vãng lai và mở lại ca sân."
@@ -741,7 +756,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             catch (Exception ex)
             {
-                await tx.RollbackAsync();
+                if (tx != null) await tx.RollbackAsync();
                 return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
             }
         }
@@ -1260,6 +1275,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        /// <summary>
+        /// Chủ sân / Admin hủy booking đang gắn với kèo LFG: hủy kèo và hoàn 100% tiền người tham gia (dùng chung transaction).
+        /// Gọi SAU khi đã hoàn tiền sân cho chủ kèo.
+        /// </summary>
+        private async Task<LfgCancellationHelper.Result?> CancelLinkedLfgAsync(Guid bookingId, string reason)
+        {
+            var card = await _context.LfgCards.FirstOrDefaultAsync(c => c.BookingId == bookingId && !c.IsDeleted && c.Status != LfgCardStatus.CANCELLED);
+            return card == null ? null : await LfgCancellationHelper.CancelAsync(_context, _walletRepo, _logger, card, reason);
+        }
+
         public async Task<ApiResponse<object?>> OwnerCancelBookingAsync(Guid ownerId, Guid bookingId, OwnerCancelBookingRequest? request)
         {
             using var tx = await _context.Database.BeginTransactionAsync();
@@ -1354,13 +1379,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 bool lockSlot = request?.LockSlotAfterCancel == true;
                 booking.CourtSlot.Status = lockSlot ? CourtSlotStatus.Maintenance : CourtSlotStatus.Available;
 
+                // Booking của kèo LFG: hủy kèo và hoàn tiền cho người tham gia (sau khi đã hoàn tiền sân cho chủ kèo)
+                var lfg = await CancelLinkedLfgAsync(booking.Id, $"Chủ sân hủy đặt sân: {finalReason}");
+
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
+                if (lfg != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, lfg, "Chủ sân", finalReason, bookingCancelled: true);
 
                 string slotStateMsg = lockSlot ? "Ca sân đã chuyển sang trạng thái Bảo trì (Maintenance)." : "Ca sân đã được mở lại (Available).";
-                string message = isWalkIn
+                string lfgMsg = lfg == null ? "" : lfg.RefundedCount > 0 ? $" Kèo LFG của đơn đã bị hủy, hoàn {lfg.TotalRefunded:N0}đ cho {lfg.RefundedCount} người tham gia." : " Kèo LFG của đơn đã bị hủy.";
+                string message = (isWalkIn
                     ? $"Đã hủy đơn khách vãng lai tại quầy. {slotStateMsg}"
-                    : $"Chủ sân hủy đơn thành công. Đã hoàn 100% ({refundAmount:N0}đ) về ví của khách hàng. {slotStateMsg}";
+                    : $"Chủ sân hủy đơn thành công. Đã hoàn 100% ({refundAmount:N0}đ) về ví của khách hàng. {slotStateMsg}") + lfgMsg;
 
                 return new ApiResponse<object?>
                 {
@@ -1375,7 +1405,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         reason = finalReason,
                         refundStatus,
                         refundAmount,
-                        penaltyAmount
+                        penaltyAmount,
+                        lfgRefundedParticipants = lfg?.RefundedCount ?? 0,
+                        lfgTotalRefunded = lfg?.TotalRefunded ?? 0m
                     }
                 };
             }
@@ -1977,12 +2009,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     booking.CourtSlot.Status = lockSlot ? CourtSlotStatus.Maintenance : CourtSlotStatus.Available;
                 }
 
+                // Booking của kèo LFG: người tham gia luôn được hoàn 100% (tỷ lệ hoàn của Admin chỉ áp dụng cho tiền sân)
+                var lfg = await CancelLinkedLfgAsync(booking.Id, reasonText);
+
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
+                if (lfg != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, lfg, "Quản trị viên", reasonText, bookingCancelled: true);
 
-                string message = isWalkIn
+                string lfgMsg = lfg == null ? "" : lfg.RefundedCount > 0 ? $" Kèo LFG của đơn đã bị hủy, hoàn {lfg.TotalRefunded:N0}đ cho {lfg.RefundedCount} người tham gia." : " Kèo LFG của đơn đã bị hủy.";
+                string message = (isWalkIn
                     ? "Admin đã hủy đơn đặt sân vãng lai thành công."
-                    : $"Admin đã hủy đơn đặt sân thành công (Hoàn {refundPctInput:N0}% = {refundAmount:N0}đ về ví khách hàng).";
+                    : $"Admin đã hủy đơn đặt sân thành công (Hoàn {refundPctInput:N0}% = {refundAmount:N0}đ về ví khách hàng).") + lfgMsg;
 
                 return new ApiResponse<object?>
                 {
@@ -1998,7 +2035,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         refundPercentage = refundPctInput,
                         refundStatus,
                         refundAmount,
-                        penaltyAmount
+                        penaltyAmount,
+                        lfgRefundedParticipants = lfg?.RefundedCount ?? 0,
+                        lfgTotalRefunded = lfg?.TotalRefunded ?? 0m
                     }
                 };
             }

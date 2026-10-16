@@ -69,8 +69,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 // 2. Check LfgParticipants
-                var lp = await _context.LfgParticipants.FirstOrDefaultAsync(x => x.QrCode == qrCode);
+                var lp = await _context.LfgParticipants
+                    .Include(x => x.LfgCard)
+                        .ThenInclude(c => c.Booking)
+                            .ThenInclude(b => b.CourtSlot)
+                                .ThenInclude(s => s.Court)
+                    .FirstOrDefaultAsync(x => x.QrCode == qrCode && !x.IsDeleted);
                 if (lp != null) {
+                    if (lp.Status != Repositories.Enums.LfgParticipantStatus.ACCEPTED || lp.LfgCard.Status == Repositories.Enums.LfgCardStatus.CANCELLED)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = "Vé LFG không còn hiệu lực (kèo đã hủy hoặc người chơi đã rời kèo)!" };
+
+                    if (lp.LfgCard.Booking.CourtSlot.Court.FacilityId != facilityId)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = "Vé LFG này không thuộc cụm sân hiện tại!" };
+
                     if (lp.IsCheckedIn) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
                     lp.IsCheckedIn = true;
                     _context.LfgParticipants.Update(lp);

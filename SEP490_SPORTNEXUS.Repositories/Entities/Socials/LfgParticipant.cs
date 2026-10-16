@@ -27,5 +27,15 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         public LfgParticipantStatus Status { get; set; } = LfgParticipantStatus.PENDING;
         public string? QrCode { get; set; }
         public bool IsCheckedIn { get; set; } = false;
+
+        /// <summary>Số tiền người chơi đã trả cho chủ kèo</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal AmountPaid { get; set; }
+
+        [MaxLength(20)]
+        public PaymentStatus PaymentStatus { get; set; } = PaymentStatus.PENDING;
+
+        public DateTimeOffset JoinedAt { get; set; } = DateTimeOffset.UtcNow;
+        public DateTimeOffset? RespondedAt { get; set; }
     }
 }
