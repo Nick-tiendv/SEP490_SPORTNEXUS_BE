@@ -37,7 +37,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             FacilityId = r.FacilityId,
             FacilityName = r.Facility.Name,
             FacilityAddress = r.Facility.Address,
-            FacilityThumbnailUrl = r.Facility.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault()
+            FacilityThumbnailUrl = r.Facility.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault(),
+            IsHidden = r.IsHidden,
+            HiddenReason = r.HiddenReason
         };
 
         public async Task<ApiResponse<FacilityReviewEligibilityResponse?>> CheckEligibilityAsync(Guid userId, Guid facilityId)
@@ -111,7 +113,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<MyFacilityReviewResponse?>> GetByIdAsync(Guid reviewId)
         {
             var data = await _context.FacilityReviews.AsNoTracking()
-                .Where(r => r.Id == reviewId && !r.IsDeleted)
+                .Where(r => r.Id == reviewId && !r.IsDeleted && !r.IsHidden)
                 .Select(ToResponse)
                 .FirstOrDefaultAsync();
             if (data == null) return Fail<MyFacilityReviewResponse?>(404, "Không tìm thấy đánh giá.");

@@ -24,7 +24,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>Review còn hiệu lực thuộc các cơ sở (chưa xóa) của chủ sân</summary>
         private IQueryable<FacilityReview> OwnerReviews(Guid ownerId) =>
-            _context.FacilityReviews.Where(r => !r.IsDeleted && !r.Facility.IsDeleted && r.Facility.OwnerId == ownerId);
+            _context.FacilityReviews.Where(r => !r.IsDeleted && !r.IsHidden && !r.Facility.IsDeleted && r.Facility.OwnerId == ownerId);
 
         public async Task<ApiResponse<PagedResponse<MyFacilityReviewResponse>?>> GetReviewsAsync(Guid ownerId, OwnerReviewFilterRequest filter)
         {
@@ -178,7 +178,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var review = await _context.FacilityReviews
                 .Include(r => r.Facility)
-                .FirstOrDefaultAsync(r => r.Id == reviewId && !r.IsDeleted && !r.Facility.IsDeleted);
+                .FirstOrDefaultAsync(r => r.Id == reviewId && !r.IsDeleted && !r.IsHidden && !r.Facility.IsDeleted);
             if (review == null) return (null, (404, "Không tìm thấy đánh giá."));
             if (review.Facility.OwnerId != ownerId) return (null, (403, "Bạn chỉ có thể phản hồi đánh giá thuộc cơ sở của mình."));
             return (review, null);
