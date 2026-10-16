@@ -71,5 +71,59 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int PageSize { get; set; }
         public List<ReportDetailResponse> Items { get; set; } = new();
     }
+
+    public class AdminReportListResponse
+    {
+        public int TotalCount { get; set; }
+        public int PendingCount { get; set; }
+        public int OwnerRespondedCount { get; set; }
+        public int ResolvedRefundedCount { get; set; }
+        public int ResolvedNoRefundCount { get; set; }
+        public int RejectedCount { get; set; }
+        public int WithdrawnCount { get; set; }
+        public decimal TotalRefundedAmount { get; set; }
+        public int PageIndex { get; set; }
+        public int PageSize { get; set; }
+        public List<ReportDetailResponse> Items { get; set; } = new();
+    }
+
+    public class AdminReportStatisticsResponse
+    {
+        public int TotalReports { get; set; }
+        public int PendingReports { get; set; }
+        public int OwnerRespondedReports { get; set; }
+        public int ResolvedRefundedReports { get; set; }
+        public int ResolvedNoRefundReports { get; set; }
+        public int RejectedReports { get; set; }
+        public int WithdrawnReports { get; set; }
+        public decimal ResolutionRatePercent { get; set; }
+        public decimal TotalDisputeRefundAmount { get; set; }
+        public List<ReportTargetTypeCountDto> ByTargetType { get; set; } = new();
+        public List<ReportReasonCountDto> ByReason { get; set; } = new();
+        public List<TopReportedFacilityDto> TopReportedFacilities { get; set; } = new();
+    }
+
+    public class ReportTargetTypeCountDto
+    {
+        public string TargetType { get; set; } = null!;
+        public int Count { get; set; }
+    }
+
+    public class ReportReasonCountDto
+    {
+        public string Reason { get; set; } = null!;
+        public int Count { get; set; }
+    }
+
+    public class TopReportedFacilityDto
+    {
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public Guid OwnerId { get; set; }
+        public int TotalReportCount { get; set; }
+        public int PendingOrRespondedCount { get; set; }
+        public int ResolvedRefundedCount { get; set; }
+        public decimal TotalRefundedAmount { get; set; }
+    }
 }
 

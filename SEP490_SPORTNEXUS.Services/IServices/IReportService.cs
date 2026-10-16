@@ -8,7 +8,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
 {
     public interface IReportService
     {
-        // Role Player / User
+        // Role Player / User (Part 1)
         ApiResponse<IEnumerable<ReportReasonOptionResponse>> GetReportReasons(string? targetType);
         Task<ApiResponse<ReportDetailResponse?>> CreateReportAsync(Guid reporterId, CreateReportRequest request);
         Task<ApiResponse<IEnumerable<ReportSummaryResponse>>> GetMyReportsAsync(Guid reporterId, string? status, string? targetType);
@@ -16,11 +16,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<ReportDetailResponse?>> UpdateReportAsync(Guid reporterId, Guid reportId, UpdateReportRequest request);
         Task<ApiResponse<object?>> WithdrawReportAsync(Guid reporterId, Guid reportId, WithdrawReportRequest? request);
 
-        // Role CourtOwner
+        // Role CourtOwner (Part 2)
         Task<ApiResponse<OwnerReportListResponse>> GetOwnerReportsAsync(Guid ownerId, OwnerReportFilterRequest filter);
         Task<ApiResponse<ReportDetailResponse?>> GetOwnerReportDetailAsync(Guid ownerId, Guid reportId);
         Task<ApiResponse<ReportDetailResponse?>> RespondToReportAsync(Guid ownerId, Guid reportId, OwnerRespondReportRequest request);
         Task<ApiResponse<object?>> OwnerAcceptRefundAsync(Guid ownerId, Guid reportId, OwnerAcceptRefundReportRequest? request);
+
+        // Role Admin (Part 3)
+        Task<ApiResponse<AdminReportListResponse>> GetAdminReportsAsync(AdminReportFilterRequest filter);
+        Task<ApiResponse<AdminReportStatisticsResponse>> GetAdminReportStatisticsAsync(AdminReportStatisticsFilterRequest filter);
+        Task<ApiResponse<ReportDetailResponse?>> GetAdminReportDetailAsync(Guid reportId);
+        Task<ApiResponse<object?>> AdminResolveReportAsync(Guid adminId, Guid reportId, AdminResolveReportRequest request);
     }
 }
 

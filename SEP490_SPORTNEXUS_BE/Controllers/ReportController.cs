@@ -175,6 +175,57 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var response = await _reportService.OwnerAcceptRefundAsync(ownerId, reportId, request);
             return StatusCode(response.StatusCode, response);
         }
+
+        // =========================================================================
+        // ROLE ADMIN (PART 3)
+        // =========================================================================
+
+        /// <summary>
+        /// [Admin] Xem và tra cứu toàn bộ đơn khiếu nại / báo cáo trên toàn hệ thống (hỗ trợ lọc theo FacilityId, OwnerId, ReporterId, TargetUserId, Status, TargetType, HasOwnerResponded, Từ khóa).
+        /// </summary>
+        [HttpGet("admin")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetAdminReports([FromQuery] AdminReportFilterRequest filter)
+        {
+            var response = await _reportService.GetAdminReportsAsync(filter);
+            return StatusCode(response.StatusCode, response);
+        }
+
+        /// <summary>
+        /// [Admin] Thống kê tổng quan khiếu nại toàn sàn (tỷ lệ giải quyết, tổng tiền hoàn trả do tranh chấp, thống kê theo lý do & Top cụm sân bị khiếu nại nhiều nhất).
+        /// </summary>
+        [HttpGet("admin/statistics")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetAdminReportStatistics([FromQuery] AdminReportStatisticsFilterRequest filter)
+        {
+            var response = await _reportService.GetAdminReportStatisticsAsync(filter);
+            return StatusCode(response.StatusCode, response);
+        }
+
+        /// <summary>
+        /// [Admin] Xem chi tiết đầy đủ một đơn khiếu nại bất kỳ trên hệ thống.
+        /// </summary>
+        [HttpGet("admin/{reportId:guid}")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetAdminReportDetail(Guid reportId)
+        {
+            var response = await _reportService.GetAdminReportDetailAsync(reportId);
+            return StatusCode(response.StatusCode, response);
+        }
+
+        /// <summary>
+        /// [Admin] Ra phán quyết giải quyết khiếu nại/báo cáo (REFUND: Hoàn tiền tự động về ví khách theo %, RESOLVE_NO_REFUND: Xử lý vi phạm / trừ điểm FairPlay / xóa bài viết không hoàn tiền, REJECT: Bác bỏ khiếu nại).
+        /// </summary>
+        [HttpPost("admin/{reportId:guid}/resolve")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> AdminResolveReport(Guid reportId, [FromBody] AdminResolveReportRequest request)
+        {
+            var adminId = GetCurrentUserId();
+            if (adminId == Guid.Empty) return Unauthorized();
+
+            var response = await _reportService.AdminResolveReportAsync(adminId, reportId, request);
+            return StatusCode(response.StatusCode, response);
+        }
     }
 }
 
