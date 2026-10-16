@@ -112,5 +112,64 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var res = await _service.CancelBookingAsync(bookingId, userId, request);
             return StatusCode(res.StatusCode, res);
         }
+
+        // =========================================================================
+        // PHẦN 2: ROLE COURTOWNER (QUẢN LÝ ĐẶT SÂN, WALK-IN, HỦY SÂN & CHECK-IN)
+        // =========================================================================
+
+        [HttpGet("owner")]
+        [Authorize]
+        public async Task<IActionResult> GetOwnerBookings([FromQuery] OwnerBookingFilterRequest filter)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.GetOwnerBookingsAsync(ownerId, filter);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("owner/{bookingId:guid}")]
+        [Authorize]
+        public async Task<IActionResult> GetOwnerBookingDetail(Guid bookingId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.GetBookingDetailAsync(ownerId, bookingId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpPost("owner/walk-in")]
+        [Authorize]
+        public async Task<IActionResult> CreateWalkInBooking([FromBody] CreateWalkInBookingRequest request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.CreateWalkInBookingAsync(ownerId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpPost("owner/{bookingId:guid}/cancel")]
+        [Authorize]
+        public async Task<IActionResult> OwnerCancelBooking(Guid bookingId, [FromBody] OwnerCancelBookingRequest? request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.OwnerCancelBookingAsync(ownerId, bookingId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpPost("owner/{bookingId:guid}/check-in")]
+        [Authorize]
+        public async Task<IActionResult> OwnerManualCheckIn(Guid bookingId, [FromBody] OwnerManualCheckInRequest? request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.OwnerManualCheckInAsync(ownerId, bookingId, request);
+            return StatusCode(res.StatusCode, res);
+        }
     }
 }

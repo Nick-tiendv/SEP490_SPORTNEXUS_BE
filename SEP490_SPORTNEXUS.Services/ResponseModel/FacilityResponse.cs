@@ -27,6 +27,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset EndTime { get; set; }
         public decimal TotalAmount { get; set; }
         public string Status { get; set; } = null!;
+        public bool IsWalkIn { get; set; }
+        public string? CustomerNote { get; set; }
         public Guid HostId { get; set; }
         public string HostName { get; set; } = null!;
         public string? HostPhone { get; set; }

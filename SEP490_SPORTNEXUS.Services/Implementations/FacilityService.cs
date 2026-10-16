@@ -193,32 +193,50 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var bookings = await query.OrderByDescending(b => b.CourtSlot.StartTime).ToListAsync();
 
-            var result = bookings.Select(b => new FacilityBookingResponse
+            var result = bookings.Select(b =>
             {
-                BookingId = b.Id,
-                CourtId = b.CourtSlot.CourtId,
-                CourtName = b.CourtSlot.Court.Name,
-                SportName = b.CourtSlot.Court.Category?.Name,
-                StartTime = b.CourtSlot.StartTime,
-                EndTime = b.CourtSlot.EndTime,
-                TotalAmount = b.TotalAmount,
-                Status = b.Status.ToString(),
-                HostId = b.HostId,
-                HostName = b.Host.FullName,
-                HostPhone = b.Host.Phone,
-                ParticipantCount = b.Participants.Count,
-                Participants = b.Participants
-                    .OrderByDescending(p => p.UserId == b.HostId)
-                    .Select(p => new FacilityBookingParticipantDto
-                    {
-                        UserId = p.UserId,
-                        FullName = p.User.FullName,
-                        Phone = p.User.Phone,
-                        AmountContributed = p.AmountContributed,
-                        PaymentStatus = p.PaymentStatus.ToString(),
-                        IsCheckedIn = p.IsCheckedIn
-                    }).ToList(),
-                CreatedAt = b.CreatedAt
+                bool isWalkIn = !string.IsNullOrEmpty(b.DynamicQRCode) && b.DynamicQRCode.StartsWith("WALKIN|", StringComparison.OrdinalIgnoreCase);
+                string hostName = b.Host.FullName;
+                string? hostPhone = b.Host.Phone;
+                string? customerNote = null;
+
+                if (isWalkIn)
+                {
+                    var parts = b.DynamicQRCode!.Split('|');
+                    if (parts.Length >= 2 && !string.IsNullOrWhiteSpace(parts[1])) hostName = parts[1];
+                    if (parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[2])) hostPhone = parts[2];
+                    if (parts.Length >= 4 && !string.IsNullOrWhiteSpace(parts[3])) customerNote = parts[3];
+                }
+
+                return new FacilityBookingResponse
+                {
+                    BookingId = b.Id,
+                    CourtId = b.CourtSlot.CourtId,
+                    CourtName = b.CourtSlot.Court.Name,
+                    SportName = b.CourtSlot.Court.Category?.Name,
+                    StartTime = b.CourtSlot.StartTime,
+                    EndTime = b.CourtSlot.EndTime,
+                    TotalAmount = b.TotalAmount,
+                    Status = b.Status.ToString(),
+                    IsWalkIn = isWalkIn,
+                    CustomerNote = customerNote,
+                    HostId = b.HostId,
+                    HostName = hostName,
+                    HostPhone = hostPhone,
+                    ParticipantCount = b.Participants.Count,
+                    Participants = b.Participants
+                        .OrderByDescending(p => p.UserId == b.HostId)
+                        .Select(p => new FacilityBookingParticipantDto
+                        {
+                            UserId = p.UserId,
+                            FullName = isWalkIn && p.UserId == b.HostId ? hostName : p.User.FullName,
+                            Phone = isWalkIn && p.UserId == b.HostId ? hostPhone : p.User.Phone,
+                            AmountContributed = p.AmountContributed,
+                            PaymentStatus = p.PaymentStatus.ToString(),
+                            IsCheckedIn = p.IsCheckedIn
+                        }).ToList(),
+                    CreatedAt = b.CreatedAt
+                };
             }).ToList();
 
             return new ApiResponse<IEnumerable<FacilityBookingResponse>>

@@ -181,8 +181,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var facility = await _facilityRepo.GetByIdAsync(court!.FacilityId);
             if (facility!.OwnerId != ownerId) return new ApiResponse<CourtSlotResponse?> { StatusCode = 403, Message = "Forbidden", Data = null };
 
+            if (slot.Status == Repositories.Enums.CourtSlotStatus.Booked && request.Status != Repositories.Enums.CourtSlotStatus.Booked)
+            {
+                return new ApiResponse<CourtSlotResponse?>
+                {
+                    StatusCode = 400,
+                    Message = "Ca sân này đang có khách đặt (Booked). Vui lòng hủy đơn đặt sân của khách (POST /api/v1/bookings/owner/{bookingId}/cancel) để hoàn tiền cho khách trước khi khóa/mở lại ca sân.",
+                    Data = null
+                };
+            }
+
             slot.Status = request.Status;
-            if (request.Price.HasValue) slot.Price = request.Price.Value;
+            if (request.Price.HasValue)
+            {
+                if (request.Price.Value < 0)
+                    return new ApiResponse<CourtSlotResponse?> { StatusCode = 400, Message = "Giá ca sân không được âm", Data = null };
+                slot.Price = request.Price.Value;
+            }
 
             _slotRepo.Update(slot);
             await _slotRepo.SaveChangesAsync();

@@ -50,9 +50,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid BookingId { get; set; }
         public string BookingStatus { get; set; } = null!;
         public string MyRole { get; set; } = null!;
+        public bool IsWalkIn { get; set; }
+        public string? CustomerNote { get; set; }
 
         public Guid HostId { get; set; }
         public string HostName { get; set; } = null!;
+        public string? HostPhone { get; set; }
 
         public Guid FacilityId { get; set; }
         public string FacilityName { get; set; } = null!;
@@ -72,6 +75,42 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 
         public List<BookingParticipantResponse> Participants { get; set; } = new();
         public BookingCancellationInfo? Cancellation { get; set; }
+    }
+
+    public class OwnerBookingSummaryResponse
+    {
+        public Guid BookingId { get; set; }
+        public string BookingStatus { get; set; } = null!;
+        public bool IsWalkIn { get; set; }
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public Guid CourtId { get; set; }
+        public string CourtName { get; set; } = null!;
+        public string? SportName { get; set; }
+        public Guid CourtSlotId { get; set; }
+        public DateTimeOffset StartTime { get; set; }
+        public DateTimeOffset EndTime { get; set; }
+        public decimal TotalAmount { get; set; }
+        public Guid HostId { get; set; }
+        public string CustomerName { get; set; } = null!;
+        public string? CustomerPhone { get; set; }
+        public string? CustomerNote { get; set; }
+        public int ParticipantCount { get; set; }
+        public int CheckedInCount { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+    }
+
+    public class OwnerBookingListResponse
+    {
+        public int TotalCount { get; set; }
+        public int Page { get; set; }
+        public int PageSize { get; set; }
+        public int TotalPages { get; set; }
+        public decimal TotalActiveRevenue { get; set; }
+        public int PaidCount { get; set; }
+        public int CheckedInCount { get; set; }
+        public int CancelledCount { get; set; }
+        public List<OwnerBookingSummaryResponse> Items { get; set; } = new();
     }
 }
 

@@ -8,6 +8,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
 {
     public interface IBookingService
     {
+        // Role Player / User
         Task<ApiResponse<object?>> CreateBookingAsync(Guid hostId, CreateBookingRequest request);
         Task<ApiResponse<object?>> JoinBookingAsync(Guid userId, Guid bookingId);
         Task<ApiResponse<object?>> AddParticipantsAsync(Guid hostId, Guid bookingId, AddBookingParticipantsRequest request);
@@ -17,5 +18,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<IEnumerable<BookingSummaryResponse>>> GetMyBookingsAsync(Guid userId, string? status);
         Task<ApiResponse<IEnumerable<BookingSummaryResponse>>> GetUpcomingBookingsAsync(Guid userId);
         Task<ApiResponse<BookingDetailResponse?>> GetBookingDetailAsync(Guid userId, Guid bookingId);
+
+        // Role CourtOwner
+        Task<ApiResponse<OwnerBookingListResponse>> GetOwnerBookingsAsync(Guid ownerId, OwnerBookingFilterRequest filter);
+        Task<ApiResponse<object?>> CreateWalkInBookingAsync(Guid ownerId, CreateWalkInBookingRequest request);
+        Task<ApiResponse<object?>> OwnerCancelBookingAsync(Guid ownerId, Guid bookingId, OwnerCancelBookingRequest? request);
+        Task<ApiResponse<object?>> OwnerManualCheckInAsync(Guid ownerId, Guid bookingId, OwnerManualCheckInRequest? request);
     }
 }
