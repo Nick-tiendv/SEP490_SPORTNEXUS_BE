@@ -62,6 +62,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Bài viết của một cơ sở (do chủ cơ sở đăng nhân danh sân) - hiển thị ở trang chi tiết sân
+        /// </summary>
+        [HttpGet("facilities/{facilityId:guid}/posts")]
+        public async Task<IActionResult> GetFacilityPosts(Guid facilityId, [FromQuery] int page = 1, [FromQuery] int pageSize = 10)
+        {
+            var res = await _service.GetFeedAsync(new CommunityFeedRequest { FacilityId = facilityId, Page = page, PageSize = pageSize }, GetCurrentUserId());
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
         /// Chi tiết bài viết: số lượt thích, số bình luận, tôi đã thích chưa, kèo / giải đấu được chia sẻ
         /// </summary>
         [HttpGet("posts/{postId:guid}")]
@@ -73,7 +83,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
         /// <summary>
         /// Đăng bài (nội dung tối đa 5000 ký tự, tối đa 10 ảnh). Có thể gắn môn thể thao,
-        /// chia sẻ một kèo LFG đang mở (lfgCardId) hoặc một giải đấu (tournamentId)
+        /// chia sẻ một kèo LFG đang mở (lfgCardId) hoặc một giải đấu (tournamentId).
+        /// Chủ sân truyền facilityId để đăng nhân danh cơ sở của mình
         /// </summary>
         [HttpPost("posts")]
         [Authorize]

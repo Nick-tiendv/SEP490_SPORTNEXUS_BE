@@ -244,6 +244,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
             modelBuilder.Entity<CommunityPost>()
                 .HasIndex(p => p.CreatedAt);
 
+            modelBuilder.Entity<CommunityPost>()
+                .HasOne(p => p.Facility)
+                .WithMany()
+                .HasForeignKey(p => p.FacilityId)
+                .OnDelete(DeleteBehavior.SetNull);
+
             modelBuilder.Entity<Tournament>()
                 .Property(t => t.CategoryType)
                 .HasConversion<string>();

@@ -1,4 +1,5 @@
 using SEP490_SPORTNEXUS_BE.Repositories.Abstraction;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
@@ -40,10 +41,17 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         [ForeignKey(nameof(TournamentId))]
         public Tournament? Tournament { get; set; }
 
+        /// <summary>Bài đăng nhân danh cơ sở (chỉ chủ cơ sở gắn được) - hiện nhãn "Bài viết của sân X"</summary>
+        public Guid? FacilityId { get; set; }
+        [ForeignKey(nameof(FacilityId))]
+        public Facility? Facility { get; set; }
+
         /// <summary>Admin ẩn bài vi phạm</summary>
         public bool IsHidden { get; set; } = false;
         [MaxLength(500)]
         public string? HiddenReason { get; set; }
+        public DateTimeOffset? HiddenAt { get; set; }
+        public Guid? HiddenById { get; set; }
 
         public ICollection<PostComment> Comments { get; set; } = new List<PostComment>();
         public ICollection<PostReaction> Reactions { get; set; } = new List<PostReaction>();

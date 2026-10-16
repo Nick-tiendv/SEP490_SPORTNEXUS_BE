@@ -34,6 +34,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         public bool IsPhoneVerified { get; set; } = false;
         public DateTimeOffset? TokenRevokedAt { get; set; }
 
+        /// <summary>Admin cấm đăng bài / bình luận cộng đồng tới thời điểm này (không khóa tài khoản)</summary>
+        public DateTimeOffset? CommunityBannedUntil { get; set; }
+        [MaxLength(500)]
+        public string? CommunityBanReason { get; set; }
+
         public Guid RoleId { get; set; }
         public Role Role { get; set; } = null!;
         

@@ -77,6 +77,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Status = p.LfgCard.Status.ToString(),
                     IsJoinable = p.LfgCard.Status == LfgCardStatus.PENDING && p.LfgCard.SlotsNeeded > 0 && p.LfgCard.Booking.CourtSlot.StartTime > now
                 },
+                Facility = p.Facility == null || p.Facility.IsDeleted ? null : new PostFacilityResponse
+                {
+                    Id = p.Facility.Id,
+                    Name = p.Facility.Name,
+                    Address = p.Facility.Address,
+                    ThumbnailUrl = p.Facility.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault()
+                },
                 SharedTournament = p.Tournament == null || p.Tournament.IsDeleted ? null : new SharedTournamentResponse
                 {
                     Id = p.Tournament.Id,
@@ -105,6 +112,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var query = VisiblePosts.AsNoTracking();
             if (r.SportCategoryId.HasValue) query = query.Where(p => p.SportCategoryId == r.SportCategoryId.Value);
             if (r.AuthorId.HasValue) query = query.Where(p => p.AuthorId == r.AuthorId.Value);
+            if (r.FacilityId.HasValue) query = query.Where(p => p.FacilityId == r.FacilityId.Value);
             if (!string.IsNullOrWhiteSpace(r.Keyword))
             {
                 var pattern = $"%{r.Keyword.Trim()}%";
@@ -146,9 +154,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<PostResponse?>> CreatePostAsync(Guid authorId, CreatePostRequest request)
         {
+            var banError = await CheckBanAsync(authorId);
+            if (banError != null) return Fail<PostResponse?>(403, banError);
+
             var (media, mediaError) = NormalizeMedia(request.MediaUrls);
             if (mediaError != null) return Fail<PostResponse?>(400, mediaError);
             if (string.IsNullOrWhiteSpace(request.Content)) return Fail<PostResponse?>(400, "Nội dung bài viết không được để trống.");
+
+            if (request.FacilityId.HasValue)
+            {
+                var facilityOwnerId = await _context.Facilities.AsNoTracking()
+                    .Where(f => f.Id == request.FacilityId.Value && !f.IsDeleted)
+                    .Select(f => (Guid?)f.OwnerId)
+                    .FirstOrDefaultAsync();
+                if (facilityOwnerId == null) return Fail<PostResponse?>(404, "Không tìm thấy cơ sở thể thao.");
+                if (facilityOwnerId != authorId) return Fail<PostResponse?>(403, "Chỉ chủ cơ sở mới được đăng bài nhân danh cơ sở này.");
+            }
             if (request.Content.Trim().Length > 5000) return Fail<PostResponse?>(400, "Nội dung bài viết tối đa 5000 ký tự.");
 
             if (request.SportCategoryId.HasValue && !await _context.SportCategories.AnyAsync(c => c.Id == request.SportCategoryId.Value && !c.IsDeleted))
@@ -177,6 +198,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 SportCategoryId = request.SportCategoryId,
                 LfgCardId = request.LfgCardId,
                 TournamentId = request.TournamentId,
+                FacilityId = request.FacilityId,
                 CreatedAt = DateTimeOffset.UtcNow
             };
             _context.CommunityPosts.Add(post);
@@ -342,6 +364,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (string.IsNullOrWhiteSpace(request?.Content)) return Fail<CommentResponse?>(400, "Nội dung bình luận không được để trống.");
             if (request!.Content.Trim().Length > 1000) return Fail<CommentResponse?>(400, "Bình luận tối đa 1000 ký tự.");
 
+            var banError = await CheckBanAsync(userId);
+            if (banError != null) return Fail<CommentResponse?>(403, banError);
+
             var post = await VisiblePosts.AsNoTracking().Select(p => new { p.Id, p.AuthorId }).FirstOrDefaultAsync(p => p.Id == postId);
             if (post == null) return Fail<CommentResponse?>(404, "Không tìm thấy bài viết hoặc bài đã bị gỡ.");
 
@@ -453,6 +478,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (media.Any(u => !Uri.TryCreate(u, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)))
                 return (media, "Link ảnh không hợp lệ (phải là http/https).");
             return (media, null);
+        }
+
+        /// <summary>Người dùng đang bị Admin cấm đăng bài / bình luận thì trả về thông báo lỗi</summary>
+        private async Task<string?> CheckBanAsync(Guid userId)
+        {
+            var ban = await _context.Accounts.AsNoTracking()
+                .Where(a => a.Id == userId)
+                .Select(a => new { a.CommunityBannedUntil, a.CommunityBanReason })
+                .FirstOrDefaultAsync();
+            if (ban?.CommunityBannedUntil == null || ban.CommunityBannedUntil <= DateTimeOffset.UtcNow) return null;
+
+            var until = ban.CommunityBannedUntil.Value.ToOffset(TimeSpan.FromHours(7));
+            return $"Bạn đang bị cấm đăng bài và bình luận cộng đồng đến {until:HH:mm dd/MM/yyyy}"
+                + (string.IsNullOrEmpty(ban.CommunityBanReason) ? "." : $". Lý do: {ban.CommunityBanReason}");
         }
 
         private Task<int> CountLikesAsync(Guid postId) => _context.PostReactions.CountAsync(r => r.PostId == postId && !r.IsDeleted);

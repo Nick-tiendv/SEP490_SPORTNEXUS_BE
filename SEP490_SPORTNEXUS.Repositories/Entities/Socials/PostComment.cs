@@ -31,5 +31,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
 
         /// <summary>Admin ẩn bình luận vi phạm</summary>
         public bool IsHidden { get; set; } = false;
+        [MaxLength(500)]
+        public string? HiddenReason { get; set; }
+        public DateTimeOffset? HiddenAt { get; set; }
+        public Guid? HiddenById { get; set; }
     }
 }
