@@ -21,13 +21,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly ITournamentRepository _tourRepo;
         private readonly IBracketMatchRepository _bracketRepo;
         private readonly IWalletRepository _walletRepo;
+        private readonly INotificationService _notificationService;
 
         public TournamentService(
             ApplicationDbContext context,
             ITournamentRepository tourRepo,
             IBracketMatchRepository bracketRepo,
-            IWalletRepository walletRepo)
+            IWalletRepository walletRepo,
+            INotificationService notificationService)
         {
+            _notificationService = notificationService;
             _context = context;
             _tourRepo = tourRepo;
             _bracketRepo = bracketRepo;
@@ -35,6 +38,41 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         #region Helpers
+
+        /// <summary>Người dùng thật đứng sau các suất thi đấu: VĐV đơn hoặc toàn bộ thành viên (kể cả đội trưởng) của đội</summary>
+        private async Task<List<Guid>> GetParticipantUserIdsAsync(IEnumerable<Guid> participantIds)
+        {
+            var ids = participantIds.Distinct().ToList();
+            var rows = await _context.TournamentParticipants.AsNoTracking()
+                .Where(p => ids.Contains(p.Id) && !p.IsDeleted)
+                .Select(p => new
+                {
+                    p.UserId,
+                    CaptainId = p.Team != null ? (Guid?)p.Team.CreatedById : null,
+                    Members = p.Team != null ? p.Team.Members.Where(m => !m.IsDeleted).Select(m => m.AccountId).ToList() : new List<Guid>()
+                })
+                .ToListAsync();
+            return rows.SelectMany(r => r.Members.Append(r.UserId ?? Guid.Empty).Append(r.CaptainId ?? Guid.Empty))
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .ToList();
+        }
+
+        /// <summary>Thông báo nhóm TOURNAMENT trỏ tới giải; lỗi gửi không làm hỏng nghiệp vụ</summary>
+        private async Task NotifyTournamentAsync(IEnumerable<Guid> userIds, string title, string body, Guid tournamentId)
+        {
+            foreach (var userId in userIds.Distinct())
+            {
+                try
+                {
+                    await _notificationService.SendAndLogNotificationAsync(userId, title, body, NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tournamentId);
+                }
+                catch
+                {
+                    // Thông báo là phụ
+                }
+            }
+        }
 
         private static string GetCategoryTypeName(TournamentCategoryType type) => type switch
         {
@@ -401,6 +439,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
+
+                await NotifyTournamentAsync(await GetParticipantUserIdsAsync(participants.Select(p => p.Id)), "Giải đấu đã bắt đầu",
+                    $"{tour.Name} đã chốt danh sách và có sơ đồ thi đấu. Hãy xem lịch thi đấu của bạn.", tour.Id);
 
                 return new ApiResponse<object?>
                 {
@@ -1142,6 +1183,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
+                var registerInfo = await _context.Tournaments.AsNoTracking().Where(t => t.Id == tour.Id)
+                    .Select(t => new { t.Facility.OwnerId, ParentName = t.ParentTournament != null ? t.ParentTournament.Name : null })
+                    .FirstOrDefaultAsync();
+                var tourDisplayName = registerInfo?.ParentName != null ? $"{registerInfo.ParentName} - {tour.Name}" : tour.Name;
+                await NotifyTournamentAsync(new[] { userId }, "Đăng ký giải đấu thành công",
+                    $"Bạn đã đăng ký {tourDisplayName}." + (tour.EntryFee > 0 ? $" Lệ phí {tour.EntryFee:N0}đ đang được tạm giữ trong ví." : ""), tour.Id);
+                if (registerInfo != null && registerInfo.OwnerId != userId)
+                {
+                    var registrantName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
+                    await NotifyTournamentAsync(new[] { registerInfo.OwnerId }, "Có đăng ký giải đấu mới",
+                        $"{registrantName} vừa đăng ký {tourDisplayName}" + (teamId.HasValue ? " theo đội." : "."), tour.Id);
+                }
+
                 var qrCode = $"TOURNAMENT:{tour.Id}:{callerParticipantId}:{userId}";
 
                 return new ApiResponse<object?>
@@ -1595,6 +1649,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
+
+                {
+                    var name1 = mParticipantDisplayName(match.Participant1) ?? "Đấu thủ 1";
+                    var name2 = mParticipantDisplayName(match.Participant2) ?? "Đấu thủ 2";
+                    var winnerName = actualWinnerId == match.Participant1Id ? name1 : name2;
+                    var loserId = actualWinnerId == match.Participant1Id ? match.Participant2Id!.Value : match.Participant1Id!.Value;
+                    string score = $"{name1} {setsWonP1} - {setsWonP2} {name2}";
+                    await NotifyTournamentAsync(await GetParticipantUserIdsAsync(new[] { actualWinnerId }), "Bạn đã thắng trận",
+                        $"Kết quả {match.RoundName}: {score}. Chúc mừng {winnerName}!", match.TournamentId);
+                    await NotifyTournamentAsync(await GetParticipantUserIdsAsync(new[] { loserId }), "Kết quả trận đấu",
+                        $"Kết quả {match.RoundName}: {score}. {winnerName} thắng trận này.", match.TournamentId);
+
+                    if (match.MatchIndex == 1)
+                    {
+                        // Chung kết xong: báo toàn bộ người tham gia giải
+                        var allParticipantIds = await _context.TournamentParticipants.AsNoTracking()
+                            .Where(p => p.TournamentId == match.TournamentId && !p.IsDeleted)
+                            .Select(p => p.Id)
+                            .ToListAsync();
+                        await NotifyTournamentAsync(await GetParticipantUserIdsAsync(allParticipantIds), "Giải đấu đã kết thúc",
+                            $"Giải đấu đã kết thúc. Nhà vô địch: {winnerName}.", match.TournamentId);
+                    }
+                }
 
                 var p1Str = mParticipantDisplayName(match.Participant1) ?? "─Éß║Ñu thß╗º 1";
                 var p2Str = mParticipantDisplayName(match.Participant2) ?? "─Éß║Ñu thß╗º 2";

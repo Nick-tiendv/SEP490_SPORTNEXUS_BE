@@ -15,11 +15,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     public class NotificationService : INotificationService
     {
         private readonly ApplicationDbContext _context;
+        private readonly INotificationPusher _pusher;
 
-        public NotificationService(ApplicationDbContext context)
+        public NotificationService(ApplicationDbContext context, INotificationPusher pusher)
         {
             _context = context;
+            _pusher = pusher;
         }
+
+        private Task<int> CountUnreadAsync(Guid userId) => Mine(userId).CountAsync(n => !n.IsRead);
+
+        private async Task PushUnreadCountAsync(Guid userId) => await _pusher.UnreadCountChangedAsync(userId, await CountUnreadAsync(userId));
 
         /// <summary>Thông báo còn hiệu lực của người dùng (chưa bị xóa)</summary>
         private IQueryable<NotificationLog> Mine(Guid userId) => _context.NotificationLogs.Where(n => n.UserId == userId && !n.IsDeleted);
@@ -38,7 +44,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (disabled != null && disabled.Contains(normalized)) return;
             }
 
-            _context.NotificationLogs.Add(new NotificationLog
+            var log = new NotificationLog
             {
                 Id = Guid.NewGuid(),
                 UserId = userId,
@@ -48,8 +54,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 ReferenceType = referenceType,
                 ReferenceId = referenceId,
                 CreatedAt = DateTimeOffset.UtcNow
-            });
+            };
+            _context.NotificationLogs.Add(log);
             await _context.SaveChangesAsync();
+
+            // Đẩy realtime tới các thiết bị đang mở của người nhận
+            await _pusher.NotificationCreatedAsync(userId, new NotificationResponse
+            {
+                Id = log.Id,
+                Title = log.Title,
+                Body = log.Body,
+                Type = log.Type,
+                ReferenceType = log.ReferenceType,
+                ReferenceId = log.ReferenceId,
+                IsRead = false,
+                CreatedAt = log.CreatedAt
+            }, await CountUnreadAsync(userId));
         }
 
         public async Task<ApiResponse<PagedResponse<NotificationResponse>?>> GetMyNotificationsAsync(Guid userId, NotificationFilterRequest filter)
@@ -118,6 +138,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 n.IsRead = true;
                 n.ReadAt = DateTimeOffset.UtcNow;
                 await _context.SaveChangesAsync();
+                await PushUnreadCountAsync(userId);
             }
             return new ApiResponse<object?> { StatusCode = 200, Message = "Đã đánh dấu đã đọc." };
         }
@@ -134,6 +155,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             int updated = await query.ExecuteUpdateAsync(s => s
                 .SetProperty(n => n.IsRead, true)
                 .SetProperty(n => n.ReadAt, now));
+            if (updated > 0) await PushUnreadCountAsync(userId);
 
             return new ApiResponse<object?>
             {
@@ -150,6 +172,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             n.IsDeleted = true;
             await _context.SaveChangesAsync();
+            if (!n.IsRead) await PushUnreadCountAsync(userId);
             return new ApiResponse<object?> { StatusCode = 200, Message = "Đã xóa thông báo." };
         }
 

@@ -17,10 +17,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private const int MaxCommentLength = 1000;
 
         private readonly ApplicationDbContext _context;
+        private readonly INotificationService _notificationService;
 
-        public FacilityReviewService(ApplicationDbContext context)
+        public FacilityReviewService(ApplicationDbContext context, INotificationService notificationService)
         {
             _context = context;
+            _notificationService = notificationService;
         }
 
         internal static readonly Expression<Func<FacilityReview, MyFacilityReviewResponse>> ToResponse = r => new MyFacilityReviewResponse
@@ -72,6 +74,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
             _context.FacilityReviews.Add(review);
             await _context.SaveChangesAsync();
+
+            // Báo chủ sân có đánh giá mới
+            var facility = await _context.Facilities.AsNoTracking().Where(f => f.Id == request.FacilityId).Select(f => new { f.OwnerId, f.Name }).FirstOrDefaultAsync();
+            if (facility != null)
+            {
+                try
+                {
+                    var reviewerName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
+                    await _notificationService.SendAndLogNotificationAsync(facility.OwnerId, "Sân của bạn có đánh giá mới",
+                        $"{reviewerName} đã đánh giá {review.Rating} sao cho {facility.Name}.", NotificationTypes.Review, NotificationReferenceTypes.FacilityReview, review.Id);
+                }
+                catch
+                {
+                    // Thông báo là phụ
+                }
+            }
 
             var data = await _context.FacilityReviews.AsNoTracking().Where(r => r.Id == review.Id).Select(ToResponse).FirstAsync();
             return new ApiResponse<MyFacilityReviewResponse?> { StatusCode = 201, Message = "Cảm ơn bạn đã đánh giá sân!", Data = data };
