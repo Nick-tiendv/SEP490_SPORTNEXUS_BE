@@ -33,6 +33,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
 
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
+        /// <summary>Đã gửi thông báo nhắc sắp tới giờ chơi (tránh nhắc trùng)</summary>
+        public DateTimeOffset? ReminderSentAt { get; set; }
+
         public ICollection<BookingParticipant> Participants { get; set; } = new List<BookingParticipant>();
     }
 }

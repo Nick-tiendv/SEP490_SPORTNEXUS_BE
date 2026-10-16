@@ -35,11 +35,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         };
 
         private readonly ApplicationDbContext _context;
+        private readonly INotificationPusher _pusher;
         private readonly ILogger<AdminNotificationService> _logger;
 
-        public AdminNotificationService(ApplicationDbContext context, ILogger<AdminNotificationService> logger)
+        public AdminNotificationService(ApplicationDbContext context, INotificationPusher pusher, ILogger<AdminNotificationService> logger)
         {
             _context = context;
+            _pusher = pusher;
             _logger = logger;
         }
 
@@ -299,6 +301,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await tx.CommitAsync();
 
             _logger.LogInformation("Notification broadcast {BroadcastId} sent to {Count} users", broadcastId, recipientIds.Count);
+
+            // Đẩy realtime; mỗi người có Id thông báo riêng nên client nhận nội dung rồi tự gọi lại danh sách / unread-count
+            await _pusher.NotificationsBroadcastAsync(recipientIds, new NotificationResponse
+            {
+                Id = broadcast.Id,
+                Title = broadcast.Title,
+                Body = broadcast.Body,
+                Type = NotificationTypes.System,
+                ReferenceType = broadcast.ReferenceType,
+                ReferenceId = broadcast.ReferenceId,
+                IsRead = false,
+                CreatedAt = now
+            });
             return recipientIds.Count;
         }
 

@@ -21,9 +21,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
         private readonly IConfiguration _configuration;
+        private readonly INotificationService _notificationService;
 
-        public WalletService(ApplicationDbContext context, IWalletRepository walletRepo, IConfiguration configuration)
+        public WalletService(ApplicationDbContext context, IWalletRepository walletRepo, IConfiguration configuration, INotificationService notificationService)
         {
+            _notificationService = notificationService;
             _context = context;
             _walletRepo = walletRepo;
             _configuration = configuration;
@@ -94,6 +96,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
+
+                try
+                {
+                    await _notificationService.SendAndLogNotificationAsync(userId, "Nạp tiền thành công",
+                        $"Bạn đã nạp {request.Amount:N0}đ vào ví. Số dư hiện tại: {wallet.Balance:N0}đ.",
+                        NotificationTypes.Wallet, NotificationReferenceTypes.Wallet, wallet.Id);
+                }
+                catch
+                {
+                    // Thông báo là phụ: tiền đã vào ví, không báo lỗi cho người dùng
+                }
 
                 return new ApiResponse<WalletResponse?>
                 {

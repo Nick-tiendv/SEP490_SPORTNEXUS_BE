@@ -42,6 +42,14 @@ builder.Services.AddAuthentication(options =>
     };
     options.Events = new JwtBearerEvents
     {
+        // SignalR qua WebSocket không gửi được header Authorization từ trình duyệt: lấy token từ ?access_token=
+        OnMessageReceived = context =>
+        {
+            var accessToken = context.Request.Query["access_token"];
+            if (!string.IsNullOrEmpty(accessToken) && context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                context.Token = accessToken;
+            return Task.CompletedTask;
+        },
         OnTokenValidated = async context =>
         {
             var dbContext = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
@@ -119,6 +127,7 @@ builder.Services.AddScoped<IAdminLfgService, AdminLfgService>();
 builder.Services.AddScoped<ILfgSettlementService, LfgSettlementService>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.LfgEscrowReleaseWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.NotificationBroadcastWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.BookingReminderWorker>();
 builder.Services.AddScoped<ICommunityService, CommunityService>();
 builder.Services.AddScoped<ITournamentRepository, TournamentRepository>();
 builder.Services.AddScoped<IBracketMatchRepository, BracketMatchRepository>();
@@ -133,6 +142,7 @@ builder.Services.AddScoped<IAiAssistantService, AiAssistantService>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<IAdminNotificationService, AdminNotificationService>();
+builder.Services.AddScoped<IBookingReminderService, BookingReminderService>();
 builder.Services.AddScoped<IReportService, ReportService>();
 
 // Configure Swagger/OpenAPI
@@ -171,7 +181,18 @@ builder.Services.AddCors(options =>
         builder.AllowAnyOrigin()
                .AllowAnyMethod()
                .AllowAnyHeader());
+
+    // SignalR client mặc định gửi kèm credentials nên không dùng được AllowAnyOrigin
+    options.AddPolicy("SignalR", builder =>
+        builder.SetIsOriginAllowed(_ => true)
+               .AllowAnyMethod()
+               .AllowAnyHeader()
+               .AllowCredentials());
 });
+
+// Thông báo realtime
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<INotificationPusher, SEP490_SPORTNEXUS_BE.API.Hubs.SignalRNotificationPusher>();
 
 var app = builder.Build();
 
@@ -190,6 +211,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<SEP490_SPORTNEXUS_BE.API.Hubs.NotificationHub>("/hubs/notifications").RequireCors("SignalR");
 
 app.Run();
 

@@ -147,6 +147,30 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return (true, name, phone, note);
         }
 
+        private record BookingNotifyInfo(Guid HostId, string HostName, Guid OwnerId, string FacilityName, string CourtName, DateTimeOffset StartTime);
+
+        private Task<BookingNotifyInfo?> GetBookingNotifyInfoAsync(Guid bookingId) =>
+            _context.Bookings.AsNoTracking()
+                .Where(b => b.Id == bookingId)
+                .Select(b => new BookingNotifyInfo(b.HostId, b.Host.FullName, b.CourtSlot.Court.Facility.OwnerId,
+                    b.CourtSlot.Court.Facility.Name, b.CourtSlot.Court.Name, b.CourtSlot.StartTime))
+                .FirstOrDefaultAsync();
+
+        private static string PlayTime(DateTimeOffset start) => start.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm dd/MM/yyyy");
+
+        /// <summary>Thông báo nhóm BOOKING trỏ tới đơn đặt sân; lỗi gửi không làm hỏng nghiệp vụ</summary>
+        private async Task NotifyBookingAsync(Guid userId, string title, string body, Guid bookingId)
+        {
+            try
+            {
+                await _notificationService.SendAndLogNotificationAsync(userId, title, body, NotificationTypes.Booking, NotificationReferenceTypes.Booking, bookingId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Send booking notification for {BookingId} failed for user {UserId}", bookingId, userId);
+            }
+        }
+
         public async Task<ApiResponse<object?>> CreateBookingAsync(Guid hostId, CreateBookingRequest request)
         {
             if (request == null)
@@ -320,6 +344,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await transaction.CommitAsync();
 
                 var firstBooking = createdBookings.First();
+                var bookedInfo = await GetBookingNotifyInfoAsync(firstBooking.Id);
+                if (bookedInfo != null)
+                {
+                    string slotText = lockedSlots.Count == 1 ? "1 ca" : $"{lockedSlots.Count} ca liên tiếp";
+                    await NotifyBookingAsync(hostId, "Đặt sân thành công",
+                        $"Bạn đã đặt {slotText} tại {bookedInfo.FacilityName} - {bookedInfo.CourtName}, bắt đầu {PlayTime(bookedInfo.StartTime)}. Đã thanh toán {grandTotalAmount:N0}đ.", firstBooking.Id);
+                    if (bookedInfo.OwnerId != hostId)
+                        await NotifyBookingAsync(bookedInfo.OwnerId, "Có đơn đặt sân mới",
+                            $"{bookedInfo.HostName} vừa đặt {slotText} tại {bookedInfo.FacilityName} - {bookedInfo.CourtName}, bắt đầu {PlayTime(bookedInfo.StartTime)}.", firstBooking.Id);
+                }
                 return new ApiResponse<object?>
                 {
                     StatusCode = 201,
@@ -732,6 +766,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 await _context.SaveChangesAsync();
                 if (tx != null) await tx.CommitAsync();
+
+                if (!isWalkIn)
+                {
+                    var cancelInfo = await GetBookingNotifyInfoAsync(booking.Id);
+                    if (cancelInfo != null && cancelInfo.OwnerId != userId)
+                        await NotifyBookingAsync(cancelInfo.OwnerId, "Khách đã hủy đơn đặt sân",
+                            $"{cancelInfo.HostName} đã hủy đơn tại {cancelInfo.FacilityName} - {cancelInfo.CourtName} ({PlayTime(cancelInfo.StartTime)}). Lý do: {finalReason}. Ca sân đã được mở lại.", booking.Id);
+                }
 
                 string policyMessage = isWalkIn
                     ? "Đã hủy đơn đặt sân vãng lai và mở lại ca sân."
@@ -1431,6 +1473,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
                 if (lfg != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, lfg, "Chủ sân", finalReason, bookingCancelled: true);
+                if (!isWalkIn)
+                    await NotifyBookingAsync(booking.HostId, "Đơn đặt sân bị chủ sân hủy",
+                        $"Chủ sân đã hủy đơn tại {booking.CourtSlot.Court.Facility.Name} - {booking.CourtSlot.Court.Name} ({PlayTime(booking.CourtSlot.StartTime)}). Lý do: {finalReason}. Bạn được hoàn 100% ({refundAmount:N0}đ) vào ví.", booking.Id);
 
                 string slotStateMsg = lockSlot ? "Ca sân đã chuyển sang trạng thái Bảo trì (Maintenance)." : "Ca sân đã được mở lại (Available).";
                 string lfgMsg = lfg == null ? "" : lfg.RefundedCount > 0 ? $" Kèo LFG của đơn đã bị hủy, hoàn {lfg.TotalRefunded:N0}đ cho {lfg.RefundedCount} người tham gia." : " Kèo LFG của đơn đã bị hủy.";
@@ -2062,6 +2107,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
                 if (lfg != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, lfg, "Quản trị viên", reasonText, bookingCancelled: true);
+
+                var adminCancelInfo = await GetBookingNotifyInfoAsync(booking.Id);
+                if (adminCancelInfo != null)
+                {
+                    if (!isWalkIn)
+                        await NotifyBookingAsync(booking.HostId, "Đơn đặt sân bị Quản trị viên hủy",
+                            $"Đơn tại {adminCancelInfo.FacilityName} - {adminCancelInfo.CourtName} ({PlayTime(adminCancelInfo.StartTime)}) đã bị Quản trị viên hủy. Hoàn {refundPctInput:N0}% ({refundAmount:N0}đ) vào ví. {reasonText}", booking.Id);
+                    await NotifyBookingAsync(adminCancelInfo.OwnerId, "Một đơn tại sân của bạn bị Quản trị viên hủy",
+                        $"Đơn của {adminCancelInfo.HostName} tại {adminCancelInfo.FacilityName} - {adminCancelInfo.CourtName} ({PlayTime(adminCancelInfo.StartTime)}) đã bị Quản trị viên hủy. {reasonText}", booking.Id);
+                }
 
                 string lfgMsg = lfg == null ? "" : lfg.RefundedCount > 0 ? $" Kèo LFG của đơn đã bị hủy, hoàn {lfg.TotalRefunded:N0}đ cho {lfg.RefundedCount} người tham gia." : " Kèo LFG của đơn đã bị hủy.";
                 string message = (isWalkIn
