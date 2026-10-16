@@ -18,14 +18,51 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> ScanQrCodeAsync(Guid facilityId, string qrCode)
         {
+            if (string.IsNullOrWhiteSpace(qrCode))
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Mã QR không được để trống." };
+            }
+
+            qrCode = qrCode.Trim();
             using var tx = await _context.Database.BeginTransactionAsync();
             try {
-                // 1. Check BookingParticipants
-                var bp = await _context.BookingParticipants.FirstOrDefaultAsync(x => x.QrCode == qrCode);
+                // 1. Check BookingParticipants (hỗ trợ cả mã QR lưu trong DB và mã Dynamic QR TICKET_{bookingId}_{userId}_{unixTime})
+                var bp = await _context.BookingParticipants
+                    .Include(x => x.Booking)
+                        .ThenInclude(b => b.CourtSlot)
+                            .ThenInclude(s => s.Court)
+                    .FirstOrDefaultAsync(x => x.QrCode == qrCode);
+
+                if (bp == null && (qrCode.StartsWith("TICKET_", StringComparison.OrdinalIgnoreCase) || qrCode.StartsWith("BOOKING_", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var parts = qrCode.Split('_');
+                    if (parts.Length >= 3 && Guid.TryParse(parts[1], out Guid parsedBookingId) && Guid.TryParse(parts[2], out Guid parsedUserId))
+                    {
+                        bp = await _context.BookingParticipants
+                            .Include(x => x.Booking)
+                                .ThenInclude(b => b.CourtSlot)
+                                    .ThenInclude(s => s.Court)
+                            .FirstOrDefaultAsync(x => x.BookingId == parsedBookingId && x.UserId == parsedUserId);
+                    }
+                }
+
                 if (bp != null) {
+                    if (bp.Booking.Status == Repositories.Enums.BookingStatus.CANCELLED)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã bị hủy, không thể check-in!" };
+
+                    if (bp.Booking.CourtSlot?.Court != null && bp.Booking.CourtSlot.Court.FacilityId != facilityId)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = "Vé đặt sân này không thuộc cụm sân hiện tại!" };
+
                     if (bp.IsCheckedIn) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
                     bp.IsCheckedIn = true;
                     _context.BookingParticipants.Update(bp);
+
+                    if (bp.Booking.Status == Repositories.Enums.BookingStatus.PAID)
+                    {
+                        bp.Booking.Status = Repositories.Enums.BookingStatus.CHECKED_IN;
+                        _context.Bookings.Update(bp.Booking);
+                    }
+
                     _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, BookingParticipantId = bp.Id });
                     await _context.SaveChangesAsync(); await tx.CommitAsync();
                     return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in Booking thành công!" };
