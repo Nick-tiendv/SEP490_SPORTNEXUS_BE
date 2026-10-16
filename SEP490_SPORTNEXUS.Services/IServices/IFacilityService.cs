@@ -9,6 +9,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     public interface IFacilityService
     {
         Task<ApiResponse<IEnumerable<FacilityResponse>>> SearchFacilitiesAsync(double? lat, double? lng, double? radius, Guid? categoryId, Guid? amenityId, string? status);
+        Task<ApiResponse<PagedResponse<FacilitySearchItemResponse>?>> SearchFacilitiesAdvancedAsync(FacilitySearchRequest request);
+        Task<ApiResponse<FacilityReviewPageResponse?>> GetFacilityReviewsAsync(Guid facilityId, int? rating, int page, int pageSize);
         Task<ApiResponse<FacilityResponse?>> GetFacilityDetailsAsync(Guid id);
         Task<ApiResponse<FacilityResponse?>> CreateFacilityAsync(Guid ownerId, CreateFacilityRequest request);
         Task<ApiResponse<FacilityResponse?>> UpdateFacilityAsync(Guid facilityId, Guid ownerId, UpdateFacilityRequest request, bool isAdmin = false);

@@ -18,7 +18,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
         {
             var location = new Point(lng, lat) { SRID = 4326 };
             return await _context.Facilities
-                .Where(f => f.Location != null && f.Location.Distance(location) <= radiusInKm * 1000)
+                .Where(f => f.Location != null && EF.Functions.IsWithinDistance(f.Location, location, radiusInKm * 1000, true))
                 .Include(f => f.Images)
                 .ToListAsync();
         }

@@ -15,6 +15,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<string> Images { get; set; } = new List<string>();
         public List<AmenityResponse> Amenities { get; set; } = new List<AmenityResponse>();
         public List<CourtResponse> Courts { get; set; } = new List<CourtResponse>();
+        public double AverageRating { get; set; }
+        public int ReviewCount { get; set; }
     }
 
     public class FacilityBookingResponse
@@ -45,5 +47,53 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal AmountContributed { get; set; }
         public string PaymentStatus { get; set; } = null!;
         public bool IsCheckedIn { get; set; }
+    }
+
+    public class PagedResponse<T>
+    {
+        public int Page { get; set; }
+        public int PageSize { get; set; }
+        public int TotalItems { get; set; }
+        public int TotalPages => PageSize == 0 ? 0 : (int)Math.Ceiling(TotalItems / (double)PageSize);
+        public List<T> Items { get; set; } = new();
+    }
+
+    public class FacilitySearchItemResponse
+    {
+        public Guid Id { get; set; }
+        public string Name { get; set; } = null!;
+        public string? Address { get; set; }
+        public double? Latitude { get; set; }
+        public double? Longitude { get; set; }
+        public string Status { get; set; } = null!;
+        public string? ThumbnailUrl { get; set; }
+        /// <summary>Khoảng cách tới vị trí người dùng (km), chỉ có khi truyền lat/lng</summary>
+        public double? DistanceKm { get; set; }
+        public decimal? MinPrice { get; set; }
+        public decimal? MaxPrice { get; set; }
+        public double AverageRating { get; set; }
+        public int ReviewCount { get; set; }
+        public int CourtCount { get; set; }
+        public List<SportCategoryResponse> Sports { get; set; } = new();
+        public List<AmenityResponse> Amenities { get; set; } = new();
+    }
+
+    public class FacilityReviewResponse
+    {
+        public Guid Id { get; set; }
+        public Guid UserId { get; set; }
+        public string UserFullName { get; set; } = null!;
+        public string? UserAvatarUrl { get; set; }
+        public int Rating { get; set; }
+        public string? Comment { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+    }
+
+    public class FacilityReviewPageResponse : PagedResponse<FacilityReviewResponse>
+    {
+        public double AverageRating { get; set; }
+        public int TotalReviews { get; set; }
+        /// <summary>Số lượng đánh giá theo từng mức sao: key 1..5</summary>
+        public Dictionary<int, int> RatingDistribution { get; set; } = new();
     }
 }
