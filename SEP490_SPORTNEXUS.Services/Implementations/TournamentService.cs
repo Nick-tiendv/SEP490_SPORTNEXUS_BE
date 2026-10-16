@@ -1654,6 +1654,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 await _context.SaveChangesAsync();
+
+                // Trả lại các ca sân chưa tới giờ đang giữ cho trận vừa xong (đấu sớm),
+                // hoặc cho mọi trận của giải nếu đây là trận chung kết (giải đã kết thúc)
+                await ReleaseFutureReservedSlotsAsync(match.MatchIndex == 1
+                    ? _context.BracketMatches.Where(m => m.TournamentId == match.TournamentId)
+                    : _context.BracketMatches.Where(m => m.Id == matchId));
                 await tx.CommitAsync();
 
                 {
@@ -1766,6 +1772,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        /// <summary>
+        /// Trả về trạng thái trống các ca chưa tới giờ đang giữ (Reserved) cho các trận được chọn,
+        /// trừ ca vẫn đang được 1 trận khác chưa kết thúc giữ
+        /// </summary>
+        private async Task ReleaseFutureReservedSlotsAsync(IQueryable<BracketMatch> matches)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var slotIds = await matches.Where(m => m.CourtSlotId != null).Select(m => m.CourtSlotId!.Value).Distinct().ToListAsync();
+            if (slotIds.Count == 0) return;
+
+            await _context.CourtSlots
+                .Where(s => slotIds.Contains(s.Id) && s.Status == CourtSlotStatus.Reserved && s.StartTime > now
+                    && !_context.BracketMatches.Any(m => m.CourtSlotId == s.Id && !m.IsDeleted && m.Status != "FINISHED"
+                        && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Available));
+        }
+
         public async Task<ApiResponse<object?>> AssignMatchCourtAsync(Guid ownerId, Guid matchId, Guid courtSlotId, bool isAdmin = false)
         {
             var match = await _context.BracketMatches
@@ -1795,8 +1818,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (courtSlot.StartTime <= DateTimeOffset.UtcNow)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã bắt đầu hoặc đã qua, hãy chọn ca khác." };
 
+            // Ca Reserved nhưng không còn trận nào đang dùng (trận đã xong / giải đã kết thúc hoặc bị xóa) coi như trống
+            bool heldByOtherMatch = await _context.BracketMatches.AnyAsync(m => m.CourtSlotId == courtSlotId && m.Id != matchId && !m.IsDeleted
+                && m.Status != "FINISHED" && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED);
+            bool orphanReserved = courtSlot.Status == CourtSlotStatus.Reserved && !heldByOtherMatch;
+
             // Ca phải còn trống: không có khách đặt, không bảo trì, không bị trận khác giữ
-            if (courtSlot.Status != CourtSlotStatus.Available)
+            if (courtSlot.Status != CourtSlotStatus.Available && !orphanReserved)
                 return new ApiResponse<object?>
                 {
                     StatusCode = 400,
@@ -1808,14 +1836,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
                 };
 
-            if (await _context.BracketMatches.AnyAsync(m => m.CourtSlotId == courtSlotId && m.Id != matchId && !m.IsDeleted))
+            if (heldByOtherMatch)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã được giữ cho trận đấu khác." };
 
             using var transaction = await _context.Database.BeginTransactionAsync();
 
             // Giữ ca mới (cập nhật có điều kiện để 2 request cùng lúc không giữ trùng 1 ca)
             int reserved = await _context.CourtSlots
-                .Where(s => s.Id == courtSlotId && s.Status == CourtSlotStatus.Available)
+                .Where(s => s.Id == courtSlotId && (s.Status == CourtSlotStatus.Available || (orphanReserved && s.Status == CourtSlotStatus.Reserved)))
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Reserved));
             if (reserved == 0)
             {

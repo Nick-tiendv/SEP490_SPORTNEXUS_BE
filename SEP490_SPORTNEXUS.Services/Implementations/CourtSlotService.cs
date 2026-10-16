@@ -228,7 +228,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.Price.HasValue && (request.Price.Value <= 0 || request.Price.Value > MaxPrice))
                 return SlotBad($"Giá ca sân phải lớn hơn 0 và không vượt quá {MaxPrice:N0}đ");
 
-            if (slot.Status == CourtSlotStatus.Reserved)
+            // Ca Reserved mà không còn trận nào đang dùng (giữ "mồ côi") thì chủ sân được mở / khóa lại
+            if (slot.Status == CourtSlotStatus.Reserved && await IsHeldByActiveMatchAsync(slotId))
                 return SlotBad("Ca sân đang được giữ cho trận đấu giải. Hãy phân trận sang ca khác trước khi khóa / mở ca này.");
 
             if (slot.Status is CourtSlotStatus.Booked or CourtSlotStatus.Locking)
@@ -251,7 +252,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (slot.Court.Facility.OwnerId != ownerId && !isAdmin) return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền xóa ca sân này", Data = null };
             if (slot.StartTime <= DateTimeOffset.UtcNow) return Bad("Ca sân đã bắt đầu hoặc đã qua, không thể xóa");
             if (slot.Status is CourtSlotStatus.Booked or CourtSlotStatus.Locking) return Bad("Ca sân đang có khách đặt, không thể xóa");
-            if (slot.Status == CourtSlotStatus.Reserved || await _context.BracketMatches.AnyAsync(m => m.CourtSlotId == slotId && !m.IsDeleted))
+            if (await IsHeldByActiveMatchAsync(slotId))
                 return Bad("Ca sân đang được xếp cho trận đấu giải, không thể xóa");
 
             slot.IsDeleted = true;
@@ -603,6 +604,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }).ToList();
             return (slots, null);
         }
+
+        /// <summary>Ca đang được 1 trận đấu chưa kết thúc (giải chưa xóa / chưa kết thúc) giữ</summary>
+        private Task<bool> IsHeldByActiveMatchAsync(Guid slotId) =>
+            _context.BracketMatches.AnyAsync(m => m.CourtSlotId == slotId && !m.IsDeleted && m.Status != "FINISHED"
+                && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED);
 
         private static string? ValidateDateRange(DateTime from, DateTime to, bool allowPast)
         {
