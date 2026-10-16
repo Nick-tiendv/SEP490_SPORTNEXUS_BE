@@ -16,7 +16,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
         public async Task<IEnumerable<CourtSlot>> GetSlotsByDateRangeAsync(Guid courtId, DateTimeOffset fromDate, DateTimeOffset toDate)
         {
             return await _context.CourtSlots
-                .Where(s => s.CourtId == courtId && s.StartTime >= fromDate && s.StartTime <= toDate)
+                .Where(s => s.CourtId == courtId && !s.IsDeleted && s.StartTime >= fromDate && s.StartTime <= toDate)
                 .OrderBy(s => s.StartTime)
                 .ToListAsync();
         }
@@ -25,7 +25,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
         public async Task<CourtSlot?> GetSlotForUpdateAsync(Guid slotId)
         {
             return await _context.CourtSlots
-                .FromSqlInterpolated($"SELECT * FROM \"CourtSlots\" WHERE \"Id\" = {slotId} FOR UPDATE")
+                .FromSqlInterpolated($"SELECT * FROM \"CourtSlots\" WHERE \"Id\" = {slotId} AND \"IsDeleted\" = false FOR UPDATE")
                 .FirstOrDefaultAsync();
         }
         public async Task BulkInsertSlotsAsync(List<CourtSlot> slots)
@@ -37,7 +37,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
         public async Task<bool> CheckOverlappingSlotsAsync(Guid courtId, DateTimeOffset startTime, DateTimeOffset endTime)
         {
             return await _context.CourtSlots.AnyAsync(s => 
-                s.CourtId == courtId && 
+                s.CourtId == courtId && !s.IsDeleted &&
                 s.StartTime < endTime && s.EndTime > startTime);
         }
     }

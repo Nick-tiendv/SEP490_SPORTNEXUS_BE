@@ -152,7 +152,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasOne(c => c.Facility)
                 .WithMany(f => f.Courts)
                 .HasForeignKey(c => c.FacilityId)
-                .OnDelete(DeleteBehavior.Cascade);
+                .OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<Court>()
                 .HasOne(c => c.Category)
@@ -168,7 +168,14 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasOne(c => c.Court)
                 .WithMany()
                 .HasForeignKey(c => c.CourtId)
-                .OnDelete(DeleteBehavior.Cascade);
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Cơ sở / sân con / ca sân chỉ xóa mềm: không bao giờ để DB tự xóa dây chuyền xuống lịch sử đặt sân
+            modelBuilder.Entity<Booking>()
+                .HasOne(b => b.CourtSlot)
+                .WithMany()
+                .HasForeignKey(b => b.CourtSlotId)
+                .OnDelete(DeleteBehavior.Restrict);
 
 
             modelBuilder.Entity<Booking>()

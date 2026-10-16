@@ -1676,7 +1676,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.CourtSlot", "CourtSlot")
                         .WithMany()
                         .HasForeignKey("CourtSlotId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account", "Host")
@@ -1768,7 +1768,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.Facility", "Facility")
                         .WithMany("Courts")
                         .HasForeignKey("FacilityId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Category");
@@ -1781,7 +1781,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.Court", "Court")
                         .WithMany()
                         .HasForeignKey("CourtId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Court");

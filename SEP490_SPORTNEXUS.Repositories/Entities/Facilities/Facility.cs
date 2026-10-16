@@ -25,7 +25,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
         public Point? Location { get; set; }
 
         [MaxLength(50)]
-        public string Status { get; set; } = "Active";
+        public string Status { get; set; } = SEP490_SPORTNEXUS_BE.Repositories.Enums.FacilityStatuses.Active;
 
         public DateTimeOffset CreateAt { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? ModifiedAt { get; set; }

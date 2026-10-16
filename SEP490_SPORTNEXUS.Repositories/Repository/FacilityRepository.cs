@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using NetTopologySuite.Geometries;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -18,30 +19,41 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
         {
             var location = new Point(lng, lat) { SRID = 4326 };
             return await _context.Facilities
+                .Where(f => !f.IsDeleted && f.Status == FacilityStatuses.Active)
                 .Where(f => f.Location != null && EF.Functions.IsWithinDistance(f.Location, location, radiusInKm * 1000, true))
-                .Include(f => f.Images)
+                .Include(f => f.Images.Where(i => !i.IsDeleted))
+                .Include(f => f.FacilityAmenities).ThenInclude(fa => fa.Amenity)
+                .Include(f => f.Courts.Where(c => !c.IsDeleted)).ThenInclude(c => c.Category)
+                .AsSplitQuery()
                 .ToListAsync();
         }
 
         public async Task<Facility?> GetFacilityDetailsAsync(Guid id)
         {
+            // Chỉ lấy cơ sở chưa xóa; ảnh / sân con đã xóa mềm không trả về
             return await _context.Facilities
-                .Include(f => f.Images)
+                .Include(f => f.Images.Where(i => !i.IsDeleted))
                 .Include(f => f.FacilityAmenities)
                     .ThenInclude(fa => fa.Amenity)
-                .Include(f => f.Courts)
-                .FirstOrDefaultAsync(f => f.Id == id);
+                .Include(f => f.Courts.Where(c => !c.IsDeleted))
+                    .ThenInclude(c => c.Category)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(f => f.Id == id && !f.IsDeleted);
         }
 
         public async Task<IEnumerable<Facility>> SearchFacilitiesAsync(Guid? categoryId, Guid? amenityId, string? status)
         {
             var query = _context.Facilities
-                .Include(f => f.Images)
+                .Where(f => !f.IsDeleted && f.Status == FacilityStatuses.Active)
+                .Include(f => f.Images.Where(i => !i.IsDeleted))
+                .Include(f => f.FacilityAmenities).ThenInclude(fa => fa.Amenity)
+                .Include(f => f.Courts.Where(c => !c.IsDeleted)).ThenInclude(c => c.Category)
+                .AsSplitQuery()
                 .AsQueryable();
 
             if (categoryId.HasValue)
             {
-                query = query.Where(f => f.Courts.Any(c => c.CategoryId == categoryId.Value));
+                query = query.Where(f => f.Courts.Any(c => !c.IsDeleted && c.CategoryId == categoryId.Value));
             }
             if (amenityId.HasValue)
             {
@@ -49,7 +61,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
             }
             if (!string.IsNullOrEmpty(status))
             {
-                query = query.Where(f => f.Status == status);
+                var normalized = status.Trim().ToUpperInvariant();
+                query = query.Where(f => f.Status == normalized);
             }
 
             return await query.ToListAsync();

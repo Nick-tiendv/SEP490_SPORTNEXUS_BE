@@ -18,14 +18,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             _service = service;
         }
 
-        [HttpGet("{courtId}/slots")]
-        public async Task<IActionResult> GetSlots(Guid courtId, [FromQuery] DateTime date)
+        /// <summary>Lưới ca của sân con trong 1 ngày (ngày theo giờ Việt Nam, mặc định hôm nay)</summary>
+        [HttpGet("{courtId:guid}/slots")]
+        public async Task<IActionResult> GetSlots(Guid courtId, [FromQuery] DateTime? date)
         {
-            var res = await _service.GetTimeGridAsync(courtId, date);
+            var res = await _service.GetTimeGridAsync(courtId, date ?? default);
             return StatusCode(res.StatusCode, res);
         }
 
-        [HttpPost("{courtId}/slots/generate")]
+        /// <summary>Sinh ca hàng loạt theo giờ Việt Nam. Price bỏ trống = giá mặc định của sân con</summary>
+        [HttpPost("{courtId:guid}/slots/generate")]
         [Authorize(Roles = "Owner")]
         public async Task<IActionResult> GenerateSlots(Guid courtId, [FromBody] GenerateCourtSlotsRequest request)
         {
@@ -36,7 +38,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        [HttpPut("/api/v1/slots/{slotId}/status")]
+        [HttpPut("/api/v1/slots/{slotId:guid}/status")]
         [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> UpdateSlotStatus(Guid slotId, [FromBody] UpdateSlotStatusRequest request)
         {

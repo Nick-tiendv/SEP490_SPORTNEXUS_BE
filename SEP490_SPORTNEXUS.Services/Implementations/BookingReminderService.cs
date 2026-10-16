@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using System;
 using System.Collections.Generic;
@@ -61,7 +62,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (claimed == 0) continue;
 
                 var minutes = (int)Math.Ceiling((b.StartTime - now).TotalMinutes);
-                var startText = b.StartTime.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm dd/MM/yyyy");
+                var startText = VietnamTime.Format(b.StartTime);
                 var body = $"Còn khoảng {minutes} phút nữa tới giờ chơi tại {b.FacilityName} - {b.CourtName} ({startText}). Nhớ mang theo vé QR để check-in.";
 
                 var recipients = new List<Guid> { b.HostId };

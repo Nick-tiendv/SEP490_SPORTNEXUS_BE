@@ -17,7 +17,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
         {
             return await _context.Courts
                 .Include(c => c.Category)
-                .Where(c => c.FacilityId == facilityId)
+                .Where(c => c.FacilityId == facilityId && !c.IsDeleted)
+                .OrderBy(c => c.Name)
                 .ToListAsync();
         }
     }
