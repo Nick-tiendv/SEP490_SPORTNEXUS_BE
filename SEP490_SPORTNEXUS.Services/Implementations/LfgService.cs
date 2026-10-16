@@ -264,8 +264,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var slot = await _context.CourtSlots.AsNoTracking().FirstOrDefaultAsync(s => s.Id == request.CourtSlotId);
             if (slot == null) return Fail<LfgCardDetailResponse?>(404, "Không tìm thấy ca sân.");
 
-            // Mặc định chia đều tiền sân cho (người cần tìm + chủ kèo); chủ kèo không được thu vượt tiền sân
-            decimal price = request.PricePerPerson ?? Math.Round(slot.Price / (request.SlotsNeeded + 1), 0);
+            // Mặc định chia đều tiền sân cho (người cần tìm + chủ kèo), làm tròn xuống để chủ kèo không thu vượt tiền sân
+            decimal price = request.PricePerPerson ?? Math.Floor(slot.Price / (request.SlotsNeeded + 1));
             if (price < 0) return Fail<LfgCardDetailResponse?>(400, "Giá mỗi người không được âm.");
             if (price * request.SlotsNeeded > slot.Price)
                 return Fail<LfgCardDetailResponse?>(400, $"Tổng tiền thu từ người tham gia ({price * request.SlotsNeeded:N0}đ) không được vượt quá tiền sân ({slot.Price:N0}đ).");
@@ -508,7 +508,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (payError != null)
                 {
                     await tx.RollbackAsync();
-                    return Fail<object?>(400, "Người chơi " + char.ToLower(payError[0]) + payError[1..]);
+                    return Fail<object?>(400, "Không thể duyệt vì người chơi không đủ tiền. " + payError);
                 }
 
                 await _context.SaveChangesAsync();
