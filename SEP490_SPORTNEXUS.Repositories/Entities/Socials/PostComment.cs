@@ -22,5 +22,14 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         public string Content { get; set; } = null!;
 
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+        public DateTimeOffset? UpdatedAt { get; set; }
+
+        /// <summary>Bình luận cha (trả lời bình luận, lồng 1 cấp)</summary>
+        public Guid? ParentCommentId { get; set; }
+        [ForeignKey(nameof(ParentCommentId))]
+        public PostComment? ParentComment { get; set; }
+
+        /// <summary>Admin ẩn bình luận vi phạm</summary>
+        public bool IsHidden { get; set; } = false;
     }
 }

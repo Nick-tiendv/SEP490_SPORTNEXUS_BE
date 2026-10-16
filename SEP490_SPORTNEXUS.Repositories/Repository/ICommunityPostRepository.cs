@@ -6,6 +6,5 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
 {
     public interface ICommunityPostRepository : IGenericRepository<CommunityPost>
     {
-        Task<IEnumerable<CommunityPost>> GetNewsFeedAsync(int page, int pageSize);
     }
 }
