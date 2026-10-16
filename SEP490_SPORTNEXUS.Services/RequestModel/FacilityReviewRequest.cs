@@ -36,6 +36,31 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public int PageSize { get; set; } = 10;
     }
 
+    public class AdminReviewFilterRequest
+    {
+        public Guid? FacilityId { get; set; }
+        public Guid? UserId { get; set; }
+        /// <summary>Lọc theo số sao 1-5</summary>
+        public int? Rating { get; set; }
+        /// <summary>Tìm trong nội dung đánh giá, tên người viết hoặc tên cơ sở</summary>
+        public string? Keyword { get; set; }
+        public DateTimeOffset? FromDate { get; set; }
+        public DateTimeOffset? ToDate { get; set; }
+        /// <summary>visible | hidden | all (mặc định: all)</summary>
+        public string? Status { get; set; }
+        /// <summary>true = chủ sân đã phản hồi, false = chưa phản hồi</summary>
+        public bool? Replied { get; set; }
+        public int Page { get; set; } = 1;
+        public int PageSize { get; set; } = 20;
+    }
+
+    public class HideFacilityReviewRequest
+    {
+        [Required(ErrorMessage = "Vui lòng nhập lý do ẩn đánh giá.")]
+        [MaxLength(500, ErrorMessage = "Lý do tối đa 500 ký tự.")]
+        public string Reason { get; set; } = null!;
+    }
+
     public class ReplyFacilityReviewRequest
     {
         [Required(ErrorMessage = "Vui lòng nhập nội dung phản hồi.")]

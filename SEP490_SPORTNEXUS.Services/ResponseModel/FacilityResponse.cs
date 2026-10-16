@@ -97,6 +97,34 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string FacilityName { get; set; } = null!;
         public string? FacilityAddress { get; set; }
         public string? FacilityThumbnailUrl { get; set; }
+        /// <summary>Đánh giá đã bị Admin ẩn (chỉ người viết và Admin thấy)</summary>
+        public bool IsHidden { get; set; }
+        public string? HiddenReason { get; set; }
+    }
+
+    public class AdminFacilityReviewResponse : MyFacilityReviewResponse
+    {
+        public string? UserEmail { get; set; }
+        public Guid FacilityOwnerId { get; set; }
+        public string FacilityOwnerName { get; set; } = null!;
+        public DateTimeOffset? HiddenAt { get; set; }
+        public Guid? HiddenById { get; set; }
+        public string? HiddenByName { get; set; }
+    }
+
+    public class AdminReviewStatisticsResponse
+    {
+        public int TotalReviews { get; set; }
+        public int VisibleReviews { get; set; }
+        public int HiddenReviews { get; set; }
+        /// <summary>Điểm trung bình toàn hệ thống (chỉ tính review đang hiển thị)</summary>
+        public double AverageRating { get; set; }
+        public int NewReviewsLast30Days { get; set; }
+        /// <summary>Tỷ lệ review đang hiển thị đã được chủ sân phản hồi (%)</summary>
+        public double OwnerReplyRate { get; set; }
+        public Dictionary<int, int> RatingDistribution { get; set; } = new();
+        public List<FacilityReviewStatisticsItem> TopRatedFacilities { get; set; } = new();
+        public List<FacilityReviewStatisticsItem> LowestRatedFacilities { get; set; } = new();
     }
 
     public class FacilityReviewEligibilityResponse
