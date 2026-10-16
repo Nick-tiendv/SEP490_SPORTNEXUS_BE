@@ -25,6 +25,27 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Tìm kiếm / lọc sân: từ khóa (tên, khu vực), môn, tiện ích, khoảng giá, điểm đánh giá, "gần tôi" (lat/lng + radiusKm).
+        /// sortBy: distance | price_asc | price_desc | rating | newest. Có phân trang.
+        /// </summary>
+        [HttpGet("search")]
+        public async Task<IActionResult> SearchAdvanced([FromQuery] FacilitySearchRequest request)
+        {
+            var res = await _service.SearchFacilitiesAdvancedAsync(request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Xem danh sách đánh giá của sân (kèm điểm trung bình và phân bố số sao). Lọc theo số sao bằng ?rating=1..5
+        /// </summary>
+        [HttpGet("{facilityId:guid}/reviews")]
+        public async Task<IActionResult> GetReviews(Guid facilityId, [FromQuery] int? rating, [FromQuery] int page = 1, [FromQuery] int pageSize = 10)
+        {
+            var res = await _service.GetFacilityReviewsAsync(facilityId, rating, page, pageSize);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpGet("my-facilities")]
         [Authorize(Roles = "Owner")]
         public async Task<IActionResult> GetMyFacilities()
