@@ -1,0 +1,21 @@
+namespace SEP490_SPORTNEXUS_BE.Repositories.Enums
+{
+    public enum ReportTargetType
+    {
+        BOOKING,
+        FACILITY,
+        USER,
+        COMMUNITY_POST
+    }
+
+    public enum ReportStatus
+    {
+        PENDING,
+        OWNER_RESPONDED,
+        RESOLVED_REFUNDED,
+        RESOLVED_NO_REFUND,
+        REJECTED,
+        WITHDRAWN
+    }
+}
+
