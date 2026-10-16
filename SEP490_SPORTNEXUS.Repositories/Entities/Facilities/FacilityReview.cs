@@ -25,6 +25,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
 
         public string? Comment { get; set; }
 
+        /// <summary>Phản hồi của chủ sân cho đánh giá này</summary>
+        [MaxLength(1000)]
+        public string? OwnerReply { get; set; }
+        public DateTimeOffset? RepliedAt { get; set; }
+
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     }
 }

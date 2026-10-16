@@ -23,7 +23,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context = context;
         }
 
-        private static readonly Expression<Func<FacilityReview, MyFacilityReviewResponse>> ToResponse = r => new MyFacilityReviewResponse
+        internal static readonly Expression<Func<FacilityReview, MyFacilityReviewResponse>> ToResponse = r => new MyFacilityReviewResponse
         {
             Id = r.Id,
             UserId = r.UserId,
@@ -32,6 +32,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             Rating = r.Rating,
             Comment = r.Comment,
             CreatedAt = r.CreatedAt,
+            OwnerReply = r.OwnerReply,
+            RepliedAt = r.RepliedAt,
             FacilityId = r.FacilityId,
             FacilityName = r.Facility.Name,
             FacilityAddress = r.Facility.Address,

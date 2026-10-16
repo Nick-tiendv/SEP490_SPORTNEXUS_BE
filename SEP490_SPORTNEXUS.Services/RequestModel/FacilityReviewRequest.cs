@@ -23,4 +23,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         [MaxLength(1000, ErrorMessage = "Nội dung đánh giá tối đa 1000 ký tự.")]
         public string? Comment { get; set; }
     }
+
+    public class OwnerReviewFilterRequest
+    {
+        /// <summary>Lọc theo 1 cơ sở của tôi (bỏ trống = tất cả cơ sở)</summary>
+        public Guid? FacilityId { get; set; }
+        /// <summary>Lọc theo số sao 1-5</summary>
+        public int? Rating { get; set; }
+        /// <summary>true = đã phản hồi, false = chưa phản hồi</summary>
+        public bool? Replied { get; set; }
+        public int Page { get; set; } = 1;
+        public int PageSize { get; set; } = 10;
+    }
+
+    public class ReplyFacilityReviewRequest
+    {
+        [Required(ErrorMessage = "Vui lòng nhập nội dung phản hồi.")]
+        [MaxLength(1000, ErrorMessage = "Nội dung phản hồi tối đa 1000 ký tự.")]
+        public string Reply { get; set; } = null!;
+    }
 }
