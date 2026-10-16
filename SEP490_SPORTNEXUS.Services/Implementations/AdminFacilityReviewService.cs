@@ -75,8 +75,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (filter.Rating.HasValue) query = query.Where(r => r.Rating == filter.Rating.Value);
             if (filter.Replied == true) query = query.Where(r => r.OwnerReply != null);
             if (filter.Replied == false) query = query.Where(r => r.OwnerReply == null);
-            if (filter.FromDate.HasValue) query = query.Where(r => r.CreatedAt >= filter.FromDate.Value);
-            if (filter.ToDate.HasValue) query = query.Where(r => r.CreatedAt <= filter.ToDate.Value);
+            // PostgreSQL (timestamptz) chỉ nhận DateTimeOffset UTC
+            if (filter.FromDate.HasValue)
+            {
+                var from = filter.FromDate.Value.ToUniversalTime();
+                query = query.Where(r => r.CreatedAt >= from);
+            }
+            if (filter.ToDate.HasValue)
+            {
+                // Chỉ truyền ngày (vd 2026-10-16) => lấy hết cả ngày đó
+                var toInput = filter.ToDate.Value;
+                if (toInput.TimeOfDay == TimeSpan.Zero)
+                {
+                    var toExclusive = toInput.AddDays(1).ToUniversalTime();
+                    query = query.Where(r => r.CreatedAt < toExclusive);
+                }
+                else
+                {
+                    var to = toInput.ToUniversalTime();
+                    query = query.Where(r => r.CreatedAt <= to);
+                }
+            }
             if (!string.IsNullOrWhiteSpace(filter.Keyword))
             {
                 var pattern = $"%{filter.Keyword.Trim()}%";
