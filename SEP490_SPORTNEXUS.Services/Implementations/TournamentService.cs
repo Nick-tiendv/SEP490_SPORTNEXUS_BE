@@ -76,17 +76,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private static string GetCategoryTypeName(TournamentCategoryType type) => type switch
         {
-            TournamentCategoryType.SINGLES => "─Éß║Ñu ─æ╞ín (C├í nh├ón)",
-            TournamentCategoryType.PREMADE_TEAMS => "─Éß║Ñu ─æß╗Öi / ─É├┤i cß╗æ ─æß╗ïnh",
-            TournamentCategoryType.RANDOM_DOUBLES => "─Éß║Ñu ─æ├┤i bß╗æc th─âm ngß║½u nhi├¬n",
+            TournamentCategoryType.SINGLES => "Đấu đơn (Cá nhân)",
+            TournamentCategoryType.PREMADE_TEAMS => "Đấu đội / Đôi cố định",
+            TournamentCategoryType.RANDOM_DOUBLES => "Đấu đôi bốc thăm ngẫu nhiên",
             _ => type.ToString()
         };
 
         private static string GetRegistrationGuide(TournamentCategoryType type) => type switch
         {
-            TournamentCategoryType.SINGLES => "─É─âng k├╜ c├í nh├ón (kh├┤ng cß║ºn chß╗ìn ─æß╗Öi)",
-            TournamentCategoryType.PREMADE_TEAMS => "Bß║»t buß╗Öc ─æ─âng k├╜ theo ─Éß╗Öi (cß║ºn truyß╗ün teamId cß╗ºa ─æß╗Öi bß║ín)",
-            TournamentCategoryType.RANDOM_DOUBLES => "─É─âng k├╜ c├í nh├ón, Ban tß╗ò chß╗⌐c sß║╜ bß╗æc th─âm chia cß║╖p ngß║½u nhi├¬n khi chß╗æt danh s├ích",
+            TournamentCategoryType.SINGLES => "Đăng ký cá nhân (không cần chọn đội)",
+            TournamentCategoryType.PREMADE_TEAMS => "Bắt buộc đăng ký theo Đội (cần truyền teamId của đội bạn)",
+            TournamentCategoryType.RANDOM_DOUBLES => "Đăng ký cá nhân, Ban tổ chức sẽ bốc thăm chia cặp ngẫu nhiên khi chốt danh sách",
             _ => ""
         };
 
@@ -100,12 +100,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var facility = await _context.Facilities.FirstOrDefaultAsync(f => f.Id == request.FacilityId && !f.IsDeleted);
             if (facility == null)
             {
-                return new ApiResponse<object?> { StatusCode = 404, Message = "C╞í sß╗ƒ thß╗â thao kh├┤ng tß╗ôn tß║íi." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Cơ sở thể thao không tồn tại." };
             }
 
             if (facility.OwnerId != ownerId)
             {
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün tß║ío giß║úi ─æß║Ñu cho c╞í sß╗ƒ n├áy." };
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền tạo giải đấu cho cơ sở này." };
             }
 
             // Cơ sở chưa được duyệt hoặc đang bị khóa thì không được tổ chức giải
@@ -116,14 +116,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (request.Children == null || !request.Children.Any())
             {
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Giß║úi ─æß║Ñu cß║ºn ├¡t nhß║Ñt mß╗Öt bß║úng ─æß║Ñu con (hß║íng mß╗Ñc thi ─æß║Ñu)." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu cần ít nhất một bảng đấu con (hạng mục thi đấu)." };
             }
 
             foreach (var child in request.Children)
             {
                 if (child.MaxParticipants < 2)
                 {
-                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Bß║úng ─æß║Ñu '{child.Name}' phß║úi c├│ sß╗æ l╞░ß╗úng ng╞░ß╗¥i/─æß╗Öi tham gia tß╗æi ─æa tß╗½ 2 trß╗ƒ l├¬n." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Bảng đấu '{child.Name}' phải có số lượng người/đội tham gia tối đa từ 2 trở lên." };
                 }
             }
 
@@ -181,7 +181,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 201,
-                    Message = "Tß║ío Giß║úi ─æß║Ñu th├ánh c├┤ng.",
+                    Message = "Tạo Giải đấu thành công.",
                     Data = new { parentId }
                 };
             }
@@ -284,16 +284,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
 
             if (tour == null)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Giß║úi ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
 
             if (tour.Facility.OwnerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün thao t├íc tr├¬n giß║úi ─æß║Ñu cß╗ºa c╞í sß╗ƒ n├áy." };
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền thao tác trên giải đấu của cơ sở này." };
 
             if (tour.Status != TournamentStatus.OPEN)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Giß║úi ─æß║Ñu kh├┤ng ß╗ƒ trß║íng th├íi mß╗ƒ ─æ─âng k├╜." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu không ở trạng thái mở đăng ký." };
 
             if (tour.CategoryType != TournamentCategoryType.RANDOM_DOUBLES)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Bß║úng ─æß║Ñu n├áy kh├┤ng phß║úi thß╗â thß╗⌐c gh├⌐p ─æ├┤i ngß║½u nhi├¬n (RANDOM_DOUBLES)." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Bảng đấu này không phải thể thức ghép đôi ngẫu nhiên (RANDOM_DOUBLES)." };
 
             using var tx = await _context.Database.BeginTransactionAsync();
             try
@@ -304,12 +304,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .ToListAsync();
 
                 if (players.Count < 2)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Cß║ºn tß╗æi thiß╗âu 2 ng╞░ß╗¥i ch╞íi ─æß╗â gh├⌐p ─æ├┤i." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Cần tối thiểu 2 người chơi để ghép đôi." };
 
                 if (players.Count % 2 != 0)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Sß╗æ l╞░ß╗úng ng╞░ß╗¥i ch╞íi lß║╗, kh├┤ng thß╗â gh├⌐p ─æ├┤i ho├án hß║úo." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Số lượng người chơi lẻ, không thể ghép đôi hoàn hảo." };
 
-                // Shuffle ngß║½u nhi├¬n
+                // Shuffle ngẫu nhiên
                 var random = new Random();
                 players = players.OrderBy(_ => random.Next()).ToList();
 
@@ -318,20 +318,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     var p1 = players[i];
                     var p2 = players[i + 1];
 
-                    var p1Name = p1.User?.FullName ?? "V─ÉV 1";
-                    var p2Name = p2.User?.FullName ?? "V─ÉV 2";
+                    var p1Name = p1.User?.FullName ?? "VĐV 1";
+                    var p2Name = p2.User?.FullName ?? "VĐV 2";
 
-                    // Tß║ío Team mß╗¢i ─æß║íi diß╗çn cho cß║╖p ─æ├┤i
+                    // Tạo Team mới đại diện cho cặp đôi
                     var team = new Team
                     {
                         Id = Guid.NewGuid(),
-                        Name = $"Cß║╖p ─æ├┤i: {p1Name} & {p2Name}",
+                        Name = $"Cặp đôi: {p1Name} & {p2Name}",
                         CreatedById = p1.UserId!.Value,
                         CreateAt = DateTimeOffset.UtcNow
                     };
                     _context.Teams.Add(team);
 
-                    // Th├¬m cß║ú hai V─ÉV v├áo danh s├ích th├ánh vi├¬n cß╗ºa Team
+                    // Thêm cả hai VĐV vào danh sách thành viên của Team
                     _context.TeamMembers.Add(new TeamMember
                     {
                         Id = Guid.NewGuid(),
@@ -348,7 +348,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         JoinedAt = DateTimeOffset.UtcNow
                     });
 
-                    // Cß║¡p nhß║¡t TeamId cho cß║ú hai TournamentParticipant p1 v├á p2 (giß╗» nguy├¬n m├ú v├⌐ v├á trß║íng th├íi)
+                    // Cập nhật TeamId cho cả hai TournamentParticipant p1 và p2 (giữ nguyên mã vé và trạng thái)
                     p1.TeamId = team.Id;
                     p2.TeamId = team.Id;
                     _context.TournamentParticipants.Update(p1);
@@ -358,7 +358,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
-                return new ApiResponse<object?> { StatusCode = 200, Message = "Bß╗æc th─âm gh├⌐p ─æ├┤i ngß║½u nhi├¬n ho├án tß║Ñt. C├íc ─æß╗Öi thi ─æß║Ñu ─æ├ú ─æ╞░ß╗úc tß║ío th├ánh c├┤ng." };
+                return new ApiResponse<object?> { StatusCode = 200, Message = "Bốc thăm ghép đôi ngẫu nhiên hoàn tất. Các đội thi đấu đã được tạo thành công." };
             }
             catch (Exception ex)
             {
@@ -374,17 +374,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
 
             if (tour == null)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Giß║úi ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
 
             if (tour.Facility.OwnerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün thao t├íc tr├¬n giß║úi ─æß║Ñu cß╗ºa c╞í sß╗ƒ n├áy." };
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền thao tác trên giải đấu của cơ sở này." };
 
             if (tour.Status != TournamentStatus.OPEN)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Giß║úi ─æß║Ñu kh├┤ng ß╗ƒ trß║íng th├íi mß╗ƒ ─æ─âng k├╜ (─æ├ú chß╗æt nh├ính hoß║╖c kß║┐t th├║c)." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu không ở trạng thái mở đăng ký (đã chốt nhánh hoặc kết thúc)." };
 
             var existingMatches = await _context.BracketMatches.AnyAsync(m => m.TournamentId == tournamentId);
             if (existingMatches)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Giß║úi ─æß║Ñu n├áy ─æ├ú sinh s╞í ─æß╗ô nh├ính ─æß║Ñu tr╞░ß╗¢c ─æ├│." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu này đã sinh sơ đồ nhánh đấu trước đó." };
 
             using var tx = await _context.Database.BeginTransactionAsync();
             try
@@ -393,14 +393,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .Where(p => p.TournamentId == tournamentId && !p.IsDeleted)
                     .ToListAsync();
 
-                // Gom nh├│m theo TeamId (nß║┐u l├á giß║úi ─æß║Ñu ─æß╗Öi/─æ├┤i) hoß║╖c theo ParticipantId (nß║┐u ─æß║Ñu ─æ╞ín)
+                // Gom nhóm theo TeamId (nếu là giải đấu đội/đôi) hoặc theo ParticipantId (nếu đấu đơn)
                 var distinctCompetitors = participants
                     .GroupBy(p => p.TeamId.HasValue ? p.TeamId.Value : p.Id)
                     .Select(g => g.First())
                     .ToList();
 
                 if (distinctCompetitors.Count < 2)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Kh├┤ng ─æß╗º sß╗æ l╞░ß╗úng V─ÉV / ─æß╗Öi ─æß╗â xß║┐p lß╗ïch thi ─æß║Ñu (tß╗æi thiß╗âu 2)." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Không đủ số lượng VĐV / đội để xếp lịch thi đấu (tối thiểu 2)." };
 
                 int numTeams = distinctCompetitors.Count;
                 int totalMatches = numTeams - 1;
@@ -439,7 +439,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 _context.BracketMatches.AddRange(matches);
 
-                // Chß╗æt sß╗ò: Cß║¡p nhß║¡t trß║íng th├íi giß║úi ─æß║Ñu sang IN_PROGRESS ─æß╗â chß║╖n ng╞░ß╗¥i ch╞íi nß╗Öp tiß╗ün ─æ─âng k├╜ tiß║┐p
+                // Chốt sổ: Cập nhật trạng thái giải đấu sang IN_PROGRESS để chặn người chơi nộp tiền đăng ký tiếp
                 tour.Status = TournamentStatus.IN_PROGRESS;
                 _context.Tournaments.Update(tour);
 
@@ -452,7 +452,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Chß╗æt sß╗ò v├á sinh nh├ính ─æß║Ñu th├ánh c├┤ng vß╗¢i {matches.Count} trß║¡n ─æß║Ñu ({numTeams} ─æß║Ñu thß╗º/─æß╗Öi). Trß║íng th├íi giß║úi ─æß║Ñu chuyß╗ân sang IN_PROGRESS."
+                    Message = $"Chốt sổ và sinh nhánh đấu thành công với {matches.Count} trận đấu ({numTeams} đấu thủ/đội). Trạng thái giải đấu chuyển sang IN_PROGRESS."
                 };
             }
             catch (Exception ex)
@@ -469,32 +469,32 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
 
             if (tour == null)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Bß║úng ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Bảng đấu không tồn tại." };
 
             if (tour.Facility.OwnerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün quß║ún l├╜ giß║úi ─æß║Ñu cß╗ºa c╞í sß╗ƒ n├áy." };
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu của cơ sở này." };
 
             if (tour.Status != TournamentStatus.OPEN)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Bß║úng ─æß║Ñu kh├┤ng ß╗ƒ trß║íng th├íi mß╗ƒ ─æ─âng k├╜." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Bảng đấu không ở trạng thái mở đăng ký." };
 
             if (!tour.ParentTournamentId.HasValue)
             {
                 var hasChildren = await _context.Tournaments.AnyAsync(t => t.ParentTournamentId == tournamentId && !t.IsDeleted);
                 if (hasChildren)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vui l├▓ng th├¬m vß║¡n ─æß╗Öng vi├¬n v├áo bß║úng ─æß║Ñu con cß╗Ñ thß╗â." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng thêm vận động viên vào bảng đấu con cụ thể." };
             }
 
             if (tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS)
             {
                 if (!request.TeamId.HasValue)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vui l├▓ng chß╗ìn ─Éß╗Öi (teamId) ─æß╗â th├¬m v├áo bß║úng ─æß║Ñu thß╗â thß╗⌐c ─æß╗Öi/─æ├┤i cß╗æ ─æß╗ïnh." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn Đội (teamId) để thêm vào bảng đấu thể thức đội/đôi cố định." };
 
                 var team = await _context.Teams
                     .Include(t => t.Members).ThenInclude(m => m.Account)
                     .FirstOrDefaultAsync(t => t.Id == request.TeamId.Value && !t.IsDeleted);
 
                 if (team == null)
-                    return new ApiResponse<object?> { StatusCode = 404, Message = "─Éß╗Öi thi ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Đội thi đấu không tồn tại." };
 
                 if (team.IsLocked)
                     return new ApiResponse<object?> { StatusCode = 403, Message = $"Đội '{team.Name}' đang bị Quản trị viên khóa, không thể thêm vào giải đấu." };
@@ -503,7 +503,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .AnyAsync(p => p.TournamentId == tournamentId && p.TeamId == team.Id && !p.IsDeleted);
 
                 if (teamAlreadyJoined)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = $"─Éß╗Öi '{team.Name}' ─æ├ú c├│ trong danh s├ích bß║úng ─æß║Ñu n├áy." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Đội '{team.Name}' đã có trong danh sách bảng đấu này." };
 
                 var memberIds = team.Members.Where(m => !m.IsDeleted).Select(m => m.AccountId).ToList();
                 if (!memberIds.Contains(team.CreatedById)) memberIds.Insert(0, team.CreatedById);
@@ -533,7 +533,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Th├¬m ─æß╗Öi '{team.Name}' vß╗¢i {addedParticipants.Count} th├ánh vi├¬n v├áo bß║úng ─æß║Ñu th├ánh c├┤ng.",
+                    Message = $"Thêm đội '{team.Name}' với {addedParticipants.Count} thành viên vào bảng đấu thành công.",
                     Data = new
                     {
                         teamId = team.Id,
@@ -555,13 +555,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 if (user == null)
-                    return new ApiResponse<object?> { StatusCode = 404, Message = "Kh├┤ng t├¼m thß║Ñy th├┤ng tin vß║¡n ─æß╗Öng vi├¬n (vui l├▓ng cung cß║Ñp userId hoß║╖c phone hß╗úp lß╗ç)." };
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin vận động viên (vui lòng cung cấp userId hoặc phone hợp lệ)." };
 
                 var alreadyJoined = await _context.TournamentParticipants
                     .AnyAsync(p => p.TournamentId == tournamentId && p.UserId == user.Id && !p.IsDeleted);
 
                 if (alreadyJoined)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Vß║¡n ─æß╗Öng vi├¬n '{user.FullName}' ─æ├ú c├│ trong danh s├ích bß║úng ─æß║Ñu n├áy." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Vận động viên '{user.FullName}' đã có trong danh sách bảng đấu này." };
 
                 var pId = Guid.NewGuid();
                 var participant = new TournamentParticipant
@@ -582,7 +582,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Th├¬m vß║¡n ─æß╗Öng vi├¬n '{user.FullName}' v├áo bß║úng ─æß║Ñu th├ánh c├┤ng.",
+                    Message = $"Thêm vận động viên '{user.FullName}' vào bảng đấu thành công.",
                     Data = new
                     {
                         participantId = pId,
@@ -601,13 +601,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
 
             if (tour == null)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Bß║úng ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Bảng đấu không tồn tại." };
 
             if (tour.Facility.OwnerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün quß║ún l├╜ giß║úi ─æß║Ñu cß╗ºa c╞í sß╗ƒ n├áy." };
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu của cơ sở này." };
 
             if (tour.Status != TournamentStatus.OPEN)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Kh├┤ng thß╗â x├│a ng╞░ß╗¥i tham gia khi giß║úi ─æß║Ñu ─æ├ú chß╗æt s╞í ─æß╗ô nh├ính hoß║╖c ─æang diß╗àn ra." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Không thể xóa người tham gia khi giải đấu đã chốt sơ đồ nhánh hoặc đang diễn ra." };
 
             var participant = await _context.TournamentParticipants
                 .Include(p => p.User)
@@ -615,7 +615,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(p => p.Id == participantId && p.TournamentId == tournamentId && !p.IsDeleted);
 
             if (participant == null)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Kh├┤ng t├¼m thß║Ñy ng╞░ß╗¥i tham gia trong bß║úng ─æß║Ñu n├áy." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy người tham gia trong bảng đấu này." };
 
             if (participant.TeamId.HasValue)
             {
@@ -637,11 +637,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             await _context.SaveChangesAsync();
 
-            var displayName = participant.Team?.Name ?? participant.User?.FullName ?? "Ng╞░ß╗¥i tham gia";
+            var displayName = participant.Team?.Name ?? participant.User?.FullName ?? "Người tham gia";
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = $"─É├ú x├│a '{displayName}' khß╗Åi danh s├ích bß║úng ─æß║Ñu th├ánh c├┤ng."
+                Message = $"Đã xóa '{displayName}' khỏi danh sách bảng đấu thành công."
             };
         }
 
@@ -652,10 +652,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
 
             if (tour == null)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Bß║úng ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Bảng đấu không tồn tại." };
 
             if (tour.Facility.OwnerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün quß║ún l├╜ giß║úi ─æß║Ñu cß╗ºa c╞í sß╗ƒ n├áy." };
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu của cơ sở này." };
 
             Guid targetParticipantId = Guid.Empty;
 
@@ -682,7 +682,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             if (targetParticipantId == Guid.Empty)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Vui l├▓ng cung cß║Ñp m├ú QR v├⌐ hoß║╖c ID ng╞░ß╗¥i tham gia (participantId) hß╗úp lß╗ç ─æß╗â ─æiß╗âm danh." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng cung cấp mã QR vé hoặc ID người tham gia (participantId) hợp lệ để điểm danh." };
 
             var participant = await _context.TournamentParticipants
                 .Include(p => p.User)
@@ -691,7 +691,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(p => p.Id == targetParticipantId && p.TournamentId == tournamentId && !p.IsDeleted);
 
             if (participant == null)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Kh├┤ng t├¼m thß║Ñy th├┤ng tin ─æ─âng k├╜ hß╗úp lß╗ç trong bß║úng ─æß║Ñu n├áy." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin đăng ký hợp lệ trong bảng đấu này." };
 
             if (participant.IsCheckedIn || participant.PaymentStatus == PaymentStatus.CHECKED_IN)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Người tham gia này đã được điểm danh trước đó." };
@@ -713,11 +713,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             await _context.SaveChangesAsync();
 
-            var displayName = participant.User?.FullName ?? participant.Team?.Name ?? "V─ÉV";
+            var displayName = participant.User?.FullName ?? participant.Team?.Name ?? "VĐV";
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = $"─Éiß╗âm danh th├ánh c├┤ng cho '{displayName}'.",
+                Message = $"Điểm danh thành công cho '{displayName}'.",
                 Data = new
                 {
                     participantId = participant.Id,
@@ -807,7 +807,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
 
                 if (tour == null)
-                    return new ApiResponse<object?> { StatusCode = 404, Message = "Giß║úi ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
 
                 var category = await _context.SportCategories.FirstOrDefaultAsync(c => c.Id == tour.CategoryId);
 
@@ -929,7 +929,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
 
                 if (tour == null)
-                    return new ApiResponse<object?> { StatusCode = 404, Message = "Giß║úi ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
 
                 var targetIds = new List<Guid> { tournamentId };
                 if (!tour.ParentTournamentId.HasValue)
@@ -984,9 +984,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var tour = await _tourRepo.GetByIdAsync(tournamentId);
             if (tour == null || tour.IsDeleted)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Giß║úi ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
 
-            // 1. Chß║╖n ─æ─âng k├╜ nhß║ºm v├áo Giß║úi Mß║╣
+            // 1. Chặn đăng ký nhầm vào Giải Mẹ
             if (!tour.ParentTournamentId.HasValue)
             {
                 var hasChildren = await _context.Tournaments.AnyAsync(t => t.ParentTournamentId == tournamentId && !t.IsDeleted);
@@ -995,16 +995,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<object?>
                     {
                         StatusCode = 400,
-                        Message = "─É├óy l├á giß║úi ─æß║Ñu tß╗òng. Vui l├▓ng chß╗ìn mß╗Öt bß║úng ─æß║Ñu con cß╗Ñ thß╗â (─É╞ín nam, ─É├┤i nam nß╗», B├│ng ─æ├í,...) ─æß╗â ─æ─âng k├╜!"
+                        Message = "Đây là giải đấu tổng. Vui lòng chọn một bảng đấu con cụ thể (Đơn nam, Đôi nam nữ, Bóng đá,...) để đăng ký!"
                     };
                 }
             }
 
-            // 2. Kiß╗âm tra trß║íng th├íi giß║úi ─æß║Ñu
+            // 2. Kiểm tra trạng thái giải đấu
             if (tour.Status != TournamentStatus.OPEN)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Giß║úi ─æß║Ñu kh├┤ng ß╗ƒ trß║íng th├íi mß╗ƒ ─æ─âng k├╜ (─æ├ú chß╗æt danh s├ích hoß║╖c ─æ├ú diß╗àn ra)." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu không ở trạng thái mở đăng ký (đã chốt danh sách hoặc đã diễn ra)." };
 
-            // 3. Kiß╗âm tra thß╗â thß╗⌐c thi ─æß║Ñu (─Éß║Ñu ─æ╞ín / ─Éß║Ñu ─æß╗Öi cß╗æ ─æß╗ïnh / ─É├┤i ngß║½u nhi├¬n)
+            // 3. Kiểm tra thể thức thi đấu (Đấu đơn / Đấu đội cố định / Đôi ngẫu nhiên)
             if (tour.CategoryType == TournamentCategoryType.SINGLES)
             {
                 if (teamId.HasValue)
@@ -1012,15 +1012,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<object?>
                     {
                         StatusCode = 400,
-                        Message = "Bß║úng ─æß║Ñu ─æ╞ín (SINGLES) chß╗ë d├ánh cho c├í nh├ón ─æ─âng k├╜ tham gia. Vui l├▓ng kh├┤ng chß╗ìn ─Éß╗Öi!"
+                        Message = "Bảng đấu đơn (SINGLES) chỉ dành cho cá nhân đăng ký tham gia. Vui lòng không chọn Đội!"
                     };
                 }
 
-                // Kiß╗âm tra c├í nh├ón ─æ─âng k├╜ tr├╣ng
+                // Kiểm tra cá nhân đăng ký trùng
                 var alreadyJoined = await _context.TournamentParticipants
                     .AnyAsync(p => p.TournamentId == tournamentId && p.UserId == userId && !p.IsDeleted);
                 if (alreadyJoined)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Bß║ín ─æ├ú ─æ─âng k├╜ tham gia bß║úng ─æß║Ñu n├áy rß╗ôi!" };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Bạn đã đăng ký tham gia bảng đấu này rồi!" };
             }
             else if (tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS)
             {
@@ -1029,56 +1029,56 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<object?>
                     {
                         StatusCode = 400,
-                        Message = "Bß║úng ─æß║Ñu n├áy l├á thß╗â thß╗⌐c ─æß║Ñu ─æß╗Öi / ─æ├┤i cß╗æ ─æß╗ïnh (PREMADE_TEAMS). Vui l├▓ng chß╗ìn hoß║╖c tß║ío ─Éß╗Öi (teamId) ─æß╗â ─æß║íi diß╗çn tham gia!"
+                        Message = "Bảng đấu này là thể thức đấu đội / đôi cố định (PREMADE_TEAMS). Vui lòng chọn hoặc tạo Đội (teamId) để đại diện tham gia!"
                     };
                 }
 
-                // Kiß╗âm tra Team c├│ tß╗ôn tß║íi kh├┤ng
+                // Kiểm tra Team có tồn tại không
                 var team = await _context.Teams
                     .Include(t => t.Members)
                     .FirstOrDefaultAsync(t => t.Id == teamId.Value && !t.IsDeleted);
 
                 if (team == null)
-                    return new ApiResponse<object?> { StatusCode = 404, Message = "─Éß╗Öi ─æ╞░ß╗úc chß╗ìn kh├┤ng tß╗ôn tß║íi." };
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Đội được chọn không tồn tại." };
 
                 if (team.IsLocked)
                     return new ApiResponse<object?> { StatusCode = 403, Message = "Đội của bạn đang bị Quản trị viên khóa, không thể đăng ký giải đấu." + (string.IsNullOrEmpty(team.LockedReason) ? "" : $" Lý do: {team.LockedReason}") };
 
-                // Kiß╗âm tra ng╞░ß╗¥i ─æ─âng k├╜ c├│ thuß╗Öc ─æß╗Öi n├áy kh├┤ng
+                // Kiểm tra người đăng ký có thuộc đội này không
                 var isTeamMember = team.CreatedById == userId || team.Members.Any(m => m.AccountId == userId && !m.IsDeleted);
                 if (!isTeamMember)
                 {
                     return new ApiResponse<object?>
                     {
                         StatusCode = 403,
-                        Message = "Bß║ín kh├┤ng phß║úi l├á ─æß╗Öi tr╞░ß╗ƒng hoß║╖c th├ánh vi├¬n cß╗ºa ─æß╗Öi n├áy, kh├┤ng thß╗â ─æß║íi diß╗çn ─æß╗Öi ─æ─âng k├╜!"
+                        Message = "Bạn không phải là đội trưởng hoặc thành viên của đội này, không thể đại diện đội đăng ký!"
                     };
                 }
 
-                // Kiß╗âm tra ─æß╗Öi n├áy ─æ├ú ─æ─âng k├╜ bß║úng n├áy ch╞░a
+                // Kiểm tra đội này đã đăng ký bảng này chưa
                 var teamAlreadyJoined = await _context.TournamentParticipants
                     .AnyAsync(p => p.TournamentId == tournamentId && p.TeamId == teamId.Value && !p.IsDeleted);
                 if (teamAlreadyJoined)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = $"─Éß╗Öi '{team.Name}' ─æ├ú ─æ─âng k├╜ tham gia bß║úng ─æß║Ñu n├áy rß╗ôi!" };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Đội '{team.Name}' đã đăng ký tham gia bảng đấu này rồi!" };
             }
             else if (tour.CategoryType == TournamentCategoryType.RANDOM_DOUBLES)
             {
                 if (teamId.HasValue)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Bß║úng ─æß║Ñu gh├⌐p ─æ├┤i ngß║½u nhi├¬n bß║»t buß╗Öc phß║úi ─æ─âng k├╜ c├í nh├ón! (BTC sß║╜ chia cß║╖p sau khi chß╗æt danh s├ích)." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Bảng đấu ghép đôi ngẫu nhiên bắt buộc phải đăng ký cá nhân! (BTC sẽ chia cặp sau khi chốt danh sách)." };
 
                 var alreadyJoined = await _context.TournamentParticipants
                     .AnyAsync(p => p.TournamentId == tournamentId && p.UserId == userId && !p.IsDeleted);
                 if (alreadyJoined)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Bß║ín ─æ├ú ─æ─âng k├╜ tham gia bß║úng ─æß║Ñu n├áy rß╗ôi!" };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Bạn đã đăng ký tham gia bảng đấu này rồi!" };
             }
 
-            // 4. Kiß╗âm tra giß╗¢i hß║ín sß╗æ l╞░ß╗úng (MaxParticipants) - Chß╗æng overbooking
+            // 4. Kiểm tra giới hạn số lượng (MaxParticipants) - Chống overbooking
             if (tour.MaxParticipants > 0)
             {
                 int currentCount;
                 if (tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS)
                 {
-                    // Vß╗¢i thß╗â thß╗⌐c ─æß║Ñu ─æß╗Öi/─æ├┤i, sß╗æ l╞░ß╗úng t├¡nh theo sß╗æ ─Éß╗Öi tham gia
+                    // Với thể thức đấu đội/đôi, số lượng tính theo số Đội tham gia
                     currentCount = await _context.TournamentParticipants
                         .Where(p => p.TournamentId == tournamentId && !p.IsDeleted)
                         .Select(p => p.TeamId ?? p.Id)
@@ -1093,26 +1093,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (currentCount >= tour.MaxParticipants)
                 {
-                    var label = (tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS) ? "─æß╗Öi" : "ng╞░ß╗¥i";
-                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Bß║úng ─æß║Ñu ─æ├ú ─æß╗º sß╗æ l╞░ß╗úng {label} ─æ─âng k├╜ tß╗æi ─æa!" };
+                    var label = (tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS) ? "đội" : "người";
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Bảng đấu đã đủ số lượng {label} đăng ký tối đa!" };
                 }
             }
 
-            // 5. Kiß╗âm tra sß╗æ d╞░ v├¡
+            // 5. Kiểm tra số dư ví
             var wallet = await _walletRepo.GetOrCreateWalletAsync(userId);
             if (tour.EntryFee > 0 && wallet.Balance < tour.EntryFee)
             {
                 return new ApiResponse<object?>
                 {
                     StatusCode = 400,
-                    Message = $"Sß╗æ d╞░ v├¡ kh├┤ng ─æß╗º. Cß║ºn {tour.EntryFee:N0} VN─É nh╞░ng sß╗æ d╞░ hiß╗çn tß║íi l├á {wallet.Balance:N0} VN─É."
+                    Message = $"Số dư ví không đủ. Cần {tour.EntryFee:N0} VNĐ nhưng số dư hiện tại là {wallet.Balance:N0} VNĐ."
                 };
             }
 
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
-                // Trß╗½ Balance v├á ─æ├│ng b─âng v├áo FrozenBalance
+                // Trừ Balance và đóng băng vào FrozenBalance
                 if (tour.EntryFee > 0)
                 {
                     wallet.Balance -= tour.EntryFee;
@@ -1207,7 +1207,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = "─É─âng k├╜ tham gia giß║úi ─æß║Ñu th├ánh c├┤ng.",
+                    Message = "Đăng ký tham gia giải đấu thành công.",
                     Data = new
                     {
                         participantId = callerParticipantId,
@@ -1237,7 +1237,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .FirstOrDefaultAsync(p => p.TournamentId == tournamentId && (p.UserId == userId || (p.Team != null && p.Team.CreatedById == userId)) && !p.IsDeleted);
 
                 if (participant == null)
-                    return new ApiResponse<object?> { StatusCode = 404, Message = "Bß║ín ch╞░a ─æ─âng k├╜ tham gia giß║úi ─æß║Ñu n├áy hoß║╖c v├⌐ ─æ├ú bß╗ï hß╗ºy." };
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Bạn chưa đăng ký tham gia giải đấu này hoặc vé đã bị hủy." };
 
                 var qrCode = $"TOURNAMENT:{participant.TournamentId}:{participant.Id}:{userId}";
 
@@ -1258,7 +1258,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     TournamentStatus = participant.Tournament.Status.ToString()
                 };
 
-                return new ApiResponse<object?> { StatusCode = 200, Message = "Lß║Ñy m├ú QR v├⌐ tham dß╗▒ th├ánh c├┤ng.", Data = ticket };
+                return new ApiResponse<object?> { StatusCode = 200, Message = "Lấy mã QR vé tham dự thành công.", Data = ticket };
             }
             catch (Exception ex)
             {
@@ -1274,16 +1274,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(p => p.TournamentId == tournamentId && (p.UserId == userId || (p.Team != null && p.Team.CreatedById == userId)) && !p.IsDeleted);
 
             if (participant == null)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Kh├┤ng t├¼m thß║Ñy th├┤ng tin ─æ─âng k├╜ giß║úi ─æß║Ñu cß╗ºa bß║ín." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin đăng ký giải đấu của bạn." };
 
             var tour = participant.Tournament;
             if (tour.Status != TournamentStatus.OPEN)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Kh├┤ng thß╗â hß╗ºy ─æ─âng k├╜ v├¼ giß║úi ─æß║Ñu ─æ├ú chß╗æt s╞í ─æß╗ô nh├ính hoß║╖c ─æang diß╗àn ra." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Không thể hủy đăng ký vì giải đấu đã chốt sơ đồ nhánh hoặc đang diễn ra." };
 
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
-                // Ho├án tiß╗ün tß╗½ FrozenBalance vß╗ü lß║íi Balance cho ng╞░ß╗¥i ─æ├ú thanh to├ín
+                // Hoàn tiền từ FrozenBalance về lại Balance cho người đã thanh toán
                 if (participant.PaymentStatus == PaymentStatus.PAID && tour.EntryFee > 0 && participant.UserId.HasValue)
                 {
                     var payerId = participant.UserId.Value;
@@ -1304,7 +1304,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     });
                 }
 
-                // Nß║┐u l├á ─æß║Ñu ─æß╗Öi, hß╗ºy tß║Ñt cß║ú th├ánh vi├¬n cß╗ºa ─æß╗Öi trong bß║úng ─æß║Ñu n├áy
+                // Nếu là đấu đội, hủy tất cả thành viên của đội trong bảng đấu này
                 if (participant.TeamId.HasValue)
                 {
                     var teamParticipants = await _context.TournamentParticipants
@@ -1327,7 +1327,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
-                return new ApiResponse<object?> { StatusCode = 200, Message = "Hß╗ºy ─æ─âng k├╜ v├á ho├án lß╗ç ph├¡ th├ánh c├┤ng." };
+                return new ApiResponse<object?> { StatusCode = 200, Message = "Hủy đăng ký và hoàn lệ phí thành công." };
             }
             catch (Exception ex)
             {
@@ -1417,7 +1417,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .FirstOrDefaultAsync(m => m.Id == matchId && !m.IsDeleted);
 
                 if (match == null)
-                    return new ApiResponse<object?> { StatusCode = 404, Message = "Trß║¡n ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Trận đấu không tồn tại." };
 
                 var category = await _context.SportCategories.FirstOrDefaultAsync(c => c.Id == match.Tournament.CategoryId);
 
@@ -1479,17 +1479,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(m => m.Id == matchId && !m.IsDeleted);
 
             if (match == null)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Trß║¡n ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Trận đấu không tồn tại." };
 
-            // Ph├ón quyß╗ün: Chß╗ë CourtOwner sß╗ƒ hß╗»u c╞í sß╗ƒ thß╗â thao n├áy mß╗¢i ─æ╞░ß╗úc cß║¡p nhß║¡t ─æiß╗âm
+            // Phân quyền: Chỉ CourtOwner sở hữu cơ sở thể thao này mới được cập nhật điểm
             if (match.Tournament.Facility.OwnerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün cß║¡p nhß║¡t ─æiß╗âm cho trß║¡n ─æß║Ñu cß╗ºa giß║úi c╞í sß╗ƒ n├áy." };
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền cập nhật điểm cho trận đấu của giải cơ sở này." };
 
-            // Kiß╗âm tra hai ─æß║Ñu thß╗º ─æ├ú sß║╡n s├áng thi ─æß║Ñu ch╞░a
+            // Kiểm tra hai đấu thủ đã sẵn sàng thi đấu chưa
             if (!match.Participant1Id.HasValue || !match.Participant2Id.HasValue)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Trß║¡n ─æß║Ñu ch╞░a sß║╡n s├áng ─æß╗â nhß║¡p ─æiß╗âm v├¼ ch╞░a x├íc ─æß╗ïnh ─æß╗º 2 ─æß║Ñu thß╗º tß╗½ v├▓ng tr╞░ß╗¢c." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Trận đấu chưa sẵn sàng để nhập điểm vì chưa xác định đủ 2 đấu thủ từ vòng trước." };
 
-            // Kiß╗âm tra trß║íng th├íi trß║¡n ─æß║Ñu
+            // Kiểm tra trạng thái trận đấu
             if (match.Status == "FINISHED")
             {
                 if (match.MatchIndex > 1)
@@ -1498,16 +1498,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     var nextMatch = await _bracketRepo.GetMatchByIndexAsync(match.TournamentId, nextMatchIndex);
                     if (nextMatch != null && nextMatch.Status == "FINISHED")
                     {
-                        return new ApiResponse<object?> { StatusCode = 400, Message = "Kh├┤ng thß╗â chß╗ënh sß╗¡a ─æiß╗âm v├¼ v├▓ng ─æß║Ñu tiß║┐p theo ─æ├ú diß╗àn ra v├á kß║┐t th├║c." };
+                        return new ApiResponse<object?> { StatusCode = 400, Message = "Không thể chỉnh sửa điểm vì vòng đấu tiếp theo đã diễn ra và kết thúc." };
                     }
                 }
                 else
                 {
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Trß║¡n Chung kß║┐t ─æ├ú kß║┐t th├║c v├á giß║úi ─æß║Ñu ─æ├ú trao th╞░ß╗ƒng ho├án tß║Ñt." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Trận Chung kết đã kết thúc và giải đấu đã trao thưởng hoàn tất." };
                 }
             }
 
-            // Chuß║⌐n h├│a danh s├ích ─æiß╗âm c├íc hiß╗çp (Hß╗ù trß╗ú cß║ú format sets[] lß║½n scoreP1/scoreP2)
+            // Chuẩn hóa danh sách điểm các hiệp (Hỗ trợ cả format sets[] lẫn scoreP1/scoreP2)
             var sets = request.Sets?.Where(s => s != null).ToList() ?? new List<MatchSetScoreDto>();
             if (!sets.Any())
             {
@@ -1522,19 +1522,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
                 else
                 {
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vui l├▓ng nhß║¡p ─æiß╗âm sß╗æ c├íc hiß╗çp ─æß║Ñu (Sets hoß║╖c ScoreP1, ScoreP2)." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng nhập điểm số các hiệp đấu (Sets hoặc ScoreP1, ScoreP2)." };
                 }
             }
 
-            // Lß║Ñy th├┤ng tin m├┤n thß╗â thao ─æß╗â ├íp dß╗Ñng luß║¡t t├¡nh ─æiß╗âm
+            // Lấy thông tin môn thể thao để áp dụng luật tính điểm
             var category = await _context.SportCategories.FirstOrDefaultAsync(c => c.Id == match.Tournament.CategoryId);
             string? sportName = category?.Name;
 
-            // Validate ─æiß╗âm sß╗æ tß╗½ng hiß╗çp theo luß║¡t cß╗ºa tß╗½ng m├┤n thß╗â thao
+            // Validate điểm số từng hiệp theo luật của từng môn thể thao
             for (int i = 0; i < sets.Count; i++)
             {
                 var s = sets[i];
-                s.SetNumber = i + 1; // ─Éß║úm bß║úo sß╗æ thß╗⌐ tß╗▒ hiß╗çp 1, 2, 3...
+                s.SetNumber = i + 1; // Đảm bảo số thứ tự hiệp 1, 2, 3...
                 var validationError = ValidateScoreForSport(sportName, s.ScoreP1, s.ScoreP2, s.SetNumber);
                 if (validationError != null)
                 {
@@ -1542,7 +1542,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
             }
 
-            // T├¡nh sß╗æ hiß╗çp thß║»ng cß╗ºa mß╗ùi b├¬n
+            // Tính số hiệp thắng của mỗi bên
             int setsWonP1 = sets.Count(s => s.ScoreP1 > s.ScoreP2);
             int setsWonP2 = sets.Count(s => s.ScoreP2 > s.ScoreP1);
 
@@ -1551,23 +1551,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 400,
-                    Message = $"Tß╗òng sß╗æ hiß╗çp thß║»ng cß╗ºa hai ─æß║Ñu thß╗º ─æang h├▓a ({setsWonP1} - {setsWonP2}). Trong giß║úi ─æß║Ñu loß║íi trß╗▒c tiß║┐p (Knockout), kß║┐t quß║ú trß║¡n ─æß║Ñu kh├┤ng thß╗â h├▓a."
+                    Message = $"Tổng số hiệp thắng của hai đấu thủ đang hòa ({setsWonP1} - {setsWonP2}). Trong giải đấu loại trực tiếp (Knockout), kết quả trận đấu không thể hòa."
                 };
             }
 
-            // Tß╗▒ ─æß╗Öng suy ra b├¬n chiß║┐n thß║»ng thß╗▒c tß║┐
+            // Tự động suy ra bên chiến thắng thực tế
             Guid actualWinnerId = (setsWonP1 > setsWonP2) ? match.Participant1Id.Value : match.Participant2Id.Value;
 
-            // Nß║┐u ng╞░ß╗¥i d├╣ng c├│ gß╗¡i WinnerId l├¬n, kiß╗âm tra xem c├│ khß╗¢p vß╗¢i kß║┐t quß║ú ─æiß╗âm sß╗æ kh├┤ng
+            // Nếu người dùng có gửi WinnerId lên, kiểm tra xem có khớp với kết quả điểm số không
             if (request.WinnerId.HasValue && request.WinnerId.Value != actualWinnerId)
             {
-                var p1Name = mParticipantDisplayName(match.Participant1) ?? "─Éß║Ñu thß╗º 1";
-                var p2Name = mParticipantDisplayName(match.Participant2) ?? "─Éß║Ñu thß╗º 2";
+                var p1Name = mParticipantDisplayName(match.Participant1) ?? "Đấu thủ 1";
+                var p2Name = mParticipantDisplayName(match.Participant2) ?? "Đấu thủ 2";
                 var expectedWinner = (actualWinnerId == match.Participant1Id.Value) ? p1Name : p2Name;
                 return new ApiResponse<object?>
                 {
                     StatusCode = 400,
-                    Message = $"─Éß║Ñu thß╗º thß║»ng ─æ╞░ß╗úc chß╗ë ─æß╗ïnh kh├┤ng hß╗úp lß╗ç. Theo ─æiß╗âm c├íc hiß╗çp ({setsWonP1} - {setsWonP2}), b├¬n chiß║┐n thß║»ng phß║úi l├á '{expectedWinner}'."
+                    Message = $"Đấu thủ thắng được chỉ định không hợp lệ. Theo điểm các hiệp ({setsWonP1} - {setsWonP2}), bên chiến thắng phải là '{expectedWinner}'."
                 };
             }
 
@@ -1577,14 +1577,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 match.WinnerId = actualWinnerId;
                 match.Status = "FINISHED";
 
-                // X├│a chi tiß║┐t ─æiß╗âm c┼⌐ nß║┐u ─æ├ú tß╗½ng nhß║¡p
+                // Xóa chi tiết điểm cũ nếu đã từng nhập
                 var existingScores = await _context.MatchScoreDetails.Where(s => s.BracketMatchId == matchId).ToListAsync();
                 if (existingScores.Any())
                 {
                     _context.MatchScoreDetails.RemoveRange(existingScores);
                 }
 
-                // L╞░u chi tiß║┐t ─æiß╗âm tß╗½ng hiß╗çp
+                // Lưu chi tiết điểm từng hiệp
                 foreach (var s in sets)
                 {
                     _context.MatchScoreDetails.Add(new MatchScoreDetail
@@ -1597,7 +1597,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     });
                 }
 
-                // Tiß║┐n ─æß╗Öi thß║»ng l├¬n v├▓ng tiß║┐p theo trong c├óy nhß╗ï ph├ón (Binary Tree Bracket)
+                // Tiến đội thắng lên vòng tiếp theo trong cây nhị phân (Binary Tree Bracket)
                 if (match.MatchIndex > 1)
                 {
                     int nextMatchIndex = match.MatchIndex / 2; // Floor division
@@ -1616,13 +1616,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
                 else
                 {
-                    // MatchIndex == 1 (Trß║¡n Chung kß║┐t - Final) -> Tß╗▒ ─æß╗Öng trao th╞░ß╗ƒng v├á ─æ├│ng giß║úi!
+                    // MatchIndex == 1 (Trận Chung kết - Final) -> Tự động trao thưởng và đóng giải!
                     var prizes = await _context.TournamentPrizes
                         .Where(p => p.TournamentId == match.TournamentId && !p.IsDeleted)
                         .ToListAsync();
 
-                    // Trao giß║úi Nhß║Ñt (1st)
-                    var firstPrize = prizes.FirstOrDefault(p => p.Position == "1st" || p.Position == "1" || p.Position.ToLower().Contains("nhß║Ñt"));
+                    // Trao giải Nhất (1st)
+                    var firstPrize = prizes.FirstOrDefault(p => p.Position == "1st" || p.Position == "1" || p.Position.ToLower().Contains("nhất"));
                     if (firstPrize != null && firstPrize.RewardAmount > 0)
                     {
                         var winner = await _context.TournamentParticipants.FirstOrDefaultAsync(p => p.Id == actualWinnerId && !p.IsDeleted);
@@ -1632,8 +1632,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         }
                     }
 
-                    // Trao giß║úi Nh├¼ (2nd) - D├ánh cho ─æß║Ñu thß╗º vß╗ü nh├¼ trß║¡n Chung kß║┐t
-                    var secondPrize = prizes.FirstOrDefault(p => p.Position == "2nd" || p.Position == "2" || p.Position.ToLower().Contains("nh├¼"));
+                    // Trao giải Nhì (2nd) - Dành cho đấu thủ về nhì trận Chung kết
+                    var secondPrize = prizes.FirstOrDefault(p => p.Position == "2nd" || p.Position == "2" || p.Position.ToLower().Contains("nhì"));
                     if (secondPrize != null && secondPrize.RewardAmount > 0)
                     {
                         Guid runnerUpId = (actualWinnerId == match.Participant1Id) ? match.Participant2Id!.Value : match.Participant1Id!.Value;
@@ -1644,7 +1644,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         }
                     }
 
-                    // ─É├│ng giß║úi ─æß║Ñu: Chuyß╗ân Tournament.Status = FINISHED
+                    // Đóng giải đấu: Chuyển Tournament.Status = FINISHED
                     var tour = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == match.TournamentId && !t.IsDeleted);
                     if (tour != null)
                     {
@@ -1679,14 +1679,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
                 }
 
-                var p1Str = mParticipantDisplayName(match.Participant1) ?? "─Éß║Ñu thß╗º 1";
-                var p2Str = mParticipantDisplayName(match.Participant2) ?? "─Éß║Ñu thß╗º 2";
+                var p1Str = mParticipantDisplayName(match.Participant1) ?? "Đấu thủ 1";
+                var p2Str = mParticipantDisplayName(match.Participant2) ?? "Đấu thủ 2";
                 var winnerStr = (actualWinnerId == match.Participant1Id) ? p1Str : p2Str;
 
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Cß║¡p nhß║¡t tß╗ë sß╗æ th├ánh c├┤ng. '{winnerStr}' chiß║┐n thß║»ng vß╗¢i tß╗ë sß╗æ hiß╗çp ({setsWonP1} - {setsWonP2}).",
+                    Message = $"Cập nhật tỉ số thành công. '{winnerStr}' chiến thắng với tỉ số hiệp ({setsWonP1} - {setsWonP2}).",
                     Data = new
                     {
                         matchId = match.Id,
@@ -1708,14 +1708,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Ph├ón chia giß║úi ng├ón giß║úi th╞░ß╗ƒng: ─Éß║Ñu ─æ╞ín trao trß╗▒c tiß║┐p cho V─ÉV, ─Éß║Ñu ─æß╗Öi chia ─æß╗üu cho c├íc th├ánh vi├¬n trong ─æß╗Öi
+        /// Phân chia giải ngân giải thưởng: Đấu đơn trao trực tiếp cho VĐV, Đấu đội chia đều cho các thành viên trong đội
         /// </summary>
         private async Task DistributePrizePayoutAsync(Guid tournamentId, TournamentParticipant participant, decimal totalPrizeAmount, string prizeStatus)
         {
             var existingPayout = await _context.Transactions
                 .AnyAsync(t => t.ReferenceId == tournamentId && t.Type == TransactionType.PAYOUT && t.Status == prizeStatus);
 
-            if (existingPayout) return; // Chß╗æng nhß║¡n ─æ├║p tiß╗ün th╞░ß╗ƒng
+            if (existingPayout) return; // Chống nhận đúp tiền thưởng
 
             if (participant.TeamId.HasValue)
             {
@@ -1773,17 +1773,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(m => m.Id == matchId && !m.IsDeleted);
 
             if (match == null)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Trß║¡n ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Trận đấu không tồn tại." };
 
             if (match.Tournament.Facility.OwnerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bß║ín kh├┤ng c├│ quyß╗ün ph├ón s├ón cho trß║¡n ─æß║Ñu cß╗ºa c╞í sß╗ƒ n├áy." };
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền phân sân cho trận đấu của cơ sở này." };
 
             var courtSlot = await _context.CourtSlots.Include(s => s.Court).FirstOrDefaultAsync(s => s.Id == courtSlotId && !s.IsDeleted);
             if (courtSlot == null)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Khung giß╗¥ / S├ón ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Khung giờ / Sân đấu không tồn tại." };
 
             if (courtSlot.Court.FacilityId != match.Tournament.FacilityId)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "S├ón ─æß║Ñu ─æ╞░ß╗úc chß╗ìn kh├┤ng thuß╗Öc c╞í sß╗ƒ tß╗ò chß╗⌐c giß║úi n├áy." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Sân đấu được chọn không thuộc cơ sở tổ chức giải này." };
 
             match.CourtSlotId = courtSlotId;
             _context.BracketMatches.Update(match);
@@ -1792,7 +1792,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = "Ph├ón s├ón thi ─æß║Ñu cho trß║¡n th├ánh c├┤ng.",
+                Message = "Phân sân thi đấu cho trận thành công.",
                 Data = new
                 {
                     matchId = match.Id,
@@ -1805,102 +1805,102 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Bß╗Ö thß║⌐m ─æß╗ïnh luß║¡t ─æiß╗âm sß╗æ theo tß╗½ng m├┤n thß╗â thao (Cß║ºu l├┤ng, B├│ng rß╗ò, B├│ng ─æ├í, Pickleball, B├│ng b├án, Tennis, v.v.)
+        /// Bộ thẩm định luật điểm số theo từng môn thể thao (Cầu lông, Bóng rổ, Bóng đá, Pickleball, Bóng bàn, Tennis, v.v.)
         /// </summary>
         private static string? ValidateScoreForSport(string? sportName, int scoreP1, int scoreP2, int setNumber)
         {
             if (scoreP1 < 0 || scoreP2 < 0)
-                return $"Hiß╗çp {setNumber}: ─Éiß╗âm sß╗æ kh├┤ng ─æ╞░ß╗úc l├á sß╗æ ├óm ({scoreP1} - {scoreP2}).";
+                return $"Hiệp {setNumber}: Điểm số không được là số âm ({scoreP1} - {scoreP2}).";
 
             if (scoreP1 == scoreP2)
-                return $"Hiß╗çp {setNumber}: ─Éiß╗âm sß╗æ hai b├¬n kh├┤ng thß╗â bß║▒ng nhau ({scoreP1} - {scoreP2}). Trong thß╗â thß╗⌐c loß║íi trß╗▒c tiß║┐p, mß╗ùi hiß╗çp bß║»t buß╗Öc phß║úi c├│ b├¬n chiß║┐n thß║»ng.";
+                return $"Hiệp {setNumber}: Điểm số hai bên không thể bằng nhau ({scoreP1} - {scoreP2}). Trong thể thức loại trực tiếp, mỗi hiệp bắt buộc phải có bên chiến thắng.";
 
             var sport = (sportName ?? "").ToLower().Trim();
 
-            // 1. Cß║ºu l├┤ng (Badminton - Luß║¡t BWF)
-            if (sport.Contains("cß║ºu l├┤ng") || sport.Contains("badminton"))
+            // 1. Cầu lông (Badminton - Luật BWF)
+            if (sport.Contains("cầu lông") || sport.Contains("badminton"))
             {
-                // Trß║ºn tß╗æi ─æa 30 ─æiß╗âm (Khi 29-29, ai ─æß║ít 30 ─æiß╗âm tr╞░ß╗¢c sß║╜ thß║»ng 30-29)
+                // Trần tối đa 30 điểm (Khi 29-29, ai đạt 30 điểm trước sẽ thắng 30-29)
                 if (scoreP1 > 30 || scoreP2 > 30)
-                    return $"Hiß╗çp {setNumber}: M├┤n Cß║ºu l├┤ng c├│ ─æiß╗âm sß╗æ tß╗æi ─æa trong 1 hiß╗çp l├á 30 ─æiß╗âm (theo luß║¡t BWF). ─Éiß╗âm nhß║¡p: ({scoreP1} - {scoreP2}).";
+                    return $"Hiệp {setNumber}: Môn Cầu lông có điểm số tối đa trong 1 hiệp là 30 điểm (theo luật BWF). Điểm nhập: ({scoreP1} - {scoreP2}).";
 
                 int maxScore = Math.Max(scoreP1, scoreP2);
                 int minScore = Math.Min(scoreP1, scoreP2);
 
-                // B├¬n thß║»ng phß║úi ─æß║ít tß╗æi thiß╗âu 21 ─æiß╗âm
+                // Bên thắng phải đạt tối thiểu 21 điểm
                 if (maxScore < 21)
-                    return $"Hiß╗çp {setNumber}: M├┤n Cß║ºu l├┤ng y├¬u cß║ºu b├¬n thß║»ng hiß╗çp phß║úi ─æß║ít tß╗æi thiß╗âu 21 ─æiß╗âm. ─Éiß╗âm nhß║¡p: ({scoreP1} - {scoreP2}).";
+                    return $"Hiệp {setNumber}: Môn Cầu lông yêu cầu bên thắng hiệp phải đạt tối thiểu 21 điểm. Điểm nhập: ({scoreP1} - {scoreP2}).";
 
-                // Khi ─æiß╗âm b├¬n thß║»ng l├á 21, b├¬n thua tß╗æi ─æa 19 (c├ích biß╗çt >= 2)
+                // Khi điểm bên thắng là 21, bên thua tối đa 19 (cách biệt >= 2)
                 if (maxScore == 21 && minScore > 19)
-                    return $"Hiß╗çp {setNumber}: M├┤n Cß║ºu l├┤ng khi tß╗╖ sß╗æ 20-20 phß║úi c├ích biß╗çt tß╗æi thiß╗âu 2 ─æiß╗âm mß╗¢i thß║»ng (VD: 22-20). ─Éiß╗âm ({scoreP1} - {scoreP2}) kh├┤ng hß╗úp lß╗ç.";
+                    return $"Hiệp {setNumber}: Môn Cầu lông khi tỷ số 20-20 phải cách biệt tối thiểu 2 điểm mới thắng (VD: 22-20). Điểm ({scoreP1} - {scoreP2}) không hợp lệ.";
 
-                // Khi ─æiß╗âm > 21 v├á < 30, phß║úi c├ích biß╗çt ─æ├║ng 2 ─æiß╗âm
+                // Khi điểm > 21 và < 30, phải cách biệt đúng 2 điểm
                 if (maxScore > 21 && maxScore < 30 && (maxScore - minScore) != 2)
-                    return $"Hiß╗çp {setNumber}: M├┤n Cß║ºu l├┤ng trong loß║ít ─æiß╗âm mß╗ƒ rß╗Öng (tß╗½ 20-20 ─æß║┐n 29-29) b├¬n thß║»ng phß║úi c├ích biß╗çt ─æ├║ng 2 ─æiß╗âm (VD: 22-20, 23-21,...). ─Éiß╗âm ({scoreP1} - {scoreP2}) kh├┤ng hß╗úp lß╗ç.";
+                    return $"Hiệp {setNumber}: Môn Cầu lông trong loạt điểm mở rộng (từ 20-20 đến 29-29) bên thắng phải cách biệt đúng 2 điểm (VD: 22-20, 23-21,...). Điểm ({scoreP1} - {scoreP2}) không hợp lệ.";
 
-                // Khi ─æß║ít 30 ─æiß╗âm, tß╗╖ sß╗æ hß╗úp lß╗ç l├á 30-28 hoß║╖c 30-29
+                // Khi đạt 30 điểm, tỷ số hợp lệ là 30-28 hoặc 30-29
                 if (maxScore == 30 && minScore < 28)
-                    return $"Hiß╗çp {setNumber}: M├┤n Cß║ºu l├┤ng chß╗ë kß║┐t th├║c ß╗ƒ 30 ─æiß╗âm khi c├│ loß║ít Deuce k├⌐o d├ái (tß╗╖ sß╗æ 30-28 hoß║╖c 30-29). ─Éiß╗âm ({scoreP1} - {scoreP2}) kh├┤ng hß╗úp lß╗ç.";
+                    return $"Hiệp {setNumber}: Môn Cầu lông chỉ kết thúc ở 30 điểm khi có loạt Deuce kéo dài (tỷ số 30-28 hoặc 30-29). Điểm ({scoreP1} - {scoreP2}) không hợp lệ.";
             }
-            // 2. B├│ng rß╗ò (Basketball)
-            else if (sport.Contains("b├│ng rß╗ò") || sport.Contains("basketball"))
+            // 2. Bóng rổ (Basketball)
+            else if (sport.Contains("bóng rổ") || sport.Contains("basketball"))
             {
-                // B├│ng rß╗ò ─æiß╗âm sß╗æ rß║Ñt cao (VD: 85 - 78, 102 - 95), trß║ºn ─æiß╗âm tß╗æi ─æa 250
+                // Bóng rổ điểm số rất cao (VD: 85 - 78, 102 - 95), trần điểm tối đa 250
                 if (scoreP1 > 250 || scoreP2 > 250)
-                    return $"Hiß╗çp {setNumber}: M├┤n B├│ng rß╗ò ─æiß╗âm sß╗æ tß╗æi ─æa kh├┤ng ─æ╞░ß╗úc v╞░ß╗út qu├í 250 ─æiß╗âm. ─Éiß╗âm nhß║¡p: ({scoreP1} - {scoreP2}).";
+                    return $"Hiệp {setNumber}: Môn Bóng rổ điểm số tối đa không được vượt quá 250 điểm. Điểm nhập: ({scoreP1} - {scoreP2}).";
             }
-            // 3. B├│ng ─æ├í / Futsal (Football / Soccer)
-            else if (sport.Contains("b├│ng ─æ├í") || sport.Contains("football") || sport.Contains("futsal") || sport.Contains("soccer"))
+            // 3. Bóng đá / Futsal (Football / Soccer)
+            else if (sport.Contains("bóng đá") || sport.Contains("football") || sport.Contains("futsal") || sport.Contains("soccer"))
             {
-                // ─Éiß╗âm sß╗æ t├¡nh theo sß╗æ b├án thß║»ng (th╞░ß╗¥ng <= 30 b├án thß║»ng)
+                // Điểm số tính theo số bàn thắng (thường <= 30 bàn thắng)
                 if (scoreP1 > 30 || scoreP2 > 30)
-                    return $"Hiß╗çp {setNumber}: M├┤n B├│ng ─æ├í sß╗æ b├án thß║»ng tß╗æi ─æa kh├┤ng ─æ╞░ß╗úc v╞░ß╗út qu├í 30. ─Éiß╗âm nhß║¡p: ({scoreP1} - {scoreP2}).";
+                    return $"Hiệp {setNumber}: Môn Bóng đá số bàn thắng tối đa không được vượt quá 30. Điểm nhập: ({scoreP1} - {scoreP2}).";
             }
             // 4. Pickleball
             else if (sport.Contains("pickleball"))
             {
                 if (scoreP1 > 30 || scoreP2 > 30)
-                    return $"Hiß╗çp {setNumber}: M├┤n Pickleball ─æiß╗âm sß╗æ tß╗æi ─æa trong 1 hiß╗çp kh├┤ng ─æ╞░ß╗úc v╞░ß╗út qu├í 30 ─æiß╗âm. ─Éiß╗âm nhß║¡p: ({scoreP1} - {scoreP2}).";
+                    return $"Hiệp {setNumber}: Môn Pickleball điểm số tối đa trong 1 hiệp không được vượt quá 30 điểm. Điểm nhập: ({scoreP1} - {scoreP2}).";
 
                 int maxScore = Math.Max(scoreP1, scoreP2);
                 int minScore = Math.Min(scoreP1, scoreP2);
 
                 if (maxScore < 11)
-                    return $"Hiß╗çp {setNumber}: M├┤n Pickleball y├¬u cß║ºu b├¬n thß║»ng phß║úi ─æß║ít tß╗æi thiß╗âu 11 ─æiß╗âm. ─Éiß╗âm nhß║¡p: ({scoreP1} - {scoreP2}).";
+                    return $"Hiệp {setNumber}: Môn Pickleball yêu cầu bên thắng phải đạt tối thiểu 11 điểm. Điểm nhập: ({scoreP1} - {scoreP2}).";
 
                 if (maxScore - minScore < 2 && maxScore < 30)
-                    return $"Hiß╗çp {setNumber}: M├┤n Pickleball y├¬u cß║ºu b├¬n thß║»ng phß║úi c├ích biß╗çt tß╗æi thiß╗âu 2 ─æiß╗âm. ─Éiß╗âm ({scoreP1} - {scoreP2}) kh├┤ng hß╗úp lß╗ç.";
+                    return $"Hiệp {setNumber}: Môn Pickleball yêu cầu bên thắng phải cách biệt tối thiểu 2 điểm. Điểm ({scoreP1} - {scoreP2}) không hợp lệ.";
             }
-            // 5. B├│ng b├án (Table Tennis)
-            else if (sport.Contains("b├│ng b├án") || sport.Contains("table tennis") || sport.Contains("ping pong"))
+            // 5. Bóng bàn (Table Tennis)
+            else if (sport.Contains("bóng bàn") || sport.Contains("table tennis") || sport.Contains("ping pong"))
             {
                 if (scoreP1 > 30 || scoreP2 > 30)
-                    return $"Hiß╗çp {setNumber}: M├┤n B├│ng b├án ─æiß╗âm sß╗æ tß╗æi ─æa trong 1 hiß╗çp kh├┤ng ─æ╞░ß╗úc v╞░ß╗út qu├í 30 ─æiß╗âm. ─Éiß╗âm nhß║¡p: ({scoreP1} - {scoreP2}).";
+                    return $"Hiệp {setNumber}: Môn Bóng bàn điểm số tối đa trong 1 hiệp không được vượt quá 30 điểm. Điểm nhập: ({scoreP1} - {scoreP2}).";
 
                 int maxScore = Math.Max(scoreP1, scoreP2);
                 int minScore = Math.Min(scoreP1, scoreP2);
 
                 if (maxScore < 11)
-                    return $"Hiß╗çp {setNumber}: M├┤n B├│ng b├án y├¬u cß║ºu b├¬n thß║»ng phß║úi ─æß║ít tß╗æi thiß╗âu 11 ─æiß╗âm. ─Éiß╗âm nhß║¡p: ({scoreP1} - {scoreP2}).";
+                    return $"Hiệp {setNumber}: Môn Bóng bàn yêu cầu bên thắng phải đạt tối thiểu 11 điểm. Điểm nhập: ({scoreP1} - {scoreP2}).";
 
                 if (maxScore - minScore < 2 && maxScore < 30)
-                    return $"Hiß╗çp {setNumber}: M├┤n B├│ng b├án y├¬u cß║ºu b├¬n thß║»ng phß║úi c├ích biß╗çt tß╗æi thiß╗âu 2 ─æiß╗âm. ─Éiß╗âm ({scoreP1} - {scoreP2}) kh├┤ng hß╗úp lß╗ç.";
+                    return $"Hiệp {setNumber}: Môn Bóng bàn yêu cầu bên thắng phải cách biệt tối thiểu 2 điểm. Điểm ({scoreP1} - {scoreP2}) không hợp lệ.";
             }
-            // 6. Tennis (Quß║ºn vß╗út)
-            else if (sport.Contains("tennis") || sport.Contains("quß║ºn vß╗út"))
+            // 6. Tennis (Quần vợt)
+            else if (sport.Contains("tennis") || sport.Contains("quần vợt"))
             {
                 if (scoreP1 > 30 || scoreP2 > 30)
-                    return $"Hiß╗çp {setNumber}: M├┤n Tennis ─æiß╗âm sß╗æ kh├┤ng ─æ╞░ß╗úc v╞░ß╗út qu├í 30. ─Éiß╗âm nhß║¡p: ({scoreP1} - {scoreP2}).";
+                    return $"Hiệp {setNumber}: Môn Tennis điểm số không được vượt quá 30. Điểm nhập: ({scoreP1} - {scoreP2}).";
             }
-            // 7. M├┤n kh├íc (General cap)
+            // 7. Môn khác (General cap)
             else
             {
                 if (scoreP1 > 99 || scoreP2 > 99)
-                    return $"Hiß╗çp {setNumber}: ─Éiß╗âm sß╗æ kh├┤ng ─æ╞░ß╗úc v╞░ß╗út qu├í 99. ─Éiß╗âm nhß║¡p: ({scoreP1} - {scoreP2}).";
+                    return $"Hiệp {setNumber}: Điểm số không được vượt quá 99. Điểm nhập: ({scoreP1} - {scoreP2}).";
             }
 
-            return null; // Hß╗úp lß╗ç
+            return null; // Hợp lệ
         }
 
         #endregion
