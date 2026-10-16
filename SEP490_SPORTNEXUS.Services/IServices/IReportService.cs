@@ -15,6 +15,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<ReportDetailResponse?>> GetReportDetailAsync(Guid userId, string userRole, Guid reportId);
         Task<ApiResponse<ReportDetailResponse?>> UpdateReportAsync(Guid reporterId, Guid reportId, UpdateReportRequest request);
         Task<ApiResponse<object?>> WithdrawReportAsync(Guid reporterId, Guid reportId, WithdrawReportRequest? request);
+
+        // Role CourtOwner
+        Task<ApiResponse<OwnerReportListResponse>> GetOwnerReportsAsync(Guid ownerId, OwnerReportFilterRequest filter);
+        Task<ApiResponse<ReportDetailResponse?>> GetOwnerReportDetailAsync(Guid ownerId, Guid reportId);
+        Task<ApiResponse<ReportDetailResponse?>> RespondToReportAsync(Guid ownerId, Guid reportId, OwnerRespondReportRequest request);
+        Task<ApiResponse<object?>> OwnerAcceptRefundAsync(Guid ownerId, Guid reportId, OwnerAcceptRefundReportRequest? request);
     }
 }
 

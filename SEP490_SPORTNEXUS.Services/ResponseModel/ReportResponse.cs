@@ -58,5 +58,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? ResolvedByAdminName { get; set; }
         public DateTimeOffset? ResolvedAt { get; set; }
     }
+
+    public class OwnerReportListResponse
+    {
+        public int TotalCount { get; set; }
+        public int PendingCount { get; set; }
+        public int OwnerRespondedCount { get; set; }
+        public int ResolvedRefundedCount { get; set; }
+        public int ResolvedNoRefundCount { get; set; }
+        public int RejectedOrWithdrawnCount { get; set; }
+        public int PageIndex { get; set; }
+        public int PageSize { get; set; }
+        public List<ReportDetailResponse> Items { get; set; } = new();
+    }
 }
 

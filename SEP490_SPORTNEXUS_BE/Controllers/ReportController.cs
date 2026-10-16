@@ -30,6 +30,10 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return User.FindFirstValue(ClaimTypes.Role) ?? "Player";
         }
 
+        // =========================================================================
+        // ROLE PLAYER / USER (PART 1)
+        // =========================================================================
+
         /// <summary>
         /// Lấy danh sách các lý do báo cáo / khiếu nại mẫu (có thể lọc theo targetType: BOOKING, FACILITY, USER, COMMUNITY_POST).
         /// </summary>
@@ -109,6 +113,66 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (userId == Guid.Empty) return Unauthorized();
 
             var response = await _reportService.WithdrawReportAsync(userId, reportId, request);
+            return StatusCode(response.StatusCode, response);
+        }
+
+        // =========================================================================
+        // ROLE COURTOWNER (PART 2)
+        // =========================================================================
+
+        /// <summary>
+        /// [CourtOwner] Xem danh sách các đơn khiếu nại / báo cáo của khách tại các cụm sân thuộc sở hữu của mình (hỗ trợ lọc theo FacilityId, CourtId, Status, TargetType, Từ khóa).
+        /// </summary>
+        [HttpGet("owner")]
+        [Authorize(Roles = "Owner,CourtOwner,Admin")]
+        public async Task<IActionResult> GetOwnerReports([FromQuery] OwnerReportFilterRequest filter)
+        {
+            var ownerId = GetCurrentUserId();
+            if (ownerId == Guid.Empty) return Unauthorized();
+
+            var response = await _reportService.GetOwnerReportsAsync(ownerId, filter);
+            return StatusCode(response.StatusCode, response);
+        }
+
+        /// <summary>
+        /// [CourtOwner] Xem chi tiết một đơn khiếu nại gửi tới cụm sân của mình.
+        /// </summary>
+        [HttpGet("owner/{reportId:guid}")]
+        [Authorize(Roles = "Owner,CourtOwner,Admin")]
+        public async Task<IActionResult> GetOwnerReportDetail(Guid reportId)
+        {
+            var ownerId = GetCurrentUserId();
+            if (ownerId == Guid.Empty) return Unauthorized();
+
+            var response = await _reportService.GetOwnerReportDetailAsync(ownerId, reportId);
+            return StatusCode(response.StatusCode, response);
+        }
+
+        /// <summary>
+        /// [CourtOwner] Chủ sân gửi nội dung giải trình và đính kèm hình ảnh bằng chứng đối với khiếu nại của khách (chuyển trạng thái sang OWNER_RESPONDED để Admin xem xét).
+        /// </summary>
+        [HttpPost("owner/{reportId:guid}/respond")]
+        [Authorize(Roles = "Owner,CourtOwner,Admin")]
+        public async Task<IActionResult> RespondToReport(Guid reportId, [FromBody] OwnerRespondReportRequest request)
+        {
+            var ownerId = GetCurrentUserId();
+            if (ownerId == Guid.Empty) return Unauthorized();
+
+            var response = await _reportService.RespondToReportAsync(ownerId, reportId, request);
+            return StatusCode(response.StatusCode, response);
+        }
+
+        /// <summary>
+        /// [CourtOwner] Chủ sân chủ động đồng ý giải quyết khiếu nại và hoàn tiền ngay cho khách (không cần chờ Admin phân xử).
+        /// </summary>
+        [HttpPost("owner/{reportId:guid}/accept-refund")]
+        [Authorize(Roles = "Owner,CourtOwner,Admin")]
+        public async Task<IActionResult> OwnerAcceptRefund(Guid reportId, [FromBody] OwnerAcceptRefundReportRequest? request)
+        {
+            var ownerId = GetCurrentUserId();
+            if (ownerId == Guid.Empty) return Unauthorized();
+
+            var response = await _reportService.OwnerAcceptRefundAsync(ownerId, reportId, request);
             return StatusCode(response.StatusCode, response);
         }
     }
