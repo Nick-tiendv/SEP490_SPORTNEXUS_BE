@@ -307,7 +307,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<Guid?>("TournamentId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("TournamentId");
 
                     b.HasIndex("CourtId", "StartTime")
                         .IsUnique()
@@ -1828,7 +1833,14 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.Tournament", "Tournament")
+                        .WithMany()
+                        .HasForeignKey("TournamentId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Court");
+
+                    b.Navigation("Tournament");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.Facility", b =>

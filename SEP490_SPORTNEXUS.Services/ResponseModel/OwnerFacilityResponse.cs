@@ -102,6 +102,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? CustomerName { get; set; }
         public string? CustomerPhone { get; set; }
         public bool IsWalkIn { get; set; }
+        /// <summary>Giải đấu đang giữ khung giờ chứa ca này</summary>
+        public Guid? TournamentId { get; set; }
+        public string? TournamentName { get; set; }
         /// <summary>Trận đấu giải đang giữ ca (Status = Reserved)</summary>
         public Guid? MatchId { get; set; }
         public string? MatchName { get; set; }

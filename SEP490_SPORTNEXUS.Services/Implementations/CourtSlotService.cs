@@ -230,7 +230,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             // Ca Reserved mà không còn trận nào đang dùng (giữ "mồ côi") thì chủ sân được mở / khóa lại
             if (slot.Status == CourtSlotStatus.Reserved && await IsHeldByActiveMatchAsync(slotId))
-                return SlotBad("Ca sân đang được giữ cho trận đấu giải. Hãy phân trận sang ca khác trước khi khóa / mở ca này.");
+                return SlotBad("Ca sân đang được giữ cho giải đấu / trận đấu. Hãy bỏ giữ khung giờ của giải hoặc phân trận sang ca khác trước khi khóa / mở ca này.");
 
             if (slot.Status is CourtSlotStatus.Booked or CourtSlotStatus.Locking)
             {
@@ -238,6 +238,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             slot.Status = request.Status;
+            slot.TournamentId = null;
             if (request.Price.HasValue) slot.Price = request.Price.Value;
             await _context.SaveChangesAsync();
 
@@ -379,6 +380,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .ToListAsync())
                 .GroupBy(m => m.SlotId).ToDictionary(g => g.Key, g => g.First());
 
+            var blockTournamentIds = slots.Where(s => s.TournamentId != null).Select(s => s.TournamentId!.Value).Distinct().ToList();
+            var tournamentNames = await _context.Tournaments.AsNoTracking()
+                .Where(t => blockTournamentIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => t.Name);
+
             var now = DateTimeOffset.UtcNow;
             CalendarSlotDto ToDto(CourtSlot s)
             {
@@ -397,6 +402,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     dto.IsWalkIn = parts != null;
                     dto.CustomerName = parts != null && parts.Length >= 2 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : b.HostName;
                     dto.CustomerPhone = parts != null && parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[2]) ? parts[2] : b.HostPhone;
+                }
+                if (s.TournamentId.HasValue)
+                {
+                    dto.TournamentId = s.TournamentId;
+                    dto.TournamentName = tournamentNames.GetValueOrDefault(s.TournamentId.Value);
                 }
                 if (matches.TryGetValue(s.Id, out var m))
                 {
@@ -605,10 +615,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return (slots, null);
         }
 
-        /// <summary>Ca đang được 1 trận đấu chưa kết thúc (giải chưa xóa / chưa kết thúc) giữ</summary>
-        private Task<bool> IsHeldByActiveMatchAsync(Guid slotId) =>
-            _context.BracketMatches.AnyAsync(m => m.CourtSlotId == slotId && !m.IsDeleted && m.Status != "FINISHED"
-                && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED);
+        /// <summary>Ca đang bị giữ bởi trận đấu chưa kết thúc hoặc khung giờ của giải còn diễn ra</summary>
+        private Task<bool> IsHeldByActiveMatchAsync(Guid slotId) => SlotHoldRules.IsSlotHeldAsync(_context, slotId);
 
         private static string? ValidateDateRange(DateTime from, DateTime to, bool allowPast)
         {
