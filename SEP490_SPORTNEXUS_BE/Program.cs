@@ -116,6 +116,8 @@ builder.Services.AddScoped<ILfgCardRepository, LfgCardRepository>();
 builder.Services.AddScoped<ICommunityPostRepository, CommunityPostRepository>();
 builder.Services.AddScoped<ILfgService, LfgService>();
 builder.Services.AddScoped<IAdminLfgService, AdminLfgService>();
+builder.Services.AddScoped<ILfgSettlementService, LfgSettlementService>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.LfgEscrowReleaseWorker>();
 builder.Services.AddScoped<ICommunityService, CommunityService>();
 builder.Services.AddScoped<ITournamentRepository, TournamentRepository>();
 builder.Services.AddScoped<IBracketMatchRepository, BracketMatchRepository>();

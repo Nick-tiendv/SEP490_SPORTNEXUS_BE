@@ -28,12 +28,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         public string? QrCode { get; set; }
         public bool IsCheckedIn { get; set; } = false;
 
-        /// <summary>Số tiền người chơi đã trả cho chủ kèo</summary>
+        /// <summary>Số tiền người chơi đã trả (đang tạm giữ hoặc đã chuyển cho chủ kèo)</summary>
         [Column(TypeName = "decimal(18,2)")]
         public decimal AmountPaid { get; set; }
 
+        /// <summary>PENDING | HELD (đang tạm giữ) | RELEASED (đã chuyển chủ kèo) | REFUNDED</summary>
         [MaxLength(20)]
         public PaymentStatus PaymentStatus { get; set; } = PaymentStatus.PENDING;
+
+        /// <summary>Thời điểm tiền tạm giữ được chốt: chuyển cho chủ kèo hoặc hoàn lại người chơi</summary>
+        public DateTimeOffset? SettledAt { get; set; }
 
         public DateTimeOffset JoinedAt { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? RespondedAt { get; set; }

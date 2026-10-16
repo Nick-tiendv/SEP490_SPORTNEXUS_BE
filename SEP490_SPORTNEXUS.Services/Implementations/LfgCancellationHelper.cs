@@ -14,13 +14,15 @@ using System.Threading.Tasks;
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     /// <summary>
-    /// Hủy kèo LFG do bên thứ ba (chủ sân / Admin) và hoàn 100% tiền người tham gia đã trả cho chủ kèo.
+    /// Hủy kèo LFG do bên thứ ba (chủ sân / Admin) và hoàn 100% tiền người tham gia (mở khóa tiền đang tạm giữ).
+    /// Card phải được khóa (SELECT ... FOR UPDATE) trước khi gọi.
     /// Không mở transaction riêng: phải gọi bên trong transaction của luồng gọi, rồi SaveChanges + commit,
     /// sau đó gọi NotifyAsync.
     /// </summary>
     internal static class LfgCancellationHelper
     {
-        internal record Result(Guid CardId, Guid HostId, int RefundedCount, decimal TotalRefunded, List<(Guid UserId, decimal Amount)> Participants);
+        /// <param name="ChargedFromHost">Phần tiền hoàn bị trừ lại từ ví chủ kèo (tiền đã chuyển cho chủ kèo trước đó)</param>
+        internal record Result(Guid CardId, Guid HostId, int RefundedCount, decimal TotalRefunded, decimal ChargedFromHost, List<(Guid UserId, decimal Amount)> Participants);
 
         internal static async Task<Result?> CancelAsync(ApplicationDbContext context, IWalletRepository walletRepo, ILogger logger, LfgCard card, string reason)
         {
@@ -36,25 +38,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     && (p.Status == LfgParticipantStatus.ACCEPTED || p.Status == LfgParticipantStatus.PENDING))
                 .ToListAsync();
 
-            var hostWallet = await walletRepo.GetOrCreateWalletAsync(card.HostId);
+            // Khóa trước tất cả ví liên quan theo cùng thứ tự để tránh deadlock
+            await walletRepo.GetOrCreateWalletsForUpdateAsync(participants.Select(p => p.UserId!.Value).Append(card.HostId));
             var notify = new List<(Guid UserId, decimal Amount)>();
             int refundedCount = 0;
             decimal totalRefunded = 0m;
+            decimal chargedFromHost = 0m;
 
             foreach (var p in participants)
             {
                 decimal refund = 0m;
-                if (p.Status == LfgParticipantStatus.ACCEPTED && p.PaymentStatus == PaymentStatus.PAID && p.AmountPaid > 0)
+                if (p.Status == LfgParticipantStatus.ACCEPTED)
                 {
-                    refund = p.AmountPaid;
-                    var userWallet = await walletRepo.GetOrCreateWalletAsync(p.UserId!.Value);
-                    hostWallet.Balance -= refund;
-                    userWallet.Balance += refund;
-                    context.Transactions.Add(new Transaction { Id = Guid.NewGuid(), WalletId = hostWallet.Id, Type = TransactionType.PAYOUT, Amount = refund, Status = "LFG_REFUND", ReferenceId = card.Id });
-                    context.Transactions.Add(new Transaction { Id = Guid.NewGuid(), WalletId = userWallet.Id, Type = TransactionType.REFUND, Amount = refund, Status = "LFG_REFUND", ReferenceId = card.Id });
-                    p.PaymentStatus = PaymentStatus.REFUNDED;
-                    refundedCount++;
-                    totalRefunded += refund;
+                    // Tiền đang tạm giữ được mở khóa cho người chơi. Chỉ phần đã chuyển cho chủ kèo (check-in sớm / dữ liệu cũ)
+                    // mới bị trừ lại từ ví chủ kèo; không chặn hoàn tiền nên ví chủ kèo có thể âm và được ghi log để đối soát.
+                    var (result, _) = await LfgEscrowHelper.RefundAsync(context, walletRepo, logger, p, card, allowHostNegative: true);
+                    if (result != null && result.Amount > 0)
+                    {
+                        refund = result.Amount;
+                        chargedFromHost += result.ChargedFromHost;
+                        refundedCount++;
+                        totalRefunded += refund;
+                    }
                 }
 
                 p.Status = LfgParticipantStatus.CANCELLED;
@@ -63,11 +68,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 notify.Add((p.UserId!.Value, refund));
             }
 
-            // Không chặn hoàn tiền cho người tham gia; nếu ví chủ kèo âm thì ghi log để đối soát
-            if (hostWallet.Balance < 0)
-                logger.LogWarning("Host wallet {HostId} is negative ({Balance}) after refunding LFG card {CardId}", card.HostId, hostWallet.Balance, card.Id);
-
-            return new Result(card.Id, card.HostId, refundedCount, totalRefunded, notify);
+            return new Result(card.Id, card.HostId, refundedCount, totalRefunded, chargedFromHost, notify);
         }
 
         /// <summary>Gửi thông báo sau khi commit; lỗi gửi thông báo không làm hỏng thao tác hủy</summary>
@@ -80,7 +81,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 try
                 {
                     string body = isHost
-                        ? $"{cancelledBy} {what} bạn tạo; kèo bị hủy và {result.RefundedCount} người tham gia đã được hoàn {result.TotalRefunded:N0}đ từ ví của bạn. Lý do: {reason}"
+                        ? $"{cancelledBy} {what} bạn tạo; kèo bị hủy và {result.RefundedCount} người tham gia đã được hoàn {result.TotalRefunded:N0}đ"
+                            + (result.ChargedFromHost > 0 ? $" (trong đó {result.ChargedFromHost:N0}đ trừ từ ví của bạn vì đã được chuyển cho bạn trước đó)" : " từ tiền đang tạm giữ")
+                            + $". Lý do: {reason}"
                         : $"{cancelledBy} {what} bạn tham gia." + (amount > 0 ? $" Bạn được hoàn {amount:N0}đ." : "") + $" Lý do: {reason}";
                     await notificationService.SendAndLogNotificationAsync(userId, "Kèo đã bị hủy", body, "LFG");
                 }
