@@ -398,7 +398,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 foreach (var p in participants.Where(p => p.UserId.HasValue))
                     await NotifySafelyAsync(p.UserId!.Value, "Kèo đã bị hủy",
-                        $"Kèo bạn tham gia đã bị chủ kèo hủy. Lý do: {reason}." + (p.AmountPaid > 0 && p.PaymentStatus == PaymentStatus.REFUNDED ? $" Bạn được hoàn {p.AmountPaid:N0}đ." : ""));
+                        $"Kèo bạn tham gia đã bị chủ kèo hủy. Lý do: {reason}." + (p.AmountPaid > 0 && p.PaymentStatus == PaymentStatus.REFUNDED ? $" Bạn được hoàn {p.AmountPaid:N0}đ." : ""), NotificationReferenceTypes.LfgCard, cardId);
 
                 return new ApiResponse<object?>
                 {
@@ -477,7 +477,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var userName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
                 await NotifySafelyAsync(card.HostId,
                     card.RequireApproval ? "Có người xin vào kèo" : "Có người vào kèo",
-                    card.RequireApproval ? $"{userName} muốn tham gia kèo của bạn, vui lòng duyệt." : $"{userName} đã tham gia kèo của bạn.");
+                    card.RequireApproval ? $"{userName} muốn tham gia kèo của bạn, vui lòng duyệt." : $"{userName} đã tham gia kèo của bạn.", NotificationReferenceTypes.LfgCard, cardId);
 
                 return new ApiResponse<object?>
                 {
@@ -522,7 +522,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
-                await NotifySafelyAsync(userId, "Bạn đã được duyệt vào kèo", $"Chủ kèo đã duyệt bạn. Đã tạm giữ {card.PricePerPerson:N0}đ trong ví của bạn, vé QR đã sẵn sàng.");
+                await NotifySafelyAsync(userId, "Bạn đã được duyệt vào kèo", $"Chủ kèo đã duyệt bạn. Đã tạm giữ {card.PricePerPerson:N0}đ trong ví của bạn, vé QR đã sẵn sàng.", NotificationReferenceTypes.LfgCard, cardId);
                 return new ApiResponse<object?> { StatusCode = 200, Message = "Đã duyệt người chơi vào kèo.", Data = new { remainingSlots = card.SlotsNeeded } };
             }
             catch (Exception ex)
@@ -547,7 +547,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             participant.RespondedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
-            await NotifySafelyAsync(userId, "Yêu cầu vào kèo bị từ chối", "Chủ kèo đã từ chối yêu cầu tham gia của bạn.");
+            await NotifySafelyAsync(userId, "Yêu cầu vào kèo bị từ chối", "Chủ kèo đã từ chối yêu cầu tham gia của bạn.", NotificationReferenceTypes.LfgCard, cardId);
             return new ApiResponse<object?> { StatusCode = 200, Message = "Đã từ chối yêu cầu tham gia." };
         }
 
@@ -593,7 +593,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await tx.CommitAsync();
 
                 var userName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
-                await NotifySafelyAsync(card.HostId, "Có người rời kèo", $"{userName} đã rời kèo của bạn. Kèo được mở lại 1 suất.");
+                await NotifySafelyAsync(card.HostId, "Có người rời kèo", $"{userName} đã rời kèo của bạn. Kèo được mở lại 1 suất.", NotificationReferenceTypes.LfgCard, cardId);
                 return new ApiResponse<object?> { StatusCode = 200, Message = $"Đã rời kèo và được hoàn {participant.AmountPaid:N0}đ." };
             }
             catch (Exception ex)
@@ -636,7 +636,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
-                await NotifySafelyAsync(userId, "Bạn đã bị loại khỏi kèo", $"Chủ kèo đã loại bạn khỏi kèo. Bạn được hoàn {participant.AmountPaid:N0}đ.");
+                await NotifySafelyAsync(userId, "Bạn đã bị loại khỏi kèo", $"Chủ kèo đã loại bạn khỏi kèo. Bạn được hoàn {participant.AmountPaid:N0}đ.", NotificationReferenceTypes.LfgCard, cardId);
                 return new ApiResponse<object?> { StatusCode = 200, Message = $"Đã loại người chơi và hoàn {participant.AmountPaid:N0}đ." };
             }
             catch (Exception ex)
@@ -768,12 +768,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return R * 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
         }
 
-        private async Task NotifySafelyAsync(Guid userId, string title, string body)
+        private async Task NotifySafelyAsync(Guid userId, string title, string body, string? referenceType = null, Guid? referenceId = null)
         {
             // Thông báo là phụ: lỗi gửi thông báo không làm hỏng thao tác chính
             try
             {
-                await _notificationService.SendAndLogNotificationAsync(userId, title, body, "LFG");
+                await _notificationService.SendAndLogNotificationAsync(userId, title, body, "LFG", referenceType, referenceId);
             }
             catch (Exception ex)
             {

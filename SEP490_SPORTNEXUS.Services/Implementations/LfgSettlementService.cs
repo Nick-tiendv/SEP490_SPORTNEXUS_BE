@@ -160,7 +160,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 try
                 {
-                    await _notificationService.SendAndLogNotificationAsync(userId, "Đã chốt tiền kèo", body, "LFG");
+                    await _notificationService.SendAndLogNotificationAsync(userId, "Đã chốt tiền kèo", body, "LFG", NotificationReferenceTypes.LfgCard, cardId);
                 }
                 catch (Exception ex)
                 {

@@ -343,6 +343,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Title = "Có khiếu nại / báo cáo mới từ người chơi",
                     Body = $"Cụm sân của bạn vừa nhận được một báo cáo mới (Mã: {report.Id}, Lý do: {report.Reason}). Vui lòng kiểm tra và gửi phản hồi giải trình.",
                     Type = "REPORT",
+                    ReferenceType = "REPORT",
+                    ReferenceId = report.Id,
                     IsRead = false,
                     CreatedAt = DateTimeOffset.UtcNow
                 });
@@ -778,6 +780,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Title = "Chủ sân đã phản hồi đơn khiếu nại của bạn",
                 Body = $"Chủ sân '{facilityName}' đã gửi phản hồi giải trình cho đơn khiếu nại (Mã: {report.Id}). Ban quản trị sẽ xem xét và đưa ra quyết định sớm nhất.",
                 Type = "REPORT",
+                ReferenceType = "REPORT",
+                ReferenceId = report.Id,
                 IsRead = false,
                 CreatedAt = DateTimeOffset.UtcNow
             });
@@ -889,6 +893,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Title = "Khiếu nại của bạn đã được chủ sân chấp thuận hoàn tiền",
                     Body = $"Chủ sân '{facilityName}' đã đồng ý giải quyết khiếu nại và hoàn lại {refundPct}% ({refundedAmount:N0}đ) vào ví của bạn.",
                     Type = "REPORT",
+                    ReferenceType = "REPORT",
+                    ReferenceId = report.Id,
                     IsRead = false,
                     CreatedAt = DateTimeOffset.UtcNow
                 });
@@ -1356,6 +1362,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Title = reporterNotificationTitle,
                     Body = reporterNotificationBody,
                     Type = "REPORT",
+                    ReferenceType = "REPORT",
+                    ReferenceId = report.Id,
                     IsRead = false,
                     CreatedAt = DateTimeOffset.UtcNow
                 });
@@ -1371,6 +1379,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Title = $"Kết quả phân xử khiếu nại từ Admin ({report.Status})",
                         Body = $"Đơn khiếu nại #{report.Id} tại cụm sân của bạn đã được Admin xử lý với trạng thái {report.Status}. Kết luận: {report.AdminNote}",
                         Type = "REPORT",
+                        ReferenceType = "REPORT",
+                        ReferenceId = report.Id,
                         IsRead = false,
                         CreatedAt = DateTimeOffset.UtcNow
                     });

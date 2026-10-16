@@ -34,6 +34,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         public bool IsPhoneVerified { get; set; } = false;
         public DateTimeOffset? TokenRevokedAt { get; set; }
 
+        /// <summary>Các nhóm thông báo người dùng đã tắt (xem NotificationTypes, trừ nhóm bắt buộc)</summary>
+        [Column(TypeName = "jsonb")]
+        public List<string> DisabledNotificationTypes { get; set; } = new List<string>();
+
         public Guid RoleId { get; set; }
         public Role Role { get; set; } = null!;
         
