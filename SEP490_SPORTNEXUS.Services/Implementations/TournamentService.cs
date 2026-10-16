@@ -1778,16 +1778,67 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (match.Tournament.Facility.OwnerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền phân sân cho trận đấu của cơ sở này." };
 
-            var courtSlot = await _context.CourtSlots.Include(s => s.Court).FirstOrDefaultAsync(s => s.Id == courtSlotId && !s.IsDeleted);
+            if (match.Status == "FINISHED")
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Trận đấu đã kết thúc, không thể phân sân." };
+
+            if (match.CourtSlotId == courtSlotId)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Trận đấu đã được phân vào ca sân này." };
+
+            var courtSlot = await _context.CourtSlots.Include(s => s.Court)
+                .FirstOrDefaultAsync(s => s.Id == courtSlotId && !s.IsDeleted && !s.Court.IsDeleted);
             if (courtSlot == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Khung giờ / Sân đấu không tồn tại." };
 
             if (courtSlot.Court.FacilityId != match.Tournament.FacilityId)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Sân đấu được chọn không thuộc cơ sở tổ chức giải này." };
 
+            if (courtSlot.StartTime <= DateTimeOffset.UtcNow)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã bắt đầu hoặc đã qua, hãy chọn ca khác." };
+
+            // Ca phải còn trống: không có khách đặt, không bảo trì, không bị trận khác giữ
+            if (courtSlot.Status != CourtSlotStatus.Available)
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = courtSlot.Status switch
+                    {
+                        CourtSlotStatus.Booked or CourtSlotStatus.Locking => "Ca sân đã có khách đặt, hãy chọn ca khác hoặc hủy đơn của khách trước.",
+                        CourtSlotStatus.Reserved => "Ca sân đã được giữ cho trận đấu khác.",
+                        _ => "Ca sân đang khóa / bảo trì, hãy mở lại ca hoặc chọn ca khác."
+                    }
+                };
+
+            if (await _context.BracketMatches.AnyAsync(m => m.CourtSlotId == courtSlotId && m.Id != matchId && !m.IsDeleted))
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã được giữ cho trận đấu khác." };
+
+            using var transaction = await _context.Database.BeginTransactionAsync();
+
+            // Giữ ca mới (cập nhật có điều kiện để 2 request cùng lúc không giữ trùng 1 ca)
+            int reserved = await _context.CourtSlots
+                .Where(s => s.Id == courtSlotId && s.Status == CourtSlotStatus.Available)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Reserved));
+            if (reserved == 0)
+            {
+                await transaction.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 409, Message = "Ca sân vừa được người khác đặt / giữ, hãy chọn ca khác." };
+            }
+
+            // Trả ca cũ về trạng thái trống nếu không còn trận nào khác dùng
+            if (match.CourtSlotId.HasValue)
+            {
+                var oldSlotId = match.CourtSlotId.Value;
+                bool usedByOther = await _context.BracketMatches.AnyAsync(m => m.CourtSlotId == oldSlotId && m.Id != matchId && !m.IsDeleted);
+                if (!usedByOther)
+                {
+                    await _context.CourtSlots
+                        .Where(s => s.Id == oldSlotId && s.Status == CourtSlotStatus.Reserved)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Available));
+                }
+            }
+
             match.CourtSlotId = courtSlotId;
-            _context.BracketMatches.Update(match);
             await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
 
             return new ApiResponse<object?>
             {

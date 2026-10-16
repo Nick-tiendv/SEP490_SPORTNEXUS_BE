@@ -20,6 +20,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public List<SlotPriceRule>? PriceRules { get; set; }
     }
 
+    /// <summary>Sinh ca cho nhiều sân con của cơ sở cùng lúc</summary>
+    public class GenerateFacilitySlotsRequest : GenerateCourtSlotsRequest
+    {
+        /// <summary>Các sân con cần sinh ca; bỏ trống = mọi sân con đang dùng (không tính sân ngưng sử dụng)</summary>
+        public List<Guid>? CourtIds { get; set; }
+    }
+
     public class UpdateSlotStatusRequest
     {
         /// <summary>Available (mở) hoặc Maintenance (khóa / bảo trì)</summary>

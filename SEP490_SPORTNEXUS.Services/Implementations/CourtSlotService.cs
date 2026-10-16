@@ -21,6 +21,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private const int MinDurationMinutes = 15;
         private const int MaxDurationMinutes = 480;
         private const decimal MaxPrice = 100_000_000m;
+        private const int MaxCalendarDays = 31;
 
         private readonly ICourtSlotRepository _slotRepo;
         private readonly ApplicationDbContext _context;
@@ -31,16 +32,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context = context;
         }
 
-        /// <summary>Trả giờ ca theo múi giờ Việt Nam (+07:00) để FE hiển thị đúng</summary>
-        internal static CourtSlotResponse Map(CourtSlot s) => new CourtSlotResponse
+        /// <summary>
+        /// Trả giờ ca theo múi giờ Việt Nam (+07:00) để FE hiển thị đúng.
+        /// courtBookable: sân con và cơ sở đang nhận đặt; IsBookable = ca trống, chưa qua giờ và sân đang nhận đặt
+        /// </summary>
+        internal static CourtSlotResponse Map(CourtSlot s, bool courtBookable = false)
         {
-            Id = s.Id,
-            CourtId = s.CourtId,
-            StartTime = VietnamTime.ToVietnam(s.StartTime),
-            EndTime = VietnamTime.ToVietnam(s.EndTime),
-            Price = s.Price,
-            Status = s.Status.ToString()
-        };
+            bool isPast = s.StartTime <= DateTimeOffset.UtcNow;
+            return new CourtSlotResponse
+            {
+                Id = s.Id,
+                CourtId = s.CourtId,
+                StartTime = VietnamTime.ToVietnam(s.StartTime),
+                EndTime = VietnamTime.ToVietnam(s.EndTime),
+                Price = s.Price,
+                Status = s.Status.ToString(),
+                IsPast = isPast,
+                IsBookable = courtBookable && !isPast && s.Status == CourtSlotStatus.Available
+            };
+        }
 
         public async Task<ApiResponse<object?>> GenerateCourtSlotsAsync(Guid courtId, Guid ownerId, GenerateCourtSlotsRequest request)
         {
@@ -153,8 +163,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
             }
 
-            if (newSlots.Any()) await _slotRepo.BulkInsertSlotsAsync(newSlots);
-            else if (updatedCount > 0) await _slotRepo.SaveChangesAsync();
+            try
+            {
+                if (newSlots.Any()) await _slotRepo.BulkInsertSlotsAsync(newSlots);
+                else if (updatedCount > 0) await _slotRepo.SaveChangesAsync();
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+            {
+                // Ràng buộc không trùng giờ bắt đầu: có request sinh ca khác chạy cùng lúc
+                _context.ChangeTracker.Clear();
+                return new ApiResponse<object?> { StatusCode = 409, Message = "Đang có thao tác sinh ca khác cho sân này, vui lòng thử lại", Data = null };
+            }
 
             var message = $"Sinh ca thành công: tạo mới {createdCount}, cập nhật giá {updatedCount}, bỏ qua {skippedCount} ca trùng/đã đặt";
             if (pastCount > 0) message += $", bỏ qua {pastCount} ca đã qua giờ";
@@ -187,7 +206,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var startOfDay = VietnamTime.StartOfDayUtc(date);
             var endOfDay = startOfDay.AddDays(1).AddTicks(-1);
 
-            var mapped = (await _slotRepo.GetSlotsByDateRangeAsync(courtId, startOfDay, endOfDay)).Select(Map).ToList();
+            bool courtBookable = await _context.Courts.Where(c => c.Id == courtId).Where(FacilityRules.IsBookable).AnyAsync();
+            var mapped = (await _slotRepo.GetSlotsByDateRangeAsync(courtId, startOfDay, endOfDay)).Select(s => Map(s, courtBookable)).ToList();
             if (mapped.Count == 0) return new ApiResponse<IEnumerable<CourtSlotResponse>> { StatusCode = 200, Message = "Không có ca nào trong ngày này", Data = mapped };
             return new ApiResponse<IEnumerable<CourtSlotResponse>> { StatusCode = 200, Message = "Success", Data = mapped };
         }
@@ -207,6 +227,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return SlotBad("Ca sân đã qua, không thể chỉnh sửa");
             if (request.Price.HasValue && (request.Price.Value <= 0 || request.Price.Value > MaxPrice))
                 return SlotBad($"Giá ca sân phải lớn hơn 0 và không vượt quá {MaxPrice:N0}đ");
+
+            if (slot.Status == CourtSlotStatus.Reserved)
+                return SlotBad("Ca sân đang được giữ cho trận đấu giải. Hãy phân trận sang ca khác trước khi khóa / mở ca này.");
 
             if (slot.Status is CourtSlotStatus.Booked or CourtSlotStatus.Locking)
             {
@@ -228,7 +251,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (slot.Court.Facility.OwnerId != ownerId && !isAdmin) return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền xóa ca sân này", Data = null };
             if (slot.StartTime <= DateTimeOffset.UtcNow) return Bad("Ca sân đã bắt đầu hoặc đã qua, không thể xóa");
             if (slot.Status is CourtSlotStatus.Booked or CourtSlotStatus.Locking) return Bad("Ca sân đang có khách đặt, không thể xóa");
-            if (await _context.BracketMatches.AnyAsync(m => m.CourtSlotId == slotId)) return Bad("Ca sân đang được xếp cho trận đấu giải, không thể xóa");
+            if (slot.Status == CourtSlotStatus.Reserved || await _context.BracketMatches.AnyAsync(m => m.CourtSlotId == slotId && !m.IsDeleted))
+                return Bad("Ca sân đang được xếp cho trận đấu giải, không thể xóa");
 
             slot.IsDeleted = true;
             await _context.SaveChangesAsync();
@@ -309,12 +333,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<FacilityCalendarResponse?>> GetFacilityCalendarAsync(Guid facilityId, Guid userId, DateTime date, bool isAdmin = false)
         {
             if (date == default) date = VietnamTime.Today;
-            var facility = await _context.Facilities.AsNoTracking().FirstOrDefaultAsync(f => f.Id == facilityId && !f.IsDeleted);
-            if (facility == null) return Fail<FacilityCalendarResponse?>(404, "Không tìm thấy cơ sở thể thao");
-            if (facility.OwnerId != userId && !isAdmin) return Fail<FacilityCalendarResponse?>(403, "Bạn không có quyền xem lịch của cơ sở này");
+            var res = await GetFacilityCalendarRangeAsync(facilityId, userId, date, date, isAdmin);
+            return new ApiResponse<FacilityCalendarResponse?> { StatusCode = res.StatusCode, Message = res.Message, Data = res.Data?.Days.FirstOrDefault() };
+        }
 
-            var from = VietnamTime.StartOfDayUtc(date);
-            var to = from.AddDays(1);
+        public async Task<ApiResponse<FacilityCalendarRangeResponse?>> GetFacilityCalendarRangeAsync(Guid facilityId, Guid userId, DateTime from, DateTime to, bool isAdmin = false)
+        {
+            if (from == default) from = VietnamTime.Today;
+            if (to == default) to = from.AddDays(6);
+            if (from.Date > to.Date) return Fail<FacilityCalendarRangeResponse?>(400, "Ngày bắt đầu không được sau ngày kết thúc");
+            if ((to.Date - from.Date).TotalDays + 1 > MaxCalendarDays) return Fail<FacilityCalendarRangeResponse?>(400, $"Chỉ xem được tối đa {MaxCalendarDays} ngày mỗi lần");
+
+            var facility = await _context.Facilities.AsNoTracking().FirstOrDefaultAsync(f => f.Id == facilityId && !f.IsDeleted);
+            if (facility == null) return Fail<FacilityCalendarRangeResponse?>(404, "Không tìm thấy cơ sở thể thao");
+            if (facility.OwnerId != userId && !isAdmin) return Fail<FacilityCalendarRangeResponse?>(403, "Bạn không có quyền xem lịch của cơ sở này");
+
+            var fromUtc = VietnamTime.StartOfDayUtc(from);
+            var toUtc = VietnamTime.StartOfDayUtc(to.Date.AddDays(1));
 
             var courts = await _context.Courts.AsNoTracking()
                 .Where(c => c.FacilityId == facilityId && !c.IsDeleted)
@@ -324,7 +359,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var courtIds = courts.Select(c => c.Id).ToList();
 
             var slots = await _context.CourtSlots.AsNoTracking()
-                .Where(s => courtIds.Contains(s.CourtId) && !s.IsDeleted && s.StartTime >= from && s.StartTime < to)
+                .Where(s => courtIds.Contains(s.CourtId) && !s.IsDeleted && s.StartTime >= fromUtc && s.StartTime < toUtc)
                 .OrderBy(s => s.StartTime)
                 .ToListAsync();
             var slotIds = slots.Select(s => s.Id).ToList();
@@ -336,43 +371,193 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .ToListAsync())
                 .GroupBy(b => b.CourtSlotId).ToDictionary(g => g.Key, g => g.First());
 
-            var result = new FacilityCalendarResponse
+            // Trận đấu giải đang giữ ca
+            var matches = (await _context.BracketMatches.AsNoTracking()
+                .Where(m => m.CourtSlotId != null && slotIds.Contains(m.CourtSlotId.Value) && !m.IsDeleted)
+                .Select(m => new { m.Id, SlotId = m.CourtSlotId!.Value, m.RoundName, TournamentName = m.Tournament.Name })
+                .ToListAsync())
+                .GroupBy(m => m.SlotId).ToDictionary(g => g.Key, g => g.First());
+
+            var now = DateTimeOffset.UtcNow;
+            CalendarSlotDto ToDto(CourtSlot s)
+            {
+                var dto = new CalendarSlotDto
+                {
+                    Id = s.Id, CourtId = s.CourtId, Price = s.Price, Status = s.Status.ToString(),
+                    StartTime = VietnamTime.ToVietnam(s.StartTime), EndTime = VietnamTime.ToVietnam(s.EndTime),
+                    IsPast = s.StartTime <= now
+                };
+                if (bookings.TryGetValue(s.Id, out var b))
+                {
+                    // Đơn vãng lai lưu tên / SĐT khách trong DynamicQRCode dạng WALKIN|tên|sđt|ghi chú
+                    var parts = b.DynamicQRCode != null && b.DynamicQRCode.StartsWith("WALKIN|", StringComparison.OrdinalIgnoreCase) ? b.DynamicQRCode.Split('|') : null;
+                    dto.BookingId = b.Id;
+                    dto.BookingStatus = b.Status.ToString();
+                    dto.IsWalkIn = parts != null;
+                    dto.CustomerName = parts != null && parts.Length >= 2 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : b.HostName;
+                    dto.CustomerPhone = parts != null && parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[2]) ? parts[2] : b.HostPhone;
+                }
+                if (matches.TryGetValue(s.Id, out var m))
+                {
+                    dto.MatchId = m.Id;
+                    dto.MatchName = $"{m.TournamentName} - {m.RoundName}";
+                }
+                return dto;
+            }
+
+            var days = Enumerable.Range(0, (int)(to.Date - from.Date).TotalDays + 1).Select(i => from.Date.AddDays(i)).Select(day =>
+            {
+                var daySlots = slots.Where(s => VietnamTime.ToVietnam(s.StartTime).Date == day).ToList();
+                return new FacilityCalendarResponse
+                {
+                    FacilityId = facility.Id,
+                    FacilityName = facility.Name,
+                    Date = day,
+                    TotalSlots = daySlots.Count,
+                    BookedSlots = daySlots.Count(s => s.Status == CourtSlotStatus.Booked),
+                    AvailableSlots = daySlots.Count(s => s.Status == CourtSlotStatus.Available),
+                    LockedSlots = daySlots.Count(s => s.Status == CourtSlotStatus.Maintenance),
+                    ReservedSlots = daySlots.Count(s => s.Status == CourtSlotStatus.Reserved),
+                    Courts = courts.Select(c => new CalendarCourtDto
+                    {
+                        CourtId = c.Id,
+                        CourtName = c.Name,
+                        SportName = c.SportName,
+                        Status = c.Status,
+                        Slots = daySlots.Where(s => s.CourtId == c.Id).Select(ToDto).ToList()
+                    }).ToList()
+                };
+            }).ToList();
+
+            return new ApiResponse<FacilityCalendarRangeResponse?>
+            {
+                StatusCode = 200,
+                Message = "Success",
+                Data = new FacilityCalendarRangeResponse
+                {
+                    FacilityId = facility.Id,
+                    FacilityName = facility.Name,
+                    From = from.Date,
+                    To = to.Date,
+                    TotalSlots = slots.Count,
+                    BookedSlots = slots.Count(s => s.Status == CourtSlotStatus.Booked),
+                    AvailableSlots = slots.Count(s => s.Status == CourtSlotStatus.Available),
+                    LockedSlots = slots.Count(s => s.Status == CourtSlotStatus.Maintenance),
+                    ReservedSlots = slots.Count(s => s.Status == CourtSlotStatus.Reserved),
+                    Days = days
+                }
+            };
+        }
+
+        public async Task<ApiResponse<FacilityAvailabilityResponse?>> GetFacilityAvailabilityAsync(Guid facilityId, DateTime date, Guid? categoryId)
+        {
+            if (date == default) date = VietnamTime.Today;
+            if (date.Date < VietnamTime.Today) return Fail<FacilityAvailabilityResponse?>(400, "Không xem được lịch trống của ngày đã qua");
+
+            // Chỉ cơ sở đang hiện công khai
+            var facility = await _context.Facilities.AsNoTracking().Where(FacilityRules.IsPublic).FirstOrDefaultAsync(f => f.Id == facilityId);
+            if (facility == null) return Fail<FacilityAvailabilityResponse?>(404, "Không tìm thấy cơ sở thể thao");
+
+            var courts = await _context.Courts.AsNoTracking()
+                .Where(c => c.FacilityId == facilityId && !c.IsDeleted && (categoryId == null || c.CategoryId == categoryId))
+                .OrderBy(c => c.Name)
+                .Select(c => new { c.Id, c.Name, c.Status, c.CategoryId, SportName = c.Category.Name, c.DefaultPrice })
+                .ToListAsync();
+            var courtIds = courts.Select(c => c.Id).ToList();
+
+            var fromUtc = VietnamTime.StartOfDayUtc(date);
+            var slots = await _context.CourtSlots.AsNoTracking()
+                .Where(s => courtIds.Contains(s.CourtId) && !s.IsDeleted && s.StartTime >= fromUtc && s.StartTime < fromUtc.AddDays(1))
+                .OrderBy(s => s.StartTime)
+                .ToListAsync();
+
+            var result = new FacilityAvailabilityResponse
             {
                 FacilityId = facility.Id,
                 FacilityName = facility.Name,
                 Date = date.Date,
-                TotalSlots = slots.Count,
-                BookedSlots = slots.Count(s => s.Status == CourtSlotStatus.Booked),
-                AvailableSlots = slots.Count(s => s.Status == CourtSlotStatus.Available),
-                LockedSlots = slots.Count(s => s.Status == CourtSlotStatus.Maintenance),
-                Courts = courts.Select(c => new CalendarCourtDto
+                OpenTime = facility.OpenTime,
+                CloseTime = facility.CloseTime,
+                Courts = courts.Select(c =>
                 {
-                    CourtId = c.Id,
-                    CourtName = c.Name,
-                    SportName = c.SportName,
-                    Status = c.Status,
-                    Slots = slots.Where(s => s.CourtId == c.Id).Select(s =>
+                    bool courtBookable = c.Status == CourtStatuses.Active;
+                    var courtSlots = slots.Where(s => s.CourtId == c.Id).Select(s => Map(s, courtBookable)).ToList();
+                    return new AvailabilityCourtDto
                     {
-                        var dto = new CalendarSlotDto
-                        {
-                            Id = s.Id, CourtId = s.CourtId, Price = s.Price, Status = s.Status.ToString(),
-                            StartTime = VietnamTime.ToVietnam(s.StartTime), EndTime = VietnamTime.ToVietnam(s.EndTime)
-                        };
-                        if (bookings.TryGetValue(s.Id, out var b))
-                        {
-                            // Đơn vãng lai lưu tên / SĐT khách trong DynamicQRCode dạng WALKIN|tên|sđt|ghi chú
-                            var parts = b.DynamicQRCode != null && b.DynamicQRCode.StartsWith("WALKIN|", StringComparison.OrdinalIgnoreCase) ? b.DynamicQRCode.Split('|') : null;
-                            dto.BookingId = b.Id;
-                            dto.BookingStatus = b.Status.ToString();
-                            dto.IsWalkIn = parts != null;
-                            dto.CustomerName = parts != null && parts.Length >= 2 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : b.HostName;
-                            dto.CustomerPhone = parts != null && parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[2]) ? parts[2] : b.HostPhone;
-                        }
-                        return dto;
-                    }).ToList()
+                        CourtId = c.Id,
+                        CourtName = c.Name,
+                        CategoryId = c.CategoryId,
+                        SportName = c.SportName,
+                        Status = c.Status,
+                        DefaultPrice = c.DefaultPrice,
+                        IsBookable = courtBookable,
+                        AvailableSlots = courtSlots.Count(s => s.IsBookable),
+                        Slots = courtSlots
+                    };
                 }).ToList()
             };
-            return new ApiResponse<FacilityCalendarResponse?> { StatusCode = 200, Message = "Success", Data = result };
+            result.AvailableSlots = result.Courts.Sum(c => c.AvailableSlots);
+
+            return new ApiResponse<FacilityAvailabilityResponse?>
+            {
+                StatusCode = 200,
+                Message = result.AvailableSlots == 0 ? "Không còn ca trống trong ngày này" : "Success",
+                Data = result
+            };
+        }
+
+        public async Task<ApiResponse<List<FacilityGenerateResultItem>?>> GenerateFacilitySlotsAsync(Guid facilityId, Guid ownerId, GenerateFacilitySlotsRequest request)
+        {
+            if (request == null) return Fail<List<FacilityGenerateResultItem>?>(400, "Dữ liệu sinh ca không hợp lệ");
+
+            var facility = await _context.Facilities.AsNoTracking().FirstOrDefaultAsync(f => f.Id == facilityId && !f.IsDeleted);
+            if (facility == null) return Fail<List<FacilityGenerateResultItem>?>(404, "Không tìm thấy cơ sở thể thao");
+            if (facility.OwnerId != ownerId) return Fail<List<FacilityGenerateResultItem>?>(403, "Bạn không có quyền sinh ca cho cơ sở này");
+
+            // Mặc định: mọi sân con chưa xóa và không ngưng sử dụng
+            var courtQuery = _context.Courts.AsNoTracking().Where(c => c.FacilityId == facilityId && !c.IsDeleted);
+            if (request.CourtIds != null && request.CourtIds.Count > 0)
+            {
+                var ids = request.CourtIds.Distinct().ToList();
+                if (await courtQuery.CountAsync(c => ids.Contains(c.Id)) != ids.Count)
+                    return Fail<List<FacilityGenerateResultItem>?>(400, "Có sân con không thuộc cơ sở này hoặc đã bị xóa");
+                courtQuery = courtQuery.Where(c => ids.Contains(c.Id));
+            }
+            else courtQuery = courtQuery.Where(c => c.Status != CourtStatuses.Inactive);
+
+            var courts = await courtQuery.OrderBy(c => c.Name).Select(c => new { c.Id, c.Name }).ToListAsync();
+            if (courts.Count == 0) return Fail<List<FacilityGenerateResultItem>?>(400, "Cơ sở chưa có sân con nào để sinh ca");
+
+            var results = new List<FacilityGenerateResultItem>();
+            foreach (var court in courts)
+            {
+                var res = await GenerateCourtSlotsAsync(court.Id, ownerId, request);
+                // Lỗi dữ liệu đầu vào giống nhau cho mọi sân: trả lỗi ngay
+                if (res.StatusCode == 400 && results.Count == 0)
+                    return Fail<List<FacilityGenerateResultItem>?>(400, res.Message);
+
+                var data = res.Data;
+                int Get(string name) => data == null ? 0 : (int)(data.GetType().GetProperty(name)?.GetValue(data) ?? 0);
+                results.Add(new FacilityGenerateResultItem
+                {
+                    CourtId = court.Id,
+                    CourtName = court.Name,
+                    Success = res.StatusCode is 200 or 201,
+                    Message = res.Message,
+                    CreatedSlots = Get("CreatedSlots"),
+                    UpdatedSlots = Get("UpdatedSlots"),
+                    SkippedSlots = Get("SkippedSlots"),
+                    PastSlots = Get("PastSlots")
+                });
+            }
+
+            int created = results.Sum(r => r.CreatedSlots);
+            return new ApiResponse<List<FacilityGenerateResultItem>?>
+            {
+                StatusCode = created > 0 ? 201 : 200,
+                Message = $"Sinh ca cho {results.Count(r => r.Success)}/{results.Count} sân con: tạo mới {created}, cập nhật giá {results.Sum(r => r.UpdatedSlots)} ca",
+                Data = results
+            };
         }
 
         /// <summary>Tìm các ca chưa bắt đầu của cơ sở khớp bộ lọc (tracking để cập nhật)</summary>

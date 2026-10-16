@@ -15,5 +15,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<BulkSlotResultResponse?>> BulkUpdateSlotsAsync(Guid facilityId, Guid ownerId, BulkUpdateSlotsRequest request, bool isAdmin = false);
         Task<ApiResponse<BulkSlotResultResponse?>> BulkDeleteSlotsAsync(Guid facilityId, Guid ownerId, BulkSlotFilterRequest request, bool isAdmin = false);
         Task<ApiResponse<FacilityCalendarResponse?>> GetFacilityCalendarAsync(Guid facilityId, Guid userId, DateTime date, bool isAdmin = false);
+        Task<ApiResponse<FacilityCalendarRangeResponse?>> GetFacilityCalendarRangeAsync(Guid facilityId, Guid userId, DateTime from, DateTime to, bool isAdmin = false);
+        Task<ApiResponse<FacilityAvailabilityResponse?>> GetFacilityAvailabilityAsync(Guid facilityId, DateTime date, Guid? categoryId);
+        Task<ApiResponse<List<FacilityGenerateResultItem>?>> GenerateFacilitySlotsAsync(Guid facilityId, Guid ownerId, GenerateFacilitySlotsRequest request);
     }
 }

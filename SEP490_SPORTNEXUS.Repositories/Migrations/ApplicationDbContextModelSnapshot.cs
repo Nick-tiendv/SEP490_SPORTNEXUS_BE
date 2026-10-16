@@ -309,7 +309,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("CourtId");
+                    b.HasIndex("CourtId", "StartTime")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.ToTable("CourtSlots");
                 });
