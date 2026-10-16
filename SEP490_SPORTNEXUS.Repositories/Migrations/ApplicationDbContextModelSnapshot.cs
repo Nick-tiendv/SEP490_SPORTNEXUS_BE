@@ -910,16 +910,43 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("HiddenReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
+
+                    b.Property<bool>("IsHidden")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("LfgCardId")
+                        .HasColumnType("uuid");
 
                     b.PrimitiveCollection<string>("MediaUrls")
                         .IsRequired()
                         .HasColumnType("jsonb");
 
+                    b.Property<Guid?>("SportCategoryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("TournamentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("AuthorId");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.HasIndex("LfgCardId");
+
+                    b.HasIndex("SportCategoryId");
+
+                    b.HasIndex("TournamentId");
 
                     b.ToTable("CommunityPosts");
                 });
@@ -1098,6 +1125,44 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsHidden")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("ParentCommentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PostId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ParentCommentId");
+
+                    b.HasIndex("PostId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("PostComments");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.PostReaction", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid>("PostId")
                         .HasColumnType("uuid");
 
@@ -1106,11 +1171,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("PostId");
-
                     b.HasIndex("UserId");
 
-                    b.ToTable("PostComments");
+                    b.HasIndex("PostId", "UserId")
+                        .IsUnique();
+
+                    b.ToTable("PostReactions");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.System.AuditLog", b =>
@@ -1813,7 +1879,28 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.LfgCard", "LfgCard")
+                        .WithMany()
+                        .HasForeignKey("LfgCardId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData.SportCategory", "SportCategory")
+                        .WithMany()
+                        .HasForeignKey("SportCategoryId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.Tournament", "Tournament")
+                        .WithMany()
+                        .HasForeignKey("TournamentId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Author");
+
+                    b.Navigation("LfgCard");
+
+                    b.Navigation("SportCategory");
+
+                    b.Navigation("Tournament");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.FairPlayRating", b =>
@@ -1885,8 +1972,34 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.PostComment", b =>
                 {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.PostComment", "ParentComment")
+                        .WithMany()
+                        .HasForeignKey("ParentCommentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.CommunityPost", "Post")
                         .WithMany("Comments")
+                        .HasForeignKey("PostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ParentComment");
+
+                    b.Navigation("Post");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.PostReaction", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.CommunityPost", "Post")
+                        .WithMany("Reactions")
                         .HasForeignKey("PostId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -2095,6 +2208,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.CommunityPost", b =>
                 {
                     b.Navigation("Comments");
+
+                    b.Navigation("Reactions");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.LfgCard", b =>

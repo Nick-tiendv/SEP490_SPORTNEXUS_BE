@@ -1,5 +1,7 @@
 using SEP490_SPORTNEXUS_BE.Repositories.Abstraction;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
@@ -21,7 +23,29 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         public List<string> MediaUrls { get; set; } = new List<string>();
 
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
-        
+        public DateTimeOffset? UpdatedAt { get; set; }
+
+        /// <summary>Môn thể thao của bài (lọc feed theo môn)</summary>
+        public Guid? SportCategoryId { get; set; }
+        [ForeignKey(nameof(SportCategoryId))]
+        public SportCategory? SportCategory { get; set; }
+
+        /// <summary>Kèo LFG được chia sẻ trong bài (rủ người vào kèo)</summary>
+        public Guid? LfgCardId { get; set; }
+        [ForeignKey(nameof(LfgCardId))]
+        public LfgCard? LfgCard { get; set; }
+
+        /// <summary>Giải đấu được chia sẻ trong bài</summary>
+        public Guid? TournamentId { get; set; }
+        [ForeignKey(nameof(TournamentId))]
+        public Tournament? Tournament { get; set; }
+
+        /// <summary>Admin ẩn bài vi phạm</summary>
+        public bool IsHidden { get; set; } = false;
+        [MaxLength(500)]
+        public string? HiddenReason { get; set; }
+
         public ICollection<PostComment> Comments { get; set; } = new List<PostComment>();
+        public ICollection<PostReaction> Reactions { get; set; } = new List<PostReaction>();
     }
 }

@@ -32,6 +32,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<LfgParticipant> LfgParticipants { get; set; }
         public DbSet<CommunityPost> CommunityPosts { get; set; }
         public DbSet<PostComment> PostComments { get; set; }
+        public DbSet<PostReaction> PostReactions { get; set; }
         public DbSet<Tournament> Tournaments { get; set; }
         public DbSet<TournamentPrize> TournamentPrizes { get; set; }
         public DbSet<TournamentParticipant> TournamentParticipants { get; set; }
@@ -199,6 +200,49 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .WithMany(p => p.Comments)
                 .HasForeignKey(c => c.PostId)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<PostComment>()
+                .HasOne(c => c.ParentComment)
+                .WithMany()
+                .HasForeignKey(c => c.ParentCommentId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<PostReaction>()
+                .HasOne(r => r.Post)
+                .WithMany(p => p.Reactions)
+                .HasForeignKey(r => r.PostId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<PostReaction>()
+                .HasOne(r => r.User)
+                .WithMany()
+                .HasForeignKey(r => r.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<PostReaction>()
+                .HasIndex(r => new { r.PostId, r.UserId })
+                .IsUnique();
+
+            modelBuilder.Entity<CommunityPost>()
+                .HasOne(p => p.LfgCard)
+                .WithMany()
+                .HasForeignKey(p => p.LfgCardId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<CommunityPost>()
+                .HasOne(p => p.Tournament)
+                .WithMany()
+                .HasForeignKey(p => p.TournamentId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<CommunityPost>()
+                .HasOne(p => p.SportCategory)
+                .WithMany()
+                .HasForeignKey(p => p.SportCategoryId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<CommunityPost>()
+                .HasIndex(p => p.CreatedAt);
 
             modelBuilder.Entity<Tournament>()
                 .Property(t => t.CategoryType)

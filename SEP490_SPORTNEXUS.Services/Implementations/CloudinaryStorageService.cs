@@ -17,7 +17,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _configuration = configuration;
         }
 
-        public async Task<string> UploadImageAsync(Stream stream, string fileName, string folder, string? publicId = null)
+        public async Task<string> UploadImageAsync(Stream stream, string fileName, string folder, string? publicId = null, bool squareCrop = true)
         {
             var cloudName = _configuration["Cloudinary:CloudName"];
             var apiKey = _configuration["Cloudinary:ApiKey"];
@@ -33,8 +33,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Folder = folder,
                 PublicId = publicId,
                 Overwrite = publicId != null,
-                // Cắt vuông 512x512, ưu tiên khuôn mặt, tự chọn định dạng/chất lượng
-                Transformation = new Transformation().Width(512).Height(512).Crop("fill").Gravity("face").Quality("auto").FetchFormat("auto")
+                // Avatar / logo: cắt vuông 512x512, ưu tiên khuôn mặt. Ảnh bài viết: giữ tỉ lệ, cạnh dài tối đa 1600px
+                Transformation = squareCrop
+                    ? new Transformation().Width(512).Height(512).Crop("fill").Gravity("face").Quality("auto").FetchFormat("auto")
+                    : new Transformation().Width(1600).Height(1600).Crop("limit").Quality("auto").FetchFormat("auto")
             };
 
             var result = await cloudinary.UploadAsync(uploadParams);

@@ -25,7 +25,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
 
     public interface ICommunityService
     {
-        Task<ApiResponse<object?>> CreatePostAsync(Guid authorId, string content, List<string> mediaUrls);
-        Task<ApiResponse<object?>> CommentOnPostAsync(Guid userId, Guid postId, string content);
+        Task<ApiResponse<PagedResponse<PostResponse>?>> GetFeedAsync(CommunityFeedRequest request, Guid? currentUserId);
+        Task<ApiResponse<PostResponse?>> GetPostAsync(Guid postId, Guid? currentUserId);
+        Task<ApiResponse<PostResponse?>> CreatePostAsync(Guid authorId, CreatePostRequest request);
+        Task<ApiResponse<PostResponse?>> UpdatePostAsync(Guid userId, Guid postId, UpdatePostRequest request);
+        Task<ApiResponse<object?>> DeletePostAsync(Guid userId, Guid postId);
+        Task<ApiResponse<UploadImageResponse?>> UploadImageAsync(Guid userId, System.IO.Stream stream, string fileName, string contentType, long length);
+        Task<ApiResponse<object?>> LikeAsync(Guid userId, Guid postId);
+        Task<ApiResponse<object?>> UnlikeAsync(Guid userId, Guid postId);
+        Task<ApiResponse<PagedResponse<CommentResponse>?>> GetCommentsAsync(Guid postId, Guid? currentUserId, int page, int pageSize);
+        Task<ApiResponse<CommentResponse?>> CreateCommentAsync(Guid userId, Guid postId, CreateCommentRequest request);
+        Task<ApiResponse<CommentResponse?>> UpdateCommentAsync(Guid userId, Guid commentId, UpdateCommentRequest request);
+        Task<ApiResponse<object?>> DeleteCommentAsync(Guid userId, Guid commentId);
     }
 }
