@@ -23,6 +23,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         // Navigation property for Team Members
         public ICollection<TeamMember> Members { get; set; } = new List<TeamMember>();
 
+        /// <summary>Admin khóa đội vi phạm: không đăng ký giải, không mời/nhận thành viên, không sửa thông tin</summary>
+        public bool IsLocked { get; set; } = false;
+        [MaxLength(500)]
+        public string? LockedReason { get; set; }
+        public DateTimeOffset? LockedAt { get; set; }
+        public Guid? LockedById { get; set; }
+
         public DateTimeOffset CreateAt { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? ModifiedAt { get; set; }
     }

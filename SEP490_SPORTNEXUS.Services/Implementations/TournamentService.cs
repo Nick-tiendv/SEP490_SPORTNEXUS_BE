@@ -449,6 +449,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (team == null)
                     return new ApiResponse<object?> { StatusCode = 404, Message = "─Éß╗Öi thi ─æß║Ñu kh├┤ng tß╗ôn tß║íi." };
 
+                if (team.IsLocked)
+                    return new ApiResponse<object?> { StatusCode = 403, Message = $"Đội '{team.Name}' đang bị Quản trị viên khóa, không thể thêm vào giải đấu." };
+
                 var teamAlreadyJoined = await _context.TournamentParticipants
                     .AnyAsync(p => p.TournamentId == tournamentId && p.TeamId == team.Id && !p.IsDeleted);
 
@@ -990,6 +993,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (team == null)
                     return new ApiResponse<object?> { StatusCode = 404, Message = "─Éß╗Öi ─æ╞░ß╗úc chß╗ìn kh├┤ng tß╗ôn tß║íi." };
+
+                if (team.IsLocked)
+                    return new ApiResponse<object?> { StatusCode = 403, Message = "Đội của bạn đang bị Quản trị viên khóa, không thể đăng ký giải đấu." + (string.IsNullOrEmpty(team.LockedReason) ? "" : $" Lý do: {team.LockedReason}") };
 
                 // Kiß╗âm tra ng╞░ß╗¥i ─æ─âng k├╜ c├│ thuß╗Öc ─æß╗Öi n├áy kh├┤ng
                 var isTeamMember = team.CreatedById == userId || team.Members.Any(m => m.AccountId == userId && !m.IsDeleted);
