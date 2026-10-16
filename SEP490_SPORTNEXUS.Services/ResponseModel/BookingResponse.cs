@@ -75,6 +75,40 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 
         public List<BookingParticipantResponse> Participants { get; set; } = new();
         public BookingCancellationInfo? Cancellation { get; set; }
+
+        /// <summary>Kèo LFG gắn với đơn đặt sân này (null nếu đơn không dùng để ghép kèo)</summary>
+        public BookingLfgInfo? Lfg { get; set; }
+    }
+
+    public class BookingLfgInfo
+    {
+        public Guid LfgCardId { get; set; }
+        /// <summary>PENDING (đang mở) | FILLED | CANCELLED</summary>
+        public string Status { get; set; } = null!;
+        public int TotalSlots { get; set; }
+        public int RemainingSlots { get; set; }
+        public decimal PricePerPerson { get; set; }
+        public bool RequireApproval { get; set; }
+        /// <summary>Số người đã vào kèo (sẽ đến sân)</summary>
+        public int AcceptedCount { get; set; }
+        public int CheckedInCount { get; set; }
+        public string? CancelReason { get; set; }
+        /// <summary>Người đã vào kèo trước, sau đó tới người chờ duyệt / đã rời / bị hủy</summary>
+        public List<BookingLfgParticipantInfo> Participants { get; set; } = new();
+    }
+
+    public class BookingLfgParticipantInfo
+    {
+        public Guid UserId { get; set; }
+        public string FullName { get; set; } = null!;
+        /// <summary>Chỉ trả về cho chủ sân và Admin</summary>
+        public string? Phone { get; set; }
+        public string? AvatarUrl { get; set; }
+        public string Status { get; set; } = null!;
+        public string PaymentStatus { get; set; } = null!;
+        public decimal AmountPaid { get; set; }
+        public bool IsCheckedIn { get; set; }
+        public DateTimeOffset JoinedAt { get; set; }
     }
 
     public class OwnerBookingSummaryResponse

@@ -921,8 +921,51 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CancelledAt = cancel.CreatedAt
                 }
             };
+            detail.Lfg = await LoadLfgInfoAsync(booking.Id, includePhone: isFacilityOwner);
 
             return new ApiResponse<BookingDetailResponse?> { StatusCode = 200, Message = "Success", Data = detail };
+        }
+
+        /// <summary>Thông tin kèo LFG của đơn đặt sân để chủ sân / Admin biết ai sẽ đến sân. SĐT chỉ trả về khi includePhone</summary>
+        private async Task<BookingLfgInfo?> LoadLfgInfoAsync(Guid bookingId, bool includePhone)
+        {
+            var card = await _context.LfgCards.AsNoTracking()
+                .Where(c => c.BookingId == bookingId && !c.IsDeleted)
+                .OrderByDescending(c => c.CreatedAt)
+                .FirstOrDefaultAsync();
+            if (card == null) return null;
+
+            var participants = await _context.LfgParticipants.AsNoTracking()
+                .Where(p => p.LfgCardId == card.Id && !p.IsDeleted && p.UserId != null)
+                .OrderByDescending(p => p.Status == LfgParticipantStatus.ACCEPTED)
+                .ThenBy(p => p.JoinedAt)
+                .Select(p => new BookingLfgParticipantInfo
+                {
+                    UserId = p.UserId!.Value,
+                    FullName = p.User!.FullName,
+                    Phone = includePhone ? p.User.Phone : null,
+                    AvatarUrl = p.User.AvatarUrl,
+                    Status = p.Status.ToString(),
+                    PaymentStatus = p.PaymentStatus.ToString(),
+                    AmountPaid = p.AmountPaid,
+                    IsCheckedIn = p.IsCheckedIn,
+                    JoinedAt = p.JoinedAt
+                })
+                .ToListAsync();
+
+            return new BookingLfgInfo
+            {
+                LfgCardId = card.Id,
+                Status = card.Status.ToString(),
+                TotalSlots = card.TotalSlots,
+                RemainingSlots = card.SlotsNeeded,
+                PricePerPerson = card.PricePerPerson,
+                RequireApproval = card.RequireApproval,
+                AcceptedCount = participants.Count(p => p.Status == nameof(LfgParticipantStatus.ACCEPTED)),
+                CheckedInCount = participants.Count(p => p.IsCheckedIn),
+                CancelReason = card.CancelReason,
+                Participants = participants
+            };
         }
 
         public async Task<ApiResponse<string?>> GetDynamicQrTicketAsync(Guid userId, Guid bookingId)
@@ -1749,6 +1792,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CancelledAt = cancel.CreatedAt
                 }
             };
+            detail.Lfg = await LoadLfgInfoAsync(booking.Id, includePhone: true);
 
             return new ApiResponse<BookingDetailResponse?> { StatusCode = 200, Message = "Success", Data = detail };
         }
