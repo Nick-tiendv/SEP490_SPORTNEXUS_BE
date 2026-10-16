@@ -1,0 +1,2171 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Repositories.Repository;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace SEP490_SPORTNEXUS_BE.Services.Implementations
+{
+    public class BookingService : IBookingService
+    {
+        private readonly ApplicationDbContext _context;
+        private readonly ICourtSlotRepository _slotRepo;
+        private readonly IWalletRepository _walletRepo;
+        private readonly INotificationService _notificationService;
+        private readonly ILogger<BookingService> _logger;
+
+        public BookingService(ApplicationDbContext context, ICourtSlotRepository slotRepo, IWalletRepository walletRepo, INotificationService notificationService, ILogger<BookingService> logger)
+        {
+            _context = context;
+            _slotRepo = slotRepo;
+            _walletRepo = walletRepo;
+            _notificationService = notificationService;
+            _logger = logger;
+        }
+
+        private async Task<(List<Guid>? SlotIds, ApiResponse<object?>? Error)> ResolveTargetSlotIdsAsync(
+            Guid? courtSlotId,
+            List<Guid>? courtSlotIds,
+            int numberOfSlots)
+        {
+            int effectiveSlots = numberOfSlots <= 0 ? 1 : numberOfSlots;
+            if (effectiveSlots > 24)
+            {
+                return (null, new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Số lượng ca liên tiếp tối đa trong 1 lần đặt là 24 ca",
+                    Data = null
+                });
+            }
+
+            var seedSlotIds = new List<Guid>();
+            if (courtSlotId.HasValue && courtSlotId.Value != Guid.Empty)
+            {
+                seedSlotIds.Add(courtSlotId.Value);
+            }
+            if (courtSlotIds != null && courtSlotIds.Count > 0)
+            {
+                seedSlotIds.AddRange(courtSlotIds.Where(id => id != Guid.Empty));
+            }
+            seedSlotIds = seedSlotIds.Distinct().ToList();
+
+            if (seedSlotIds.Count == 0)
+            {
+                return (null, new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Vui lòng chọn ít nhất 1 ca sân (courtSlotId hoặc courtSlotIds)",
+                    Data = null
+                });
+            }
+
+            var targetSlotIds = new List<Guid>();
+            foreach (var seedId in seedSlotIds)
+            {
+                if (effectiveSlots > 1)
+                {
+                    var seedSlot = await _context.CourtSlots
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(s => s.Id == seedId && !s.IsDeleted);
+
+                    if (seedSlot == null)
+                    {
+                        return (null, new ApiResponse<object?>
+                        {
+                            StatusCode = 404,
+                            Message = $"Không tìm thấy ca sân ({seedId})",
+                            Data = null
+                        });
+                    }
+
+                    var consecutiveSlots = await _context.CourtSlots
+                        .AsNoTracking()
+                        .Where(s => s.CourtId == seedSlot.CourtId && !s.IsDeleted && s.StartTime >= seedSlot.StartTime)
+                        .OrderBy(s => s.StartTime)
+                        .Take(effectiveSlots)
+                        .ToListAsync();
+
+                    if (consecutiveSlots.Count < effectiveSlots)
+                    {
+                        return (null, new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = $"Không đủ {effectiveSlots} ca liên tiếp từ khung giờ {VietnamTime.Format(seedSlot.StartTime)} (chỉ còn {consecutiveSlots.Count} ca được tạo trên sân này)",
+                            Data = null
+                        });
+                    }
+
+                    for (int i = 1; i < consecutiveSlots.Count; i++)
+                    {
+                        if (consecutiveSlots[i].StartTime != consecutiveSlots[i - 1].EndTime)
+                        {
+                            return (null, new ApiResponse<object?>
+                            {
+                                StatusCode = 400,
+                                Message = $"Các ca từ {VietnamTime.Format(seedSlot.StartTime)} không liên tiếp nhau (bị ngắt quãng giữa {VietnamTime.Format(consecutiveSlots[i - 1].EndTime, "HH:mm")} và {VietnamTime.Format(consecutiveSlots[i].StartTime, "HH:mm")})",
+                                Data = null
+                            });
+                        }
+                    }
+
+                    targetSlotIds.AddRange(consecutiveSlots.Select(s => s.Id));
+                }
+                else
+                {
+                    targetSlotIds.Add(seedId);
+                }
+            }
+
+            // Sắp xếp theo GUID cố định khi lock để tránh Deadlock khi nhiều người đặt cùng lúc
+            var sortedSlotIds = targetSlotIds.Distinct().OrderBy(id => id).ToList();
+            return (sortedSlotIds, null);
+        }
+
+        private static (bool IsWalkIn, string? CustomerName, string? CustomerPhone, string? Note) ParseWalkInMetadata(string? dynamicQrCode)
+        {
+            if (string.IsNullOrWhiteSpace(dynamicQrCode) || !dynamicQrCode.StartsWith("WALKIN|", StringComparison.OrdinalIgnoreCase))
+            {
+                return (false, null, null, null);
+            }
+
+            var parts = dynamicQrCode.Split('|');
+            string? name = parts.Length >= 2 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : null;
+            string? phone = parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[2]) ? parts[2] : null;
+            string? note = parts.Length >= 4 && !string.IsNullOrWhiteSpace(parts[3]) ? parts[3] : null;
+            return (true, name, phone, note);
+        }
+
+        private record BookingNotifyInfo(Guid HostId, string HostName, Guid OwnerId, string FacilityName, string CourtName, DateTimeOffset StartTime);
+
+        private Task<BookingNotifyInfo?> GetBookingNotifyInfoAsync(Guid bookingId) =>
+            _context.Bookings.AsNoTracking()
+                .Where(b => b.Id == bookingId)
+                .Select(b => new BookingNotifyInfo(b.HostId, b.Host.FullName, b.CourtSlot.Court.Facility.OwnerId,
+                    b.CourtSlot.Court.Facility.Name, b.CourtSlot.Court.Name, b.CourtSlot.StartTime))
+                .FirstOrDefaultAsync();
+
+        private const string CourtNotBookableMessage = "Sân này hiện đang tạm ngưng nhận đặt (sân con hoặc cơ sở đang bảo trì / ngưng hoạt động)";
+
+        private Task<bool> IsCourtBookableAsync(Guid courtId) =>
+            _context.Courts.Where(c => c.Id == courtId).Where(FacilityRules.IsBookable).AnyAsync();
+
+        private static string PlayTime(DateTimeOffset start) => VietnamTime.Format(start);
+
+        /// <summary>Thông báo nhóm BOOKING trỏ tới đơn đặt sân; lỗi gửi không làm hỏng nghiệp vụ</summary>
+        private async Task NotifyBookingAsync(Guid userId, string title, string body, Guid bookingId)
+        {
+            try
+            {
+                await _notificationService.SendAndLogNotificationAsync(userId, title, body, NotificationTypes.Booking, NotificationReferenceTypes.Booking, bookingId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Send booking notification for {BookingId} failed for user {UserId}", bookingId, userId);
+            }
+        }
+
+        public async Task<ApiResponse<object?>> CreateBookingAsync(Guid hostId, CreateBookingRequest request)
+        {
+            if (request == null)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Dữ liệu đặt sân không hợp lệ", Data = null };
+            }
+
+            var (sortedSlotIdsToLock, resolveError) = await ResolveTargetSlotIdsAsync(
+                request.CourtSlotId,
+                request.CourtSlotIds,
+                request.NumberOfSlots);
+
+            if (resolveError != null)
+            {
+                return resolveError;
+            }
+
+            using var transaction = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                // 1. Pessimistic Lock toàn bộ các ca sân cần đặt
+                var lockedSlots = new List<CourtSlot>();
+                var now = DateTimeOffset.UtcNow;
+
+                foreach (var slotId in sortedSlotIdsToLock!)
+                {
+                    var slot = await _slotRepo.GetSlotForUpdateAsync(slotId);
+                    if (slot == null)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?> { StatusCode = 404, Message = $"Không tìm thấy ca sân ({slotId})", Data = null };
+                    }
+
+                    if (slot.StartTime <= now)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = $"Ca sân ({VietnamTime.Format(slot.StartTime, "HH:mm")} - {VietnamTime.Format(slot.EndTime, "HH:mm")} ngày {VietnamTime.Format(slot.StartTime, "dd/MM/yyyy")}) đã qua giờ bắt đầu, không thể đặt",
+                            Data = null
+                        };
+                    }
+
+                    if (slot.Status != CourtSlotStatus.Available)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = $"Ca sân ({VietnamTime.Format(slot.StartTime, "HH:mm")} - {VietnamTime.Format(slot.EndTime, "HH:mm")} ngày {VietnamTime.Format(slot.StartTime, "dd/MM/yyyy")}) đã có người đặt hoặc đang bảo trì",
+                            Data = null
+                        };
+                    }
+
+                    if (slot.Price < 0)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?> { StatusCode = 400, Message = "Giá ca sân trong hệ thống không hợp lệ", Data = null };
+                    }
+
+                    if (!await IsCourtBookableAsync(slot.CourtId))
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?> { StatusCode = 400, Message = CourtNotBookableMessage, Data = null };
+                    }
+
+                    lockedSlots.Add(slot);
+                }
+
+                // Sắp xếp lại theo thứ tự thời gian tăng dần
+                lockedSlots = lockedSlots.OrderBy(s => s.StartTime).ToList();
+
+                // 2. BẢO MẬT GIÁ TIỀN: Tự tính tổng tiền từ giá gốc của CourtSlot trong DB (bỏ qua request.TotalAmount từ Client)
+                decimal grandTotalAmount = lockedSlots.Sum(s => s.Price);
+
+                // 3. Kiểm tra danh sách bạn bè góp tiền (nếu bật IsSplitPayment)
+                var friendIds = (request.IsSplitPayment && request.ParticipantIds != null)
+                    ? request.ParticipantIds.Where(id => id != Guid.Empty && id != hostId).Distinct().ToList()
+                    : new List<Guid>();
+
+                if (friendIds.Count > 0)
+                {
+                    var validFriendsCount = await _context.Accounts.CountAsync(a => friendIds.Contains(a.Id) && a.IsActive);
+                    if (validFriendsCount != friendIds.Count)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = "Một hoặc nhiều người chơi được mời góp tiền không tồn tại hoặc tài khoản đang bị khóa",
+                            Data = null
+                        };
+                    }
+                }
+
+                // 4. Kiểm tra số dư Ví của Host (Host ứng trước 100% tổng tiền các ca sân)
+                var wallet = await _walletRepo.GetOrCreateWalletAsync(hostId);
+                if (wallet.Balance < grandTotalAmount)
+                {
+                    await transaction.RollbackAsync();
+                    return new ApiResponse<object?>
+                    {
+                        StatusCode = 400,
+                        Message = $"Số dư không đủ để thanh toán {lockedSlots.Count} ca sân (Cần {grandTotalAmount:N0}đ, số dư hiện tại {wallet.Balance:N0}đ)",
+                        Data = null
+                    };
+                }
+
+                // 5. Trừ tiền ví của Host
+                wallet.Balance -= grandTotalAmount;
+                _context.Wallets.Update(wallet);
+
+                int totalPeople = 1 + friendIds.Count;
+                var createdBookings = new List<Booking>();
+
+                // 6. Tạo Booking, cập nhật trạng thái từng Slot -> Booked và chia tiền từng ca
+                foreach (var slot in lockedSlots)
+                {
+                    decimal slotPrice = slot.Price;
+                    decimal amountPerFriend = totalPeople > 1 ? Math.Round(slotPrice / totalPeople, 0) : 0m;
+                    decimal hostShare = slotPrice - (amountPerFriend * friendIds.Count);
+
+                    slot.Status = CourtSlotStatus.Booked;
+                    _context.CourtSlots.Update(slot);
+
+                    var booking = new Booking
+                    {
+                        Id = Guid.NewGuid(),
+                        HostId = hostId,
+                        CourtSlotId = slot.Id,
+                        TotalAmount = slotPrice,
+                        Status = BookingStatus.PAID,
+                        CreatedAt = DateTimeOffset.UtcNow
+                    };
+                    _context.Bookings.Add(booking);
+                    createdBookings.Add(booking);
+
+                    // Log Transaction thanh toán cho từng Booking
+                    _context.Transactions.Add(new Transaction
+                    {
+                        Id = Guid.NewGuid(),
+                        WalletId = wallet.Id,
+                        Type = TransactionType.PAYOUT,
+                        Amount = slotPrice,
+                        Status = "SUCCESS",
+                        ReferenceId = booking.Id
+                    });
+
+                    // Lưu Host vào BookingParticipants (có sẵn mã QR định danh)
+                    _context.BookingParticipants.Add(new BookingParticipant
+                    {
+                        Id = Guid.NewGuid(),
+                        BookingId = booking.Id,
+                        UserId = hostId,
+                        AmountContributed = hostShare,
+                        PaymentStatus = PaymentStatus.PAID,
+                        QrCode = $"BOOKING_{booking.Id}_{hostId}"
+                    });
+
+                    // Lưu danh sách bạn bè (nếu chia tiền)
+                    foreach (var friendId in friendIds)
+                    {
+                        _context.BookingParticipants.Add(new BookingParticipant
+                        {
+                            Id = Guid.NewGuid(),
+                            BookingId = booking.Id,
+                            UserId = friendId,
+                            AmountContributed = amountPerFriend,
+                            PaymentStatus = PaymentStatus.PENDING,
+                            QrCode = $"BOOKING_{booking.Id}_{friendId}"
+                        });
+                    }
+                }
+
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+
+                var firstBooking = createdBookings.First();
+                var bookedInfo = await GetBookingNotifyInfoAsync(firstBooking.Id);
+                if (bookedInfo != null)
+                {
+                    string slotText = lockedSlots.Count == 1 ? "1 ca" : $"{lockedSlots.Count} ca liên tiếp";
+                    await NotifyBookingAsync(hostId, "Đặt sân thành công",
+                        $"Bạn đã đặt {slotText} tại {bookedInfo.FacilityName} - {bookedInfo.CourtName}, bắt đầu {PlayTime(bookedInfo.StartTime)}. Đã thanh toán {grandTotalAmount:N0}đ.", firstBooking.Id);
+                    if (bookedInfo.OwnerId != hostId)
+                        await NotifyBookingAsync(bookedInfo.OwnerId, "Có đơn đặt sân mới",
+                            $"{bookedInfo.HostName} vừa đặt {slotText} tại {bookedInfo.FacilityName} - {bookedInfo.CourtName}, bắt đầu {PlayTime(bookedInfo.StartTime)}.", firstBooking.Id);
+                }
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 201,
+                    Message = lockedSlots.Count == 1
+                        ? $"Đặt sân thành công! Đã thanh toán {grandTotalAmount:N0}đ."
+                        : $"Đặt thành công {lockedSlots.Count} ca sân! Tổng thanh toán: {grandTotalAmount:N0}đ.",
+                    Data = new
+                    {
+                        id = firstBooking.Id,
+                        bookingIds = createdBookings.Select(b => b.Id).ToList(),
+                        totalSlots = lockedSlots.Count,
+                        totalAmountPaid = grandTotalAmount,
+                        remainingBalance = wallet.Balance,
+                        bookings = createdBookings.Select((b, idx) => new
+                        {
+                            bookingId = b.Id,
+                            courtSlotId = lockedSlots[idx].Id,
+                            courtId = lockedSlots[idx].CourtId,
+                            startTime = lockedSlots[idx].StartTime,
+                            endTime = lockedSlots[idx].EndTime,
+                            slotPrice = lockedSlots[idx].Price,
+                            status = b.Status.ToString()
+                        }).ToList()
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                await transaction.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+            }
+        }
+
+        public async Task<ApiResponse<object?>> JoinBookingAsync(Guid userId, Guid bookingId)
+        {
+            // API để bạn bè trả tiền lại cho Host
+            using var transaction = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var booking = await _context.Bookings.FirstOrDefaultAsync(b => b.Id == bookingId);
+                if (booking == null)
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+                if (booking.Status == BookingStatus.CANCELLED)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã bị hủy, không thể góp tiền", Data = null };
+
+                var participant = await _context.BookingParticipants
+                    .FirstOrDefaultAsync(p => p.BookingId == bookingId && p.UserId == userId);
+
+                if (participant == null || participant.PaymentStatus == PaymentStatus.PAID)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Không tìm thấy yêu cầu góp tiền hoặc bạn đã trả rồi", Data = null };
+
+                var friendWallet = await _walletRepo.GetOrCreateWalletAsync(userId);
+                var hostWallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+
+                if (friendWallet.Balance < participant.AmountContributed)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Số dư của bạn không đủ để góp tiền (Cần {participant.AmountContributed:N0}đ)", Data = null };
+
+                // Trừ tiền bạn bè
+                friendWallet.Balance -= participant.AmountContributed;
+                _context.Transactions.Add(new Transaction
+                {
+                    Id = Guid.NewGuid(),
+                    WalletId = friendWallet.Id,
+                    Type = TransactionType.PAYOUT,
+                    Amount = participant.AmountContributed,
+                    Status = "SUCCESS",
+                    ReferenceId = booking.Id
+                });
+
+                // Chuyển thẳng cho Host
+                hostWallet.Balance += participant.AmountContributed;
+                _context.Transactions.Add(new Transaction
+                {
+                    Id = Guid.NewGuid(),
+                    WalletId = hostWallet.Id,
+                    Type = TransactionType.DEPOSIT,
+                    Amount = participant.AmountContributed,
+                    Status = "SUCCESS",
+                    ReferenceId = booking.Id
+                });
+
+                // Cập nhật trạng thái và đảm bảo có mã QR
+                participant.PaymentStatus = PaymentStatus.PAID;
+                participant.QrCode ??= $"BOOKING_{booking.Id}_{userId}";
+
+                _context.Wallets.Update(friendWallet);
+                _context.Wallets.Update(hostWallet);
+                _context.BookingParticipants.Update(participant);
+
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+
+                return new ApiResponse<object?> { StatusCode = 200, Message = "Góp tiền thành công", Data = null };
+            }
+            catch (Exception ex)
+            {
+                await transaction.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+            }
+        }
+
+        public async Task<ApiResponse<object?>> AddParticipantsAsync(Guid hostId, Guid bookingId, AddBookingParticipantsRequest request)
+        {
+            if (request?.ParticipantIds == null || request.ParticipantIds.Count == 0)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn ít nhất 1 người bạn để mời vào đơn đặt sân", Data = null };
+            }
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var booking = await _context.Bookings
+                    .Include(b => b.CourtSlot)
+                    .Include(b => b.Participants)
+                    .FirstOrDefaultAsync(b => b.Id == bookingId);
+
+                if (booking == null)
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+                if (booking.HostId != hostId)
+                    return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ người tạo đơn (Host) mới có quyền mời thêm bạn bè", Data = null };
+
+                if (booking.Status == BookingStatus.CANCELLED)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân đã hủy, không thể thêm người tham gia", Data = null };
+
+                if (ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân vãng lai tại quầy không hỗ trợ chia tiền qua ví App", Data = null };
+
+                if (booking.CourtSlot != null && booking.CourtSlot.EndTime <= DateTimeOffset.UtcNow)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã kết thúc, không thể thêm người tham gia", Data = null };
+
+                // Không cho phép chia lại tiền nếu đã có bạn bè thanh toán trước đó
+                bool anyFriendAlreadyPaid = booking.Participants.Any(p => p.UserId != hostId && p.PaymentStatus == PaymentStatus.PAID);
+                if (anyFriendAlreadyPaid)
+                {
+                    return new ApiResponse<object?>
+                    {
+                        StatusCode = 400,
+                        Message = "Không thể chia lại tiền vì đã có thành viên hoàn tất góp tiền trước đó",
+                        Data = null
+                    };
+                }
+
+                var existingUserIds = booking.Participants.Select(p => p.UserId).ToHashSet();
+                var newFriendIds = request.ParticipantIds
+                    .Where(id => id != Guid.Empty && !existingUserIds.Contains(id))
+                    .Distinct()
+                    .ToList();
+
+                if (newFriendIds.Count == 0)
+                {
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Tất cả người chơi được chọn đều đã có trong danh sách tham gia", Data = null };
+                }
+
+                var validAccountsCount = await _context.Accounts.CountAsync(a => newFriendIds.Contains(a.Id) && a.IsActive);
+                if (validAccountsCount != newFriendIds.Count)
+                {
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Một hoặc nhiều tài khoản được mời không tồn tại hoặc đã bị khóa", Data = null };
+                }
+
+                foreach (var friendId in newFriendIds)
+                {
+                    var newParticipant = new BookingParticipant
+                    {
+                        Id = Guid.NewGuid(),
+                        BookingId = booking.Id,
+                        UserId = friendId,
+                        AmountContributed = 0,
+                        PaymentStatus = PaymentStatus.PENDING,
+                        QrCode = $"BOOKING_{booking.Id}_{friendId}"
+                    };
+                    booking.Participants.Add(newParticipant);
+                    _context.BookingParticipants.Add(newParticipant);
+                }
+
+                int totalPeople = booking.Participants.Count;
+                int friendCount = totalPeople - 1;
+                decimal amountPerFriend = friendCount > 0 ? Math.Round(booking.TotalAmount / totalPeople, 0) : 0m;
+                decimal hostShare = booking.TotalAmount - (amountPerFriend * friendCount);
+
+                foreach (var p in booking.Participants)
+                {
+                    if (p.UserId == hostId)
+                    {
+                        p.AmountContributed = hostShare;
+                    }
+                    else
+                    {
+                        p.AmountContributed = amountPerFriend;
+                    }
+                }
+
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = $"Đã thêm {newFriendIds.Count} người bạn vào đơn và cập nhật mức chia tiền ({amountPerFriend:N0}đ/người)",
+                    Data = new
+                    {
+                        bookingId = booking.Id,
+                        totalParticipants = totalPeople,
+                        amountPerPerson = amountPerFriend,
+                        hostShare
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+            }
+        }
+
+        private static readonly Dictionary<int, string> PresetCancellationReasons = new()
+        {
+            { 1, "Thay đổi lịch trình / Bận việc đột xuất" },
+            { 2, "Không đủ người chơi / Đồng đội hủy kèo" },
+            { 3, "Thời tiết xấu / Không thuận lợi di chuyển" },
+            { 4, "Đặt nhầm ngày, khung giờ hoặc nhầm sân" },
+            { 5, "Vấn đề sức khỏe / Chấn thương" }
+        };
+
+        private static readonly Dictionary<int, string> OwnerCancellationReasons = new()
+        {
+            { 1, "Sự cố kỹ thuật sân bãi (Mất điện, hỏng đèn, ngập sân)" },
+            { 2, "Thời tiết xấu / Mưa bão không thể thi đấu" },
+            { 3, "Bảo trì sân khẩn cấp" },
+            { 4, "Khách vãng lai gọi báo hủy lịch" },
+            { 5, "Trùng lịch giải đấu / Sự kiện của cơ sở" }
+        };
+
+        public ApiResponse<object> GetCancellationReasons()
+        {
+            var reasons = PresetCancellationReasons
+                .Select(kvp => new { code = kvp.Key, label = kvp.Value, isCustom = false })
+                .Append(new { code = 6, label = "Khác (Tự nhập lý do)", isCustom = true })
+                .ToList();
+
+            return new ApiResponse<object>
+            {
+                StatusCode = 200,
+                Message = "Success",
+                Data = reasons
+            };
+        }
+
+        private static string ResolveCancellationReason(CancelBookingRequest? request)
+        {
+            if (request != null && request.ReasonCode.HasValue && PresetCancellationReasons.TryGetValue(request.ReasonCode.Value, out var presetReason))
+            {
+                return presetReason;
+            }
+
+            if (!string.IsNullOrWhiteSpace(request?.Reason))
+            {
+                return request.Reason.Trim();
+            }
+
+            return "Người dùng hủy đơn";
+        }
+
+        private static string ResolveOwnerCancellationReason(OwnerCancelBookingRequest? request)
+        {
+            if (request != null && request.ReasonCode.HasValue && OwnerCancellationReasons.TryGetValue(request.ReasonCode.Value, out var ownerPreset))
+            {
+                return $"[Chủ sân hủy] {ownerPreset}";
+            }
+
+            if (!string.IsNullOrWhiteSpace(request?.Reason))
+            {
+                return $"[Chủ sân hủy] {request.Reason.Trim()}";
+            }
+
+            return "[Chủ sân hủy] Hủy lịch từ phía quản lý sân";
+        }
+
+        public async Task<ApiResponse<object?>> CancelBookingAsync(Guid bookingId, Guid userId, CancelBookingRequest? request)
+        {
+            // Dùng chung transaction nếu được gọi bên trong một luồng lớn hơn (vd: hủy kèo LFG)
+            var ownsTransaction = _context.Database.CurrentTransaction == null;
+            using var tx = ownsTransaction ? await _context.Database.BeginTransactionAsync() : null;
+            try
+            {
+                var booking = await _context.Bookings
+                    .Include(b => b.CourtSlot)
+                    .Include(b => b.Participants)
+                    .FirstOrDefaultAsync(b => b.Id == bookingId);
+
+                if (booking == null)
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+                if (booking.HostId != userId)
+                    return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ người tạo đơn (Host) mới có quyền hủy đặt sân", Data = null };
+
+                if (booking.Status == BookingStatus.CANCELLED)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã được hủy trước đó", Data = null };
+
+                if (booking.Status == BookingStatus.CHECKED_IN)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân đã check-in, không thể hủy", Data = null };
+
+                // Booking đang gắn với kèo LFG còn hoạt động: phải hủy qua kèo để hoàn tiền cho người tham gia
+                var activeLfgId = await _context.LfgCards
+                    .Where(c => c.BookingId == bookingId && !c.IsDeleted && c.Status != LfgCardStatus.CANCELLED)
+                    .Select(c => (Guid?)c.Id)
+                    .FirstOrDefaultAsync();
+                if (activeLfgId.HasValue)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Đơn đặt sân đang dùng cho kèo LFG. Vui lòng hủy kèo (POST /api/v1/lfgs/{activeLfgId}/cancel) để hoàn tiền cho người tham gia.", Data = null };
+
+                string finalReason = ResolveCancellationReason(request);
+                bool isWalkIn = ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn;
+
+                // Chính sách hoàn tiền: Hủy trước 24h được hoàn 100%, hủy sau mốc 24h (< 24h) không được hoàn tiền
+                var timeDiff = booking.CourtSlot!.StartTime - DateTimeOffset.UtcNow;
+                bool isEligibleForRefund = timeDiff.TotalHours >= 24;
+                decimal refundPct = isEligibleForRefund ? 1.0m : 0m;
+
+                decimal refundAmount = booking.TotalAmount * refundPct;
+                decimal penaltyAmount = booking.TotalAmount - refundAmount;
+                string refundTransactionStatus = isWalkIn
+                    ? "WALKIN_CANCELLED"
+                    : (isEligibleForRefund ? "REFUNDED" : "NO_REFUND_LATE_CANCEL");
+
+                var cancelLog = new BookingCancellation
+                {
+                    Id = Guid.NewGuid(),
+                    BookingId = bookingId,
+                    CancelledBy = userId,
+                    Reason = finalReason,
+                    RefundAmount = isWalkIn ? 0m : refundAmount,
+                    PenaltyAmount = isWalkIn ? 0m : penaltyAmount
+                };
+                _context.Set<BookingCancellation>().Add(cancelLog);
+
+                if (!isWalkIn)
+                {
+                    var hostWallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+
+                    if (isEligibleForRefund && refundAmount > 0)
+                    {
+                        // Hoàn tiền cho từng người bạn đã góp tiền
+                        decimal totalRefundedToFriends = 0m;
+                        var paidFriends = booking.Participants
+                            .Where(p => p.UserId != booking.HostId && p.PaymentStatus == PaymentStatus.PAID && p.AmountContributed > 0)
+                            .ToList();
+
+                        foreach (var friendPart in paidFriends)
+                        {
+                            var friendWallet = await _walletRepo.GetOrCreateWalletAsync(friendPart.UserId);
+                            friendWallet.Balance += friendPart.AmountContributed;
+                            _context.Wallets.Update(friendWallet);
+
+                            _context.Transactions.Add(new Transaction
+                            {
+                                Id = Guid.NewGuid(),
+                                WalletId = friendWallet.Id,
+                                Type = TransactionType.REFUND,
+                                Amount = friendPart.AmountContributed,
+                                Status = refundTransactionStatus,
+                                ReferenceId = booking.Id
+                            });
+
+                            friendPart.PaymentStatus = PaymentStatus.REFUNDED;
+                            totalRefundedToFriends += friendPart.AmountContributed;
+                        }
+
+                        // Phần còn lại hoàn về ví Host
+                        decimal hostRefundAmount = Math.Max(0m, refundAmount - totalRefundedToFriends);
+                        if (hostRefundAmount > 0)
+                        {
+                            hostWallet.Balance += hostRefundAmount;
+                            _context.Wallets.Update(hostWallet);
+                        }
+
+                        _context.Transactions.Add(new Transaction
+                        {
+                            Id = Guid.NewGuid(),
+                            WalletId = hostWallet.Id,
+                            Type = TransactionType.REFUND,
+                            Amount = hostRefundAmount,
+                            Status = refundTransactionStatus,
+                            ReferenceId = booking.Id
+                        });
+
+                        var hostPart = booking.Participants.FirstOrDefault(p => p.UserId == booking.HostId);
+                        if (hostPart != null)
+                        {
+                            hostPart.PaymentStatus = PaymentStatus.REFUNDED;
+                        }
+                    }
+                    else
+                    {
+                        // Hủy sát giờ (< 24h): Ghi log giao dịch hoàn tiền = 0đ
+                        _context.Transactions.Add(new Transaction
+                        {
+                            Id = Guid.NewGuid(),
+                            WalletId = hostWallet.Id,
+                            Type = TransactionType.REFUND,
+                            Amount = 0m,
+                            Status = refundTransactionStatus,
+                            ReferenceId = booking.Id
+                        });
+                    }
+                }
+
+                booking.Status = BookingStatus.CANCELLED;
+                booking.CourtSlot.Status = CourtSlotStatus.Available;
+
+                await _context.SaveChangesAsync();
+                if (tx != null) await tx.CommitAsync();
+
+                if (!isWalkIn)
+                {
+                    var cancelInfo = await GetBookingNotifyInfoAsync(booking.Id);
+                    if (cancelInfo != null && cancelInfo.OwnerId != userId)
+                        await NotifyBookingAsync(cancelInfo.OwnerId, "Khách đã hủy đơn đặt sân",
+                            $"{cancelInfo.HostName} đã hủy đơn tại {cancelInfo.FacilityName} - {cancelInfo.CourtName} ({PlayTime(cancelInfo.StartTime)}). Lý do: {finalReason}. Ca sân đã được mở lại.", booking.Id);
+                }
+
+                string policyMessage = isWalkIn
+                    ? "Đã hủy đơn đặt sân vãng lai và mở lại ca sân."
+                    : (isEligibleForRefund
+                        ? $"Hủy đơn thành công (trước 24h). Hoàn tiền 100%: {refundAmount:N0}đ."
+                        : $"Hủy đơn thành công (dưới 24h trước giờ chơi nên không được hoàn tiền). Phí phạt: {penaltyAmount:N0}đ.");
+
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = policyMessage,
+                    Data = new
+                    {
+                        bookingId = booking.Id,
+                        status = booking.Status.ToString(),
+                        reason = finalReason,
+                        refundStatus = refundTransactionStatus,
+                        refundAmount = isWalkIn ? 0m : refundAmount,
+                        penaltyAmount = isWalkIn ? 0m : penaltyAmount
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                if (tx != null) await tx.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+            }
+        }
+
+        public async Task<ApiResponse<IEnumerable<BookingSummaryResponse>>> GetMyBookingsAsync(Guid userId, string? status)
+        {
+            var query = _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants)
+                .Where(b => b.HostId == userId || b.Participants.Any(p => p.UserId == userId));
+
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                if (!Enum.TryParse<BookingStatus>(status.Trim(), true, out var parsedStatus))
+                    return new ApiResponse<IEnumerable<BookingSummaryResponse>> { StatusCode = 400, Message = "Trạng thái không hợp lệ. Hỗ trợ: PENDING, PAID, CHECKED_IN, CANCELLED", Data = null };
+                query = query.Where(b => b.Status == parsedStatus);
+            }
+
+            var bookings = await query.OrderByDescending(b => b.CreatedAt).ToListAsync();
+
+            var result = MapBookingSummaries(bookings, userId);
+
+            return new ApiResponse<IEnumerable<BookingSummaryResponse>>
+            {
+                StatusCode = 200,
+                Message = result.Count == 0 ? "Bạn chưa có đơn đặt sân nào" : "Success",
+                Data = result
+            };
+        }
+
+        public async Task<ApiResponse<IEnumerable<BookingSummaryResponse>>> GetUpcomingBookingsAsync(Guid userId)
+        {
+            var now = DateTimeOffset.UtcNow;
+
+            var bookings = await _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants)
+                .Where(b => (b.HostId == userId || b.Participants.Any(p => p.UserId == userId))
+                            && b.Status != BookingStatus.CANCELLED
+                            && b.CourtSlot.EndTime >= now)
+                .OrderBy(b => b.CourtSlot.StartTime)
+                .ToListAsync();
+
+            var result = MapBookingSummaries(bookings, userId);
+
+            return new ApiResponse<IEnumerable<BookingSummaryResponse>>
+            {
+                StatusCode = 200,
+                Message = result.Count == 0 ? "Bạn không có lịch đặt sân nào sắp tới" : "Success",
+                Data = result
+            };
+        }
+
+        private static List<BookingSummaryResponse> MapBookingSummaries(List<Booking> bookings, Guid userId)
+        {
+            return bookings.Select(b =>
+            {
+                var myPart = b.Participants.FirstOrDefault(p => p.UserId == userId);
+                var court = b.CourtSlot.Court;
+                return new BookingSummaryResponse
+                {
+                    BookingId = b.Id,
+                    MyRole = b.HostId == userId ? "Host" : "Participant",
+                    BookingStatus = b.Status.ToString(),
+                    FacilityName = court.Facility.Name,
+                    FacilityAddress = court.Facility.Address,
+                    CourtName = court.Name,
+                    SportName = court.Category?.Name,
+                    StartTime = b.CourtSlot.StartTime,
+                    EndTime = b.CourtSlot.EndTime,
+                    TotalAmount = b.TotalAmount,
+                    MyAmount = myPart?.AmountContributed ?? 0,
+                    MyPaymentStatus = myPart?.PaymentStatus.ToString() ?? PaymentStatus.PAID.ToString(),
+                    ParticipantCount = b.Participants.Count,
+                    CreatedAt = b.CreatedAt
+                };
+            }).ToList();
+        }
+
+        public async Task<ApiResponse<BookingDetailResponse?>> GetBookingDetailAsync(Guid userId, Guid bookingId)
+        {
+            var booking = await _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.Host)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants).ThenInclude(p => p.User)
+                .FirstOrDefaultAsync(b => b.Id == bookingId);
+
+            if (booking == null)
+                return new ApiResponse<BookingDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+            var court = booking.CourtSlot.Court;
+            bool isHost = booking.HostId == userId;
+            bool isParticipant = booking.Participants.Any(p => p.UserId == userId);
+            bool isFacilityOwner = court.Facility.OwnerId == userId;
+
+            if (!isHost && !isParticipant && !isFacilityOwner)
+                return new ApiResponse<BookingDetailResponse?> { StatusCode = 403, Message = "Bạn không có quyền xem đơn đặt sân này", Data = null };
+
+            var cancel = await _context.Set<BookingCancellation>()
+                .AsNoTracking()
+                .Where(c => c.BookingId == bookingId)
+                .OrderByDescending(c => c.CreatedAt)
+                .FirstOrDefaultAsync();
+
+            var walkIn = ParseWalkInMetadata(booking.DynamicQRCode);
+            string displayHostName = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerName)
+                ? walkIn.CustomerName
+                : booking.Host.FullName;
+            string? displayHostPhone = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerPhone)
+                ? walkIn.CustomerPhone
+                : booking.Host.Phone;
+
+            string myRole = isHost ? "Host" : (isParticipant ? "Participant" : "CourtOwner");
+
+            var detail = new BookingDetailResponse
+            {
+                BookingId = booking.Id,
+                BookingStatus = booking.Status.ToString(),
+                MyRole = myRole,
+                IsWalkIn = walkIn.IsWalkIn,
+                CustomerNote = walkIn.Note,
+                HostId = booking.HostId,
+                HostName = displayHostName,
+                HostPhone = displayHostPhone,
+                FacilityId = court.FacilityId,
+                FacilityName = court.Facility.Name,
+                FacilityAddress = court.Facility.Address,
+                CourtId = court.Id,
+                CourtName = court.Name,
+                SportName = court.Category?.Name,
+                CourtSlotId = booking.CourtSlotId,
+                StartTime = booking.CourtSlot.StartTime,
+                EndTime = booking.CourtSlot.EndTime,
+                TotalAmount = booking.TotalAmount,
+                PaidAmount = booking.Participants.Where(p => p.PaymentStatus == PaymentStatus.PAID).Sum(p => p.AmountContributed),
+                PendingAmount = booking.Participants.Where(p => p.PaymentStatus == PaymentStatus.PENDING).Sum(p => p.AmountContributed),
+                CreatedAt = booking.CreatedAt,
+                Participants = booking.Participants
+                    .OrderByDescending(p => p.UserId == booking.HostId)
+                    .Select(p => new BookingParticipantResponse
+                    {
+                        UserId = p.UserId,
+                        FullName = walkIn.IsWalkIn && p.UserId == booking.HostId ? displayHostName : p.User.FullName,
+                        Phone = walkIn.IsWalkIn && p.UserId == booking.HostId ? displayHostPhone : p.User.Phone,
+                        AvatarUrl = p.User.AvatarUrl,
+                        IsHost = p.UserId == booking.HostId,
+                        AmountContributed = p.AmountContributed,
+                        PaymentStatus = p.PaymentStatus.ToString(),
+                        IsCheckedIn = p.IsCheckedIn
+                    }).ToList(),
+                Cancellation = cancel == null ? null : new BookingCancellationInfo
+                {
+                    Reason = cancel.Reason,
+                    RefundAmount = cancel.RefundAmount,
+                    PenaltyAmount = cancel.PenaltyAmount,
+                    CancelledAt = cancel.CreatedAt
+                }
+            };
+            detail.Lfg = await LoadLfgInfoAsync(booking.Id, includePhone: isFacilityOwner);
+
+            return new ApiResponse<BookingDetailResponse?> { StatusCode = 200, Message = "Success", Data = detail };
+        }
+
+        /// <summary>Thông tin kèo LFG của đơn đặt sân để chủ sân / Admin biết ai sẽ đến sân. SĐT chỉ trả về khi includePhone</summary>
+        private async Task<BookingLfgInfo?> LoadLfgInfoAsync(Guid bookingId, bool includePhone)
+        {
+            var card = await _context.LfgCards.AsNoTracking()
+                .Where(c => c.BookingId == bookingId && !c.IsDeleted)
+                .OrderByDescending(c => c.CreatedAt)
+                .FirstOrDefaultAsync();
+            if (card == null) return null;
+
+            var participants = await _context.LfgParticipants.AsNoTracking()
+                .Where(p => p.LfgCardId == card.Id && !p.IsDeleted && p.UserId != null)
+                .OrderByDescending(p => p.Status == LfgParticipantStatus.ACCEPTED)
+                .ThenBy(p => p.JoinedAt)
+                .Select(p => new BookingLfgParticipantInfo
+                {
+                    UserId = p.UserId!.Value,
+                    FullName = p.User!.FullName,
+                    Phone = includePhone ? p.User.Phone : null,
+                    AvatarUrl = p.User.AvatarUrl,
+                    Status = p.Status.ToString(),
+                    PaymentStatus = p.PaymentStatus.ToString(),
+                    AmountPaid = p.AmountPaid,
+                    IsCheckedIn = p.IsCheckedIn,
+                    JoinedAt = p.JoinedAt
+                })
+                .ToListAsync();
+
+            return new BookingLfgInfo
+            {
+                LfgCardId = card.Id,
+                Status = card.Status.ToString(),
+                TotalSlots = card.TotalSlots,
+                RemainingSlots = card.SlotsNeeded,
+                PricePerPerson = card.PricePerPerson,
+                RequireApproval = card.RequireApproval,
+                AcceptedCount = participants.Count(p => p.Status == nameof(LfgParticipantStatus.ACCEPTED)),
+                CheckedInCount = participants.Count(p => p.IsCheckedIn),
+                CancelReason = card.CancelReason,
+                Participants = participants
+            };
+        }
+
+        public async Task<ApiResponse<string?>> GetDynamicQrTicketAsync(Guid userId, Guid bookingId)
+        {
+            var booking = await _context.Bookings
+                .Include(b => b.Participants)
+                .FirstOrDefaultAsync(b => b.Id == bookingId);
+
+            if (booking == null)
+                return new ApiResponse<string?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+            if (booking.Status == BookingStatus.CANCELLED)
+                return new ApiResponse<string?> { StatusCode = 400, Message = "Đơn đặt sân đã bị hủy, không thể lấy vé QR", Data = null };
+
+            var participant = booking.Participants.FirstOrDefault(p => p.UserId == userId);
+            if (participant == null)
+                return new ApiResponse<string?> { StatusCode = 403, Message = "Bạn không có tên trong danh sách tham gia đơn đặt sân này", Data = null };
+
+            if (string.IsNullOrWhiteSpace(participant.QrCode))
+            {
+                participant.QrCode = $"BOOKING_{bookingId}_{userId}";
+                _context.BookingParticipants.Update(participant);
+                await _context.SaveChangesAsync();
+            }
+
+            long unixTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30; // 30 sec window
+            string dynamicQr = $"TICKET_{bookingId}_{userId}_{unixTime}";
+            return new ApiResponse<string?> { StatusCode = 200, Message = "Success", Data = dynamicQr };
+        }
+
+        // =========================================================================
+        // PHẦN 2: ROLE COURTOWNER (QUẢN LÝ ĐẶT SÂN, WALK-IN, HỦY SÂN & CHECK-IN)
+        // =========================================================================
+
+        public async Task<ApiResponse<OwnerBookingListResponse>> GetOwnerBookingsAsync(Guid ownerId, OwnerBookingFilterRequest filter)
+        {
+            filter ??= new OwnerBookingFilterRequest();
+            int page = filter.Page <= 0 ? 1 : filter.Page;
+            int pageSize = filter.PageSize <= 0 ? 20 : Math.Min(filter.PageSize, 100);
+
+            if (filter.FacilityId.HasValue)
+            {
+                var facility = await _context.Facilities.AsNoTracking().FirstOrDefaultAsync(f => f.Id == filter.FacilityId.Value);
+                if (facility == null)
+                    return new ApiResponse<OwnerBookingListResponse> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
+                if (facility.OwnerId != ownerId)
+                    return new ApiResponse<OwnerBookingListResponse> { StatusCode = 403, Message = "Bạn không có quyền xem đơn đặt sân của cơ sở này", Data = null };
+            }
+
+            var query = _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.Host)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants)
+                .Where(b => b.CourtSlot.Court.Facility.OwnerId == ownerId);
+
+            if (filter.FacilityId.HasValue)
+            {
+                query = query.Where(b => b.CourtSlot.Court.FacilityId == filter.FacilityId.Value);
+            }
+
+            if (filter.CourtId.HasValue)
+            {
+                query = query.Where(b => b.CourtSlot.CourtId == filter.CourtId.Value);
+            }
+
+            if (filter.Date.HasValue)
+            {
+                var startDay = VietnamTime.StartOfDayUtc(filter.Date.Value);
+                var endDay = startDay.AddDays(1);
+                query = query.Where(b => b.CourtSlot.StartTime >= startDay && b.CourtSlot.StartTime < endDay);
+            }
+            else
+            {
+                if (filter.DateFrom.HasValue)
+                {
+                    var fromUtc = VietnamTime.StartOfDayUtc(filter.DateFrom.Value);
+                    query = query.Where(b => b.CourtSlot.StartTime >= fromUtc);
+                }
+                if (filter.DateTo.HasValue)
+                {
+                    var toUtc = VietnamTime.StartOfDayUtc(filter.DateTo.Value.Date.AddDays(1));
+                    query = query.Where(b => b.CourtSlot.StartTime < toUtc);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.Status))
+            {
+                if (!Enum.TryParse<BookingStatus>(filter.Status.Trim(), true, out var parsedStatus))
+                    return new ApiResponse<OwnerBookingListResponse> { StatusCode = 400, Message = "Trạng thái lọc không hợp lệ (PENDING, PAID, CHECKED_IN, CANCELLED)", Data = null };
+                query = query.Where(b => b.Status == parsedStatus);
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.Search))
+            {
+                string kw = filter.Search.Trim().ToLower();
+                query = query.Where(b =>
+                    b.Host.FullName.ToLower().Contains(kw) ||
+                    (b.Host.Phone != null && b.Host.Phone.ToLower().Contains(kw)) ||
+                    (b.DynamicQRCode != null && b.DynamicQRCode.ToLower().Contains(kw)) ||
+                    b.Id.ToString().ToLower().Contains(kw));
+            }
+
+            var allMatching = await query
+                .OrderByDescending(b => b.CourtSlot.StartTime)
+                .ToListAsync();
+
+            int totalCount = allMatching.Count;
+            decimal totalActiveRevenue = allMatching
+                .Where(b => b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN)
+                .Sum(b => b.TotalAmount);
+            int paidCount = allMatching.Count(b => b.Status == BookingStatus.PAID);
+            int checkedInCount = allMatching.Count(b => b.Status == BookingStatus.CHECKED_IN);
+            int cancelledCount = allMatching.Count(b => b.Status == BookingStatus.CANCELLED);
+
+            var pagedBookings = allMatching
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToList();
+
+            var items = pagedBookings.Select(b =>
+            {
+                var walkIn = ParseWalkInMetadata(b.DynamicQRCode);
+                var court = b.CourtSlot.Court;
+                return new OwnerBookingSummaryResponse
+                {
+                    BookingId = b.Id,
+                    BookingStatus = b.Status.ToString(),
+                    IsWalkIn = walkIn.IsWalkIn,
+                    FacilityId = court.FacilityId,
+                    FacilityName = court.Facility.Name,
+                    CourtId = court.Id,
+                    CourtName = court.Name,
+                    SportName = court.Category?.Name,
+                    CourtSlotId = b.CourtSlotId,
+                    StartTime = b.CourtSlot.StartTime,
+                    EndTime = b.CourtSlot.EndTime,
+                    TotalAmount = b.TotalAmount,
+                    HostId = b.HostId,
+                    CustomerName = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerName) ? walkIn.CustomerName : b.Host.FullName,
+                    CustomerPhone = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerPhone) ? walkIn.CustomerPhone : b.Host.Phone,
+                    CustomerNote = walkIn.Note,
+                    ParticipantCount = b.Participants.Count,
+                    CheckedInCount = b.Participants.Count(p => p.IsCheckedIn),
+                    CreatedAt = b.CreatedAt
+                };
+            }).ToList();
+
+            var responseData = new OwnerBookingListResponse
+            {
+                TotalCount = totalCount,
+                Page = page,
+                PageSize = pageSize,
+                TotalPages = (int)Math.Ceiling((double)totalCount / pageSize),
+                TotalActiveRevenue = totalActiveRevenue,
+                PaidCount = paidCount,
+                CheckedInCount = checkedInCount,
+                CancelledCount = cancelledCount,
+                Items = items
+            };
+
+            return new ApiResponse<OwnerBookingListResponse>
+            {
+                StatusCode = 200,
+                Message = totalCount == 0 ? "Không tìm thấy đơn đặt sân nào phù hợp" : "Success",
+                Data = responseData
+            };
+        }
+
+        public async Task<ApiResponse<object?>> CreateWalkInBookingAsync(Guid ownerId, CreateWalkInBookingRequest request)
+        {
+            if (request == null)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Dữ liệu đặt sân vãng lai không hợp lệ", Data = null };
+            }
+
+            var (sortedSlotIdsToLock, resolveError) = await ResolveTargetSlotIdsAsync(
+                request.CourtSlotId,
+                request.CourtSlotIds,
+                request.NumberOfSlots);
+
+            if (resolveError != null)
+            {
+                return resolveError;
+            }
+
+            using var transaction = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var lockedSlots = new List<CourtSlot>();
+                var slotFacilities = new Dictionary<Guid, Facility>();
+
+                foreach (var slotId in sortedSlotIdsToLock!)
+                {
+                    var slot = await _slotRepo.GetSlotForUpdateAsync(slotId);
+                    if (slot == null)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?> { StatusCode = 404, Message = $"Không tìm thấy ca sân ({slotId})", Data = null };
+                    }
+
+                    var court = await _context.Courts
+                        .Include(c => c.Facility)
+                        .FirstOrDefaultAsync(c => c.Id == slot.CourtId);
+
+                    if (court?.Facility == null || court.Facility.OwnerId != ownerId)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 403,
+                            Message = "Bạn chỉ có quyền tạo đơn đặt sân vãng lai (Walk-in) trên các sân thuộc cơ sở của mình",
+                            Data = null
+                        };
+                    }
+
+                    if (slot.Status != CourtSlotStatus.Available)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = $"Ca sân ({VietnamTime.Format(slot.StartTime, "HH:mm")} - {VietnamTime.Format(slot.EndTime, "HH:mm")} ngày {VietnamTime.Format(slot.StartTime, "dd/MM/yyyy")}) đã có người đặt hoặc đang bảo trì",
+                            Data = null
+                        };
+                    }
+
+                    if (!await IsCourtBookableAsync(slot.CourtId))
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?> { StatusCode = 400, Message = CourtNotBookableMessage, Data = null };
+                    }
+
+                    lockedSlots.Add(slot);
+                    slotFacilities[slot.Id] = court.Facility;
+                }
+
+                lockedSlots = lockedSlots.OrderBy(s => s.StartTime).ToList();
+
+                // Tìm tài khoản khách hàng (nếu có truyền CustomerAccountId hoặc tìm theo SĐT)
+                SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account? customerAccount = null;
+                if (request.CustomerAccountId.HasValue && request.CustomerAccountId.Value != Guid.Empty)
+                {
+                    customerAccount = await _context.Accounts
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(a => a.Id == request.CustomerAccountId.Value && a.IsActive);
+
+                    if (customerAccount == null)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy tài khoản khách hàng được chỉ định", Data = null };
+                    }
+                }
+                else if (!string.IsNullOrWhiteSpace(request.CustomerPhone))
+                {
+                    string phoneTrimmed = request.CustomerPhone.Trim();
+                    customerAccount = await _context.Accounts
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(a => a.Phone == phoneTrimmed && a.IsActive);
+                }
+
+                // Nếu khách chưa có tài khoản trên App, gắn HostId = ownerId (đại diện quầy lễ tân)
+                Guid effectiveHostId = customerAccount?.Id ?? ownerId;
+                string safeName = (!string.IsNullOrWhiteSpace(request.CustomerName)
+                    ? request.CustomerName.Trim()
+                    : (customerAccount?.FullName ?? "Khách vãng lai")).Replace("|", "-");
+                string safePhone = (!string.IsNullOrWhiteSpace(request.CustomerPhone)
+                    ? request.CustomerPhone.Trim()
+                    : (customerAccount?.Phone ?? "")).Replace("|", "-");
+                string safeNote = (request.Note?.Trim() ?? "Đặt trực tiếp tại quầy (Walk-in)").Replace("|", "-");
+
+                string walkInMarker = $"WALKIN|{safeName}|{safePhone}|{safeNote}";
+                decimal grandTotalAmount = lockedSlots.Sum(s => s.Price);
+                var initialBookingStatus = request.AutoCheckIn ? BookingStatus.CHECKED_IN : BookingStatus.PAID;
+
+                var createdBookings = new List<Booking>();
+
+                foreach (var slot in lockedSlots)
+                {
+                    slot.Status = CourtSlotStatus.Booked;
+                    _context.CourtSlots.Update(slot);
+
+                    var booking = new Booking
+                    {
+                        Id = Guid.NewGuid(),
+                        HostId = effectiveHostId,
+                        CourtSlotId = slot.Id,
+                        TotalAmount = slot.Price,
+                        DynamicQRCode = walkInMarker,
+                        Status = initialBookingStatus,
+                        CreatedAt = DateTimeOffset.UtcNow
+                    };
+                    _context.Bookings.Add(booking);
+                    createdBookings.Add(booking);
+
+                    var participant = new BookingParticipant
+                    {
+                        Id = Guid.NewGuid(),
+                        BookingId = booking.Id,
+                        UserId = effectiveHostId,
+                        AmountContributed = slot.Price,
+                        PaymentStatus = PaymentStatus.PAID,
+                        QrCode = $"BOOKING_{booking.Id}_{effectiveHostId}",
+                        IsCheckedIn = request.AutoCheckIn
+                    };
+                    _context.BookingParticipants.Add(participant);
+
+                    if (request.AutoCheckIn)
+                    {
+                        _context.CheckInLogs.Add(new CheckInLog
+                        {
+                            Id = Guid.NewGuid(),
+                            FacilityId = slotFacilities[slot.Id].Id,
+                            BookingParticipantId = participant.Id
+                        });
+                    }
+                }
+
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 201,
+                    Message = $"Tạo đơn đặt sân vãng lai (Walk-in) thành công cho {lockedSlots.Count} ca sân! Tổng tiền tại quầy: {grandTotalAmount:N0}đ.",
+                    Data = new
+                    {
+                        id = createdBookings.First().Id,
+                        bookingIds = createdBookings.Select(b => b.Id).ToList(),
+                        isWalkIn = true,
+                        linkedCustomerAccountId = customerAccount?.Id,
+                        customerName = safeName,
+                        customerPhone = safePhone,
+                        note = safeNote,
+                        autoCheckedIn = request.AutoCheckIn,
+                        totalSlots = lockedSlots.Count,
+                        totalAmount = grandTotalAmount,
+                        bookings = createdBookings.Select((b, idx) => new
+                        {
+                            bookingId = b.Id,
+                            courtSlotId = lockedSlots[idx].Id,
+                            courtId = lockedSlots[idx].CourtId,
+                            startTime = lockedSlots[idx].StartTime,
+                            endTime = lockedSlots[idx].EndTime,
+                            slotPrice = lockedSlots[idx].Price,
+                            status = b.Status.ToString()
+                        }).ToList()
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                await transaction.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+            }
+        }
+
+        /// <summary>
+        /// Chủ sân / Admin hủy booking đang gắn với kèo LFG: hủy kèo và hoàn 100% tiền người tham gia (dùng chung transaction).
+        /// Gọi SAU khi đã hoàn tiền sân cho chủ kèo.
+        /// </summary>
+        private async Task<LfgCancellationHelper.Result?> CancelLinkedLfgAsync(Guid bookingId, string reason)
+        {
+            // Khóa dòng kèo để không chạy song song với check-in / job chuyển tiền tạm giữ cho chủ kèo
+            var card = await _context.LfgCards
+                .FromSqlInterpolated($"SELECT * FROM \"LfgCards\" WHERE \"BookingId\" = {bookingId} AND NOT \"IsDeleted\" AND \"Status\" <> 'CANCELLED' FOR UPDATE")
+                .FirstOrDefaultAsync();
+            return card == null ? null : await LfgCancellationHelper.CancelAsync(_context, _walletRepo, _logger, card, reason);
+        }
+
+        public async Task<ApiResponse<object?>> OwnerCancelBookingAsync(Guid ownerId, Guid bookingId, OwnerCancelBookingRequest? request)
+        {
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var booking = await _context.Bookings
+                    .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
+                    .Include(b => b.Participants)
+                    .FirstOrDefaultAsync(b => b.Id == bookingId);
+
+                if (booking == null)
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+                if (booking.CourtSlot?.Court?.Facility == null || booking.CourtSlot.Court.Facility.OwnerId != ownerId)
+                    return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền hủy đơn đặt sân của cơ sở khác", Data = null };
+
+                if (booking.Status == BookingStatus.CANCELLED)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã được hủy trước đó", Data = null };
+
+                string finalReason = ResolveOwnerCancellationReason(request);
+                bool isWalkIn = ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn;
+
+                // Chủ sân chủ động hủy (do sự cố sân, mưa bão, bảo trì...) -> Luôn hoàn tiền 100% cho khách đặt qua App bất kể trước hay dưới 24h
+                decimal refundAmount = isWalkIn ? 0m : booking.TotalAmount;
+                decimal penaltyAmount = 0m;
+                string refundStatus = isWalkIn ? "WALKIN_OFFLINE_REFUND" : "REFUNDED_BY_OWNER";
+
+                var cancelLog = new BookingCancellation
+                {
+                    Id = Guid.NewGuid(),
+                    BookingId = booking.Id,
+                    CancelledBy = ownerId,
+                    Reason = finalReason,
+                    RefundAmount = refundAmount,
+                    PenaltyAmount = penaltyAmount
+                };
+                _context.Set<BookingCancellation>().Add(cancelLog);
+
+                if (!isWalkIn && refundAmount > 0)
+                {
+                    decimal totalRefundedToFriends = 0m;
+                    var paidFriends = booking.Participants
+                        .Where(p => p.UserId != booking.HostId && p.PaymentStatus == PaymentStatus.PAID && p.AmountContributed > 0)
+                        .ToList();
+
+                    foreach (var friendPart in paidFriends)
+                    {
+                        var friendWallet = await _walletRepo.GetOrCreateWalletAsync(friendPart.UserId);
+                        friendWallet.Balance += friendPart.AmountContributed;
+                        _context.Wallets.Update(friendWallet);
+
+                        _context.Transactions.Add(new Transaction
+                        {
+                            Id = Guid.NewGuid(),
+                            WalletId = friendWallet.Id,
+                            Type = TransactionType.REFUND,
+                            Amount = friendPart.AmountContributed,
+                            Status = refundStatus,
+                            ReferenceId = booking.Id
+                        });
+
+                        friendPart.PaymentStatus = PaymentStatus.REFUNDED;
+                        totalRefundedToFriends += friendPart.AmountContributed;
+                    }
+
+                    decimal hostRefundAmount = Math.Max(0m, refundAmount - totalRefundedToFriends);
+                    var hostWallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+                    if (hostRefundAmount > 0)
+                    {
+                        hostWallet.Balance += hostRefundAmount;
+                        _context.Wallets.Update(hostWallet);
+                    }
+
+                    _context.Transactions.Add(new Transaction
+                    {
+                        Id = Guid.NewGuid(),
+                        WalletId = hostWallet.Id,
+                        Type = TransactionType.REFUND,
+                        Amount = hostRefundAmount,
+                        Status = refundStatus,
+                        ReferenceId = booking.Id
+                    });
+
+                    var hostPart = booking.Participants.FirstOrDefault(p => p.UserId == booking.HostId);
+                    if (hostPart != null)
+                    {
+                        hostPart.PaymentStatus = PaymentStatus.REFUNDED;
+                    }
+                }
+
+                booking.Status = BookingStatus.CANCELLED;
+                bool lockSlot = request?.LockSlotAfterCancel == true;
+                booking.CourtSlot.Status = lockSlot ? CourtSlotStatus.Maintenance : CourtSlotStatus.Available;
+
+                // Booking của kèo LFG: hủy kèo và hoàn tiền cho người tham gia (sau khi đã hoàn tiền sân cho chủ kèo)
+                var lfg = await CancelLinkedLfgAsync(booking.Id, $"Chủ sân hủy đặt sân: {finalReason}");
+
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+                if (lfg != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, lfg, "Chủ sân", finalReason, bookingCancelled: true);
+                if (!isWalkIn)
+                    await NotifyBookingAsync(booking.HostId, "Đơn đặt sân bị chủ sân hủy",
+                        $"Chủ sân đã hủy đơn tại {booking.CourtSlot.Court.Facility.Name} - {booking.CourtSlot.Court.Name} ({PlayTime(booking.CourtSlot.StartTime)}). Lý do: {finalReason}. Bạn được hoàn 100% ({refundAmount:N0}đ) vào ví.", booking.Id);
+
+                string slotStateMsg = lockSlot ? "Ca sân đã chuyển sang trạng thái Bảo trì (Maintenance)." : "Ca sân đã được mở lại (Available).";
+                string lfgMsg = lfg == null ? "" : lfg.RefundedCount > 0 ? $" Kèo LFG của đơn đã bị hủy, hoàn {lfg.TotalRefunded:N0}đ cho {lfg.RefundedCount} người tham gia." : " Kèo LFG của đơn đã bị hủy.";
+                string message = (isWalkIn
+                    ? $"Đã hủy đơn khách vãng lai tại quầy. {slotStateMsg}"
+                    : $"Chủ sân hủy đơn thành công. Đã hoàn 100% ({refundAmount:N0}đ) về ví của khách hàng. {slotStateMsg}") + lfgMsg;
+
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = message,
+                    Data = new
+                    {
+                        bookingId = booking.Id,
+                        status = booking.Status.ToString(),
+                        slotStatus = booking.CourtSlot.Status.ToString(),
+                        isWalkIn,
+                        reason = finalReason,
+                        refundStatus,
+                        refundAmount,
+                        penaltyAmount,
+                        lfgRefundedParticipants = lfg?.RefundedCount ?? 0,
+                        lfgTotalRefunded = lfg?.TotalRefunded ?? 0m
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+            }
+        }
+
+        public async Task<ApiResponse<object?>> OwnerManualCheckInAsync(Guid ownerId, Guid bookingId, OwnerManualCheckInRequest? request)
+        {
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var booking = await _context.Bookings
+                    .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
+                    .Include(b => b.Participants)
+                    .FirstOrDefaultAsync(b => b.Id == bookingId);
+
+                if (booking == null)
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+                if (booking.CourtSlot?.Court?.Facility == null || booking.CourtSlot.Court.Facility.OwnerId != ownerId)
+                    return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền điểm danh đơn đặt sân của cơ sở khác", Data = null };
+
+                if (booking.Status == BookingStatus.CANCELLED)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân đã bị hủy, không thể điểm danh", Data = null };
+
+                Guid facilityId = booking.CourtSlot.Court.FacilityId;
+                var targetParticipants = new List<BookingParticipant>();
+
+                if (request?.ParticipantUserId.HasValue == true && request.ParticipantUserId.Value != Guid.Empty)
+                {
+                    var p = booking.Participants.FirstOrDefault(x => x.UserId == request.ParticipantUserId.Value);
+                    if (p == null)
+                        return new ApiResponse<object?> { StatusCode = 404, Message = "Người chơi này không nằm trong danh sách tham gia đơn đặt sân", Data = null };
+                    targetParticipants.Add(p);
+                }
+                else if (request == null || request.CheckInAllParticipants)
+                {
+                    targetParticipants.AddRange(booking.Participants);
+                }
+                else
+                {
+                    var hostPart = booking.Participants.FirstOrDefault(x => x.UserId == booking.HostId);
+                    if (hostPart != null) targetParticipants.Add(hostPart);
+                }
+
+                int newlyCheckedIn = 0;
+                foreach (var part in targetParticipants)
+                {
+                    if (!part.IsCheckedIn)
+                    {
+                        part.IsCheckedIn = true;
+                        _context.BookingParticipants.Update(part);
+                        _context.CheckInLogs.Add(new CheckInLog
+                        {
+                            Id = Guid.NewGuid(),
+                            FacilityId = facilityId,
+                            BookingParticipantId = part.Id
+                        });
+                        newlyCheckedIn++;
+                    }
+                }
+
+                if (booking.Status == BookingStatus.PAID)
+                {
+                    booking.Status = BookingStatus.CHECKED_IN;
+                    _context.Bookings.Update(booking);
+                }
+
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = newlyCheckedIn > 0
+                        ? $"Điểm danh thủ công thành công cho {newlyCheckedIn} người chơi!"
+                        : "Tất cả người chơi được chọn đã được điểm danh trước đó.",
+                    Data = new
+                    {
+                        bookingId = booking.Id,
+                        bookingStatus = booking.Status.ToString(),
+                        newlyCheckedInCount = newlyCheckedIn,
+                        totalCheckedInCount = booking.Participants.Count(p => p.IsCheckedIn),
+                        totalParticipants = booking.Participants.Count
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+            }
+        }
+
+        // =========================================================================
+        // PHẦN 3: ROLE ADMIN (QUẢN LÝ TOÀN SÀN, THỐNG KÊ & XỬ LÝ KHIẾU NẠI)
+        // =========================================================================
+
+        public async Task<ApiResponse<AdminBookingListResponse>> GetAdminBookingsAsync(AdminBookingFilterRequest filter)
+        {
+            filter ??= new AdminBookingFilterRequest();
+            int page = filter.Page <= 0 ? 1 : filter.Page;
+            int pageSize = filter.PageSize <= 0 ? 20 : Math.Min(filter.PageSize, 100);
+
+            var query = _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.Host)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility).ThenInclude(f => f.Owner)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants)
+                .AsQueryable();
+
+            if (filter.FacilityId.HasValue)
+            {
+                query = query.Where(b => b.CourtSlot.Court.FacilityId == filter.FacilityId.Value);
+            }
+
+            if (filter.OwnerId.HasValue)
+            {
+                query = query.Where(b => b.CourtSlot.Court.Facility.OwnerId == filter.OwnerId.Value);
+            }
+
+            if (filter.CourtId.HasValue)
+            {
+                query = query.Where(b => b.CourtSlot.CourtId == filter.CourtId.Value);
+            }
+
+            if (filter.HostId.HasValue)
+            {
+                query = query.Where(b => b.HostId == filter.HostId.Value);
+            }
+
+            if (filter.IsWalkIn.HasValue)
+            {
+                if (filter.IsWalkIn.Value)
+                {
+                    query = query.Where(b => b.DynamicQRCode != null && b.DynamicQRCode.StartsWith("WALKIN|"));
+                }
+                else
+                {
+                    query = query.Where(b => b.DynamicQRCode == null || !b.DynamicQRCode.StartsWith("WALKIN|"));
+                }
+            }
+
+            if (filter.Date.HasValue)
+            {
+                var startDay = VietnamTime.StartOfDayUtc(filter.Date.Value);
+                var endDay = startDay.AddDays(1);
+                query = query.Where(b => b.CourtSlot.StartTime >= startDay && b.CourtSlot.StartTime < endDay);
+            }
+            else
+            {
+                if (filter.DateFrom.HasValue)
+                {
+                    var fromUtc = VietnamTime.StartOfDayUtc(filter.DateFrom.Value);
+                    query = query.Where(b => b.CourtSlot.StartTime >= fromUtc);
+                }
+                if (filter.DateTo.HasValue)
+                {
+                    var toUtc = VietnamTime.StartOfDayUtc(filter.DateTo.Value.Date.AddDays(1));
+                    query = query.Where(b => b.CourtSlot.StartTime < toUtc);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.Status))
+            {
+                if (!Enum.TryParse<BookingStatus>(filter.Status.Trim(), true, out var parsedStatus))
+                    return new ApiResponse<AdminBookingListResponse> { StatusCode = 400, Message = "Trạng thái lọc không hợp lệ (PENDING, PAID, CHECKED_IN, CANCELLED)", Data = null };
+                query = query.Where(b => b.Status == parsedStatus);
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.Search))
+            {
+                string kw = filter.Search.Trim().ToLower();
+                query = query.Where(b =>
+                    b.Host.FullName.ToLower().Contains(kw) ||
+                    (b.Host.Phone != null && b.Host.Phone.ToLower().Contains(kw)) ||
+                    b.CourtSlot.Court.Facility.Name.ToLower().Contains(kw) ||
+                    b.CourtSlot.Court.Facility.Owner.FullName.ToLower().Contains(kw) ||
+                    (b.DynamicQRCode != null && b.DynamicQRCode.ToLower().Contains(kw)) ||
+                    b.Id.ToString().ToLower().Contains(kw));
+            }
+
+            var allMatching = await query
+                .OrderByDescending(b => b.CreatedAt)
+                .ToListAsync();
+
+            int totalCount = allMatching.Count;
+            decimal totalActiveRevenue = allMatching
+                .Where(b => b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN)
+                .Sum(b => b.TotalAmount);
+            int paidCount = allMatching.Count(b => b.Status == BookingStatus.PAID);
+            int checkedInCount = allMatching.Count(b => b.Status == BookingStatus.CHECKED_IN);
+            int cancelledCount = allMatching.Count(b => b.Status == BookingStatus.CANCELLED);
+
+            var pagedBookings = allMatching
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToList();
+
+            var pagedBookingIds = pagedBookings.Select(b => b.Id).ToList();
+            var cancellationsMap = await _context.BookingCancellations
+                .AsNoTracking()
+                .Where(c => pagedBookingIds.Contains(c.BookingId))
+                .ToDictionaryAsync(c => c.BookingId);
+
+            var items = pagedBookings.Select(b =>
+            {
+                var walkIn = ParseWalkInMetadata(b.DynamicQRCode);
+                var court = b.CourtSlot.Court;
+                var facility = court.Facility;
+                cancellationsMap.TryGetValue(b.Id, out var cancelInfo);
+
+                return new AdminBookingSummaryResponse
+                {
+                    BookingId = b.Id,
+                    BookingStatus = b.Status.ToString(),
+                    IsWalkIn = walkIn.IsWalkIn,
+                    FacilityId = facility.Id,
+                    FacilityName = facility.Name,
+                    OwnerId = facility.OwnerId,
+                    OwnerName = facility.Owner.FullName,
+                    OwnerPhone = facility.Owner.Phone,
+                    CourtId = court.Id,
+                    CourtName = court.Name,
+                    SportName = court.Category?.Name,
+                    CourtSlotId = b.CourtSlotId,
+                    StartTime = b.CourtSlot.StartTime,
+                    EndTime = b.CourtSlot.EndTime,
+                    TotalAmount = b.TotalAmount,
+                    HostId = b.HostId,
+                    CustomerName = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerName) ? walkIn.CustomerName : b.Host.FullName,
+                    CustomerPhone = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerPhone) ? walkIn.CustomerPhone : b.Host.Phone,
+                    CustomerNote = walkIn.Note,
+                    ParticipantCount = b.Participants.Count,
+                    CheckedInCount = b.Participants.Count(p => p.IsCheckedIn),
+                    CancellationReason = cancelInfo?.Reason,
+                    RefundAmount = cancelInfo?.RefundAmount,
+                    PenaltyAmount = cancelInfo?.PenaltyAmount,
+                    CreatedAt = b.CreatedAt
+                };
+            }).ToList();
+
+            return new ApiResponse<AdminBookingListResponse>
+            {
+                StatusCode = 200,
+                Message = totalCount == 0 ? "Không tìm thấy đơn đặt sân nào trên hệ thống" : "Success",
+                Data = new AdminBookingListResponse
+                {
+                    TotalCount = totalCount,
+                    Page = page,
+                    PageSize = pageSize,
+                    TotalPages = (int)Math.Ceiling((double)totalCount / pageSize),
+                    TotalActiveRevenue = totalActiveRevenue,
+                    PaidCount = paidCount,
+                    CheckedInCount = checkedInCount,
+                    CancelledCount = cancelledCount,
+                    Items = items
+                }
+            };
+        }
+
+        public async Task<ApiResponse<BookingDetailResponse?>> GetAdminBookingDetailAsync(Guid bookingId)
+        {
+            var booking = await _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.Host)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants).ThenInclude(p => p.User)
+                .FirstOrDefaultAsync(b => b.Id == bookingId);
+
+            if (booking == null)
+                return new ApiResponse<BookingDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+            var court = booking.CourtSlot.Court;
+            var cancel = await _context.Set<BookingCancellation>()
+                .AsNoTracking()
+                .Where(c => c.BookingId == bookingId)
+                .OrderByDescending(c => c.CreatedAt)
+                .FirstOrDefaultAsync();
+
+            var walkIn = ParseWalkInMetadata(booking.DynamicQRCode);
+            string displayHostName = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerName)
+                ? walkIn.CustomerName
+                : booking.Host.FullName;
+            string? displayHostPhone = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerPhone)
+                ? walkIn.CustomerPhone
+                : booking.Host.Phone;
+
+            var detail = new BookingDetailResponse
+            {
+                BookingId = booking.Id,
+                BookingStatus = booking.Status.ToString(),
+                MyRole = "Admin",
+                IsWalkIn = walkIn.IsWalkIn,
+                CustomerNote = walkIn.Note,
+                HostId = booking.HostId,
+                HostName = displayHostName,
+                HostPhone = displayHostPhone,
+                FacilityId = court.FacilityId,
+                FacilityName = court.Facility.Name,
+                FacilityAddress = court.Facility.Address,
+                CourtId = court.Id,
+                CourtName = court.Name,
+                SportName = court.Category?.Name,
+                CourtSlotId = booking.CourtSlotId,
+                StartTime = booking.CourtSlot.StartTime,
+                EndTime = booking.CourtSlot.EndTime,
+                TotalAmount = booking.TotalAmount,
+                PaidAmount = booking.Participants.Where(p => p.PaymentStatus == PaymentStatus.PAID).Sum(p => p.AmountContributed),
+                PendingAmount = booking.Participants.Where(p => p.PaymentStatus == PaymentStatus.PENDING).Sum(p => p.AmountContributed),
+                CreatedAt = booking.CreatedAt,
+                Participants = booking.Participants
+                    .OrderByDescending(p => p.UserId == booking.HostId)
+                    .Select(p => new BookingParticipantResponse
+                    {
+                        UserId = p.UserId,
+                        FullName = walkIn.IsWalkIn && p.UserId == booking.HostId ? displayHostName : p.User.FullName,
+                        Phone = walkIn.IsWalkIn && p.UserId == booking.HostId ? displayHostPhone : p.User.Phone,
+                        AvatarUrl = p.User.AvatarUrl,
+                        IsHost = p.UserId == booking.HostId,
+                        AmountContributed = p.AmountContributed,
+                        PaymentStatus = p.PaymentStatus.ToString(),
+                        IsCheckedIn = p.IsCheckedIn
+                    }).ToList(),
+                Cancellation = cancel == null ? null : new BookingCancellationInfo
+                {
+                    Reason = cancel.Reason,
+                    RefundAmount = cancel.RefundAmount,
+                    PenaltyAmount = cancel.PenaltyAmount,
+                    CancelledAt = cancel.CreatedAt
+                }
+            };
+            detail.Lfg = await LoadLfgInfoAsync(booking.Id, includePhone: true);
+
+            return new ApiResponse<BookingDetailResponse?> { StatusCode = 200, Message = "Success", Data = detail };
+        }
+
+        public async Task<ApiResponse<AdminBookingStatisticsResponse>> GetAdminBookingStatisticsAsync(AdminBookingStatisticsFilterRequest filter)
+        {
+            filter ??= new AdminBookingStatisticsFilterRequest();
+
+            var query = _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility).ThenInclude(f => f.Owner)
+                .AsQueryable();
+
+            if (filter.FacilityId.HasValue)
+            {
+                query = query.Where(b => b.CourtSlot.Court.FacilityId == filter.FacilityId.Value);
+            }
+
+            if (filter.OwnerId.HasValue)
+            {
+                query = query.Where(b => b.CourtSlot.Court.Facility.OwnerId == filter.OwnerId.Value);
+            }
+
+            if (filter.DateFrom.HasValue)
+            {
+                var fromUtc = VietnamTime.StartOfDayUtc(filter.DateFrom.Value);
+                query = query.Where(b => b.CourtSlot.StartTime >= fromUtc);
+            }
+
+            if (filter.DateTo.HasValue)
+            {
+                var toUtc = VietnamTime.StartOfDayUtc(filter.DateTo.Value.Date.AddDays(1));
+                query = query.Where(b => b.CourtSlot.StartTime < toUtc);
+            }
+
+            var bookings = await query.ToListAsync();
+            var bookingIds = bookings.Select(b => b.Id).ToHashSet();
+
+            var cancellations = await _context.BookingCancellations
+                .AsNoTracking()
+                .Where(c => bookingIds.Contains(c.BookingId))
+                .ToListAsync();
+
+            int totalBookings = bookings.Count;
+            int walkInCount = bookings.Count(b => ParseWalkInMetadata(b.DynamicQRCode).IsWalkIn);
+            int onlineCount = totalBookings - walkInCount;
+
+            int paidCount = bookings.Count(b => b.Status == BookingStatus.PAID);
+            int checkedInCount = bookings.Count(b => b.Status == BookingStatus.CHECKED_IN);
+            int cancelledCount = bookings.Count(b => b.Status == BookingStatus.CANCELLED);
+            int activeCount = paidCount + checkedInCount;
+
+            decimal cancellationRate = totalBookings > 0
+                ? Math.Round((decimal)cancelledCount * 100m / totalBookings, 2)
+                : 0m;
+
+            decimal checkInRate = activeCount > 0
+                ? Math.Round((decimal)checkedInCount * 100m / activeCount, 2)
+                : 0m;
+
+            decimal grossVolume = bookings.Sum(b => b.TotalAmount);
+            var activeBookings = bookings.Where(b => b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN).ToList();
+            decimal activeRevenue = activeBookings.Sum(b => b.TotalAmount);
+            decimal walkInRevenue = activeBookings.Where(b => ParseWalkInMetadata(b.DynamicQRCode).IsWalkIn).Sum(b => b.TotalAmount);
+            decimal onlineRevenue = activeRevenue - walkInRevenue;
+
+            decimal totalRefunded = cancellations.Sum(c => c.RefundAmount);
+            decimal totalPenalty = cancellations.Sum(c => c.PenaltyAmount);
+
+            var topFacilities = bookings
+                .GroupBy(b => new
+                {
+                    b.CourtSlot.Court.FacilityId,
+                    FacilityName = b.CourtSlot.Court.Facility.Name,
+                    b.CourtSlot.Court.Facility.OwnerId,
+                    OwnerName = b.CourtSlot.Court.Facility.Owner.FullName
+                })
+                .Select(g => new AdminFacilityBookingRankDto
+                {
+                    FacilityId = g.Key.FacilityId,
+                    FacilityName = g.Key.FacilityName,
+                    OwnerId = g.Key.OwnerId,
+                    OwnerName = g.Key.OwnerName,
+                    TotalBookings = g.Count(),
+                    ActiveBookings = g.Count(x => x.Status == BookingStatus.PAID || x.Status == BookingStatus.CHECKED_IN),
+                    CancelledBookings = g.Count(x => x.Status == BookingStatus.CANCELLED),
+                    ActiveRevenue = g.Where(x => x.Status == BookingStatus.PAID || x.Status == BookingStatus.CHECKED_IN).Sum(x => x.TotalAmount)
+                })
+                .OrderByDescending(f => f.ActiveRevenue)
+                .ThenByDescending(f => f.TotalBookings)
+                .Take(10)
+                .ToList();
+
+            var cancellationBreakdown = cancellations
+                .GroupBy(c => string.IsNullOrWhiteSpace(c.Reason) ? "Không rõ lý do" : c.Reason)
+                .Select(g => new AdminCancellationReasonBreakdownDto
+                {
+                    Reason = g.Key,
+                    Count = g.Count(),
+                    TotalRefunded = g.Sum(x => x.RefundAmount),
+                    TotalPenalty = g.Sum(x => x.PenaltyAmount)
+                })
+                .OrderByDescending(x => x.Count)
+                .ToList();
+
+            var stats = new AdminBookingStatisticsResponse
+            {
+                TotalBookings = totalBookings,
+                OnlineBookingsCount = onlineCount,
+                WalkInBookingsCount = walkInCount,
+                PaidBookingsCount = paidCount,
+                CheckedInBookingsCount = checkedInCount,
+                CancelledBookingsCount = cancelledCount,
+                CancellationRatePercent = cancellationRate,
+                CheckInRatePercent = checkInRate,
+                GrossBookingVolume = grossVolume,
+                ActiveRevenue = activeRevenue,
+                OnlineAppRevenue = onlineRevenue,
+                WalkInCounterRevenue = walkInRevenue,
+                TotalRefundedAmount = totalRefunded,
+                TotalPenaltyRetainedAmount = totalPenalty,
+                TopFacilities = topFacilities,
+                CancellationBreakdown = cancellationBreakdown
+            };
+
+            return new ApiResponse<AdminBookingStatisticsResponse>
+            {
+                StatusCode = 200,
+                Message = "Success",
+                Data = stats
+            };
+        }
+
+        public async Task<ApiResponse<object?>> AdminCancelBookingAsync(Guid adminId, Guid bookingId, AdminCancelBookingRequest? request)
+        {
+            decimal refundPctInput = request?.RefundPercentage ?? 100m;
+            if (refundPctInput < 0m || refundPctInput > 100m)
+            {
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Tỷ lệ hoàn tiền (RefundPercentage) phải nằm trong khoảng từ 0 đến 100",
+                    Data = null
+                };
+            }
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var booking = await _context.Bookings
+                    .Include(b => b.CourtSlot)
+                    .Include(b => b.Participants)
+                    .FirstOrDefaultAsync(b => b.Id == bookingId);
+
+                if (booking == null)
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+                if (booking.Status == BookingStatus.CANCELLED)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã được hủy trước đó", Data = null };
+
+                string reasonText = !string.IsNullOrWhiteSpace(request?.Reason)
+                    ? $"[Admin xử lý khiếu nại] {request.Reason.Trim()}"
+                    : "[Admin xử lý khiếu nại] Hủy đơn bởi Quản trị viên hệ thống";
+
+                bool isWalkIn = ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn;
+                decimal refundRatio = refundPctInput / 100m;
+                decimal refundAmount = isWalkIn ? 0m : Math.Round(booking.TotalAmount * refundRatio, 0);
+                decimal penaltyAmount = isWalkIn ? 0m : (booking.TotalAmount - refundAmount);
+                string refundStatus = isWalkIn
+                    ? "WALKIN_CANCELLED_BY_ADMIN"
+                    : (refundAmount > 0 ? "REFUNDED_BY_ADMIN" : "NO_REFUND_BY_ADMIN");
+
+                var cancelLog = new BookingCancellation
+                {
+                    Id = Guid.NewGuid(),
+                    BookingId = booking.Id,
+                    CancelledBy = adminId,
+                    Reason = reasonText,
+                    RefundAmount = refundAmount,
+                    PenaltyAmount = penaltyAmount
+                };
+                _context.Set<BookingCancellation>().Add(cancelLog);
+
+                if (!isWalkIn)
+                {
+                    var hostWallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+
+                    if (refundAmount > 0)
+                    {
+                        decimal totalRefundedToFriends = 0m;
+                        var paidFriends = booking.Participants
+                            .Where(p => p.UserId != booking.HostId && p.PaymentStatus == PaymentStatus.PAID && p.AmountContributed > 0)
+                            .ToList();
+
+                        foreach (var friendPart in paidFriends)
+                        {
+                            decimal friendRefund = Math.Round(friendPart.AmountContributed * refundRatio, 0);
+                            if (friendRefund > 0)
+                            {
+                                var friendWallet = await _walletRepo.GetOrCreateWalletAsync(friendPart.UserId);
+                                friendWallet.Balance += friendRefund;
+                                _context.Wallets.Update(friendWallet);
+
+                                _context.Transactions.Add(new Transaction
+                                {
+                                    Id = Guid.NewGuid(),
+                                    WalletId = friendWallet.Id,
+                                    Type = TransactionType.REFUND,
+                                    Amount = friendRefund,
+                                    Status = refundStatus,
+                                    ReferenceId = booking.Id
+                                });
+
+                                totalRefundedToFriends += friendRefund;
+                            }
+
+                            friendPart.PaymentStatus = PaymentStatus.REFUNDED;
+                        }
+
+                        decimal hostRefundAmount = Math.Max(0m, refundAmount - totalRefundedToFriends);
+                        if (hostRefundAmount > 0)
+                        {
+                            hostWallet.Balance += hostRefundAmount;
+                            _context.Wallets.Update(hostWallet);
+                        }
+
+                        _context.Transactions.Add(new Transaction
+                        {
+                            Id = Guid.NewGuid(),
+                            WalletId = hostWallet.Id,
+                            Type = TransactionType.REFUND,
+                            Amount = hostRefundAmount,
+                            Status = refundStatus,
+                            ReferenceId = booking.Id
+                        });
+
+                        var hostPart = booking.Participants.FirstOrDefault(p => p.UserId == booking.HostId);
+                        if (hostPart != null)
+                        {
+                            hostPart.PaymentStatus = PaymentStatus.REFUNDED;
+                        }
+                    }
+                    else
+                    {
+                        _context.Transactions.Add(new Transaction
+                        {
+                            Id = Guid.NewGuid(),
+                            WalletId = hostWallet.Id,
+                            Type = TransactionType.REFUND,
+                            Amount = 0m,
+                            Status = refundStatus,
+                            ReferenceId = booking.Id
+                        });
+                    }
+                }
+
+                booking.Status = BookingStatus.CANCELLED;
+                bool lockSlot = request?.LockSlotAfterCancel == true;
+                if (booking.CourtSlot != null)
+                {
+                    booking.CourtSlot.Status = lockSlot ? CourtSlotStatus.Maintenance : CourtSlotStatus.Available;
+                }
+
+                // Booking của kèo LFG: người tham gia luôn được hoàn 100% (tỷ lệ hoàn của Admin chỉ áp dụng cho tiền sân)
+                var lfg = await CancelLinkedLfgAsync(booking.Id, reasonText);
+
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+                if (lfg != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, lfg, "Quản trị viên", reasonText, bookingCancelled: true);
+
+                var adminCancelInfo = await GetBookingNotifyInfoAsync(booking.Id);
+                if (adminCancelInfo != null)
+                {
+                    if (!isWalkIn)
+                        await NotifyBookingAsync(booking.HostId, "Đơn đặt sân bị Quản trị viên hủy",
+                            $"Đơn tại {adminCancelInfo.FacilityName} - {adminCancelInfo.CourtName} ({PlayTime(adminCancelInfo.StartTime)}) đã bị Quản trị viên hủy. Hoàn {refundPctInput:N0}% ({refundAmount:N0}đ) vào ví. {reasonText}", booking.Id);
+                    await NotifyBookingAsync(adminCancelInfo.OwnerId, "Một đơn tại sân của bạn bị Quản trị viên hủy",
+                        $"Đơn của {adminCancelInfo.HostName} tại {adminCancelInfo.FacilityName} - {adminCancelInfo.CourtName} ({PlayTime(adminCancelInfo.StartTime)}) đã bị Quản trị viên hủy. {reasonText}", booking.Id);
+                }
+
+                string lfgMsg = lfg == null ? "" : lfg.RefundedCount > 0 ? $" Kèo LFG của đơn đã bị hủy, hoàn {lfg.TotalRefunded:N0}đ cho {lfg.RefundedCount} người tham gia." : " Kèo LFG của đơn đã bị hủy.";
+                string message = (isWalkIn
+                    ? "Admin đã hủy đơn đặt sân vãng lai thành công."
+                    : $"Admin đã hủy đơn đặt sân thành công (Hoàn {refundPctInput:N0}% = {refundAmount:N0}đ về ví khách hàng).") + lfgMsg;
+
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = message,
+                    Data = new
+                    {
+                        bookingId = booking.Id,
+                        status = booking.Status.ToString(),
+                        slotStatus = booking.CourtSlot?.Status.ToString(),
+                        isWalkIn,
+                        reason = reasonText,
+                        refundPercentage = refundPctInput,
+                        refundStatus,
+                        refundAmount,
+                        penaltyAmount,
+                        lfgRefundedParticipants = lfg?.RefundedCount ?? 0,
+                        lfgTotalRefunded = lfg?.TotalRefunded ?? 0m
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+            }
+        }
+    }
+}

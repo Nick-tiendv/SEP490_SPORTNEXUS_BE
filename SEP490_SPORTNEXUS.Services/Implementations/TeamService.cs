@@ -1,0 +1,777 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Linq.Expressions;
+using System.Threading.Tasks;
+
+namespace SEP490_SPORTNEXUS_BE.Services.Implementations
+{
+    public class TeamService : ITeamService
+    {
+        private const int MaxTeamMembers = 20;
+        private const int InvitationExpiryDays = 7;
+        private const long MaxLogoBytes = 5 * 1024 * 1024;
+        private static readonly string[] AllowedImageTypes = { "image/jpeg", "image/png", "image/webp" };
+
+        private readonly ApplicationDbContext _context;
+        private readonly INotificationService _notificationService;
+        private readonly IFileStorageService _fileStorage;
+        private readonly ILogger<TeamService> _logger;
+
+        public TeamService(ApplicationDbContext context, INotificationService notificationService, IFileStorageService fileStorage, ILogger<TeamService> logger)
+        {
+            _context = context;
+            _notificationService = notificationService;
+            _fileStorage = fileStorage;
+            _logger = logger;
+        }
+
+        public async Task<ApiResponse<TeamResponse>> CreateTeamAsync(Guid creatorUserId, CreateTeamRequest request)
+        {
+            if (string.IsNullOrWhiteSpace(request.Name))
+                return new ApiResponse<TeamResponse> { StatusCode = 400, Message = "Tên đội không được để trống." };
+
+            var creator = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == creatorUserId && !a.IsDeleted);
+            if (creator == null)
+                return new ApiResponse<TeamResponse> { StatusCode = 404, Message = "Người dùng không tồn tại." };
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var team = new Team
+                {
+                    Id = Guid.NewGuid(),
+                    Name = request.Name.Trim(),
+                    Description = request.Description,
+                    LogoUrl = request.LogoUrl,
+                    CreatedById = creatorUserId,
+                    CreateAt = DateTimeOffset.UtcNow
+                };
+                _context.Teams.Add(team);
+
+                // Đội trưởng mặc định là thành viên đầu tiên
+                _context.TeamMembers.Add(new TeamMember
+                {
+                    Id = Guid.NewGuid(),
+                    TeamId = team.Id,
+                    AccountId = creatorUserId,
+                    JoinedAt = DateTimeOffset.UtcNow
+                });
+
+                // Người trong danh sách nhận LỜI MỜI (phải chấp nhận mới vào đội), không bị thêm thẳng
+                var requestedIds = new HashSet<Guid>(request.MemberAccountIds ?? new List<Guid>());
+                var cleanPhones = (request.MemberPhones ?? new List<string>())
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Select(p => p.Trim())
+                    .Distinct()
+                    .ToList();
+
+                var found = await _context.Accounts
+                    .Where(a => !a.IsDeleted && a.IsActive && a.Id != creatorUserId
+                        && (requestedIds.Contains(a.Id) || cleanPhones.Contains(a.Phone)))
+                    .Select(a => new { a.Id, a.Phone })
+                    .ToListAsync();
+                var inviteeIds = found.Select(a => a.Id).ToList();
+
+                // Đội trưởng chiếm 1 suất
+                if (inviteeIds.Count + 1 > MaxTeamMembers)
+                {
+                    await tx.RollbackAsync();
+                    return new ApiResponse<TeamResponse> { StatusCode = 400, Message = $"Đội chỉ được tối đa {MaxTeamMembers} thành viên (bao gồm đội trưởng)." };
+                }
+
+                var now = DateTimeOffset.UtcNow;
+                foreach (var inviteeId in inviteeIds)
+                {
+                    _context.TeamInvitations.Add(new TeamInvitation
+                    {
+                        Id = Guid.NewGuid(),
+                        TeamId = team.Id,
+                        InviteeId = inviteeId,
+                        InvitedById = creatorUserId,
+                        Status = TeamInvitationStatus.PENDING,
+                        CreatedAt = now,
+                        ExpiresAt = now.AddDays(InvitationExpiryDays)
+                    });
+                }
+
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+
+                foreach (var inviteeId in inviteeIds)
+                    await NotifySafelyAsync(inviteeId, "Lời mời tham gia đội", $"Bạn được mời tham gia đội \"{team.Name}\". Lời mời hết hạn sau {InvitationExpiryDays} ngày.", NotificationReferenceTypes.Team, team.Id);
+
+                // Tài khoản không tìm thấy, bị khóa hoặc là chính đội trưởng sẽ bị bỏ qua
+                bool hasSkipped = requestedIds.Any(id => found.All(a => a.Id != id))
+                    || cleanPhones.Any(ph => found.All(a => a.Phone != ph));
+                var res = await GetTeamDetailAsync(team.Id);
+                res.StatusCode = 201;
+                res.Message = inviteeIds.Count == 0
+                    ? (hasSkipped ? "Tạo đội thành công. Không có tài khoản hợp lệ nào để gửi lời mời." : "Tạo đội thành công.")
+                    : $"Tạo đội thành công và đã gửi {inviteeIds.Count} lời mời." + (hasSkipped ? " Một số tài khoản không hợp lệ hoặc bị khóa đã được bỏ qua." : "");
+                return res;
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return new ApiResponse<TeamResponse> { StatusCode = 500, Message = ex.Message };
+            }
+        }
+
+        public async Task<ApiResponse<IEnumerable<TeamResponse>>> GetMyTeamsAsync(Guid userId)
+        {
+            try
+            {
+                var myTeamIds = await _context.TeamMembers
+                    .Where(tm => tm.AccountId == userId && !tm.IsDeleted)
+                    .Select(tm => tm.TeamId)
+                    .Union(_context.Teams.Where(t => t.CreatedById == userId && !t.IsDeleted).Select(t => t.Id))
+                    .Distinct()
+                    .ToListAsync();
+
+                var teams = await _context.Teams
+                    .Include(t => t.CreatedBy)
+                    .Include(t => t.Members.Where(m => !m.IsDeleted)).ThenInclude(m => m.Account)
+                    .Where(t => myTeamIds.Contains(t.Id) && !t.IsDeleted)
+                    .OrderByDescending(t => t.CreateAt)
+                    .ToListAsync();
+
+                var result = teams.Select(t => new TeamResponse
+                {
+                    Id = t.Id,
+                    Name = t.Name,
+                    Description = t.Description,
+                    LogoUrl = t.LogoUrl,
+                    CreatedById = t.CreatedById,
+                    CreatedByName = t.CreatedBy?.FullName,
+                    CreateAt = t.CreateAt,
+                    IsLocked = t.IsLocked,
+                    LockedReason = t.LockedReason,
+                    Members = t.Members.Select(m => new TeamMemberResponse
+                    {
+                        AccountId = m.AccountId,
+                        FullName = m.Account?.FullName ?? "",
+                        Phone = m.Account?.Phone,
+                        AvatarUrl = m.Account?.AvatarUrl,
+                        JoinedAt = m.JoinedAt
+                    }).ToList()
+                });
+
+                return new ApiResponse<IEnumerable<TeamResponse>> { StatusCode = 200, Message = "Success", Data = result };
+            }
+            catch (Exception ex)
+            {
+                return new ApiResponse<IEnumerable<TeamResponse>> { StatusCode = 500, Message = ex.Message };
+            }
+        }
+
+        public async Task<ApiResponse<TeamResponse>> GetTeamDetailAsync(Guid teamId)
+        {
+            try
+            {
+                var team = await _context.Teams
+                    .Include(t => t.CreatedBy)
+                    .Include(t => t.Members.Where(m => !m.IsDeleted)).ThenInclude(m => m.Account)
+                    .FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
+
+                if (team == null)
+                    return new ApiResponse<TeamResponse> { StatusCode = 404, Message = "Đội không tồn tại." };
+
+                var response = new TeamResponse
+                {
+                    Id = team.Id,
+                    Name = team.Name,
+                    Description = team.Description,
+                    LogoUrl = team.LogoUrl,
+                    CreatedById = team.CreatedById,
+                    CreatedByName = team.CreatedBy?.FullName,
+                    CreateAt = team.CreateAt,
+                    IsLocked = team.IsLocked,
+                    LockedReason = team.LockedReason,
+                    Members = team.Members.Select(m => new TeamMemberResponse
+                    {
+                        AccountId = m.AccountId,
+                        FullName = m.Account?.FullName ?? "",
+                        Phone = m.Account?.Phone,
+                        AvatarUrl = m.Account?.AvatarUrl,
+                        JoinedAt = m.JoinedAt
+                    }).ToList()
+                };
+
+                return new ApiResponse<TeamResponse> { StatusCode = 200, Message = "Success", Data = response };
+            }
+            catch (Exception ex)
+            {
+                return new ApiResponse<TeamResponse> { StatusCode = 500, Message = ex.Message };
+            }
+        }
+
+        public async Task<ApiResponse<IEnumerable<TeamMemberResponse>>> GetTeamMembersAsync(Guid teamId)
+        {
+            try
+            {
+                var team = await _context.Teams
+                    .Include(t => t.Members.Where(m => !m.IsDeleted)).ThenInclude(m => m.Account)
+                    .FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
+
+                if (team == null)
+                    return new ApiResponse<IEnumerable<TeamMemberResponse>> { StatusCode = 404, Message = "Đội không tồn tại." };
+
+                var members = team.Members.Select(m => new TeamMemberResponse
+                {
+                    AccountId = m.AccountId,
+                    FullName = m.Account?.FullName ?? "",
+                    Phone = m.Account?.Phone,
+                    AvatarUrl = m.Account?.AvatarUrl,
+                    JoinedAt = m.JoinedAt
+                }).ToList();
+
+                return new ApiResponse<IEnumerable<TeamMemberResponse>> { StatusCode = 200, Message = "Success", Data = members };
+            }
+            catch (Exception ex)
+            {
+                return new ApiResponse<IEnumerable<TeamMemberResponse>> { StatusCode = 500, Message = ex.Message };
+            }
+        }
+
+        // =========================================================================
+        // THÀNH VIÊN
+        // =========================================================================
+
+        public async Task<ApiResponse<object?>> RemoveTeamMemberAsync(Guid captainUserId, Guid teamId, Guid accountId)
+        {
+            // Thành viên tự xóa chính mình = rời đội
+            if (captainUserId == accountId)
+                return await LeaveTeamAsync(accountId, teamId);
+
+            var team = await _context.Teams.FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
+            if (team == null)
+                return Fail<object?>(404, "Đội không tồn tại.");
+
+            if (team.CreatedById != captainUserId)
+                return Fail<object?>(403, "Chỉ đội trưởng mới có quyền xóa thành viên khỏi đội.");
+
+            if (accountId == team.CreatedById)
+                return Fail<object?>(400, "Không thể xóa đội trưởng khỏi đội.");
+
+            var member = await _context.TeamMembers.FirstOrDefaultAsync(m => m.TeamId == teamId && m.AccountId == accountId && !m.IsDeleted);
+            if (member == null)
+                return Fail<object?>(404, "Thành viên không tồn tại trong đội này.");
+
+            if (await HasActiveTournamentAsync(teamId))
+                return Fail<object?>(400, "Đội đang tham gia giải đấu chưa kết thúc, không thể xóa thành viên lúc này.");
+
+            member.IsDeleted = true;
+            await _context.SaveChangesAsync();
+
+            await NotifySafelyAsync(accountId, "Bạn đã bị xóa khỏi đội", $"Đội trưởng đã xóa bạn khỏi đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Xóa thành viên khỏi đội thành công." };
+        }
+
+        public async Task<ApiResponse<object?>> LeaveTeamAsync(Guid userId, Guid teamId)
+        {
+            var team = await _context.Teams.FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
+            if (team == null)
+                return Fail<object?>(404, "Đội không tồn tại.");
+
+            if (team.CreatedById == userId)
+                return Fail<object?>(400, "Đội trưởng không thể rời đội. Hãy chuyển quyền đội trưởng (PUT /teams/{id}/captain) hoặc giải tán đội.");
+
+            var member = await _context.TeamMembers.FirstOrDefaultAsync(m => m.TeamId == teamId && m.AccountId == userId && !m.IsDeleted);
+            if (member == null)
+                return Fail<object?>(404, "Bạn không phải là thành viên của đội này.");
+
+            if (await HasActiveTournamentAsync(teamId))
+                return Fail<object?>(400, "Đội đang tham gia giải đấu chưa kết thúc, bạn chưa thể rời đội lúc này.");
+
+            member.IsDeleted = true;
+            await _context.SaveChangesAsync();
+
+            var leaverName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
+            await NotifySafelyAsync(team.CreatedById, "Thành viên rời đội", $"{leaverName} đã rời khỏi đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Bạn đã rời khỏi đội." };
+        }
+
+        // =========================================================================
+        // QUẢN LÝ ĐỘI (ĐỘI TRƯỞNG)
+        // =========================================================================
+
+        public async Task<ApiResponse<TeamResponse>> UpdateTeamAsync(Guid captainUserId, Guid teamId, UpdateTeamRequest request)
+        {
+            var team = await _context.Teams.FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
+            if (team == null)
+                return Fail<TeamResponse>(404, "Đội không tồn tại.");
+
+            if (team.CreatedById != captainUserId)
+                return Fail<TeamResponse>(403, "Chỉ đội trưởng mới có quyền sửa thông tin đội.");
+
+            if (team.IsLocked)
+                return Fail<TeamResponse>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Không thể sửa thông tin đội.");
+
+            if (request.Name == null && request.Description == null && request.LogoUrl == null)
+                return Fail<TeamResponse>(400, "Vui lòng nhập thông tin cần sửa.");
+
+            if (request.Name != null)
+            {
+                if (string.IsNullOrWhiteSpace(request.Name))
+                    return Fail<TeamResponse>(400, "Tên đội không được để trống.");
+                team.Name = request.Name.Trim();
+            }
+            if (request.Description != null) team.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+            if (request.LogoUrl != null) team.LogoUrl = string.IsNullOrWhiteSpace(request.LogoUrl) ? null : request.LogoUrl.Trim();
+            team.ModifiedAt = DateTimeOffset.UtcNow;
+
+            await _context.SaveChangesAsync();
+
+            var res = await GetTeamDetailAsync(teamId);
+            res.Message = "Cập nhật thông tin đội thành công.";
+            return res;
+        }
+
+        public async Task<ApiResponse<object?>> DisbandTeamAsync(Guid captainUserId, Guid teamId)
+        {
+            var team = await _context.Teams.FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
+            if (team == null)
+                return Fail<object?>(404, "Đội không tồn tại.");
+
+            if (team.CreatedById != captainUserId)
+                return Fail<object?>(403, "Chỉ đội trưởng mới có quyền giải tán đội.");
+
+            if (await HasActiveTournamentAsync(teamId))
+                return Fail<object?>(400, "Đội đang tham gia giải đấu chưa kết thúc, không thể giải tán. Vui lòng hủy đăng ký giải trước.");
+
+            var members = await _context.TeamMembers.Where(m => m.TeamId == teamId && !m.IsDeleted).ToListAsync();
+            var pendingInvites = await _context.TeamInvitations.Where(i => i.TeamId == teamId && i.Status == TeamInvitationStatus.PENDING).ToListAsync();
+
+            // Xóa mềm để giữ lịch sử giải đấu của đội
+            team.IsDeleted = true;
+            team.ModifiedAt = DateTimeOffset.UtcNow;
+            foreach (var m in members) m.IsDeleted = true;
+            foreach (var inv in pendingInvites)
+            {
+                inv.Status = TeamInvitationStatus.CANCELLED;
+                inv.RespondedAt = DateTimeOffset.UtcNow;
+            }
+            await _context.SaveChangesAsync();
+
+            foreach (var m in members.Where(m => m.AccountId != captainUserId))
+                await NotifySafelyAsync(m.AccountId, "Đội đã giải tán", $"Đội \"{team.Name}\" đã được đội trưởng giải tán.", NotificationReferenceTypes.Team, team.Id);
+
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Đã giải tán đội." };
+        }
+
+        public async Task<ApiResponse<TeamResponse>> TransferCaptainAsync(Guid captainUserId, Guid teamId, TransferCaptainRequest request)
+        {
+            var team = await _context.Teams.FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
+            if (team == null)
+                return Fail<TeamResponse>(404, "Đội không tồn tại.");
+
+            if (team.CreatedById != captainUserId)
+                return Fail<TeamResponse>(403, "Chỉ đội trưởng mới có quyền chuyển giao quyền đội trưởng.");
+
+            if (request.NewCaptainId == captainUserId)
+                return Fail<TeamResponse>(400, "Bạn đang là đội trưởng của đội này.");
+
+            var isMember = await _context.TeamMembers.AnyAsync(m => m.TeamId == teamId && m.AccountId == request.NewCaptainId && !m.IsDeleted);
+            if (!isMember)
+                return Fail<TeamResponse>(400, "Người nhận phải là thành viên hiện tại của đội.");
+
+            var newCaptainActive = await _context.Accounts.AnyAsync(a => a.Id == request.NewCaptainId && a.IsActive && !a.IsDeleted);
+            if (!newCaptainActive)
+                return Fail<TeamResponse>(400, "Tài khoản nhận quyền đội trưởng đã bị khóa hoặc không tồn tại.");
+
+            team.CreatedById = request.NewCaptainId;
+            team.ModifiedAt = DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+
+            await NotifySafelyAsync(request.NewCaptainId, "Bạn đã trở thành đội trưởng", $"Bạn đã được chuyển giao quyền đội trưởng của đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
+
+            var res = await GetTeamDetailAsync(teamId);
+            res.Message = "Chuyển quyền đội trưởng thành công.";
+            return res;
+        }
+
+        public async Task<ApiResponse<TeamResponse>> UploadLogoAsync(Guid captainUserId, Guid teamId, Stream fileStream, string fileName, string contentType, long length)
+        {
+            if (length <= 0)
+                return Fail<TeamResponse>(400, "Vui lòng chọn ảnh để tải lên.");
+            if (length > MaxLogoBytes)
+                return Fail<TeamResponse>(400, "Logo không được vượt quá 5MB.");
+            if (!AllowedImageTypes.Contains(contentType?.ToLowerInvariant()))
+                return Fail<TeamResponse>(400, "Chỉ hỗ trợ ảnh định dạng JPG, PNG hoặc WEBP.");
+
+            var team = await _context.Teams.FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
+            if (team == null)
+                return Fail<TeamResponse>(404, "Đội không tồn tại.");
+            if (team.CreatedById != captainUserId)
+                return Fail<TeamResponse>(403, "Chỉ đội trưởng mới có quyền đổi logo đội.");
+            if (team.IsLocked)
+                return Fail<TeamResponse>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Không thể đổi logo.");
+
+            try
+            {
+                // publicId cố định theo teamId để logo mới ghi đè logo cũ
+                team.LogoUrl = await _fileStorage.UploadImageAsync(fileStream, fileName, "sportnexus/team-logos", teamId.ToString());
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Upload team logo failed for team {TeamId}", teamId);
+                return Fail<TeamResponse>(500, "Tải logo lên thất bại, vui lòng thử lại sau.");
+            }
+
+            team.ModifiedAt = DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+
+            var res = await GetTeamDetailAsync(teamId);
+            res.Message = "Cập nhật logo đội thành công.";
+            return res;
+        }
+
+        // =========================================================================
+        // TÌM KIẾM & LỊCH SỬ GIẢI
+        // =========================================================================
+
+        public async Task<ApiResponse<PagedResponse<TeamSummaryResponse>?>> SearchTeamsAsync(string? keyword, int page, int pageSize)
+        {
+            page = page < 1 ? 1 : page;
+            pageSize = pageSize < 1 ? 10 : Math.Min(pageSize, 50);
+
+            var query = _context.Teams.AsNoTracking().Where(t => !t.IsDeleted);
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                var pattern = $"%{keyword.Trim()}%";
+                query = query.Where(t => EF.Functions.ILike(t.Name, pattern) || EF.Functions.ILike(t.CreatedBy.FullName, pattern));
+            }
+
+            int total = await query.CountAsync();
+            var items = await query
+                .OrderByDescending(t => t.CreateAt)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Select(t => new TeamSummaryResponse
+                {
+                    Id = t.Id,
+                    Name = t.Name,
+                    Description = t.Description,
+                    LogoUrl = t.LogoUrl,
+                    CaptainId = t.CreatedById,
+                    CaptainName = t.CreatedBy.FullName,
+                    TotalMembers = t.Members.Count(m => !m.IsDeleted),
+                    CreateAt = t.CreateAt,
+                    IsLocked = t.IsLocked
+                })
+                .ToListAsync();
+
+            return new ApiResponse<PagedResponse<TeamSummaryResponse>?>
+            {
+                StatusCode = 200,
+                Message = total == 0 ? "Không tìm thấy đội phù hợp" : "Success",
+                Data = new PagedResponse<TeamSummaryResponse> { Page = page, PageSize = pageSize, TotalItems = total, Items = items }
+            };
+        }
+
+        public async Task<ApiResponse<IEnumerable<TeamTournamentHistoryResponse>>> GetTeamTournamentsAsync(Guid teamId)
+        {
+            // Đội đã giải tán vẫn xem được lịch sử thi đấu
+            var exists = await _context.Teams.AnyAsync(t => t.Id == teamId);
+            if (!exists)
+                return Fail<IEnumerable<TeamTournamentHistoryResponse>>(404, "Đội không tồn tại.");
+
+            var items = await _context.TournamentParticipants.AsNoTracking()
+                .Where(p => p.TeamId == teamId && !p.IsDeleted && !p.Tournament.IsDeleted)
+                .OrderByDescending(p => p.Tournament.Status == TournamentStatus.OPEN || p.Tournament.Status == TournamentStatus.IN_PROGRESS)
+                .ThenBy(p => p.Tournament.Name)
+                .Select(p => new TeamTournamentHistoryResponse
+                {
+                    ParticipantId = p.Id,
+                    TournamentId = p.TournamentId,
+                    TournamentName = p.Tournament.Name,
+                    ParentTournamentId = p.Tournament.ParentTournamentId,
+                    ParentTournamentName = p.Tournament.ParentTournament != null ? p.Tournament.ParentTournament.Name : null,
+                    FacilityId = p.Tournament.FacilityId,
+                    FacilityName = p.Tournament.Facility.Name,
+                    TournamentStatus = p.Tournament.Status.ToString(),
+                    PaymentStatus = p.PaymentStatus.ToString(),
+                    IsCheckedIn = p.IsCheckedIn,
+                    EntryFee = p.Tournament.EntryFee
+                })
+                .ToListAsync();
+
+            return new ApiResponse<IEnumerable<TeamTournamentHistoryResponse>>
+            {
+                StatusCode = 200,
+                Message = items.Count == 0 ? "Đội chưa tham gia giải đấu nào" : "Success",
+                Data = items
+            };
+        }
+
+        // =========================================================================
+        // LỜI MỜI THAM GIA ĐỘI
+        // =========================================================================
+
+        public async Task<ApiResponse<TeamInvitationResponse?>> InviteMemberAsync(Guid captainUserId, Guid teamId, CreateTeamInvitationRequest request)
+        {
+            var team = await _context.Teams.FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
+            if (team == null)
+                return Fail<TeamInvitationResponse?>(404, "Đội không tồn tại.");
+            if (team.CreatedById != captainUserId)
+                return Fail<TeamInvitationResponse?>(403, "Chỉ đội trưởng mới có quyền mời thành viên.");
+            if (team.IsLocked)
+                return Fail<TeamInvitationResponse?>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Không thể mời thành viên.");
+
+            var (target, error) = await ResolveAccountAsync(request.AccountId, request.Phone);
+            if (error != null) return Fail<TeamInvitationResponse?>(error.Value.StatusCode, error.Value.Message);
+
+            if (target!.Id == captainUserId)
+                return Fail<TeamInvitationResponse?>(400, "Bạn không thể tự mời chính mình.");
+
+            if (await _context.TeamMembers.AnyAsync(m => m.TeamId == teamId && m.AccountId == target.Id && !m.IsDeleted))
+                return Fail<TeamInvitationResponse?>(400, "Người dùng này đã là thành viên của đội.");
+
+            var now = DateTimeOffset.UtcNow;
+            if (await _context.TeamInvitations.AnyAsync(i => i.TeamId == teamId && i.InviteeId == target.Id && i.Status == TeamInvitationStatus.PENDING && i.ExpiresAt > now))
+                return Fail<TeamInvitationResponse?>(409, "Người dùng này đang có lời mời chờ phản hồi từ đội.");
+
+            if (await CountMembersAsync(teamId) >= MaxTeamMembers)
+                return Fail<TeamInvitationResponse?>(400, $"Đội đã đủ tối đa {MaxTeamMembers} thành viên.");
+
+            var invitation = new TeamInvitation
+            {
+                Id = Guid.NewGuid(),
+                TeamId = teamId,
+                InviteeId = target.Id,
+                InvitedById = captainUserId,
+                Message = string.IsNullOrWhiteSpace(request.Message) ? null : request.Message.Trim(),
+                Status = TeamInvitationStatus.PENDING,
+                CreatedAt = now,
+                ExpiresAt = now.AddDays(InvitationExpiryDays)
+            };
+            _context.TeamInvitations.Add(invitation);
+            await _context.SaveChangesAsync();
+
+            await NotifySafelyAsync(target.Id, "Lời mời tham gia đội", $"Bạn được mời tham gia đội \"{team.Name}\". Lời mời hết hạn sau {InvitationExpiryDays} ngày.", NotificationReferenceTypes.TeamInvitation, invitation.Id);
+
+            var data = await LoadInvitationAsync(invitation.Id);
+            return new ApiResponse<TeamInvitationResponse?> { StatusCode = 201, Message = "Đã gửi lời mời.", Data = data };
+        }
+
+        public async Task<ApiResponse<IEnumerable<TeamInvitationResponse>>> GetMyInvitationsAsync(Guid userId, string? status)
+        {
+            var (filter, error) = ParseStatusFilter(status, defaultPending: true);
+            if (error != null) return Fail<IEnumerable<TeamInvitationResponse>>(400, error);
+
+            var query = _context.TeamInvitations.AsNoTracking().Where(i => i.InviteeId == userId && !i.Team.IsDeleted);
+            var items = await ApplyStatusFilter(query, filter).OrderByDescending(i => i.CreatedAt).Select(ToInvitationResponse).ToListAsync();
+            return new ApiResponse<IEnumerable<TeamInvitationResponse>>
+            {
+                StatusCode = 200,
+                Message = items.Count == 0 ? "Bạn không có lời mời nào" : "Success",
+                Data = items
+            };
+        }
+
+        public async Task<ApiResponse<IEnumerable<TeamInvitationResponse>>> GetTeamInvitationsAsync(Guid captainUserId, Guid teamId, string? status)
+        {
+            var team = await _context.Teams.AsNoTracking().FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
+            if (team == null)
+                return Fail<IEnumerable<TeamInvitationResponse>>(404, "Đội không tồn tại.");
+            if (team.CreatedById != captainUserId)
+                return Fail<IEnumerable<TeamInvitationResponse>>(403, "Chỉ đội trưởng mới xem được danh sách lời mời của đội.");
+
+            var (filter, error) = ParseStatusFilter(status, defaultPending: false);
+            if (error != null) return Fail<IEnumerable<TeamInvitationResponse>>(400, error);
+
+            var query = _context.TeamInvitations.AsNoTracking().Where(i => i.TeamId == teamId);
+            var items = await ApplyStatusFilter(query, filter).OrderByDescending(i => i.CreatedAt).Select(ToInvitationResponse).ToListAsync();
+            return new ApiResponse<IEnumerable<TeamInvitationResponse>> { StatusCode = 200, Message = "Success", Data = items };
+        }
+
+        public async Task<ApiResponse<TeamResponse>> AcceptInvitationAsync(Guid userId, Guid invitationId)
+        {
+            var (invitation, error) = await LoadPendingInvitationForInviteeAsync(userId, invitationId);
+            if (error != null) return Fail<TeamResponse>(error.Value.StatusCode, error.Value.Message);
+
+            var team = invitation!.Team;
+            if (team.IsLocked)
+                return Fail<TeamResponse>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Chưa thể tham gia đội lúc này.");
+            var inviteeActive = await _context.Accounts.AnyAsync(a => a.Id == userId && a.IsActive && !a.IsDeleted);
+            if (!inviteeActive)
+                return Fail<TeamResponse>(403, "Tài khoản của bạn đang bị khóa.");
+
+            var now = DateTimeOffset.UtcNow;
+            bool alreadyMember = await _context.TeamMembers.AnyAsync(m => m.TeamId == team.Id && m.AccountId == userId && !m.IsDeleted);
+            if (!alreadyMember)
+            {
+                if (await CountMembersAsync(team.Id) >= MaxTeamMembers)
+                    return Fail<TeamResponse>(400, $"Đội đã đủ tối đa {MaxTeamMembers} thành viên.");
+
+                _context.TeamMembers.Add(new TeamMember { Id = Guid.NewGuid(), TeamId = team.Id, AccountId = userId, JoinedAt = now });
+            }
+
+            invitation.Status = TeamInvitationStatus.ACCEPTED;
+            invitation.RespondedAt = now;
+            await _context.SaveChangesAsync();
+
+            var inviteeName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
+            await NotifySafelyAsync(team.CreatedById, "Lời mời đã được chấp nhận", $"{inviteeName} đã tham gia đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
+
+            var res = await GetTeamDetailAsync(team.Id);
+            res.Message = $"Bạn đã tham gia đội \"{team.Name}\".";
+            return res;
+        }
+
+        public async Task<ApiResponse<object?>> DeclineInvitationAsync(Guid userId, Guid invitationId)
+        {
+            var (invitation, error) = await LoadPendingInvitationForInviteeAsync(userId, invitationId);
+            if (error != null) return Fail<object?>(error.Value.StatusCode, error.Value.Message);
+
+            invitation!.Status = TeamInvitationStatus.DECLINED;
+            invitation.RespondedAt = DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+
+            var inviteeName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
+            await NotifySafelyAsync(invitation.Team.CreatedById, "Lời mời bị từ chối", $"{inviteeName} đã từ chối lời mời vào đội \"{invitation.Team.Name}\".", NotificationReferenceTypes.Team, invitation.Team.Id);
+
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Đã từ chối lời mời." };
+        }
+
+        public async Task<ApiResponse<object?>> CancelInvitationAsync(Guid captainUserId, Guid invitationId)
+        {
+            var invitation = await _context.TeamInvitations.Include(i => i.Team).FirstOrDefaultAsync(i => i.Id == invitationId && !i.Team.IsDeleted);
+            if (invitation == null)
+                return Fail<object?>(404, "Không tìm thấy lời mời.");
+            if (invitation.Team.CreatedById != captainUserId)
+                return Fail<object?>(403, "Chỉ đội trưởng mới có quyền hủy lời mời.");
+            if (invitation.Status != TeamInvitationStatus.PENDING)
+                return Fail<object?>(400, "Chỉ hủy được lời mời đang chờ phản hồi.");
+
+            invitation.Status = TeamInvitationStatus.CANCELLED;
+            invitation.RespondedAt = DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Đã hủy lời mời." };
+        }
+
+        // =========================================================================
+        // HELPERS
+        // =========================================================================
+
+        /// <summary>Đội có đăng ký giải chưa kết thúc (OPEN / IN_PROGRESS) và chưa được hoàn tiền</summary>
+        private Task<bool> HasActiveTournamentAsync(Guid teamId) =>
+            _context.TournamentParticipants.AnyAsync(p => p.TeamId == teamId && !p.IsDeleted
+                && p.PaymentStatus != PaymentStatus.REFUNDED
+                && !p.Tournament.IsDeleted
+                && p.Tournament.Status != TournamentStatus.FINISHED);
+
+        private Task<int> CountMembersAsync(Guid teamId) =>
+            _context.TeamMembers.CountAsync(m => m.TeamId == teamId && !m.IsDeleted);
+
+        /// <summary>Tìm tài khoản theo Id hoặc SĐT; chặn tài khoản không tồn tại hoặc bị khóa</summary>
+        private async Task<(Account? Account, (int StatusCode, string Message)? Error)> ResolveAccountAsync(Guid? accountId, string? phone)
+        {
+            Account? account = null;
+            if (accountId.HasValue)
+            {
+                account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == accountId.Value && !a.IsDeleted);
+                if (account == null) return (null, (404, "Không tìm thấy tài khoản."));
+            }
+            else if (!string.IsNullOrWhiteSpace(phone))
+            {
+                var cleanPhone = phone.Trim();
+                account = await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == cleanPhone && !a.IsDeleted);
+                if (account == null) return (null, (404, $"Không tìm thấy tài khoản với số điện thoại '{cleanPhone}'."));
+            }
+            else
+            {
+                return (null, (400, "Vui lòng cung cấp AccountId hoặc Phone."));
+            }
+
+            if (!account.IsActive)
+                return (null, (400, "Tài khoản này đang bị khóa, không thể thêm vào đội."));
+
+            return (account, null);
+        }
+
+        private async Task<(TeamInvitation? Invitation, (int StatusCode, string Message)? Error)> LoadPendingInvitationForInviteeAsync(Guid userId, Guid invitationId)
+        {
+            var invitation = await _context.TeamInvitations.Include(i => i.Team).FirstOrDefaultAsync(i => i.Id == invitationId);
+            if (invitation == null || invitation.Team.IsDeleted)
+                return (null, (404, "Không tìm thấy lời mời hoặc đội đã giải tán."));
+            if (invitation.InviteeId != userId)
+                return (null, (403, "Lời mời này không dành cho bạn."));
+            if (invitation.Status != TeamInvitationStatus.PENDING)
+                return (null, (400, "Lời mời này đã được xử lý trước đó."));
+            if (invitation.ExpiresAt <= DateTimeOffset.UtcNow)
+                return (null, (400, "Lời mời đã hết hạn."));
+            return (invitation, null);
+        }
+
+        private Task<TeamInvitationResponse> LoadInvitationAsync(Guid invitationId) =>
+            _context.TeamInvitations.AsNoTracking().Where(i => i.Id == invitationId).Select(ToInvitationResponse).FirstAsync();
+
+        /// <summary>EXPIRED là trạng thái suy ra: PENDING nhưng đã quá hạn</summary>
+        private static (string? Filter, string? Error) ParseStatusFilter(string? status, bool defaultPending)
+        {
+            var value = string.IsNullOrWhiteSpace(status) ? (defaultPending ? "PENDING" : "ALL") : status.Trim().ToUpperInvariant();
+            return value is "ALL" or "PENDING" or "ACCEPTED" or "DECLINED" or "CANCELLED" or "EXPIRED"
+                ? (value, null)
+                : (null, "status chỉ nhận: ALL, PENDING, ACCEPTED, DECLINED, CANCELLED, EXPIRED.");
+        }
+
+        private static IQueryable<TeamInvitation> ApplyStatusFilter(IQueryable<TeamInvitation> query, string? filter)
+        {
+            var now = DateTimeOffset.UtcNow;
+            return filter switch
+            {
+                "PENDING" => query.Where(i => i.Status == TeamInvitationStatus.PENDING && i.ExpiresAt > now),
+                "EXPIRED" => query.Where(i => i.Status == TeamInvitationStatus.PENDING && i.ExpiresAt <= now),
+                "ACCEPTED" => query.Where(i => i.Status == TeamInvitationStatus.ACCEPTED),
+                "DECLINED" => query.Where(i => i.Status == TeamInvitationStatus.DECLINED),
+                "CANCELLED" => query.Where(i => i.Status == TeamInvitationStatus.CANCELLED),
+                _ => query
+            };
+        }
+
+        private static readonly Expression<Func<TeamInvitation, TeamInvitationResponse>> ToInvitationResponse = i => new TeamInvitationResponse
+        {
+            Id = i.Id,
+            TeamId = i.TeamId,
+            TeamName = i.Team.Name,
+            TeamLogoUrl = i.Team.LogoUrl,
+            InviteeId = i.InviteeId,
+            InviteeName = i.Invitee.FullName,
+            InviteeAvatarUrl = i.Invitee.AvatarUrl,
+            InvitedById = i.InvitedById,
+            InvitedByName = i.InvitedBy.FullName,
+            Message = i.Message,
+            Status = i.Status == TeamInvitationStatus.PENDING && i.ExpiresAt <= DateTimeOffset.UtcNow ? "EXPIRED" : i.Status.ToString(),
+            CreatedAt = i.CreatedAt,
+            ExpiresAt = i.ExpiresAt,
+            RespondedAt = i.RespondedAt
+        };
+
+        private async Task NotifySafelyAsync(Guid userId, string title, string body, string? referenceType = null, Guid? referenceId = null)
+        {
+            // Thông báo là phụ: lỗi gửi thông báo không làm hỏng thao tác chính
+            try
+            {
+                await _notificationService.SendAndLogNotificationAsync(userId, title, body, "TEAM", referenceType, referenceId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Send team notification failed for user {UserId}", userId);
+            }
+        }
+
+        private static ApiResponse<T> Fail<T>(int statusCode, string message) => new() { StatusCode = statusCode, Message = message, Data = default };
+    }
+}

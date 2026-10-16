@@ -1,0 +1,220 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using System;
+using System.Security.Claims;
+using System.Threading.Tasks;
+
+namespace SEP490_SPORTNEXUS_BE.API.Controllers
+{
+    [Route("api/v1/bookings")]
+    [ApiController]
+    public class BookingController : ControllerBase
+    {
+        private readonly IBookingService _service;
+        public BookingController(IBookingService service)
+        {
+            _service = service;
+        }
+
+        [HttpPost]
+        [Authorize]
+        public async Task<IActionResult> CreateBooking([FromBody] CreateBookingRequest request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.CreateBookingAsync(userId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpPost("{bookingId}/join")]
+        [Authorize]
+        public async Task<IActionResult> JoinBooking(Guid bookingId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.JoinBookingAsync(userId, bookingId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpPost("{bookingId}/participants")]
+        [Authorize]
+        public async Task<IActionResult> AddParticipants(Guid bookingId, [FromBody] AddBookingParticipantsRequest request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.AddParticipantsAsync(userId, bookingId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("{bookingId}/qr-ticket")]
+        [Authorize]
+        public async Task<IActionResult> GetQrTicket(Guid bookingId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.GetDynamicQrTicketAsync(userId, bookingId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("my-bookings")]
+        [Authorize]
+        public async Task<IActionResult> GetMyBookings([FromQuery] string? status)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.GetMyBookingsAsync(userId, status);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("upcoming")]
+        [Authorize]
+        public async Task<IActionResult> GetUpcomingBookings()
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.GetUpcomingBookingsAsync(userId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("{bookingId:guid}")]
+        [Authorize]
+        public async Task<IActionResult> GetBookingDetail(Guid bookingId)
+        {
+            if (User.IsInRole("Admin"))
+            {
+                var adminRes = await _service.GetAdminBookingDetailAsync(bookingId);
+                return StatusCode(adminRes.StatusCode, adminRes);
+            }
+
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.GetBookingDetailAsync(userId, bookingId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("cancellation-reasons")]
+        public IActionResult GetCancellationReasons()
+        {
+            var res = _service.GetCancellationReasons();
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpPost("{bookingId}/cancel")]
+        [Authorize]
+        public async Task<IActionResult> CancelBooking(Guid bookingId, [FromBody] CancelBookingRequest? request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.CancelBookingAsync(bookingId, userId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        // =========================================================================
+        // PHẦN 2: ROLE COURTOWNER (QUẢN LÝ ĐẶT SÂN, WALK-IN, HỦY SÂN & CHECK-IN)
+        // =========================================================================
+
+        [HttpGet("owner")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> GetOwnerBookings([FromQuery] OwnerBookingFilterRequest filter)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.GetOwnerBookingsAsync(ownerId, filter);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("owner/{bookingId:guid}")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> GetOwnerBookingDetail(Guid bookingId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.GetBookingDetailAsync(ownerId, bookingId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpPost("owner/walk-in")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> CreateWalkInBooking([FromBody] CreateWalkInBookingRequest request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.CreateWalkInBookingAsync(ownerId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpPost("owner/{bookingId:guid}/cancel")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> OwnerCancelBooking(Guid bookingId, [FromBody] OwnerCancelBookingRequest? request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.OwnerCancelBookingAsync(ownerId, bookingId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpPost("owner/{bookingId:guid}/check-in")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> OwnerManualCheckIn(Guid bookingId, [FromBody] OwnerManualCheckInRequest? request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.OwnerManualCheckInAsync(ownerId, bookingId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        // =========================================================================
+        // PHẦN 3: ROLE ADMIN (QUẢN LÝ TOÀN SÀN, THỐNG KÊ & XỬ LÝ KHIẾU NẠI)
+        // =========================================================================
+
+        [HttpGet("admin")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetAdminBookings([FromQuery] AdminBookingFilterRequest filter)
+        {
+            var res = await _service.GetAdminBookingsAsync(filter);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("admin/statistics")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetAdminStatistics([FromQuery] AdminBookingStatisticsFilterRequest filter)
+        {
+            var res = await _service.GetAdminBookingStatisticsAsync(filter);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("admin/{bookingId:guid}")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetAdminBookingDetail(Guid bookingId)
+        {
+            var res = await _service.GetAdminBookingDetailAsync(bookingId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpPost("admin/{bookingId:guid}/cancel")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> AdminCancelBooking(Guid bookingId, [FromBody] AdminCancelBookingRequest? request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid adminId)) return Unauthorized();
+
+            var res = await _service.AdminCancelBookingAsync(adminId, bookingId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+    }
+}

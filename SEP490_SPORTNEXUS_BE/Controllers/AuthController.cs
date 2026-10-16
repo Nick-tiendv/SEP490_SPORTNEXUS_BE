@@ -1,91 +1,204 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using SEP490_SPORTNEXUS_BE.Models;
-using SEP490_SPORTNEXUS_BE.DTOs;
-using System.Security.Cryptography;
-using System.Text;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
+using System;
+using System.Security.Claims;
+using System.Threading.Tasks;
 
-namespace SEP490_SPORTNEXUS_BE.Controllers
+namespace SEP490_SPORTNEXUS_BE.API.Controllers
 {
     [Route("api/auth")]
     [ApiController]
     public class AuthController : ControllerBase
     {
-        private readonly ApplicationDbContext _context;
+        private readonly IAuthService _authService;
 
-        public AuthController(ApplicationDbContext context)
+        public AuthController(IAuthService authService)
         {
-            _context = context;
+            _authService = authService;
         }
 
+        /// <summary>
+        /// Đăng ký tài khoản mới (Player / CourtOwner)
+        /// </summary>
         [HttpPost("register")]
+        [AllowAnonymous]
         public async Task<IActionResult> Register([FromBody] RegisterRequest request)
         {
-            if (await _context.Users.AnyAsync(u => u.Username == request.Username))
-            {
-                return BadRequest(new ApiResponse<object>
-                {
-                    StatusCode = 400,
-                    Message = "Username already exists",
-                    Data = null
-                });
-            }
-
-            var user = new User
-            {
-                Username = request.Username,
-                PasswordHash = HashPassword(request.Password),
-                FullName = request.FullName,
-                Role = "Player", // Default role
-                WalletBalance = 0
-            };
-
-            _context.Users.Add(user);
-            await _context.SaveChangesAsync();
-
-            return Ok(new ApiResponse<object>
-            {
-                StatusCode = 200,
-                Message = "Registration successful",
-                Data = null
-            });
+            var result = await _authService.RegisterAsync(request);
+            return StatusCode(result.StatusCode, result);
         }
 
+        /// <summary>
+        /// Tạo tài khoản Quản trị viên (Chỉ Admin mới có quyền thực hiện)
+        /// </summary>
+        [HttpPost("register-admin")]
+        public async Task<IActionResult> RegisterAdmin([FromBody] RegisterRequest request)
+        {
+            var result = await _authService.RegisterAdminAsync(request, User);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Đăng nhập (Hỗ trợ Username / Email / Số điện thoại)
+        /// </summary>
         [HttpPost("login")]
+        [AllowAnonymous]
         public async Task<IActionResult> Login([FromBody] LoginRequest request)
         {
-            var user = await _context.Users.FirstOrDefaultAsync(u => u.Username == request.Username);
-            
-            if (user == null || user.PasswordHash != HashPassword(request.Password))
-            {
-                return Unauthorized(new ApiResponse<object>
-                {
-                    StatusCode = 401,
-                    Message = "Invalid username or password",
-                    Data = null
-                });
-            }
-
-            // Mock JWT Token
-            var mockToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.MockPayload.MockSignature_" + Guid.NewGuid().ToString("N");
-
-            return Ok(new ApiResponse<object>
-            {
-                StatusCode = 200,
-                Message = "Login successful",
-                Data = new 
-                {
-                    Token = mockToken,
-                    FullName = user.FullName
-                }
-            });
+            var result = await _authService.LoginAsync(request);
+            return StatusCode(result.StatusCode, result);
         }
 
-        private string HashPassword(string password)
+        /// <summary>
+        /// Gửi mã OTP xác thực số điện thoại (cho REGISTER hoặc FORGOT_PASSWORD)
+        /// </summary>
+        [HttpPost("send-otp")]
+        [AllowAnonymous]
+        public async Task<IActionResult> SendOtp([FromBody] SendOtpRequest request)
         {
-            using var sha256 = SHA256.Create();
-            var hashedBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(password));
-            return BitConverter.ToString(hashedBytes).Replace("-", "").ToLowerInvariant();
+            var result = await _authService.SendOtpAsync(request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Kiểm tra và xác thực mã OTP
+        /// </summary>
+        [HttpPost("verify-otp")]
+        [AllowAnonymous]
+        public async Task<IActionResult> VerifyOtp([FromBody] VerifyOtpRequest request)
+        {
+            var result = await _authService.VerifyOtpAsync(request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Yêu cầu quên mật khẩu (gửi mã OTP về Số điện thoại / Email)
+        /// </summary>
+        [HttpPost("forgot-password")]
+        [AllowAnonymous]
+        public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request)
+        {
+            var result = await _authService.ForgotPasswordAsync(request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Đặt lại mật khẩu mới bằng mã OTP
+        /// </summary>
+        [HttpPost("reset-password")]
+        [AllowAnonymous]
+        public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest request)
+        {
+            var result = await _authService.ResetPasswordAsync(request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Làm mới Access Token bằng Refresh Token
+        /// </summary>
+        [HttpPost("refresh-token")]
+        [AllowAnonymous]
+        public async Task<IActionResult> RefreshToken([FromBody] RefreshTokenRequest request)
+        {
+            var result = await _authService.RefreshTokenAsync(request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Đổi mật khẩu cho người dùng hiện tại đang đăng nhập
+        /// </summary>
+        [HttpPost("change-password")]
+        [Authorize]
+        public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+
+            var result = await _authService.ChangePasswordAsync(userId.Value, request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Đăng xuất: Vô hiệu hóa phiên làm việc và thu hồi Refresh Token trên máy chủ
+        /// </summary>
+        [HttpPost("logout")]
+        [Authorize]
+        public async Task<IActionResult> Logout()
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+
+            var result = await _authService.LogoutAsync(userId.Value);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Lấy thông tin cá nhân của tài khoản đang đăng nhập
+        /// </summary>
+        [HttpGet("me")]
+        [Authorize]
+        public async Task<IActionResult> GetProfile()
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+
+            var result = await _authService.GetProfileAsync(userId.Value);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Cập nhật thông tin cá nhân (FullName, AvatarUrl)
+        /// </summary>
+        [HttpPut("me")]
+        [Authorize]
+        public async Task<IActionResult> UpdateProfile([FromBody] UpdateProfileRequest request)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+
+            var result = await _authService.UpdateProfileAsync(userId.Value, request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Tải ảnh đại diện lên (multipart/form-data, field "file"; JPG/PNG/WEBP, tối đa 5MB)
+        /// </summary>
+        [HttpPost("me/avatar")]
+        [Authorize]
+        [Consumes("multipart/form-data")]
+        [RequestSizeLimit(6 * 1024 * 1024)]
+        public async Task<IActionResult> UploadAvatar(IFormFile file)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            if (file == null) return BadRequest(new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn ảnh để tải lên.", Data = null });
+
+            await using var stream = file.OpenReadStream();
+            var result = await _authService.UploadAvatarAsync(userId.Value, stream, file.FileName, file.ContentType, file.Length);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Tự xóa tài khoản (xóa mềm). Yêu cầu nhập lại mật khẩu; bị chặn nếu còn booking sắp tới, còn số dư ví hoặc đang sở hữu cơ sở
+        /// </summary>
+        [HttpDelete("me")]
+        [Authorize]
+        public async Task<IActionResult> DeleteMyAccount([FromBody] DeleteMyAccountRequest request)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+
+            var result = await _authService.DeleteMyAccountAsync(userId.Value, request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        private Guid? GetCurrentUserId()
+        {
+            var idClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            return Guid.TryParse(idClaim, out var id) ? id : null;
         }
     }
 }

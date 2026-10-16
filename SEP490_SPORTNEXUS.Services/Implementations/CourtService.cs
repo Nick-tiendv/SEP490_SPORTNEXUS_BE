@@ -1,0 +1,186 @@
+using Microsoft.EntityFrameworkCore;
+using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Repositories.Repository;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace SEP490_SPORTNEXUS_BE.Services.Implementations
+{
+    public class CourtService : ICourtService
+    {
+        private const decimal MaxPrice = 100_000_000m;
+
+        private readonly ICourtRepository _courtRepo;
+        private readonly ApplicationDbContext _context;
+
+        public CourtService(ICourtRepository courtRepo, ApplicationDbContext context)
+        {
+            _courtRepo = courtRepo;
+            _context = context;
+        }
+
+        private static CourtResponse Map(Court c) => new CourtResponse
+        {
+            Id = c.Id, FacilityId = c.FacilityId, CategoryId = c.CategoryId,
+            CategoryName = c.Category?.Name ?? "", Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice
+        };
+
+        /// <summary>Đơn còn hiệu lực (chưa hủy) của sân con mà giờ chơi chưa kết thúc</summary>
+        private IQueryable<Repositories.Entities.Bookings.Booking> UpcomingBookings(Guid courtId)
+        {
+            var now = DateTimeOffset.UtcNow;
+            return _context.Bookings.Where(b => b.CourtSlot.CourtId == courtId && !b.IsDeleted
+                && b.Status != BookingStatus.CANCELLED && b.CourtSlot.EndTime > now);
+        }
+
+        public async Task<ApiResponse<IEnumerable<CourtResponse>>> GetCourtsByFacilityAsync(Guid facilityId)
+        {
+            if (!await _context.Facilities.AnyAsync(f => f.Id == facilityId && !f.IsDeleted))
+                return new ApiResponse<IEnumerable<CourtResponse>> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
+
+            var mapped = (await _courtRepo.GetCourtsByFacilityAsync(facilityId)).Select(Map).ToList();
+            if (mapped.Count == 0) return new ApiResponse<IEnumerable<CourtResponse>> { StatusCode = 200, Message = "Sân này hiện chưa có cụm sân con nào", Data = mapped };
+            return new ApiResponse<IEnumerable<CourtResponse>> { StatusCode = 200, Message = "Success", Data = mapped };
+        }
+
+        public async Task<ApiResponse<CourtResponse?>> CreateCourtAsync(Guid facilityId, Guid ownerId, CreateCourtRequest request)
+        {
+            if (request == null) return Bad("Dữ liệu sân con không hợp lệ");
+
+            var facility = await _context.Facilities.AsNoTracking().FirstOrDefaultAsync(f => f.Id == facilityId && !f.IsDeleted);
+            if (facility == null) return new ApiResponse<CourtResponse?> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
+            if (facility.OwnerId != ownerId) return new ApiResponse<CourtResponse?> { StatusCode = 403, Message = "Bạn không có quyền thêm sân con cho cơ sở này", Data = null };
+
+            var name = request.Name?.Trim();
+            var error = ValidateName(name) ?? ValidatePrice(request.DefaultPrice) ?? await ValidateCategoryAsync(request.CategoryId);
+            if (error != null) return Bad(error);
+            if (await NameTakenAsync(facilityId, name!, null))
+                return new ApiResponse<CourtResponse?> { StatusCode = 409, Message = $"Cơ sở đã có sân con tên \"{name}\"", Data = null };
+
+            var court = new Court
+            {
+                Id = Guid.NewGuid(),
+                FacilityId = facilityId,
+                CategoryId = request.CategoryId,
+                Name = name!,
+                DefaultPrice = request.DefaultPrice,
+                Status = CourtStatuses.Active
+            };
+
+            await _courtRepo.AddAsync(court);
+            await _courtRepo.SaveChangesAsync();
+
+            var created = await _context.Courts.AsNoTracking().Include(c => c.Category).FirstAsync(c => c.Id == court.Id);
+            return new ApiResponse<CourtResponse?> { StatusCode = 201, Message = "Tạo sân con thành công", Data = Map(created) };
+        }
+
+        public async Task<ApiResponse<CourtResponse?>> UpdateCourtAsync(Guid facilityId, Guid courtId, Guid ownerId, UpdateCourtRequest request, bool isAdmin = false)
+        {
+            if (request == null) return Bad("Dữ liệu cập nhật không hợp lệ");
+
+            var court = await _context.Courts.Include(c => c.Facility).Include(c => c.Category)
+                .FirstOrDefaultAsync(c => c.Id == courtId && c.FacilityId == facilityId && !c.IsDeleted && !c.Facility.IsDeleted);
+            if (court == null) return new ApiResponse<CourtResponse?> { StatusCode = 404, Message = "Không tìm thấy sân con trong cơ sở này", Data = null };
+            if (court.Facility.OwnerId != ownerId && !isAdmin) return new ApiResponse<CourtResponse?> { StatusCode = 403, Message = "Bạn không có quyền chỉnh sửa sân con này", Data = null };
+
+            var name = string.IsNullOrEmpty(request.Name) ? null : request.Name.Trim();
+            string? status = null;
+            string? error = null;
+            if (name != null) error = ValidateName(name);
+            if (error == null && request.DefaultPrice.HasValue) error = ValidatePrice(request.DefaultPrice.Value);
+            if (error == null && request.CategoryId.HasValue && request.CategoryId != court.CategoryId) error = await ValidateCategoryAsync(request.CategoryId.Value);
+            if (error == null && !string.IsNullOrEmpty(request.Status))
+            {
+                status = CourtStatuses.Normalize(request.Status);
+                if (status == null) error = $"Trạng thái sân con chỉ nhận: {string.Join(", ", CourtStatuses.All)}";
+            }
+            if (error != null) return Bad(error);
+
+            if (name != null && !string.Equals(name, court.Name, StringComparison.OrdinalIgnoreCase) && await NameTakenAsync(facilityId, name, courtId))
+                return new ApiResponse<CourtResponse?> { StatusCode = 409, Message = $"Cơ sở đã có sân con tên \"{name}\"", Data = null };
+
+            int upcoming = await UpcomingBookings(courtId).CountAsync();
+            if (request.CategoryId.HasValue && request.CategoryId != court.CategoryId && upcoming > 0)
+                return Bad($"Sân con đang có {upcoming} đơn đặt sắp tới, không thể đổi môn thể thao");
+
+            if (request.CategoryId.HasValue) court.CategoryId = request.CategoryId.Value;
+            if (name != null) court.Name = name;
+            if (status != null) court.Status = status;
+            if (request.DefaultPrice.HasValue) court.DefaultPrice = request.DefaultPrice.Value;
+
+            await _context.SaveChangesAsync();
+            var updated = await _context.Courts.AsNoTracking().Include(c => c.Category).FirstAsync(c => c.Id == courtId);
+
+            var message = "Cập nhật sân con thành công";
+            if (status != null && status != CourtStatuses.Active && upcoming > 0)
+                message += $". Lưu ý: còn {upcoming} đơn đặt sắp tới vẫn giữ nguyên, hãy hủy và hoàn tiền nếu sân không phục vụ được";
+            return new ApiResponse<CourtResponse?> { StatusCode = 200, Message = message, Data = Map(updated) };
+        }
+
+        public async Task<ApiResponse<object?>> DeleteCourtAsync(Guid facilityId, Guid courtId, Guid ownerId, bool isAdmin = false)
+        {
+            var court = await _context.Courts.Include(c => c.Facility)
+                .FirstOrDefaultAsync(c => c.Id == courtId && c.FacilityId == facilityId && !c.IsDeleted);
+            if (court == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy sân con trong cơ sở này", Data = null };
+            if (court.Facility.OwnerId != ownerId && !isAdmin) return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền xóa sân con này", Data = null };
+
+            int upcoming = await UpcomingBookings(courtId).CountAsync();
+            if (upcoming > 0)
+                return new ApiResponse<object?> { StatusCode = 400, Message = $"Sân con đang có {upcoming} đơn đặt sắp tới. Vui lòng hủy và hoàn tiền các đơn này trước khi xóa", Data = null };
+
+            var now = DateTimeOffset.UtcNow;
+            bool usedByMatch = await _context.BracketMatches.AnyAsync(m => m.CourtSlot != null && m.CourtSlot.CourtId == courtId && m.CourtSlot.EndTime > now);
+            if (usedByMatch)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Sân con đang được xếp lịch cho trận đấu giải sắp tới, không thể xóa", Data = null };
+
+            // Xóa mềm sân con và các ca tương lai chưa có người đặt; ca đã qua giữ lại làm lịch sử
+            int removedSlots = await _context.CourtSlots
+                .Where(s => s.CourtId == courtId && !s.IsDeleted && s.StartTime > now && s.Status != CourtSlotStatus.Booked)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDeleted, true));
+
+            court.IsDeleted = true;
+            court.Status = CourtStatuses.Inactive;
+            await _context.SaveChangesAsync();
+
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Đã xóa sân con", Data = new { CourtId = courtId, RemovedFutureSlots = removedSlots } };
+        }
+
+        private static ApiResponse<CourtResponse?> Bad(string message) => new ApiResponse<CourtResponse?> { StatusCode = 400, Message = message, Data = null };
+
+        private static string? ValidateName(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return "Vui lòng nhập tên sân con";
+            if (name.Length > 100) return "Tên sân con không được vượt quá 100 ký tự";
+            return null;
+        }
+
+        private static string? ValidatePrice(decimal price)
+        {
+            if (price <= 0) return "Giá mặc định phải lớn hơn 0";
+            if (price > MaxPrice) return $"Giá mặc định không được vượt quá {MaxPrice:N0}đ";
+            return null;
+        }
+
+        private async Task<string?> ValidateCategoryAsync(Guid categoryId)
+        {
+            if (categoryId == Guid.Empty) return "Vui lòng chọn môn thể thao";
+            return await _context.SportCategories.AnyAsync(c => c.Id == categoryId && !c.IsDeleted)
+                ? null
+                : "Môn thể thao không tồn tại hoặc đã bị xóa";
+        }
+
+        private Task<bool> NameTakenAsync(Guid facilityId, string name, Guid? exceptCourtId)
+        {
+            var lower = name.ToLower();
+            return _context.Courts.AnyAsync(c => c.FacilityId == facilityId && !c.IsDeleted && c.Name.ToLower() == lower
+                && (exceptCourtId == null || c.Id != exceptCourtId));
+        }
+    }
+}

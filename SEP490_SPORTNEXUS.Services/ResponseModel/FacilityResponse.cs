@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+
+namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
+{
+    public class FacilityResponse
+    {
+        public Guid Id { get; set; }
+        public Guid OwnerId { get; set; }
+        public string Name { get; set; } = null!;
+        public string? Address { get; set; }
+        public double? Latitude { get; set; }
+        public double? Longitude { get; set; }
+        public string Status { get; set; } = null!;
+        /// <summary>PENDING | APPROVED | REJECTED (Admin duyệt)</summary>
+        public string ApprovalStatus { get; set; } = null!;
+        public string? RejectReason { get; set; }
+        /// <summary>Admin đã khóa cơ sở</summary>
+        public bool IsLocked { get; set; }
+        public string? LockedReason { get; set; }
+        public DateTimeOffset CreateAt { get; set; }
+        public List<string> Images { get; set; } = new List<string>();
+        public List<AmenityResponse> Amenities { get; set; } = new List<AmenityResponse>();
+        public List<CourtResponse> Courts { get; set; } = new List<CourtResponse>();
+        public double AverageRating { get; set; }
+        public int ReviewCount { get; set; }
+    }
+
+    public class FacilityBookingResponse
+    {
+        public Guid BookingId { get; set; }
+        public Guid CourtId { get; set; }
+        public string CourtName { get; set; } = null!;
+        public string? SportName { get; set; }
+        public DateTimeOffset StartTime { get; set; }
+        public DateTimeOffset EndTime { get; set; }
+        public decimal TotalAmount { get; set; }
+        public string Status { get; set; } = null!;
+        public bool IsWalkIn { get; set; }
+        public string? CustomerNote { get; set; }
+        public Guid HostId { get; set; }
+        public string HostName { get; set; } = null!;
+        public string? HostPhone { get; set; }
+        public int ParticipantCount { get; set; }
+        public List<FacilityBookingParticipantDto> Participants { get; set; } = new();
+        public DateTimeOffset CreatedAt { get; set; }
+    }
+
+    public class FacilityBookingParticipantDto
+    {
+        public Guid UserId { get; set; }
+        public string FullName { get; set; } = null!;
+        public string? Phone { get; set; }
+        public decimal AmountContributed { get; set; }
+        public string PaymentStatus { get; set; } = null!;
+        public bool IsCheckedIn { get; set; }
+    }
+
+    public class PagedResponse<T>
+    {
+        public int Page { get; set; }
+        public int PageSize { get; set; }
+        public int TotalItems { get; set; }
+        public int TotalPages => PageSize == 0 ? 0 : (int)Math.Ceiling(TotalItems / (double)PageSize);
+        public List<T> Items { get; set; } = new();
+    }
+
+    public class FacilitySearchItemResponse
+    {
+        public Guid Id { get; set; }
+        public string Name { get; set; } = null!;
+        public string? Address { get; set; }
+        public double? Latitude { get; set; }
+        public double? Longitude { get; set; }
+        public string Status { get; set; } = null!;
+        public string? ThumbnailUrl { get; set; }
+        /// <summary>Khoảng cách tới vị trí người dùng (km), chỉ có khi truyền lat/lng</summary>
+        public double? DistanceKm { get; set; }
+        public decimal? MinPrice { get; set; }
+        public decimal? MaxPrice { get; set; }
+        public double AverageRating { get; set; }
+        public int ReviewCount { get; set; }
+        public int CourtCount { get; set; }
+        public List<SportCategoryResponse> Sports { get; set; } = new();
+        public List<AmenityResponse> Amenities { get; set; } = new();
+    }
+
+    public class FacilityReviewResponse
+    {
+        public Guid Id { get; set; }
+        public Guid UserId { get; set; }
+        public string UserFullName { get; set; } = null!;
+        public string? UserAvatarUrl { get; set; }
+        public int Rating { get; set; }
+        public string? Comment { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+        public string? OwnerReply { get; set; }
+        public DateTimeOffset? RepliedAt { get; set; }
+    }
+
+    public class MyFacilityReviewResponse : FacilityReviewResponse
+    {
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public string? FacilityAddress { get; set; }
+        public string? FacilityThumbnailUrl { get; set; }
+        /// <summary>Đánh giá đã bị Admin ẩn (chỉ người viết và Admin thấy)</summary>
+        public bool IsHidden { get; set; }
+        public string? HiddenReason { get; set; }
+    }
+
+    public class AdminFacilityReviewResponse : MyFacilityReviewResponse
+    {
+        public string? UserEmail { get; set; }
+        public Guid FacilityOwnerId { get; set; }
+        public string FacilityOwnerName { get; set; } = null!;
+        public DateTimeOffset? HiddenAt { get; set; }
+        public Guid? HiddenById { get; set; }
+        public string? HiddenByName { get; set; }
+    }
+
+    public class AdminReviewStatisticsResponse
+    {
+        public int TotalReviews { get; set; }
+        public int VisibleReviews { get; set; }
+        public int HiddenReviews { get; set; }
+        /// <summary>Điểm trung bình toàn hệ thống (chỉ tính review đang hiển thị)</summary>
+        public double AverageRating { get; set; }
+        public int NewReviewsLast30Days { get; set; }
+        /// <summary>Tỷ lệ review đang hiển thị đã được chủ sân phản hồi (%)</summary>
+        public double OwnerReplyRate { get; set; }
+        public Dictionary<int, int> RatingDistribution { get; set; } = new();
+        public List<FacilityReviewStatisticsItem> TopRatedFacilities { get; set; } = new();
+        public List<FacilityReviewStatisticsItem> LowestRatedFacilities { get; set; } = new();
+    }
+
+    public class FacilityReviewEligibilityResponse
+    {
+        public bool CanReview { get; set; }
+        public string? Reason { get; set; }
+        /// <summary>Review hiện có của user tại sân này (nếu đã đánh giá) để FE chuyển sang chế độ sửa</summary>
+        public Guid? ExistingReviewId { get; set; }
+    }
+
+    public class OwnerReviewStatisticsResponse
+    {
+        public int TotalReviews { get; set; }
+        public double AverageRating { get; set; }
+        public int RepliedCount { get; set; }
+        public int UnrepliedCount { get; set; }
+        /// <summary>Tỷ lệ đã phản hồi (%)</summary>
+        public double ReplyRate { get; set; }
+        public int NewReviewsLast30Days { get; set; }
+        public Dictionary<int, int> RatingDistribution { get; set; } = new();
+        public List<FacilityReviewStatisticsItem> Facilities { get; set; } = new();
+    }
+
+    public class FacilityReviewStatisticsItem
+    {
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public int TotalReviews { get; set; }
+        public double AverageRating { get; set; }
+        public int UnrepliedCount { get; set; }
+        public Dictionary<int, int> RatingDistribution { get; set; } = new();
+    }
+
+    public class FacilityReviewPageResponse : PagedResponse<FacilityReviewResponse>
+    {
+        public double AverageRating { get; set; }
+        public int TotalReviews { get; set; }
+        /// <summary>Số lượng đánh giá theo từng mức sao: key 1..5</summary>
+        public Dictionary<int, int> RatingDistribution { get; set; } = new();
+    }
+}

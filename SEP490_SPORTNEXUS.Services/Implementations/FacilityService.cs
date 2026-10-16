@@ -1,0 +1,584 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using NetTopologySuite.Geometries;
+using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
+using SEP490_SPORTNEXUS_BE.Repositories.Repository;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace SEP490_SPORTNEXUS_BE.Services.Implementations
+{
+    public class FacilityService : IFacilityService
+    {
+        private readonly IFacilityRepository _repo;
+        private readonly ApplicationDbContext _context; // For Transaction
+        private readonly ILogger<FacilityService> _logger;
+
+        public FacilityService(IFacilityRepository repo, ApplicationDbContext context, ILogger<FacilityService> logger)
+        {
+            _repo = repo;
+            _context = context;
+            _logger = logger;
+        }
+
+        private FacilityResponse MapToResponse(Facility f)
+        {
+            return new FacilityResponse
+            {
+                Id = f.Id,
+                OwnerId = f.OwnerId,
+                Name = f.Name,
+                Address = f.Address,
+                Latitude = f.Location?.Y,
+                Longitude = f.Location?.X,
+                Status = f.Status,
+                ApprovalStatus = f.ApprovalStatus,
+                RejectReason = f.RejectReason,
+                IsLocked = f.IsLocked,
+                LockedReason = f.LockedReason,
+                CreateAt = f.CreateAt,
+                Images = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).ToList(),
+                Amenities = f.FacilityAmenities.Select(fa => new AmenityResponse { Id = fa.AmenityId, Name = fa.Amenity?.Name ?? "", IconCode = fa.Amenity?.IconCode }).ToList(),
+                Courts = f.Courts.Where(c => !c.IsDeleted).OrderBy(c => c.Name).Select(c => new CourtResponse { Id = c.Id, FacilityId = c.FacilityId, CategoryId = c.CategoryId, CategoryName = c.Category?.Name ?? "", Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice }).ToList()
+            };
+        }
+
+        public async Task<ApiResponse<IEnumerable<FacilityResponse>>> SearchFacilitiesAsync(double? lat, double? lng, double? radius, Guid? categoryId, Guid? amenityId, string? status)
+        {
+            IEnumerable<Facility> facilities;
+            if (lat.HasValue && lng.HasValue && radius.HasValue)
+            {
+                facilities = await _repo.GetFacilitiesNearMeAsync(lat.Value, lng.Value, radius.Value);
+                // Also apply other filters manually
+                if (categoryId.HasValue) facilities = facilities.Where(f => f.Courts.Any(c => c.CategoryId == categoryId.Value));
+                if (amenityId.HasValue) facilities = facilities.Where(f => f.FacilityAmenities.Any(fa => fa.AmenityId == amenityId.Value));
+                if (!string.IsNullOrEmpty(status)) facilities = facilities.Where(f => string.Equals(f.Status, status.Trim(), StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                facilities = await _repo.SearchFacilitiesAsync(categoryId, amenityId, status);
+            }
+
+            return new ApiResponse<IEnumerable<FacilityResponse>> { StatusCode = 200, Message = "Success", Data = facilities.Select(MapToResponse) };
+        }
+
+        public async Task<ApiResponse<PagedResponse<FacilitySearchItemResponse>?>> SearchFacilitiesAdvancedAsync(FacilitySearchRequest request)
+        {
+            var error = ValidateSearchRequest(request);
+            if (error != null) return new ApiResponse<PagedResponse<FacilitySearchItemResponse>?> { StatusCode = 400, Message = error, Data = null };
+
+            int page = request.Page < 1 ? 1 : request.Page;
+            int pageSize = request.PageSize < 1 ? 10 : Math.Min(request.PageSize, 50);
+            bool hasLocation = request.Lat.HasValue && request.Lng.HasValue;
+            var userPoint = hasLocation ? new Point(request.Lng!.Value, request.Lat!.Value) { SRID = 4326 } : null;
+
+            var query = _context.Facilities.AsNoTracking().Where(FacilityRules.IsPublic);
+
+            if (!string.IsNullOrWhiteSpace(request.Keyword))
+            {
+                var pattern = $"%{request.Keyword.Trim()}%";
+                query = query.Where(f => EF.Functions.ILike(f.Name, pattern) || (f.Address != null && EF.Functions.ILike(f.Address, pattern)));
+            }
+
+            if (request.AmenityIds != null)
+            {
+                foreach (var amenityId in request.AmenityIds.Distinct())
+                    query = query.Where(f => f.FacilityAmenities.Any(fa => fa.AmenityId == amenityId));
+            }
+
+            // Môn thể thao + khoảng giá áp dụng trên cùng 1 sân con: phải có sân đúng môn VÀ nằm trong khoảng giá
+            if (request.CategoryId.HasValue || request.MinPrice.HasValue || request.MaxPrice.HasValue)
+            {
+                var categoryId = request.CategoryId;
+                var minPrice = request.MinPrice;
+                var maxPrice = request.MaxPrice;
+                query = query.Where(f => f.Courts.Any(c => !c.IsDeleted && c.Status == CourtStatuses.Active
+                    && (categoryId == null || c.CategoryId == categoryId)
+                    && (minPrice == null || c.DefaultPrice >= minPrice)
+                    && (maxPrice == null || c.DefaultPrice <= maxPrice)));
+            }
+
+            if (request.MinRating.HasValue)
+            {
+                var minRating = request.MinRating.Value;
+                query = query.Where(f => (f.Reviews.Where(r => !r.IsDeleted && !r.IsHidden).Average(r => (double?)r.Rating) ?? 0) >= minRating);
+            }
+
+            if (hasLocation)
+            {
+                query = query.Where(f => f.Location != null);
+                if (request.RadiusKm.HasValue)
+                {
+                    var radiusMeters = request.RadiusKm.Value * 1000;
+                    // useSpheroid = true: tính theo geography (mét) thay vì độ của geometry
+                    query = query.Where(f => EF.Functions.IsWithinDistance(f.Location!, userPoint!, radiusMeters, true));
+                }
+            }
+
+            var sortBy = (request.SortBy ?? (hasLocation ? "distance" : "newest")).Trim().ToLowerInvariant();
+            IOrderedQueryable<Facility> ordered = sortBy switch
+            {
+                "distance" => query.OrderBy(f => EF.Functions.Distance(f.Location!, userPoint!, true)),
+                "price_asc" => query.OrderBy(f => f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Min(c => (decimal?)c.DefaultPrice)),
+                "price_desc" => query.OrderByDescending(f => f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Max(c => (decimal?)c.DefaultPrice)),
+                "rating" => query.OrderByDescending(f => f.Reviews.Where(r => !r.IsDeleted && !r.IsHidden).Average(r => (double?)r.Rating) ?? 0)
+                                 .ThenByDescending(f => f.Reviews.Count(r => !r.IsDeleted && !r.IsHidden)),
+                _ => query.OrderByDescending(f => f.CreateAt)
+            };
+
+            int total = await query.CountAsync();
+
+            var rows = await ordered.ThenBy(f => f.Id)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Select(f => new
+                {
+                    f.Id,
+                    f.Name,
+                    f.Address,
+                    f.Location,
+                    f.Status,
+                    Thumbnail = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault(),
+                    MinPrice = f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Min(c => (decimal?)c.DefaultPrice),
+                    MaxPrice = f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Max(c => (decimal?)c.DefaultPrice),
+                    AverageRating = f.Reviews.Where(r => !r.IsDeleted && !r.IsHidden).Average(r => (double?)r.Rating),
+                    ReviewCount = f.Reviews.Count(r => !r.IsDeleted && !r.IsHidden),
+                    CourtCount = f.Courts.Count(c => !c.IsDeleted && c.Status == CourtStatuses.Active),
+                    Sports = f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Select(c => new { c.CategoryId, c.Category.Name }).ToList(),
+                    Amenities = f.FacilityAmenities.Select(fa => new AmenityResponse { Id = fa.AmenityId, Name = fa.Amenity.Name, IconCode = fa.Amenity.IconCode }).ToList()
+                })
+                .ToListAsync();
+
+            var items = rows.Select(r => new FacilitySearchItemResponse
+            {
+                Id = r.Id,
+                Name = r.Name,
+                Address = r.Address,
+                Latitude = r.Location?.Y,
+                Longitude = r.Location?.X,
+                Status = r.Status,
+                ThumbnailUrl = r.Thumbnail,
+                DistanceKm = hasLocation && r.Location != null
+                    ? Math.Round(HaversineKm(request.Lat!.Value, request.Lng!.Value, r.Location.Y, r.Location.X), 2)
+                    : null,
+                MinPrice = r.MinPrice,
+                MaxPrice = r.MaxPrice,
+                AverageRating = Math.Round(r.AverageRating ?? 0, 1),
+                ReviewCount = r.ReviewCount,
+                CourtCount = r.CourtCount,
+                Sports = r.Sports.GroupBy(s => s.CategoryId).Select(g => new SportCategoryResponse { Id = g.Key, Name = g.First().Name }).ToList(),
+                Amenities = r.Amenities
+            }).ToList();
+
+            return new ApiResponse<PagedResponse<FacilitySearchItemResponse>?>
+            {
+                StatusCode = 200,
+                Message = total == 0 ? "Không tìm thấy sân phù hợp" : "Success",
+                Data = new PagedResponse<FacilitySearchItemResponse> { Page = page, PageSize = pageSize, TotalItems = total, Items = items }
+            };
+        }
+
+        public async Task<ApiResponse<FacilityReviewPageResponse?>> GetFacilityReviewsAsync(Guid facilityId, int? rating, int page, int pageSize)
+        {
+            if (rating.HasValue && (rating < 1 || rating > 5))
+                return new ApiResponse<FacilityReviewPageResponse?> { StatusCode = 400, Message = "Số sao lọc phải từ 1 đến 5", Data = null };
+
+            page = page < 1 ? 1 : page;
+            pageSize = pageSize < 1 ? 10 : Math.Min(pageSize, 50);
+
+            var exists = await _context.Facilities.AnyAsync(f => f.Id == facilityId && !f.IsDeleted);
+            if (!exists)
+                return new ApiResponse<FacilityReviewPageResponse?> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
+
+            var baseQuery = _context.Set<FacilityReview>().AsNoTracking().Where(r => r.FacilityId == facilityId && !r.IsDeleted && !r.IsHidden);
+
+            var distribution = await baseQuery.GroupBy(r => r.Rating).Select(g => new { Rating = g.Key, Count = g.Count() }).ToListAsync();
+            int totalReviews = distribution.Sum(d => d.Count);
+            double average = totalReviews == 0 ? 0 : Math.Round(distribution.Sum(d => d.Rating * d.Count) / (double)totalReviews, 1);
+
+            var filtered = rating.HasValue ? baseQuery.Where(r => r.Rating == rating.Value) : baseQuery;
+            int totalItems = rating.HasValue ? distribution.Where(d => d.Rating == rating.Value).Sum(d => d.Count) : totalReviews;
+
+            var items = await filtered
+                .OrderByDescending(r => r.CreatedAt)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Select(r => new FacilityReviewResponse
+                {
+                    Id = r.Id,
+                    UserId = r.UserId,
+                    UserFullName = r.User.FullName,
+                    UserAvatarUrl = r.User.AvatarUrl,
+                    Rating = r.Rating,
+                    Comment = r.Comment,
+                    CreatedAt = r.CreatedAt,
+                    OwnerReply = r.OwnerReply,
+                    RepliedAt = r.RepliedAt
+                })
+                .ToListAsync();
+
+            return new ApiResponse<FacilityReviewPageResponse?>
+            {
+                StatusCode = 200,
+                Message = totalReviews == 0 ? "Sân này chưa có đánh giá nào" : "Success",
+                Data = new FacilityReviewPageResponse
+                {
+                    Page = page,
+                    PageSize = pageSize,
+                    TotalItems = totalItems,
+                    Items = items,
+                    AverageRating = average,
+                    TotalReviews = totalReviews,
+                    RatingDistribution = Enumerable.Range(1, 5).ToDictionary(s => s, s => distribution.FirstOrDefault(d => d.Rating == s)?.Count ?? 0)
+                }
+            };
+        }
+
+        private static string? ValidateSearchRequest(FacilitySearchRequest r)
+        {
+            if (r.Lat.HasValue != r.Lng.HasValue) return "Vui lòng truyền đủ cả lat và lng";
+            if (r.Lat.HasValue && (r.Lat < -90 || r.Lat > 90)) return "lat phải nằm trong khoảng -90 đến 90";
+            if (r.Lng.HasValue && (r.Lng < -180 || r.Lng > 180)) return "lng phải nằm trong khoảng -180 đến 180";
+            if (r.RadiusKm.HasValue && !r.Lat.HasValue) return "Lọc theo bán kính cần truyền vị trí lat/lng";
+            if (r.RadiusKm.HasValue && (r.RadiusKm <= 0 || r.RadiusKm > 100)) return "Bán kính phải lớn hơn 0 và không quá 100 km";
+            if (r.MinPrice < 0 || r.MaxPrice < 0) return "Giá không được âm";
+            if (r.MinPrice.HasValue && r.MaxPrice.HasValue && r.MinPrice > r.MaxPrice) return "minPrice không được lớn hơn maxPrice";
+            if (r.MinRating.HasValue && (r.MinRating < 1 || r.MinRating > 5)) return "minRating phải từ 1 đến 5";
+
+            var sort = r.SortBy?.Trim().ToLowerInvariant();
+            if (sort != null && sort is not ("distance" or "price_asc" or "price_desc" or "rating" or "newest"))
+                return "sortBy chỉ nhận: distance, price_asc, price_desc, rating, newest";
+            if (sort == "distance" && !r.Lat.HasValue) return "Sắp xếp theo khoảng cách cần truyền vị trí lat/lng";
+            return null;
+        }
+
+        private static double HaversineKm(double lat1, double lng1, double lat2, double lng2)
+        {
+            const double R = 6371.0;
+            double dLat = (lat2 - lat1) * Math.PI / 180;
+            double dLng = (lng2 - lng1) * Math.PI / 180;
+            double a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
+                       Math.Cos(lat1 * Math.PI / 180) * Math.Cos(lat2 * Math.PI / 180) *
+                       Math.Sin(dLng / 2) * Math.Sin(dLng / 2);
+            return R * 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
+        }
+
+        public async Task<ApiResponse<FacilityResponse?>> GetFacilityDetailsAsync(Guid id, Guid? viewerId = null, bool isAdmin = false)
+        {
+            var f = await _repo.GetFacilityDetailsAsync(id);
+            if (f == null) return new ApiResponse<FacilityResponse?> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
+
+            // Cơ sở chưa duyệt / bị từ chối / bị khóa: người ngoài không xem được
+            bool hiddenFromPublic = f.ApprovalStatus != FacilityApprovalStatuses.Approved || f.IsLocked;
+            if (hiddenFromPublic && !isAdmin && viewerId != f.OwnerId)
+                return new ApiResponse<FacilityResponse?> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
+
+            var response = MapToResponse(f);
+            var ratings = _context.Set<FacilityReview>().Where(r => r.FacilityId == id && !r.IsDeleted && !r.IsHidden);
+            response.ReviewCount = await ratings.CountAsync();
+            response.AverageRating = Math.Round(await ratings.AverageAsync(r => (double?)r.Rating) ?? 0, 1);
+            return new ApiResponse<FacilityResponse?> { StatusCode = 200, Message = "Success", Data = response };
+        }
+
+        public async Task<ApiResponse<FacilityResponse?>> CreateFacilityAsync(Guid ownerId, CreateFacilityRequest request)
+        {
+            if (request == null)
+                return new ApiResponse<FacilityResponse?> { StatusCode = 400, Message = "Dữ liệu cơ sở không hợp lệ", Data = null };
+
+            var name = request.Name?.Trim();
+            var address = request.Address?.Trim();
+            var imageUrls = NormalizeImageUrls(request.ImageUrls);
+            var amenityIds = (request.AmenityIds ?? new List<Guid>()).Where(id => id != Guid.Empty).Distinct().ToList();
+
+            var error = ValidateName(name)
+                ?? ValidateAddress(address)
+                ?? ValidateLocation(request.Latitude, request.Longitude)
+                ?? ValidateImageUrls(imageUrls)
+                ?? await ValidateAmenitiesAsync(amenityIds);
+            if (error != null) return new ApiResponse<FacilityResponse?> { StatusCode = 400, Message = error, Data = null };
+
+            var lowerName = name!.ToLower();
+            if (await _context.Facilities.AnyAsync(f => f.OwnerId == ownerId && !f.IsDeleted && f.Name.ToLower() == lowerName))
+                return new ApiResponse<FacilityResponse?> { StatusCode = 409, Message = $"Bạn đã có cơ sở tên \"{name}\"", Data = null };
+
+            using var transaction = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var facility = new Facility
+                {
+                    Id = Guid.NewGuid(),
+                    OwnerId = ownerId,
+                    Name = name,
+                    Address = address,
+                    Location = request.Latitude.HasValue && request.Longitude.HasValue ? new Point(request.Longitude.Value, request.Latitude.Value) { SRID = 4326 } : null,
+                    Status = FacilityStatuses.Active,
+                    // Cơ sở mới phải chờ Admin duyệt mới hiện công khai / nhận đặt
+                    ApprovalStatus = FacilityApprovalStatuses.Pending
+                };
+
+                _context.Facilities.Add(facility);
+                AddImages(facility.Id, imageUrls, hasThumbnail: false);
+                foreach (var aid in amenityIds)
+                    _context.FacilityAmenities.Add(new FacilityAmenity { FacilityId = facility.Id, AmenityId = aid });
+
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+
+                var created = await GetFacilityDetailsAsync(facility.Id, ownerId);
+                created.StatusCode = 201;
+                created.Message = "Tạo cơ sở thành công, cơ sở đang chờ Quản trị viên duyệt";
+                return created;
+            }
+            catch (Exception ex)
+            {
+                await transaction.RollbackAsync();
+                _logger.LogError(ex, "Create facility failed for owner {OwnerId}", ownerId);
+                return new ApiResponse<FacilityResponse?> { StatusCode = 500, Message = "Không thể tạo cơ sở, vui lòng thử lại sau", Data = null };
+            }
+        }
+
+        public async Task<ApiResponse<FacilityResponse?>> UpdateFacilityAsync(Guid facilityId, Guid ownerId, UpdateFacilityRequest request, bool isAdmin = false)
+        {
+            if (request == null)
+                return new ApiResponse<FacilityResponse?> { StatusCode = 400, Message = "Dữ liệu cập nhật không hợp lệ", Data = null };
+
+            var facility = await _repo.GetFacilityDetailsAsync(facilityId);
+            if (facility == null) return new ApiResponse<FacilityResponse?> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
+            if (facility.OwnerId != ownerId && !isAdmin) return new ApiResponse<FacilityResponse?> { StatusCode = 403, Message = "Bạn không có quyền chỉnh sửa cơ sở này", Data = null };
+
+            // Chuỗi rỗng ở Name được hiểu là "không đổi" (giữ tương thích FE cũ)
+            var name = string.IsNullOrEmpty(request.Name) ? null : request.Name.Trim();
+            var address = request.Address?.Trim();
+            string? status = null;
+            List<string>? imageUrls = request.ImageUrls == null ? null : NormalizeImageUrls(request.ImageUrls);
+            List<Guid>? amenityIds = request.AmenityIds?.Where(id => id != Guid.Empty).Distinct().ToList();
+
+            string? error = null;
+            if (name != null) error = ValidateName(name);
+            if (error == null && address != null) error = ValidateAddress(address);
+            if (error == null && (request.Latitude.HasValue || request.Longitude.HasValue)) error = ValidateLocation(request.Latitude, request.Longitude);
+            if (error == null && request.Status != null)
+            {
+                status = FacilityStatuses.Normalize(request.Status);
+                if (status == null) error = $"Trạng thái cơ sở chỉ nhận: {string.Join(", ", FacilityStatuses.All)}";
+            }
+            if (error == null && imageUrls != null) error = ValidateImageUrls(imageUrls);
+            if (error == null && amenityIds != null) error = await ValidateAmenitiesAsync(amenityIds);
+            if (error != null) return new ApiResponse<FacilityResponse?> { StatusCode = 400, Message = error, Data = null };
+
+            if (name != null && !string.Equals(name, facility.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                var lowerName = name.ToLower();
+                if (await _context.Facilities.AnyAsync(f => f.OwnerId == facility.OwnerId && f.Id != facility.Id && !f.IsDeleted && f.Name.ToLower() == lowerName))
+                    return new ApiResponse<FacilityResponse?> { StatusCode = 409, Message = $"Chủ sân đã có cơ sở khác tên \"{name}\"", Data = null };
+            }
+
+            if (name != null) facility.Name = name;
+            if (address != null) facility.Address = address;
+            if (status != null) facility.Status = status;
+            if (request.Latitude.HasValue && request.Longitude.HasValue) facility.Location = new Point(request.Longitude.Value, request.Latitude.Value) { SRID = 4326 };
+
+            if (imageUrls != null)
+            {
+                _context.FacilityImages.RemoveRange(facility.Images);
+                AddImages(facility.Id, imageUrls, hasThumbnail: false);
+            }
+
+            if (amenityIds != null)
+            {
+                _context.FacilityAmenities.RemoveRange(facility.FacilityAmenities);
+                foreach (var aid in amenityIds)
+                    _context.FacilityAmenities.Add(new FacilityAmenity { FacilityId = facility.Id, AmenityId = aid });
+            }
+
+            // Chủ sân sửa lại cơ sở bị từ chối: tự động gửi duyệt lại
+            bool resubmitted = false;
+            if (!isAdmin && facility.ApprovalStatus == FacilityApprovalStatuses.Rejected)
+            {
+                facility.ApprovalStatus = FacilityApprovalStatuses.Pending;
+                facility.RejectReason = null;
+                facility.ReviewedAt = null;
+                facility.ReviewedById = null;
+                resubmitted = true;
+            }
+
+            facility.ModifiedAt = DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+
+            var updated = await GetFacilityDetailsAsync(facility.Id, ownerId, isAdmin);
+            updated.Message = resubmitted ? "Cập nhật cơ sở thành công, cơ sở đã được gửi lại để Quản trị viên duyệt" : "Cập nhật cơ sở thành công";
+            return updated;
+        }
+
+        private const int MaxImages = 10;
+
+        private static List<string> NormalizeImageUrls(IEnumerable<string>? urls) =>
+            (urls ?? Enumerable.Empty<string>()).Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim()).Distinct().ToList();
+
+        private static string? ValidateName(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return "Vui lòng nhập tên cơ sở";
+            if (name.Length < 2 || name.Length > 200) return "Tên cơ sở phải từ 2 đến 200 ký tự";
+            return null;
+        }
+
+        private static string? ValidateAddress(string? address)
+        {
+            if (string.IsNullOrWhiteSpace(address)) return "Vui lòng nhập địa chỉ cơ sở";
+            if (address.Length > 500) return "Địa chỉ không được vượt quá 500 ký tự";
+            return null;
+        }
+
+        private static string? ValidateLocation(double? lat, double? lng)
+        {
+            if (lat.HasValue != lng.HasValue) return "Vui lòng truyền đủ cả latitude và longitude";
+            if (lat.HasValue && (lat < -90 || lat > 90)) return "latitude phải nằm trong khoảng -90 đến 90";
+            if (lng.HasValue && (lng < -180 || lng > 180)) return "longitude phải nằm trong khoảng -180 đến 180";
+            return null;
+        }
+
+        private static string? ValidateImageUrls(List<string> urls)
+        {
+            if (urls.Count > MaxImages) return $"Mỗi cơ sở tối đa {MaxImages} ảnh";
+            foreach (var url in urls)
+            {
+                if (url.Length > 1000 || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                    return $"Link ảnh không hợp lệ: {url}";
+            }
+            return null;
+        }
+
+        private async Task<string?> ValidateAmenitiesAsync(List<Guid> amenityIds)
+        {
+            if (amenityIds.Count == 0) return null;
+            var found = await _context.Amenities.CountAsync(a => amenityIds.Contains(a.Id) && !a.IsDeleted);
+            return found == amenityIds.Count ? null : "Có tiện ích không tồn tại hoặc đã bị xóa";
+        }
+
+        /// <summary>Thêm ảnh; ảnh đầu tiên làm ảnh đại diện nếu cơ sở chưa có</summary>
+        private void AddImages(Guid facilityId, List<string> urls, bool hasThumbnail)
+        {
+            foreach (var url in urls)
+            {
+                _context.FacilityImages.Add(new FacilityImage { Id = Guid.NewGuid(), FacilityId = facilityId, ImageUrl = url, IsThumbnail = !hasThumbnail });
+                hasThumbnail = true;
+            }
+        }
+
+        public async Task<ApiResponse<IEnumerable<FacilityResponse>>> GetMyFacilitiesAsync(Guid ownerId)
+        {
+            var facilities = await _context.Facilities
+                .AsNoTracking()
+                .Include(f => f.Images.Where(i => !i.IsDeleted))
+                .Include(f => f.FacilityAmenities).ThenInclude(fa => fa.Amenity)
+                .Include(f => f.Courts.Where(c => !c.IsDeleted)).ThenInclude(c => c.Category)
+                .AsSplitQuery()
+                .Where(f => f.OwnerId == ownerId && !f.IsDeleted)
+                .OrderByDescending(f => f.CreateAt)
+                .ToListAsync();
+
+            var result = facilities.Select(MapToResponse).ToList();
+            return new ApiResponse<IEnumerable<FacilityResponse>>
+            {
+                StatusCode = 200,
+                Message = result.Count == 0 ? "Bạn chưa có cơ sở nào" : "Success",
+                Data = result
+            };
+        }
+
+        public async Task<ApiResponse<IEnumerable<FacilityBookingResponse>>> GetFacilityBookingsAsync(Guid facilityId, Guid ownerId, DateTime? date, string? status, bool isAdmin = false)
+        {
+            var facility = await _context.Facilities.AsNoTracking().FirstOrDefaultAsync(f => f.Id == facilityId);
+            if (facility == null)
+                return new ApiResponse<IEnumerable<FacilityBookingResponse>> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
+
+            if (facility.OwnerId != ownerId && !isAdmin)
+                return new ApiResponse<IEnumerable<FacilityBookingResponse>> { StatusCode = 403, Message = "Bạn không có quyền quản lý cơ sở này", Data = null };
+
+            var query = _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.Host)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants).ThenInclude(p => p.User)
+                .Where(b => b.CourtSlot.Court.FacilityId == facilityId);
+
+            if (date.HasValue)
+            {
+                // Ngày lọc là ngày theo giờ Việt Nam
+                var startDay = VietnamTime.StartOfDayUtc(date.Value);
+                var endDay = startDay.AddDays(1);
+                query = query.Where(b => b.CourtSlot.StartTime >= startDay && b.CourtSlot.StartTime < endDay);
+            }
+
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                if (!Enum.TryParse<BookingStatus>(status.Trim(), true, out var parsedStatus) || !Enum.IsDefined(parsedStatus))
+                    return new ApiResponse<IEnumerable<FacilityBookingResponse>> { StatusCode = 400, Message = $"Trạng thái đơn chỉ nhận: {string.Join(", ", Enum.GetNames<BookingStatus>())}", Data = null };
+                query = query.Where(b => b.Status == parsedStatus);
+            }
+
+            var bookings = await query.OrderByDescending(b => b.CourtSlot.StartTime).ToListAsync();
+
+            var result = bookings.Select(b =>
+            {
+                bool isWalkIn = !string.IsNullOrEmpty(b.DynamicQRCode) && b.DynamicQRCode.StartsWith("WALKIN|", StringComparison.OrdinalIgnoreCase);
+                string hostName = b.Host.FullName;
+                string? hostPhone = b.Host.Phone;
+                string? customerNote = null;
+
+                if (isWalkIn)
+                {
+                    var parts = b.DynamicQRCode!.Split('|');
+                    if (parts.Length >= 2 && !string.IsNullOrWhiteSpace(parts[1])) hostName = parts[1];
+                    if (parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[2])) hostPhone = parts[2];
+                    if (parts.Length >= 4 && !string.IsNullOrWhiteSpace(parts[3])) customerNote = parts[3];
+                }
+
+                return new FacilityBookingResponse
+                {
+                    BookingId = b.Id,
+                    CourtId = b.CourtSlot.CourtId,
+                    CourtName = b.CourtSlot.Court.Name,
+                    SportName = b.CourtSlot.Court.Category?.Name,
+                    StartTime = b.CourtSlot.StartTime,
+                    EndTime = b.CourtSlot.EndTime,
+                    TotalAmount = b.TotalAmount,
+                    Status = b.Status.ToString(),
+                    IsWalkIn = isWalkIn,
+                    CustomerNote = customerNote,
+                    HostId = b.HostId,
+                    HostName = hostName,
+                    HostPhone = hostPhone,
+                    ParticipantCount = b.Participants.Count,
+                    Participants = b.Participants
+                        .OrderByDescending(p => p.UserId == b.HostId)
+                        .Select(p => new FacilityBookingParticipantDto
+                        {
+                            UserId = p.UserId,
+                            FullName = isWalkIn && p.UserId == b.HostId ? hostName : p.User.FullName,
+                            Phone = isWalkIn && p.UserId == b.HostId ? hostPhone : p.User.Phone,
+                            AmountContributed = p.AmountContributed,
+                            PaymentStatus = p.PaymentStatus.ToString(),
+                            IsCheckedIn = p.IsCheckedIn
+                        }).ToList(),
+                    CreatedAt = b.CreatedAt
+                };
+            }).ToList();
+
+            return new ApiResponse<IEnumerable<FacilityBookingResponse>>
+            {
+                StatusCode = 200,
+                Message = result.Count == 0 ? "Chưa có lượt đặt sân nào" : "Success",
+                Data = result
+            };
+        }
+    }
+}
