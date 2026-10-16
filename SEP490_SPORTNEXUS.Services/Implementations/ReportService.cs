@@ -622,15 +622,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 query = query.Where(r => r.TargetType == parsedTargetType);
             }
 
-            if (filter.FromDate.HasValue)
-            {
-                query = query.Where(r => r.CreatedAt >= filter.FromDate.Value);
-            }
-
-            if (filter.ToDate.HasValue)
-            {
-                query = query.Where(r => r.CreatedAt <= filter.ToDate.Value);
-            }
+            query = ApplyDateRange(query, filter.FromDate, filter.ToDate);
 
             if (!string.IsNullOrWhiteSpace(filter.SearchKeyword))
             {
@@ -1016,15 +1008,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
             }
 
-            if (filter.FromDate.HasValue)
-            {
-                query = query.Where(r => r.CreatedAt >= filter.FromDate.Value);
-            }
-
-            if (filter.ToDate.HasValue)
-            {
-                query = query.Where(r => r.CreatedAt <= filter.ToDate.Value);
-            }
+            query = ApplyDateRange(query, filter.FromDate, filter.ToDate);
 
             if (!string.IsNullOrWhiteSpace(filter.SearchKeyword))
             {
@@ -1099,15 +1083,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                                          (r.Booking != null && r.Booking.CourtSlot.Court.FacilityId == facId));
             }
 
-            if (filter.FromDate.HasValue)
-            {
-                query = query.Where(r => r.CreatedAt >= filter.FromDate.Value);
-            }
-
-            if (filter.ToDate.HasValue)
-            {
-                query = query.Where(r => r.CreatedAt <= filter.ToDate.Value);
-            }
+            query = ApplyDateRange(query, filter.FromDate, filter.ToDate);
 
             var reports = await query.ToListAsync();
 
@@ -1623,6 +1599,35 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             return actualRefundIssued;
+        }
+
+        /// <summary>
+        /// Lọc theo khoảng ngày tạo. PostgreSQL (timestamptz) chỉ nhận DateTimeOffset UTC nên phải đổi sang UTC;
+        /// toDate chỉ có ngày (vd 2026-10-16) thì lấy trọn ngày đó.
+        /// </summary>
+        private static IQueryable<SystemReport> ApplyDateRange(IQueryable<SystemReport> query, DateTimeOffset? fromDate, DateTimeOffset? toDate)
+        {
+            if (fromDate.HasValue)
+            {
+                var from = fromDate.Value.ToUniversalTime();
+                query = query.Where(r => r.CreatedAt >= from);
+            }
+
+            if (toDate.HasValue)
+            {
+                if (toDate.Value.TimeOfDay == TimeSpan.Zero)
+                {
+                    var toExclusive = toDate.Value.AddDays(1).ToUniversalTime();
+                    query = query.Where(r => r.CreatedAt < toExclusive);
+                }
+                else
+                {
+                    var to = toDate.Value.ToUniversalTime();
+                    query = query.Where(r => r.CreatedAt <= to);
+                }
+            }
+
+            return query;
         }
 
         private static bool IsReportOwnedByCourtOwner(SystemReport report, Guid ownerId)
