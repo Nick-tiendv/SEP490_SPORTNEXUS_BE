@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -159,6 +160,38 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (!userId.HasValue) return Unauthorized();
 
             var result = await _authService.UpdateProfileAsync(userId.Value, request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Tải ảnh đại diện lên (multipart/form-data, field "file"; JPG/PNG/WEBP, tối đa 5MB)
+        /// </summary>
+        [HttpPost("me/avatar")]
+        [Authorize]
+        [Consumes("multipart/form-data")]
+        [RequestSizeLimit(6 * 1024 * 1024)]
+        public async Task<IActionResult> UploadAvatar(IFormFile file)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            if (file == null) return BadRequest(new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn ảnh để tải lên.", Data = null });
+
+            await using var stream = file.OpenReadStream();
+            var result = await _authService.UploadAvatarAsync(userId.Value, stream, file.FileName, file.ContentType, file.Length);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Tự xóa tài khoản (xóa mềm). Yêu cầu nhập lại mật khẩu; bị chặn nếu còn booking sắp tới, còn số dư ví hoặc đang sở hữu cơ sở
+        /// </summary>
+        [HttpDelete("me")]
+        [Authorize]
+        public async Task<IActionResult> DeleteMyAccount([FromBody] DeleteMyAccountRequest request)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+
+            var result = await _authService.DeleteMyAccountAsync(userId.Value, request);
             return StatusCode(result.StatusCode, result);
         }
 

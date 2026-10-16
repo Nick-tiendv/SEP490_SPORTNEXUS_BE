@@ -1,0 +1,47 @@
+using CloudinaryDotNet;
+using CloudinaryDotNet.Actions;
+using Microsoft.Extensions.Configuration;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using System;
+using System.IO;
+using System.Threading.Tasks;
+
+namespace SEP490_SPORTNEXUS_BE.Services.Implementations
+{
+    public class CloudinaryStorageService : IFileStorageService
+    {
+        private readonly IConfiguration _configuration;
+
+        public CloudinaryStorageService(IConfiguration configuration)
+        {
+            _configuration = configuration;
+        }
+
+        public async Task<string> UploadImageAsync(Stream stream, string fileName, string folder, string? publicId = null)
+        {
+            var cloudName = _configuration["Cloudinary:CloudName"];
+            var apiKey = _configuration["Cloudinary:ApiKey"];
+            var apiSecret = _configuration["Cloudinary:ApiSecret"];
+            if (string.IsNullOrWhiteSpace(cloudName) || string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(apiSecret))
+                throw new InvalidOperationException("Chưa cấu hình Cloudinary (Cloudinary:CloudName, ApiKey, ApiSecret).");
+
+            var cloudinary = new Cloudinary(new CloudinaryDotNet.Account(cloudName, apiKey, apiSecret)) { Api = { Secure = true } };
+
+            var uploadParams = new ImageUploadParams
+            {
+                File = new FileDescription(fileName, stream),
+                Folder = folder,
+                PublicId = publicId,
+                Overwrite = publicId != null,
+                // Cắt vuông 512x512, ưu tiên khuôn mặt, tự chọn định dạng/chất lượng
+                Transformation = new Transformation().Width(512).Height(512).Crop("fill").Gravity("face").Quality("auto").FetchFormat("auto")
+            };
+
+            var result = await cloudinary.UploadAsync(uploadParams);
+            if (result.Error != null)
+                throw new InvalidOperationException("Upload ảnh thất bại: " + result.Error.Message);
+
+            return result.SecureUrl.ToString();
+        }
+    }
+}

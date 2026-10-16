@@ -97,6 +97,7 @@ builder.Services.AddAuthentication(options =>
         }
     };
 });
+builder.Services.AddScoped<IFileStorageService, CloudinaryStorageService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IAccountService, AccountService>();
 builder.Services.AddScoped<IMasterDataRepository, MasterDataRepository>();
