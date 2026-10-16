@@ -40,6 +40,17 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        [HttpPost("{bookingId}/participants")]
+        [Authorize]
+        public async Task<IActionResult> AddParticipants(Guid bookingId, [FromBody] AddBookingParticipantsRequest request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.AddParticipantsAsync(userId, bookingId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpGet("{bookingId}/qr-ticket")]
         [Authorize]
         public async Task<IActionResult> GetQrTicket(Guid bookingId)
@@ -59,6 +70,17 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
 
             var res = await _service.GetMyBookingsAsync(userId, status);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("upcoming")]
+        [Authorize]
+        public async Task<IActionResult> GetUpcomingBookings()
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.GetUpcomingBookingsAsync(userId);
             return StatusCode(res.StatusCode, res);
         }
 
