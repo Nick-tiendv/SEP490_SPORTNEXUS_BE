@@ -1,0 +1,62 @@
+using System;
+using System.Collections.Generic;
+
+namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
+{
+    public class ReportReasonOptionResponse
+    {
+        public string Code { get; set; } = null!;
+        public string TargetType { get; set; } = null!;
+        public string Title { get; set; } = null!;
+        public string Description { get; set; } = null!;
+        public int? SuggestedRefundPercentage { get; set; }
+    }
+
+    public class ReportSummaryResponse
+    {
+        public Guid Id { get; set; }
+        public Guid ReporterId { get; set; }
+        public string ReporterName { get; set; } = null!;
+        public string TargetType { get; set; } = null!;
+        public Guid? BookingId { get; set; }
+        public Guid? FacilityId { get; set; }
+        public string? FacilityName { get; set; }
+        public string? CourtName { get; set; }
+        public DateTimeOffset? BookingStartTime { get; set; }
+        public DateTimeOffset? BookingEndTime { get; set; }
+        public decimal? BookingTotalAmount { get; set; }
+        public Guid? TargetUserId { get; set; }
+        public string? TargetUserName { get; set; }
+        public Guid? TargetObjectId { get; set; }
+        public string Reason { get; set; } = null!;
+        public string Description { get; set; } = null!;
+        public List<string> EvidenceImageUrls { get; set; } = new();
+        public int? RequestedRefundPercentage { get; set; }
+        public string Status { get; set; } = null!;
+        public bool HasOwnerResponded { get; set; }
+        public int? AppliedRefundPercentage { get; set; }
+        public decimal? RefundedAmount { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+        public DateTimeOffset? UpdatedAt { get; set; }
+    }
+
+    public class ReportDetailResponse : ReportSummaryResponse
+    {
+        public string? ReporterEmail { get; set; }
+        public string? ReporterPhone { get; set; }
+        public string? BookingStatus { get; set; }
+        public string? FacilityAddress { get; set; }
+
+        // CourtOwner response (Part 2)
+        public string? OwnerResponse { get; set; }
+        public List<string> OwnerEvidenceUrls { get; set; } = new();
+        public DateTimeOffset? OwnerRespondedAt { get; set; }
+
+        // Admin resolution (Part 3)
+        public string? AdminNote { get; set; }
+        public Guid? ResolvedByAdminId { get; set; }
+        public string? ResolvedByAdminName { get; set; }
+        public DateTimeOffset? ResolvedAt { get; set; }
+    }
+}
+

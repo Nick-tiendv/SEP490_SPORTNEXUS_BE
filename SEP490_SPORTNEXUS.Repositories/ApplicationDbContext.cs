@@ -45,7 +45,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<BookingCancellation> BookingCancellations { get; set; }
         public DbSet<NotificationLog> NotificationLogs { get; set; }
         public DbSet<AuditLog> AuditLogs { get; set; }
-
+        public DbSet<SystemReport> SystemReports { get; set; }
 
 
 
@@ -201,6 +201,44 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
             modelBuilder.Entity<BookingCancellation>()
                 .HasIndex(bc => bc.BookingId)
                 .IsUnique();
+
+            modelBuilder.Entity<SystemReport>()
+                .Property(sr => sr.TargetType)
+                .HasConversion<string>();
+
+            modelBuilder.Entity<SystemReport>()
+                .Property(sr => sr.Status)
+                .HasConversion<string>();
+
+            modelBuilder.Entity<SystemReport>()
+                .HasOne(sr => sr.Reporter)
+                .WithMany()
+                .HasForeignKey(sr => sr.ReporterId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<SystemReport>()
+                .HasOne(sr => sr.TargetUser)
+                .WithMany()
+                .HasForeignKey(sr => sr.TargetUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<SystemReport>()
+                .HasOne(sr => sr.ResolvedByAdmin)
+                .WithMany()
+                .HasForeignKey(sr => sr.ResolvedByAdminId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<SystemReport>()
+                .HasOne(sr => sr.Booking)
+                .WithMany()
+                .HasForeignKey(sr => sr.BookingId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<SystemReport>()
+                .HasOne(sr => sr.Facility)
+                .WithMany()
+                .HasForeignKey(sr => sr.FacilityId)
+                .OnDelete(DeleteBehavior.SetNull);
 
             modelBuilder.Entity<Role>().HasData(
                 new Role { Id = RoleIds.Player, Name = "Player" },
