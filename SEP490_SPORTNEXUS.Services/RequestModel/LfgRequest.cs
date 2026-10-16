@@ -48,6 +48,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? Reason { get; set; }
     }
 
+    public class AdminLfgFilterRequest
+    {
+        /// <summary>all (mặc định) | open (đang mở, chưa tới giờ) | filled | cancelled | expired (quá giờ mà chưa đủ người)</summary>
+        public string? Status { get; set; }
+        public Guid? HostId { get; set; }
+        public Guid? FacilityId { get; set; }
+        public Guid? CategoryId { get; set; }
+        /// <summary>Lọc theo giờ chơi</summary>
+        public DateTimeOffset? FromDate { get; set; }
+        public DateTimeOffset? ToDate { get; set; }
+        /// <summary>Tìm theo tên / SĐT chủ kèo, tên cơ sở, mô tả kèo</summary>
+        public string? Keyword { get; set; }
+        public int Page { get; set; } = 1;
+        public int PageSize { get; set; } = 20;
+    }
+
+    public class AdminCancelLfgRequest
+    {
+        [Required(ErrorMessage = "Vui lòng nhập lý do hủy kèo.")]
+        [MaxLength(500, ErrorMessage = "Lý do tối đa 500 ký tự.")]
+        public string Reason { get; set; } = null!;
+
+        /// <summary>true = hủy luôn đơn đặt sân của chủ kèo (mặc định false: chỉ hủy kèo, chủ kèo vẫn giữ sân)</summary>
+        public bool CancelBooking { get; set; } = false;
+
+        /// <summary>Tỷ lệ hoàn tiền sân cho chủ kèo khi CancelBooking = true (0-100, mặc định 100). Người tham gia luôn được hoàn 100%</summary>
+        [Range(0, 100, ErrorMessage = "Tỷ lệ hoàn tiền phải từ 0 đến 100.")]
+        public decimal BookingRefundPercentage { get; set; } = 100m;
+    }
+
     public class LfgSearchRequest
     {
         /// <summary>Môn thể thao</summary>

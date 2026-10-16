@@ -66,6 +66,68 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<LfgParticipantResponse> Participants { get; set; } = new();
     }
 
+    public class AdminLfgListItemResponse : LfgCardSummaryResponse
+    {
+        public string? HostPhone { get; set; }
+        public int AcceptedCount { get; set; }
+        public int PendingCount { get; set; }
+        /// <summary>Tổng tiền người tham gia đang trả cho chủ kèo (chưa hoàn)</summary>
+        public decimal TotalCollected { get; set; }
+        public string BookingStatus { get; set; } = null!;
+        /// <summary>Đang mở nhưng đã qua giờ chơi mà chưa đủ người</summary>
+        public bool IsExpired { get; set; }
+        public DateTimeOffset? CancelledAt { get; set; }
+        public string? CancelReason { get; set; }
+    }
+
+    public class AdminLfgTransactionResponse
+    {
+        public Guid Id { get; set; }
+        public Guid UserId { get; set; }
+        public string UserName { get; set; } = null!;
+        public string Type { get; set; } = null!;
+        public decimal Amount { get; set; }
+        public string Status { get; set; } = null!;
+        /// <summary>BOOKING = giao dịch của đơn đặt sân, LFG = giao dịch của kèo</summary>
+        public string Source { get; set; } = null!;
+        public DateTimeOffset CreatedAt { get; set; }
+    }
+
+    public class AdminLfgDetailResponse : AdminLfgListItemResponse
+    {
+        public string? HostEmail { get; set; }
+        public decimal BookingTotalAmount { get; set; }
+        public List<LfgParticipantResponse> Participants { get; set; } = new();
+        public List<AdminLfgTransactionResponse> Transactions { get; set; } = new();
+    }
+
+    public class LfgSportStatisticsItem
+    {
+        public Guid SportCategoryId { get; set; }
+        public string SportName { get; set; } = null!;
+        public int CardCount { get; set; }
+        public int FilledCount { get; set; }
+    }
+
+    public class AdminLfgStatisticsResponse
+    {
+        public int TotalCards { get; set; }
+        public int OpenCards { get; set; }
+        public int FilledCards { get; set; }
+        public int CancelledCards { get; set; }
+        public int ExpiredCards { get; set; }
+        /// <summary>% kèo đủ người trên số kèo không bị hủy</summary>
+        public double FillRate { get; set; }
+        /// <summary>% suất đã có người trên tổng suất của các kèo không bị hủy</summary>
+        public double SlotFillRate { get; set; }
+        public int ActiveParticipants { get; set; }
+        /// <summary>Tổng tiền người tham gia đang trả cho chủ kèo (chưa hoàn)</summary>
+        public decimal TotalCollected { get; set; }
+        /// <summary>Kèo tạo trong tháng hiện tại (giờ Việt Nam)</summary>
+        public int NewCardsThisMonth { get; set; }
+        public List<LfgSportStatisticsItem> TopSports { get; set; } = new();
+    }
+
     public class LfgJoinedCardResponse : LfgCardSummaryResponse
     {
         public string MyStatus { get; set; } = null!;

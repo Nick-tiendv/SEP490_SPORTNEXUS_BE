@@ -1276,77 +1276,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Chủ sân / Admin hủy booking đang gắn với kèo LFG: hủy kèo và hoàn 100% tiền người tham gia đã trả cho chủ kèo
-        /// (người tham gia không có lỗi). Chạy trong transaction của luồng hủy booking; tiền hoàn lấy từ ví chủ kèo,
-        /// gọi SAU khi đã hoàn tiền sân cho chủ kèo. Trả về danh sách người cần thông báo sau khi commit.
+        /// Chủ sân / Admin hủy booking đang gắn với kèo LFG: hủy kèo và hoàn 100% tiền người tham gia (dùng chung transaction).
+        /// Gọi SAU khi đã hoàn tiền sân cho chủ kèo.
         /// </summary>
-        private async Task<(int RefundedCount, decimal TotalRefunded, List<(Guid UserId, decimal Amount)> Notify)> CancelLinkedLfgAsync(Guid bookingId, string reason)
+        private async Task<LfgCancellationHelper.Result?> CancelLinkedLfgAsync(Guid bookingId, string reason)
         {
-            var notify = new List<(Guid UserId, decimal Amount)>();
             var card = await _context.LfgCards.FirstOrDefaultAsync(c => c.BookingId == bookingId && !c.IsDeleted && c.Status != LfgCardStatus.CANCELLED);
-            if (card == null) return (0, 0m, notify);
-
-            var now = DateTimeOffset.UtcNow;
-            card.Status = LfgCardStatus.CANCELLED;
-            card.CancelledAt = now;
-            card.CancelReason = reason.Length > 500 ? reason[..500] : reason;
-
-            var participants = await _context.LfgParticipants
-                .Where(p => p.LfgCardId == card.Id && !p.IsDeleted && p.UserId != null
-                    && (p.Status == LfgParticipantStatus.ACCEPTED || p.Status == LfgParticipantStatus.PENDING))
-                .ToListAsync();
-
-            var hostWallet = await _walletRepo.GetOrCreateWalletAsync(card.HostId);
-            int refundedCount = 0;
-            decimal totalRefunded = 0m;
-
-            foreach (var p in participants)
-            {
-                decimal refund = 0m;
-                if (p.Status == LfgParticipantStatus.ACCEPTED && p.PaymentStatus == PaymentStatus.PAID && p.AmountPaid > 0)
-                {
-                    refund = p.AmountPaid;
-                    var userWallet = await _walletRepo.GetOrCreateWalletAsync(p.UserId!.Value);
-                    hostWallet.Balance -= refund;
-                    userWallet.Balance += refund;
-                    _context.Transactions.Add(new Transaction { Id = Guid.NewGuid(), WalletId = hostWallet.Id, Type = TransactionType.PAYOUT, Amount = refund, Status = "LFG_REFUND", ReferenceId = card.Id });
-                    _context.Transactions.Add(new Transaction { Id = Guid.NewGuid(), WalletId = userWallet.Id, Type = TransactionType.REFUND, Amount = refund, Status = "LFG_REFUND", ReferenceId = card.Id });
-                    p.PaymentStatus = PaymentStatus.REFUNDED;
-                    refundedCount++;
-                    totalRefunded += refund;
-                }
-
-                p.Status = LfgParticipantStatus.CANCELLED;
-                p.RespondedAt = now;
-                p.QrCode = null; // vé hết hiệu lực
-                notify.Add((p.UserId!.Value, refund));
-            }
-
-            // Không chặn hoàn tiền cho người tham gia; nếu ví chủ kèo âm thì ghi log để đối soát
-            if (hostWallet.Balance < 0)
-                _logger.LogWarning("Host wallet {HostId} is negative ({Balance}) after refunding LFG card {CardId}", card.HostId, hostWallet.Balance, card.Id);
-
-            notify.Add((card.HostId, -1m));
-            return (refundedCount, totalRefunded, notify);
-        }
-
-        private async Task NotifyLfgCancelledAsync(List<(Guid UserId, decimal Amount)> notify, string cancelledBy, string reason)
-        {
-            foreach (var (userId, amount) in notify)
-            {
-                // Thông báo là phụ: lỗi gửi thông báo không làm hỏng thao tác hủy
-                try
-                {
-                    string body = amount < 0
-                        ? $"{cancelledBy} đã hủy đơn đặt sân của kèo bạn tạo, kèo bị hủy theo và người tham gia đã được hoàn tiền từ ví của bạn. Lý do: {reason}"
-                        : $"{cancelledBy} đã hủy đơn đặt sân của kèo bạn tham gia nên kèo bị hủy." + (amount > 0 ? $" Bạn được hoàn {amount:N0}đ." : "") + $" Lý do: {reason}";
-                    await _notificationService.SendAndLogNotificationAsync(userId, "Kèo đã bị hủy", body, "LFG");
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Send LFG cancellation notification failed for user {UserId}", userId);
-                }
-            }
+            return card == null ? null : await LfgCancellationHelper.CancelAsync(_context, _walletRepo, _logger, card, reason);
         }
 
         public async Task<ApiResponse<object?>> OwnerCancelBookingAsync(Guid ownerId, Guid bookingId, OwnerCancelBookingRequest? request)
@@ -1448,10 +1384,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
-                await NotifyLfgCancelledAsync(lfg.Notify, "Chủ sân", finalReason);
+                if (lfg != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, lfg, "Chủ sân", finalReason, bookingCancelled: true);
 
                 string slotStateMsg = lockSlot ? "Ca sân đã chuyển sang trạng thái Bảo trì (Maintenance)." : "Ca sân đã được mở lại (Available).";
-                string lfgMsg = lfg.Notify.Count > 0 ? $" Kèo LFG của đơn đã bị hủy, hoàn {lfg.TotalRefunded:N0}đ cho {lfg.RefundedCount} người tham gia." : "";
+                string lfgMsg = lfg == null ? "" : lfg.RefundedCount > 0 ? $" Kèo LFG của đơn đã bị hủy, hoàn {lfg.TotalRefunded:N0}đ cho {lfg.RefundedCount} người tham gia." : " Kèo LFG của đơn đã bị hủy.";
                 string message = (isWalkIn
                     ? $"Đã hủy đơn khách vãng lai tại quầy. {slotStateMsg}"
                     : $"Chủ sân hủy đơn thành công. Đã hoàn 100% ({refundAmount:N0}đ) về ví của khách hàng. {slotStateMsg}") + lfgMsg;
@@ -1470,8 +1406,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         refundStatus,
                         refundAmount,
                         penaltyAmount,
-                        lfgRefundedParticipants = lfg.RefundedCount,
-                        lfgTotalRefunded = lfg.TotalRefunded
+                        lfgRefundedParticipants = lfg?.RefundedCount ?? 0,
+                        lfgTotalRefunded = lfg?.TotalRefunded ?? 0m
                     }
                 };
             }
@@ -2078,9 +2014,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
-                await NotifyLfgCancelledAsync(lfg.Notify, "Quản trị viên", reasonText);
+                if (lfg != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, lfg, "Quản trị viên", reasonText, bookingCancelled: true);
 
-                string lfgMsg = lfg.Notify.Count > 0 ? $" Kèo LFG của đơn đã bị hủy, hoàn {lfg.TotalRefunded:N0}đ cho {lfg.RefundedCount} người tham gia." : "";
+                string lfgMsg = lfg == null ? "" : lfg.RefundedCount > 0 ? $" Kèo LFG của đơn đã bị hủy, hoàn {lfg.TotalRefunded:N0}đ cho {lfg.RefundedCount} người tham gia." : " Kèo LFG của đơn đã bị hủy.";
                 string message = (isWalkIn
                     ? "Admin đã hủy đơn đặt sân vãng lai thành công."
                     : $"Admin đã hủy đơn đặt sân thành công (Hoàn {refundPctInput:N0}% = {refundAmount:N0}đ về ví khách hàng).") + lfgMsg;
@@ -2100,8 +2036,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         refundStatus,
                         refundAmount,
                         penaltyAmount,
-                        lfgRefundedParticipants = lfg.RefundedCount,
-                        lfgTotalRefunded = lfg.TotalRefunded
+                        lfgRefundedParticipants = lfg?.RefundedCount ?? 0,
+                        lfgTotalRefunded = lfg?.TotalRefunded ?? 0m
                     }
                 };
             }

@@ -46,7 +46,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _logger = logger;
         }
 
-        private static readonly Expression<Func<LfgCard, LfgCardSummaryResponse>> ToSummary = c => new LfgCardSummaryResponse
+        internal static readonly Expression<Func<LfgCard, LfgCardSummaryResponse>> ToSummary = c => new LfgCardSummaryResponse
         {
             Id = c.Id,
             BookingId = c.BookingId,
@@ -749,7 +749,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private Task<int> CountAcceptedAsync(Guid cardId) =>
             _context.LfgParticipants.CountAsync(p => p.LfgCardId == cardId && !p.IsDeleted && p.Status == LfgParticipantStatus.ACCEPTED);
 
-        private static T CopySummary<T>(LfgCardSummaryResponse s) where T : LfgCardSummaryResponse, new() => new T
+        internal static T CopySummary<T>(LfgCardSummaryResponse s) where T : LfgCardSummaryResponse, new() => new T
         {
             Id = s.Id, BookingId = s.BookingId, HostId = s.HostId, HostName = s.HostName, HostAvatarUrl = s.HostAvatarUrl,
             HostFairPlayScore = s.HostFairPlayScore, FacilityId = s.FacilityId, FacilityName = s.FacilityName,
