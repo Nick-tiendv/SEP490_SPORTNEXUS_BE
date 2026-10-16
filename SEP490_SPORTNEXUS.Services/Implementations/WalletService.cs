@@ -34,7 +34,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             WalletId = w.Id,
             Balance = w.Balance,
             FrozenBalance = w.FrozenBalance,
-            AvailableBalance = w.Balance
+            AvailableBalance = w.Balance,
+            TotalBalance = w.Balance + w.FrozenBalance
+        };
+
+        private static string Describe(string type, string status) => (type, status) switch
+        {
+            (nameof(TransactionType.FREEZE), LfgEscrowHelper.HoldStatus) => "Tạm giữ tiền tham gia kèo",
+            (nameof(TransactionType.RELEASE), LfgEscrowHelper.ReleaseStatus) => "Chuyển tiền tạm giữ cho chủ kèo",
+            (nameof(TransactionType.DEPOSIT), LfgEscrowHelper.ReleaseStatus) => "Nhận tiền từ người tham gia kèo",
+            (nameof(TransactionType.REFUND), LfgEscrowHelper.RefundStatus) => "Hoàn tiền kèo",
+            (nameof(TransactionType.PAYOUT), LfgEscrowHelper.RefundStatus) => "Hoàn tiền cho người tham gia kèo",
+            (nameof(TransactionType.DEPOSIT), "LFG_JOIN") => "Nhận tiền từ người tham gia kèo",
+            (nameof(TransactionType.PAYOUT), "LFG_JOIN") => "Thanh toán tham gia kèo",
+            (nameof(TransactionType.DEPOSIT), _) => "Nạp tiền / nhận tiền",
+            (nameof(TransactionType.FREEZE), _) => "Tạm giữ tiền",
+            (nameof(TransactionType.RELEASE), _) => "Chuyển tiền tạm giữ",
+            (nameof(TransactionType.PAYOUT), _) => "Thanh toán",
+            (nameof(TransactionType.REFUND), _) => "Hoàn tiền",
+            _ => type
         };
 
         public async Task<ApiResponse<WalletResponse?>> GetMyWalletAsync(Guid userId)
@@ -114,6 +132,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CreatedAt = t.CreatedAt
                 })
                 .ToListAsync();
+            foreach (var i in items) i.Description = Describe(i.Type, i.Status);
 
             return new ApiResponse<WalletTransactionPageResponse?>
             {

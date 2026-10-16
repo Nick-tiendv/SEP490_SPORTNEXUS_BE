@@ -116,6 +116,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Status = p.Status.ToString(),
                     PaymentStatus = p.PaymentStatus.ToString(),
                     AmountPaid = p.AmountPaid,
+                    SettledAt = p.SettledAt,
                     IsCheckedIn = p.IsCheckedIn,
                     JoinedAt = p.JoinedAt
                 })
@@ -163,7 +164,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var paid = _context.LfgParticipants.AsNoTracking()
                 .Where(p => !p.IsDeleted && !p.LfgCard.IsDeleted && p.Status == LfgParticipantStatus.ACCEPTED);
             int activeParticipants = await paid.CountAsync();
-            decimal totalCollected = await paid.Where(p => p.PaymentStatus == PaymentStatus.PAID).SumAsync(p => (decimal?)p.AmountPaid) ?? 0m;
+            decimal totalHeld = await paid.Where(p => p.PaymentStatus == PaymentStatus.HELD).SumAsync(p => (decimal?)p.AmountPaid) ?? 0m;
+            decimal totalReleased = await paid.Where(p => p.PaymentStatus == PaymentStatus.RELEASED || p.PaymentStatus == PaymentStatus.PAID)
+                .SumAsync(p => (decimal?)p.AmountPaid) ?? 0m;
 
             var topSports = await cards
                 .GroupBy(c => new { c.Booking.CourtSlot.Court.CategoryId, c.Booking.CourtSlot.Court.Category.Name })
@@ -189,7 +192,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 FillRate = notCancelled == 0 ? 0 : Math.Round(filled * 100.0 / notCancelled, 1),
                 SlotFillRate = totalSlots == 0 ? 0 : Math.Round(filledSlots * 100.0 / totalSlots, 1),
                 ActiveParticipants = activeParticipants,
-                TotalCollected = totalCollected,
+                TotalCollected = totalHeld + totalReleased,
+                TotalHeld = totalHeld,
+                TotalReleased = totalReleased,
                 NewCardsThisMonth = newThisMonth,
                 TopSports = topSports
             };
@@ -223,7 +228,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 200, Message = "Đã hủy kèo và đơn đặt sân. " + bookingRes.Message, Data = bookingRes.Data };
             }
 
-            // Chỉ hủy kèo: chủ kèo vẫn giữ sân, người tham gia được hoàn 100% từ ví chủ kèo
+            // Chỉ hủy kèo: chủ kèo vẫn giữ sân, người tham gia được mở khóa 100% tiền đang tạm giữ
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
@@ -272,7 +277,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     c.Host.Phone,
                     Accepted = c.Participants.Count(p => !p.IsDeleted && p.Status == LfgParticipantStatus.ACCEPTED),
                     Pending = c.Participants.Count(p => !p.IsDeleted && p.Status == LfgParticipantStatus.PENDING),
-                    Collected = c.Participants.Where(p => !p.IsDeleted && p.PaymentStatus == PaymentStatus.PAID).Sum(p => (decimal?)p.AmountPaid) ?? 0m,
+                    Held = c.Participants.Where(p => !p.IsDeleted && p.PaymentStatus == PaymentStatus.HELD).Sum(p => (decimal?)p.AmountPaid) ?? 0m,
+                    Released = c.Participants.Where(p => !p.IsDeleted && (p.PaymentStatus == PaymentStatus.RELEASED || p.PaymentStatus == PaymentStatus.PAID))
+                        .Sum(p => (decimal?)p.AmountPaid) ?? 0m,
                     BookingStatus = c.Booking.Status.ToString(),
                     Expired = c.Status == LfgCardStatus.PENDING && c.Booking.CourtSlot.StartTime <= now,
                     c.CancelledAt,
@@ -288,7 +295,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 item.HostPhone = e.Phone;
                 item.AcceptedCount = e.Accepted;
                 item.PendingCount = e.Pending;
-                item.TotalCollected = e.Collected;
+                item.HeldAmount = e.Held;
+                item.ReleasedAmount = e.Released;
+                item.TotalCollected = e.Held + e.Released;
                 item.BookingStatus = e.BookingStatus;
                 item.IsExpired = e.Expired;
                 item.CancelledAt = e.CancelledAt;

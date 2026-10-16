@@ -1281,7 +1281,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// </summary>
         private async Task<LfgCancellationHelper.Result?> CancelLinkedLfgAsync(Guid bookingId, string reason)
         {
-            var card = await _context.LfgCards.FirstOrDefaultAsync(c => c.BookingId == bookingId && !c.IsDeleted && c.Status != LfgCardStatus.CANCELLED);
+            // Khóa dòng kèo để không chạy song song với check-in / job chuyển tiền tạm giữ cho chủ kèo
+            var card = await _context.LfgCards
+                .FromSqlInterpolated($"SELECT * FROM \"LfgCards\" WHERE \"BookingId\" = {bookingId} AND NOT \"IsDeleted\" AND \"Status\" <> 'CANCELLED' FOR UPDATE")
+                .FirstOrDefaultAsync();
             return card == null ? null : await LfgCancellationHelper.CancelAsync(_context, _walletRepo, _logger, card, reason);
         }
 

@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
@@ -13,8 +15,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     public class CheckInService : ICheckInService
     {
         private readonly ApplicationDbContext _context;
+        private readonly IWalletRepository _walletRepo;
+        private readonly ILogger<CheckInService> _logger;
 
-        public CheckInService(ApplicationDbContext context) { _context = context; }
+        public CheckInService(ApplicationDbContext context, IWalletRepository walletRepo, ILogger<CheckInService> logger)
+        {
+            _context = context;
+            _walletRepo = walletRepo;
+            _logger = logger;
+        }
 
         public async Task<ApiResponse<object?>> ScanQrCodeAsync(Guid facilityId, string qrCode)
         {
@@ -76,6 +85,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                                 .ThenInclude(s => s.Court)
                     .FirstOrDefaultAsync(x => x.QrCode == qrCode && !x.IsDeleted);
                 if (lp != null) {
+                    // Khóa dòng kèo (cùng thứ tự với rời kèo / hủy kèo / job chuyển tiền) rồi đọc lại trạng thái người chơi
+                    await _context.LfgCards.FromSqlInterpolated($"SELECT * FROM \"LfgCards\" WHERE \"Id\" = {lp.LfgCardId} FOR UPDATE").FirstAsync();
+                    await _context.Entry(lp).ReloadAsync();
+                    await _context.Entry(lp.LfgCard).ReloadAsync();
+
                     if (lp.Status != Repositories.Enums.LfgParticipantStatus.ACCEPTED || lp.LfgCard.Status == Repositories.Enums.LfgCardStatus.CANCELLED)
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Vé LFG không còn hiệu lực (kèo đã hủy hoặc người chơi đã rời kèo)!" };
 
@@ -86,8 +100,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     lp.IsCheckedIn = true;
                     _context.LfgParticipants.Update(lp);
                     _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, LfgParticipantId = lp.Id });
+
+                    // Người chơi đã có mặt -> chuyển tiền đang tạm giữ cho chủ kèo
+                    bool released = await LfgEscrowHelper.ReleaseAsync(_context, _walletRepo, _logger, lp, lp.LfgCard);
                     await _context.SaveChangesAsync(); await tx.CommitAsync();
-                    return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in LFG thành công!" };
+                    return new ApiResponse<object?>
+                    {
+                        StatusCode = 200,
+                        Message = released && lp.AmountPaid > 0
+                            ? $"Check-in LFG thành công! Đã chuyển {lp.AmountPaid:N0}đ tạm giữ cho chủ kèo."
+                            : "Check-in LFG thành công!"
+                    };
                 }
 
                 // 3. Check TournamentParticipants
