@@ -67,62 +67,58 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     JoinedAt = DateTimeOffset.UtcNow
                 });
 
-                var memberIdsToAdd = new HashSet<Guid>();
+                // Người trong danh sách nhận LỜI MỜI (phải chấp nhận mới vào đội), không bị thêm thẳng
+                var requestedIds = new HashSet<Guid>(request.MemberAccountIds ?? new List<Guid>());
+                var cleanPhones = (request.MemberPhones ?? new List<string>())
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Select(p => p.Trim())
+                    .Distinct()
+                    .ToList();
 
-                // Thêm qua AccountId
-                if (request.MemberAccountIds != null)
-                {
-                    foreach (var accId in request.MemberAccountIds)
-                    {
-                        if (accId != creatorUserId) memberIdsToAdd.Add(accId);
-                    }
-                }
-
-                // Thêm qua số điện thoại
-                if (request.MemberPhones != null && request.MemberPhones.Any())
-                {
-                    var cleanPhones = request.MemberPhones
-                        .Where(p => !string.IsNullOrWhiteSpace(p))
-                        .Select(p => p.Trim())
-                        .ToList();
-
-                    var accountsByPhone = await _context.Accounts
-                        .Where(a => cleanPhones.Contains(a.Phone) && !a.IsDeleted && a.IsActive)
-                        .Select(a => a.Id)
-                        .ToListAsync();
-
-                    foreach (var accId in accountsByPhone)
-                    {
-                        if (accId != creatorUserId) memberIdsToAdd.Add(accId);
-                    }
-                }
+                var found = await _context.Accounts
+                    .Where(a => !a.IsDeleted && a.IsActive && a.Id != creatorUserId
+                        && (requestedIds.Contains(a.Id) || cleanPhones.Contains(a.Phone)))
+                    .Select(a => new { a.Id, a.Phone })
+                    .ToListAsync();
+                var inviteeIds = found.Select(a => a.Id).ToList();
 
                 // Đội trưởng chiếm 1 suất
-                if (memberIdsToAdd.Count + 1 > MaxTeamMembers)
+                if (inviteeIds.Count + 1 > MaxTeamMembers)
                 {
                     await tx.RollbackAsync();
                     return new ApiResponse<TeamResponse> { StatusCode = 400, Message = $"Đội chỉ được tối đa {MaxTeamMembers} thành viên (bao gồm đội trưởng)." };
                 }
 
-                foreach (var memberId in memberIdsToAdd)
+                var now = DateTimeOffset.UtcNow;
+                foreach (var inviteeId in inviteeIds)
                 {
-                    var accExists = await _context.Accounts.AnyAsync(a => a.Id == memberId && !a.IsDeleted && a.IsActive);
-                    if (accExists)
+                    _context.TeamInvitations.Add(new TeamInvitation
                     {
-                        _context.TeamMembers.Add(new TeamMember
-                        {
-                            Id = Guid.NewGuid(),
-                            TeamId = team.Id,
-                            AccountId = memberId,
-                            JoinedAt = DateTimeOffset.UtcNow
-                        });
-                    }
+                        Id = Guid.NewGuid(),
+                        TeamId = team.Id,
+                        InviteeId = inviteeId,
+                        InvitedById = creatorUserId,
+                        Status = TeamInvitationStatus.PENDING,
+                        CreatedAt = now,
+                        ExpiresAt = now.AddDays(InvitationExpiryDays)
+                    });
                 }
 
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
-                return await GetTeamDetailAsync(team.Id);
+                foreach (var inviteeId in inviteeIds)
+                    await NotifySafelyAsync(inviteeId, "Lời mời tham gia đội", $"Bạn được mời tham gia đội \"{team.Name}\". Lời mời hết hạn sau {InvitationExpiryDays} ngày.");
+
+                // Tài khoản không tìm thấy, bị khóa hoặc là chính đội trưởng sẽ bị bỏ qua
+                bool hasSkipped = requestedIds.Any(id => found.All(a => a.Id != id))
+                    || cleanPhones.Any(ph => found.All(a => a.Phone != ph));
+                var res = await GetTeamDetailAsync(team.Id);
+                res.StatusCode = 201;
+                res.Message = inviteeIds.Count == 0
+                    ? (hasSkipped ? "Tạo đội thành công. Không có tài khoản hợp lệ nào để gửi lời mời." : "Tạo đội thành công.")
+                    : $"Tạo đội thành công và đã gửi {inviteeIds.Count} lời mời." + (hasSkipped ? " Một số tài khoản không hợp lệ hoặc bị khóa đã được bỏ qua." : "");
+                return res;
             }
             catch (Exception ex)
             {
@@ -246,41 +242,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         // =========================================================================
         // THÀNH VIÊN
         // =========================================================================
-
-        /// <summary>
-        /// [Giữ để tương thích] Đội trưởng thêm thẳng thành viên. Nên dùng luồng mời: POST /teams/{id}/invitations
-        /// </summary>
-        public async Task<ApiResponse<object?>> AddTeamMemberAsync(Guid captainUserId, Guid teamId, AddTeamMemberRequest request)
-        {
-            var team = await _context.Teams.FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
-            if (team == null)
-                return Fail<object?>(404, "Đội không tồn tại.");
-
-            if (team.CreatedById != captainUserId)
-                return Fail<object?>(403, "Chỉ đội trưởng mới có quyền thêm thành viên vào đội.");
-
-            var (target, error) = await ResolveAccountAsync(request.AccountId, request.Phone);
-            if (error != null) return Fail<object?>(error.Value.StatusCode, error.Value.Message);
-
-            var alreadyMember = await _context.TeamMembers
-                .AnyAsync(m => m.TeamId == teamId && m.AccountId == target!.Id && !m.IsDeleted);
-            if (alreadyMember)
-                return Fail<object?>(400, "Người dùng này đã là thành viên của đội.");
-
-            if (await CountMembersAsync(teamId) >= MaxTeamMembers)
-                return Fail<object?>(400, $"Đội đã đủ tối đa {MaxTeamMembers} thành viên.");
-
-            _context.TeamMembers.Add(new TeamMember
-            {
-                Id = Guid.NewGuid(),
-                TeamId = teamId,
-                AccountId = target!.Id,
-                JoinedAt = DateTimeOffset.UtcNow
-            });
-
-            await _context.SaveChangesAsync();
-            return new ApiResponse<object?> { StatusCode = 200, Message = "Thêm thành viên vào đội thành công." };
-        }
 
         public async Task<ApiResponse<object?>> RemoveTeamMemberAsync(Guid captainUserId, Guid teamId, Guid accountId)
         {

@@ -21,7 +21,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Tạo Đội / Cặp đôi mới để tham gia các giải đấu đôi hoặc đồng đội (Bóng đá, Bóng rổ, Cầu lông đôi,...)
+        /// Tạo Đội / Cặp đôi mới để tham gia các giải đấu đôi hoặc đồng đội (Bóng đá, Bóng rổ, Cầu lông đôi,...).
+        /// Người tạo là đội trưởng; những người trong memberAccountIds / memberPhones sẽ nhận lời mời và phải chấp nhận mới vào đội
         /// </summary>
         [HttpPost]
         [Authorize]
@@ -67,21 +68,6 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         public async Task<IActionResult> GetTeamMembers(Guid id)
         {
             var res = await _service.GetTeamMembersAsync(id);
-            return StatusCode(res.StatusCode, res);
-        }
-
-        /// <summary>
-        /// Thêm thành viên vào Đội (qua AccountId hoặc số điện thoại)
-        /// </summary>
-        [HttpPost("{id:guid}/members")]
-        [Authorize]
-        public async Task<IActionResult> AddMember(Guid id, [FromBody] AddTeamMemberRequest request)
-        {
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (!Guid.TryParse(userIdStr, out Guid captainUserId))
-                return Unauthorized();
-
-            var res = await _service.AddTeamMemberAsync(captainUserId, id, request);
             return StatusCode(res.StatusCode, res);
         }
 

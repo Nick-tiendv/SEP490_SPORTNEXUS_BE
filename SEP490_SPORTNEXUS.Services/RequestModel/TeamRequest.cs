@@ -9,14 +9,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string Name { get; set; } = null!;
         public string? Description { get; set; }
         public string? LogoUrl { get; set; }
+        /// <summary>Những người này sẽ nhận LỜI MỜI vào đội (phải chấp nhận mới trở thành thành viên)</summary>
         public List<Guid>? MemberAccountIds { get; set; }
+        /// <summary>Mời theo số điện thoại (tương tự MemberAccountIds)</summary>
         public List<string>? MemberPhones { get; set; }
-    }
-
-    public class AddTeamMemberRequest
-    {
-        public Guid? AccountId { get; set; }
-        public string? Phone { get; set; }
     }
 
     public class UpdateTeamRequest
