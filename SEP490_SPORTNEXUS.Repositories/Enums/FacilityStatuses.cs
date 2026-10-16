@@ -22,6 +22,23 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Enums
         }
     }
 
+    /// <summary>Trạng thái kiểm duyệt cơ sở của Admin (Facilities.ApprovalStatus)</summary>
+    public static class FacilityApprovalStatuses
+    {
+        /// <summary>Mới tạo / vừa sửa lại sau khi bị từ chối, chờ Admin duyệt</summary>
+        public const string Pending = "PENDING";
+        public const string Approved = "APPROVED";
+        public const string Rejected = "REJECTED";
+
+        public static readonly IReadOnlyList<string> All = new[] { Pending, Approved, Rejected };
+
+        public static string? Normalize(string? value)
+        {
+            var v = (value ?? "").Trim().ToUpperInvariant();
+            return All.FirstOrDefault(s => s == v);
+        }
+    }
+
     /// <summary>Trạng thái của sân con (lưu dạng chuỗi trong Courts.Status)</summary>
     public static class CourtStatuses
     {

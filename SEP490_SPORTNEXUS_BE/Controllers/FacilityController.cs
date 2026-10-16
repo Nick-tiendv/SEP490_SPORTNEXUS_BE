@@ -60,7 +60,9 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpGet("{id:guid}")]
         public async Task<IActionResult> GetDetails(Guid id)
         {
-            var res = await _service.GetFacilityDetailsAsync(id);
+            // Không bắt buộc đăng nhập; nếu có token thì chủ sân / Admin xem được cả cơ sở đang chờ duyệt hoặc bị khóa
+            Guid? viewerId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null;
+            var res = await _service.GetFacilityDetailsAsync(id, viewerId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 

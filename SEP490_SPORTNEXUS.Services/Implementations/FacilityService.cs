@@ -40,6 +40,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Latitude = f.Location?.Y,
                 Longitude = f.Location?.X,
                 Status = f.Status,
+                ApprovalStatus = f.ApprovalStatus,
+                RejectReason = f.RejectReason,
+                IsLocked = f.IsLocked,
+                LockedReason = f.LockedReason,
+                CreateAt = f.CreateAt,
                 Images = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).ToList(),
                 Amenities = f.FacilityAmenities.Select(fa => new AmenityResponse { Id = fa.AmenityId, Name = fa.Amenity?.Name ?? "", IconCode = fa.Amenity?.IconCode }).ToList(),
                 Courts = f.Courts.Where(c => !c.IsDeleted).OrderBy(c => c.Name).Select(c => new CourtResponse { Id = c.Id, FacilityId = c.FacilityId, CategoryId = c.CategoryId, CategoryName = c.Category?.Name ?? "", Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice }).ToList()
@@ -266,10 +271,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return R * 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
         }
 
-        public async Task<ApiResponse<FacilityResponse?>> GetFacilityDetailsAsync(Guid id)
+        public async Task<ApiResponse<FacilityResponse?>> GetFacilityDetailsAsync(Guid id, Guid? viewerId = null, bool isAdmin = false)
         {
             var f = await _repo.GetFacilityDetailsAsync(id);
             if (f == null) return new ApiResponse<FacilityResponse?> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
+
+            // Cơ sở chưa duyệt / bị từ chối / bị khóa: người ngoài không xem được
+            bool hiddenFromPublic = f.ApprovalStatus != FacilityApprovalStatuses.Approved || f.IsLocked;
+            if (hiddenFromPublic && !isAdmin && viewerId != f.OwnerId)
+                return new ApiResponse<FacilityResponse?> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
 
             var response = MapToResponse(f);
             var ratings = _context.Set<FacilityReview>().Where(r => r.FacilityId == id && !r.IsDeleted && !r.IsHidden);
@@ -309,7 +319,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Name = name,
                     Address = address,
                     Location = request.Latitude.HasValue && request.Longitude.HasValue ? new Point(request.Longitude.Value, request.Latitude.Value) { SRID = 4326 } : null,
-                    Status = FacilityStatuses.Active
+                    Status = FacilityStatuses.Active,
+                    // Cơ sở mới phải chờ Admin duyệt mới hiện công khai / nhận đặt
+                    ApprovalStatus = FacilityApprovalStatuses.Pending
                 };
 
                 _context.Facilities.Add(facility);
@@ -320,9 +332,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
 
-                var created = await GetFacilityDetailsAsync(facility.Id);
+                var created = await GetFacilityDetailsAsync(facility.Id, ownerId);
                 created.StatusCode = 201;
-                created.Message = "Tạo cơ sở thành công";
+                created.Message = "Tạo cơ sở thành công, cơ sở đang chờ Quản trị viên duyệt";
                 return created;
             }
             catch (Exception ex)
@@ -387,11 +399,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     _context.FacilityAmenities.Add(new FacilityAmenity { FacilityId = facility.Id, AmenityId = aid });
             }
 
+            // Chủ sân sửa lại cơ sở bị từ chối: tự động gửi duyệt lại
+            bool resubmitted = false;
+            if (!isAdmin && facility.ApprovalStatus == FacilityApprovalStatuses.Rejected)
+            {
+                facility.ApprovalStatus = FacilityApprovalStatuses.Pending;
+                facility.RejectReason = null;
+                facility.ReviewedAt = null;
+                facility.ReviewedById = null;
+                resubmitted = true;
+            }
+
             facility.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
-            var updated = await GetFacilityDetailsAsync(facility.Id);
-            updated.Message = "Cập nhật cơ sở thành công";
+            var updated = await GetFacilityDetailsAsync(facility.Id, ownerId, isAdmin);
+            updated.Message = resubmitted ? "Cập nhật cơ sở thành công, cơ sở đã được gửi lại để Quản trị viên duyệt" : "Cập nhật cơ sở thành công";
             return updated;
         }
 

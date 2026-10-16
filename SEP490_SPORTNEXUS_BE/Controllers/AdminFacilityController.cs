@@ -1,0 +1,105 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using System;
+using System.Security.Claims;
+using System.Threading.Tasks;
+
+namespace SEP490_SPORTNEXUS_BE.API.Controllers
+{
+    /// <summary>
+    /// Admin quản lý cơ sở thể thao: xem toàn bộ, duyệt / từ chối cơ sở mới, khóa / mở khóa cơ sở vi phạm, thống kê
+    /// </summary>
+    [Route("api/v1/admin/facilities")]
+    [ApiController]
+    [Authorize(Roles = "Admin")]
+    public class AdminFacilityController : ControllerBase
+    {
+        private readonly IAdminFacilityService _service;
+
+        public AdminFacilityController(IAdminFacilityService service)
+        {
+            _service = service;
+        }
+
+        /// <summary>
+        /// Danh sách toàn bộ cơ sở. Lọc: keyword (tên / địa chỉ cơ sở, tên / SĐT / email chủ sân), ownerId,
+        /// status (ACTIVE | INACTIVE), approvalStatus (PENDING | APPROVED | REJECTED), isLocked, isDeleted.
+        /// sortBy: newest | oldest | name | rating | bookings. Có phân trang
+        /// </summary>
+        [HttpGet]
+        public async Task<IActionResult> GetFacilities([FromQuery] AdminFacilityFilterRequest filter)
+        {
+            var res = await _service.GetFacilitiesAsync(filter);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Thống kê cơ sở: số lượng theo trạng thái / kiểm duyệt / khóa, cơ sở mới trong tháng, phân bố khu vực,
+        /// top doanh thu, top đánh giá, bị khiếu nại nhiều nhất
+        /// </summary>
+        [HttpGet("statistics")]
+        public async Task<IActionResult> GetStatistics()
+        {
+            var res = await _service.GetStatisticsAsync();
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Chi tiết cơ sở (kể cả đã xóa): chủ sân, sân con, tiện ích, ảnh, thông tin duyệt / khóa,
+        /// thống kê đơn đặt, doanh thu, khiếu nại, giải đấu
+        /// </summary>
+        [HttpGet("{facilityId:guid}")]
+        public async Task<IActionResult> GetDetail(Guid facilityId)
+        {
+            var res = await _service.GetFacilityDetailAsync(facilityId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Duyệt cơ sở: cơ sở hiện công khai và nhận đặt sân; chủ sân nhận thông báo</summary>
+        [HttpPatch("{facilityId:guid}/approve")]
+        public async Task<IActionResult> Approve(Guid facilityId)
+        {
+            if (!TryGetAdminId(out var adminId)) return Unauthorized();
+            var res = await _service.ApproveAsync(adminId, facilityId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Từ chối cơ sở đang chờ duyệt (bắt buộc lý do). Chủ sân nhận thông báo; khi chủ sân sửa lại thông tin,
+        /// cơ sở tự động về trạng thái chờ duyệt
+        /// </summary>
+        [HttpPatch("{facilityId:guid}/reject")]
+        public async Task<IActionResult> Reject(Guid facilityId, [FromBody] RejectFacilityRequest request)
+        {
+            if (!TryGetAdminId(out var adminId)) return Unauthorized();
+            var res = await _service.RejectAsync(adminId, facilityId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Khóa cơ sở vi phạm (bắt buộc lý do): ẩn khỏi tìm kiếm, chặn đặt mới, chủ sân không tự mở lại được.
+        /// cancelUpcomingBookings = true: hủy và hoàn tiền 100% mọi đơn sắp tới
+        /// </summary>
+        [HttpPatch("{facilityId:guid}/lock")]
+        public async Task<IActionResult> Lock(Guid facilityId, [FromBody] LockFacilityRequest request)
+        {
+            if (!TryGetAdminId(out var adminId)) return Unauthorized();
+            var res = await _service.LockAsync(adminId, facilityId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Mở khóa cơ sở; chủ sân nhận thông báo</summary>
+        [HttpPatch("{facilityId:guid}/unlock")]
+        public async Task<IActionResult> Unlock(Guid facilityId)
+        {
+            if (!TryGetAdminId(out var adminId)) return Unauthorized();
+            var res = await _service.UnlockAsync(adminId, facilityId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        private bool TryGetAdminId(out Guid adminId) =>
+            Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out adminId);
+    }
+}

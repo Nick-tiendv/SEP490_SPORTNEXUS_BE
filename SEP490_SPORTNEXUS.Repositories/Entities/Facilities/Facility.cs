@@ -27,6 +27,21 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
         [MaxLength(50)]
         public string Status { get; set; } = SEP490_SPORTNEXUS_BE.Repositories.Enums.FacilityStatuses.Active;
 
+        /// <summary>Kiểm duyệt của Admin: PENDING | APPROVED | REJECTED. Chỉ cơ sở APPROVED mới hiện công khai</summary>
+        [MaxLength(20)]
+        public string ApprovalStatus { get; set; } = SEP490_SPORTNEXUS_BE.Repositories.Enums.FacilityApprovalStatuses.Pending;
+        [MaxLength(500)]
+        public string? RejectReason { get; set; }
+        public DateTimeOffset? ReviewedAt { get; set; }
+        public Guid? ReviewedById { get; set; }
+
+        /// <summary>Admin khóa cơ sở vi phạm: ẩn khỏi tìm kiếm, không nhận đặt mới. Chủ sân không tự mở khóa được</summary>
+        public bool IsLocked { get; set; } = false;
+        [MaxLength(500)]
+        public string? LockedReason { get; set; }
+        public DateTimeOffset? LockedAt { get; set; }
+        public Guid? LockedById { get; set; }
+
         public DateTimeOffset CreateAt { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? ModifiedAt { get; set; }
 

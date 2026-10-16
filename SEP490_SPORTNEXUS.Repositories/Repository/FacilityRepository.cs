@@ -19,7 +19,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
         {
             var location = new Point(lng, lat) { SRID = 4326 };
             return await _context.Facilities
-                .Where(f => !f.IsDeleted && f.Status == FacilityStatuses.Active)
+                .Where(f => !f.IsDeleted && f.Status == FacilityStatuses.Active && f.ApprovalStatus == FacilityApprovalStatuses.Approved && !f.IsLocked)
                 .Where(f => f.Location != null && EF.Functions.IsWithinDistance(f.Location, location, radiusInKm * 1000, true))
                 .Include(f => f.Images.Where(i => !i.IsDeleted))
                 .Include(f => f.FacilityAmenities).ThenInclude(fa => fa.Amenity)
@@ -44,7 +44,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
         public async Task<IEnumerable<Facility>> SearchFacilitiesAsync(Guid? categoryId, Guid? amenityId, string? status)
         {
             var query = _context.Facilities
-                .Where(f => !f.IsDeleted && f.Status == FacilityStatuses.Active)
+                .Where(f => !f.IsDeleted && f.Status == FacilityStatuses.Active && f.ApprovalStatus == FacilityApprovalStatuses.Approved && !f.IsLocked)
                 .Include(f => f.Images.Where(i => !i.IsDeleted))
                 .Include(f => f.FacilityAmenities).ThenInclude(fa => fa.Amenity)
                 .Include(f => f.Courts.Where(c => !c.IsDeleted)).ThenInclude(c => c.Category)
