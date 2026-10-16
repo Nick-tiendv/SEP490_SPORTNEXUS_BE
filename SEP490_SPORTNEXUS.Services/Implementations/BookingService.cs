@@ -1473,5 +1473,540 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
             }
         }
+
+        // =========================================================================
+        // PHẦN 3: ROLE ADMIN (QUẢN LÝ TOÀN SÀN, THỐNG KÊ & XỬ LÝ KHIẾU NẠI)
+        // =========================================================================
+
+        public async Task<ApiResponse<AdminBookingListResponse>> GetAdminBookingsAsync(AdminBookingFilterRequest filter)
+        {
+            filter ??= new AdminBookingFilterRequest();
+            int page = filter.Page <= 0 ? 1 : filter.Page;
+            int pageSize = filter.PageSize <= 0 ? 20 : Math.Min(filter.PageSize, 100);
+
+            var query = _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.Host)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility).ThenInclude(f => f.Owner)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants)
+                .AsQueryable();
+
+            if (filter.FacilityId.HasValue)
+            {
+                query = query.Where(b => b.CourtSlot.Court.FacilityId == filter.FacilityId.Value);
+            }
+
+            if (filter.OwnerId.HasValue)
+            {
+                query = query.Where(b => b.CourtSlot.Court.Facility.OwnerId == filter.OwnerId.Value);
+            }
+
+            if (filter.CourtId.HasValue)
+            {
+                query = query.Where(b => b.CourtSlot.CourtId == filter.CourtId.Value);
+            }
+
+            if (filter.HostId.HasValue)
+            {
+                query = query.Where(b => b.HostId == filter.HostId.Value);
+            }
+
+            if (filter.IsWalkIn.HasValue)
+            {
+                if (filter.IsWalkIn.Value)
+                {
+                    query = query.Where(b => b.DynamicQRCode != null && b.DynamicQRCode.StartsWith("WALKIN|"));
+                }
+                else
+                {
+                    query = query.Where(b => b.DynamicQRCode == null || !b.DynamicQRCode.StartsWith("WALKIN|"));
+                }
+            }
+
+            if (filter.Date.HasValue)
+            {
+                var startDay = DateTime.SpecifyKind(filter.Date.Value.Date, DateTimeKind.Utc);
+                var endDay = startDay.AddDays(1);
+                query = query.Where(b => b.CourtSlot.StartTime >= startDay && b.CourtSlot.StartTime < endDay);
+            }
+            else
+            {
+                if (filter.DateFrom.HasValue)
+                {
+                    var fromUtc = DateTime.SpecifyKind(filter.DateFrom.Value.Date, DateTimeKind.Utc);
+                    query = query.Where(b => b.CourtSlot.StartTime >= fromUtc);
+                }
+                if (filter.DateTo.HasValue)
+                {
+                    var toUtc = DateTime.SpecifyKind(filter.DateTo.Value.Date.AddDays(1), DateTimeKind.Utc);
+                    query = query.Where(b => b.CourtSlot.StartTime < toUtc);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.Status))
+            {
+                if (!Enum.TryParse<BookingStatus>(filter.Status.Trim(), true, out var parsedStatus))
+                    return new ApiResponse<AdminBookingListResponse> { StatusCode = 400, Message = "Trạng thái lọc không hợp lệ (PENDING, PAID, CHECKED_IN, CANCELLED)", Data = null };
+                query = query.Where(b => b.Status == parsedStatus);
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.Search))
+            {
+                string kw = filter.Search.Trim().ToLower();
+                query = query.Where(b =>
+                    b.Host.FullName.ToLower().Contains(kw) ||
+                    (b.Host.Phone != null && b.Host.Phone.ToLower().Contains(kw)) ||
+                    b.CourtSlot.Court.Facility.Name.ToLower().Contains(kw) ||
+                    b.CourtSlot.Court.Facility.Owner.FullName.ToLower().Contains(kw) ||
+                    (b.DynamicQRCode != null && b.DynamicQRCode.ToLower().Contains(kw)) ||
+                    b.Id.ToString().ToLower().Contains(kw));
+            }
+
+            var allMatching = await query
+                .OrderByDescending(b => b.CreatedAt)
+                .ToListAsync();
+
+            int totalCount = allMatching.Count;
+            decimal totalActiveRevenue = allMatching
+                .Where(b => b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN)
+                .Sum(b => b.TotalAmount);
+            int paidCount = allMatching.Count(b => b.Status == BookingStatus.PAID);
+            int checkedInCount = allMatching.Count(b => b.Status == BookingStatus.CHECKED_IN);
+            int cancelledCount = allMatching.Count(b => b.Status == BookingStatus.CANCELLED);
+
+            var pagedBookings = allMatching
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToList();
+
+            var pagedBookingIds = pagedBookings.Select(b => b.Id).ToList();
+            var cancellationsMap = await _context.BookingCancellations
+                .AsNoTracking()
+                .Where(c => pagedBookingIds.Contains(c.BookingId))
+                .ToDictionaryAsync(c => c.BookingId);
+
+            var items = pagedBookings.Select(b =>
+            {
+                var walkIn = ParseWalkInMetadata(b.DynamicQRCode);
+                var court = b.CourtSlot.Court;
+                var facility = court.Facility;
+                cancellationsMap.TryGetValue(b.Id, out var cancelInfo);
+
+                return new AdminBookingSummaryResponse
+                {
+                    BookingId = b.Id,
+                    BookingStatus = b.Status.ToString(),
+                    IsWalkIn = walkIn.IsWalkIn,
+                    FacilityId = facility.Id,
+                    FacilityName = facility.Name,
+                    OwnerId = facility.OwnerId,
+                    OwnerName = facility.Owner.FullName,
+                    OwnerPhone = facility.Owner.Phone,
+                    CourtId = court.Id,
+                    CourtName = court.Name,
+                    SportName = court.Category?.Name,
+                    CourtSlotId = b.CourtSlotId,
+                    StartTime = b.CourtSlot.StartTime,
+                    EndTime = b.CourtSlot.EndTime,
+                    TotalAmount = b.TotalAmount,
+                    HostId = b.HostId,
+                    CustomerName = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerName) ? walkIn.CustomerName : b.Host.FullName,
+                    CustomerPhone = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerPhone) ? walkIn.CustomerPhone : b.Host.Phone,
+                    CustomerNote = walkIn.Note,
+                    ParticipantCount = b.Participants.Count,
+                    CheckedInCount = b.Participants.Count(p => p.IsCheckedIn),
+                    CancellationReason = cancelInfo?.Reason,
+                    RefundAmount = cancelInfo?.RefundAmount,
+                    PenaltyAmount = cancelInfo?.PenaltyAmount,
+                    CreatedAt = b.CreatedAt
+                };
+            }).ToList();
+
+            return new ApiResponse<AdminBookingListResponse>
+            {
+                StatusCode = 200,
+                Message = totalCount == 0 ? "Không tìm thấy đơn đặt sân nào trên hệ thống" : "Success",
+                Data = new AdminBookingListResponse
+                {
+                    TotalCount = totalCount,
+                    Page = page,
+                    PageSize = pageSize,
+                    TotalPages = (int)Math.Ceiling((double)totalCount / pageSize),
+                    TotalActiveRevenue = totalActiveRevenue,
+                    PaidCount = paidCount,
+                    CheckedInCount = checkedInCount,
+                    CancelledCount = cancelledCount,
+                    Items = items
+                }
+            };
+        }
+
+        public async Task<ApiResponse<BookingDetailResponse?>> GetAdminBookingDetailAsync(Guid bookingId)
+        {
+            var booking = await _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.Host)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants).ThenInclude(p => p.User)
+                .FirstOrDefaultAsync(b => b.Id == bookingId);
+
+            if (booking == null)
+                return new ApiResponse<BookingDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+            var court = booking.CourtSlot.Court;
+            var cancel = await _context.Set<BookingCancellation>()
+                .AsNoTracking()
+                .Where(c => c.BookingId == bookingId)
+                .OrderByDescending(c => c.CreatedAt)
+                .FirstOrDefaultAsync();
+
+            var walkIn = ParseWalkInMetadata(booking.DynamicQRCode);
+            string displayHostName = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerName)
+                ? walkIn.CustomerName
+                : booking.Host.FullName;
+            string? displayHostPhone = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerPhone)
+                ? walkIn.CustomerPhone
+                : booking.Host.Phone;
+
+            var detail = new BookingDetailResponse
+            {
+                BookingId = booking.Id,
+                BookingStatus = booking.Status.ToString(),
+                MyRole = "Admin",
+                IsWalkIn = walkIn.IsWalkIn,
+                CustomerNote = walkIn.Note,
+                HostId = booking.HostId,
+                HostName = displayHostName,
+                HostPhone = displayHostPhone,
+                FacilityId = court.FacilityId,
+                FacilityName = court.Facility.Name,
+                FacilityAddress = court.Facility.Address,
+                CourtId = court.Id,
+                CourtName = court.Name,
+                SportName = court.Category?.Name,
+                CourtSlotId = booking.CourtSlotId,
+                StartTime = booking.CourtSlot.StartTime,
+                EndTime = booking.CourtSlot.EndTime,
+                TotalAmount = booking.TotalAmount,
+                PaidAmount = booking.Participants.Where(p => p.PaymentStatus == PaymentStatus.PAID).Sum(p => p.AmountContributed),
+                PendingAmount = booking.Participants.Where(p => p.PaymentStatus == PaymentStatus.PENDING).Sum(p => p.AmountContributed),
+                CreatedAt = booking.CreatedAt,
+                Participants = booking.Participants
+                    .OrderByDescending(p => p.UserId == booking.HostId)
+                    .Select(p => new BookingParticipantResponse
+                    {
+                        UserId = p.UserId,
+                        FullName = walkIn.IsWalkIn && p.UserId == booking.HostId ? displayHostName : p.User.FullName,
+                        Phone = walkIn.IsWalkIn && p.UserId == booking.HostId ? displayHostPhone : p.User.Phone,
+                        AvatarUrl = p.User.AvatarUrl,
+                        IsHost = p.UserId == booking.HostId,
+                        AmountContributed = p.AmountContributed,
+                        PaymentStatus = p.PaymentStatus.ToString(),
+                        IsCheckedIn = p.IsCheckedIn
+                    }).ToList(),
+                Cancellation = cancel == null ? null : new BookingCancellationInfo
+                {
+                    Reason = cancel.Reason,
+                    RefundAmount = cancel.RefundAmount,
+                    PenaltyAmount = cancel.PenaltyAmount,
+                    CancelledAt = cancel.CreatedAt
+                }
+            };
+
+            return new ApiResponse<BookingDetailResponse?> { StatusCode = 200, Message = "Success", Data = detail };
+        }
+
+        public async Task<ApiResponse<AdminBookingStatisticsResponse>> GetAdminBookingStatisticsAsync(AdminBookingStatisticsFilterRequest filter)
+        {
+            filter ??= new AdminBookingStatisticsFilterRequest();
+
+            var query = _context.Bookings
+                .AsNoTracking()
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility).ThenInclude(f => f.Owner)
+                .AsQueryable();
+
+            if (filter.FacilityId.HasValue)
+            {
+                query = query.Where(b => b.CourtSlot.Court.FacilityId == filter.FacilityId.Value);
+            }
+
+            if (filter.OwnerId.HasValue)
+            {
+                query = query.Where(b => b.CourtSlot.Court.Facility.OwnerId == filter.OwnerId.Value);
+            }
+
+            if (filter.DateFrom.HasValue)
+            {
+                var fromUtc = DateTime.SpecifyKind(filter.DateFrom.Value.Date, DateTimeKind.Utc);
+                query = query.Where(b => b.CourtSlot.StartTime >= fromUtc);
+            }
+
+            if (filter.DateTo.HasValue)
+            {
+                var toUtc = DateTime.SpecifyKind(filter.DateTo.Value.Date.AddDays(1), DateTimeKind.Utc);
+                query = query.Where(b => b.CourtSlot.StartTime < toUtc);
+            }
+
+            var bookings = await query.ToListAsync();
+            var bookingIds = bookings.Select(b => b.Id).ToHashSet();
+
+            var cancellations = await _context.BookingCancellations
+                .AsNoTracking()
+                .Where(c => bookingIds.Contains(c.BookingId))
+                .ToListAsync();
+
+            int totalBookings = bookings.Count;
+            int walkInCount = bookings.Count(b => ParseWalkInMetadata(b.DynamicQRCode).IsWalkIn);
+            int onlineCount = totalBookings - walkInCount;
+
+            int paidCount = bookings.Count(b => b.Status == BookingStatus.PAID);
+            int checkedInCount = bookings.Count(b => b.Status == BookingStatus.CHECKED_IN);
+            int cancelledCount = bookings.Count(b => b.Status == BookingStatus.CANCELLED);
+            int activeCount = paidCount + checkedInCount;
+
+            decimal cancellationRate = totalBookings > 0
+                ? Math.Round((decimal)cancelledCount * 100m / totalBookings, 2)
+                : 0m;
+
+            decimal checkInRate = activeCount > 0
+                ? Math.Round((decimal)checkedInCount * 100m / activeCount, 2)
+                : 0m;
+
+            decimal grossVolume = bookings.Sum(b => b.TotalAmount);
+            var activeBookings = bookings.Where(b => b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN).ToList();
+            decimal activeRevenue = activeBookings.Sum(b => b.TotalAmount);
+            decimal walkInRevenue = activeBookings.Where(b => ParseWalkInMetadata(b.DynamicQRCode).IsWalkIn).Sum(b => b.TotalAmount);
+            decimal onlineRevenue = activeRevenue - walkInRevenue;
+
+            decimal totalRefunded = cancellations.Sum(c => c.RefundAmount);
+            decimal totalPenalty = cancellations.Sum(c => c.PenaltyAmount);
+
+            var topFacilities = bookings
+                .GroupBy(b => new
+                {
+                    b.CourtSlot.Court.FacilityId,
+                    FacilityName = b.CourtSlot.Court.Facility.Name,
+                    b.CourtSlot.Court.Facility.OwnerId,
+                    OwnerName = b.CourtSlot.Court.Facility.Owner.FullName
+                })
+                .Select(g => new AdminFacilityBookingRankDto
+                {
+                    FacilityId = g.Key.FacilityId,
+                    FacilityName = g.Key.FacilityName,
+                    OwnerId = g.Key.OwnerId,
+                    OwnerName = g.Key.OwnerName,
+                    TotalBookings = g.Count(),
+                    ActiveBookings = g.Count(x => x.Status == BookingStatus.PAID || x.Status == BookingStatus.CHECKED_IN),
+                    CancelledBookings = g.Count(x => x.Status == BookingStatus.CANCELLED),
+                    ActiveRevenue = g.Where(x => x.Status == BookingStatus.PAID || x.Status == BookingStatus.CHECKED_IN).Sum(x => x.TotalAmount)
+                })
+                .OrderByDescending(f => f.ActiveRevenue)
+                .ThenByDescending(f => f.TotalBookings)
+                .Take(10)
+                .ToList();
+
+            var cancellationBreakdown = cancellations
+                .GroupBy(c => string.IsNullOrWhiteSpace(c.Reason) ? "Không rõ lý do" : c.Reason)
+                .Select(g => new AdminCancellationReasonBreakdownDto
+                {
+                    Reason = g.Key,
+                    Count = g.Count(),
+                    TotalRefunded = g.Sum(x => x.RefundAmount),
+                    TotalPenalty = g.Sum(x => x.PenaltyAmount)
+                })
+                .OrderByDescending(x => x.Count)
+                .ToList();
+
+            var stats = new AdminBookingStatisticsResponse
+            {
+                TotalBookings = totalBookings,
+                OnlineBookingsCount = onlineCount,
+                WalkInBookingsCount = walkInCount,
+                PaidBookingsCount = paidCount,
+                CheckedInBookingsCount = checkedInCount,
+                CancelledBookingsCount = cancelledCount,
+                CancellationRatePercent = cancellationRate,
+                CheckInRatePercent = checkInRate,
+                GrossBookingVolume = grossVolume,
+                ActiveRevenue = activeRevenue,
+                OnlineAppRevenue = onlineRevenue,
+                WalkInCounterRevenue = walkInRevenue,
+                TotalRefundedAmount = totalRefunded,
+                TotalPenaltyRetainedAmount = totalPenalty,
+                TopFacilities = topFacilities,
+                CancellationBreakdown = cancellationBreakdown
+            };
+
+            return new ApiResponse<AdminBookingStatisticsResponse>
+            {
+                StatusCode = 200,
+                Message = "Success",
+                Data = stats
+            };
+        }
+
+        public async Task<ApiResponse<object?>> AdminCancelBookingAsync(Guid adminId, Guid bookingId, AdminCancelBookingRequest? request)
+        {
+            decimal refundPctInput = request?.RefundPercentage ?? 100m;
+            if (refundPctInput < 0m || refundPctInput > 100m)
+            {
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Tỷ lệ hoàn tiền (RefundPercentage) phải nằm trong khoảng từ 0 đến 100",
+                    Data = null
+                };
+            }
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var booking = await _context.Bookings
+                    .Include(b => b.CourtSlot)
+                    .Include(b => b.Participants)
+                    .FirstOrDefaultAsync(b => b.Id == bookingId);
+
+                if (booking == null)
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+
+                if (booking.Status == BookingStatus.CANCELLED)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã được hủy trước đó", Data = null };
+
+                string reasonText = !string.IsNullOrWhiteSpace(request?.Reason)
+                    ? $"[Admin xử lý khiếu nại] {request.Reason.Trim()}"
+                    : "[Admin xử lý khiếu nại] Hủy đơn bởi Quản trị viên hệ thống";
+
+                bool isWalkIn = ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn;
+                decimal refundRatio = refundPctInput / 100m;
+                decimal refundAmount = isWalkIn ? 0m : Math.Round(booking.TotalAmount * refundRatio, 0);
+                decimal penaltyAmount = isWalkIn ? 0m : (booking.TotalAmount - refundAmount);
+                string refundStatus = isWalkIn
+                    ? "WALKIN_CANCELLED_BY_ADMIN"
+                    : (refundAmount > 0 ? "REFUNDED_BY_ADMIN" : "NO_REFUND_BY_ADMIN");
+
+                var cancelLog = new BookingCancellation
+                {
+                    Id = Guid.NewGuid(),
+                    BookingId = booking.Id,
+                    CancelledBy = adminId,
+                    Reason = reasonText,
+                    RefundAmount = refundAmount,
+                    PenaltyAmount = penaltyAmount
+                };
+                _context.Set<BookingCancellation>().Add(cancelLog);
+
+                if (!isWalkIn)
+                {
+                    var hostWallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+
+                    if (refundAmount > 0)
+                    {
+                        decimal totalRefundedToFriends = 0m;
+                        var paidFriends = booking.Participants
+                            .Where(p => p.UserId != booking.HostId && p.PaymentStatus == PaymentStatus.PAID && p.AmountContributed > 0)
+                            .ToList();
+
+                        foreach (var friendPart in paidFriends)
+                        {
+                            decimal friendRefund = Math.Round(friendPart.AmountContributed * refundRatio, 0);
+                            if (friendRefund > 0)
+                            {
+                                var friendWallet = await _walletRepo.GetOrCreateWalletAsync(friendPart.UserId);
+                                friendWallet.Balance += friendRefund;
+                                _context.Wallets.Update(friendWallet);
+
+                                _context.Transactions.Add(new Transaction
+                                {
+                                    Id = Guid.NewGuid(),
+                                    WalletId = friendWallet.Id,
+                                    Type = TransactionType.REFUND,
+                                    Amount = friendRefund,
+                                    Status = refundStatus,
+                                    ReferenceId = booking.Id
+                                });
+
+                                totalRefundedToFriends += friendRefund;
+                            }
+
+                            friendPart.PaymentStatus = PaymentStatus.REFUNDED;
+                        }
+
+                        decimal hostRefundAmount = Math.Max(0m, refundAmount - totalRefundedToFriends);
+                        if (hostRefundAmount > 0)
+                        {
+                            hostWallet.Balance += hostRefundAmount;
+                            _context.Wallets.Update(hostWallet);
+                        }
+
+                        _context.Transactions.Add(new Transaction
+                        {
+                            Id = Guid.NewGuid(),
+                            WalletId = hostWallet.Id,
+                            Type = TransactionType.REFUND,
+                            Amount = hostRefundAmount,
+                            Status = refundStatus,
+                            ReferenceId = booking.Id
+                        });
+
+                        var hostPart = booking.Participants.FirstOrDefault(p => p.UserId == booking.HostId);
+                        if (hostPart != null)
+                        {
+                            hostPart.PaymentStatus = PaymentStatus.REFUNDED;
+                        }
+                    }
+                    else
+                    {
+                        _context.Transactions.Add(new Transaction
+                        {
+                            Id = Guid.NewGuid(),
+                            WalletId = hostWallet.Id,
+                            Type = TransactionType.REFUND,
+                            Amount = 0m,
+                            Status = refundStatus,
+                            ReferenceId = booking.Id
+                        });
+                    }
+                }
+
+                booking.Status = BookingStatus.CANCELLED;
+                bool lockSlot = request?.LockSlotAfterCancel == true;
+                if (booking.CourtSlot != null)
+                {
+                    booking.CourtSlot.Status = lockSlot ? CourtSlotStatus.Maintenance : CourtSlotStatus.Available;
+                }
+
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+
+                string message = isWalkIn
+                    ? "Admin đã hủy đơn đặt sân vãng lai thành công."
+                    : $"Admin đã hủy đơn đặt sân thành công (Hoàn {refundPctInput:N0}% = {refundAmount:N0}đ về ví khách hàng).";
+
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = message,
+                    Data = new
+                    {
+                        bookingId = booking.Id,
+                        status = booking.Status.ToString(),
+                        slotStatus = booking.CourtSlot?.Status.ToString(),
+                        isWalkIn,
+                        reason = reasonText,
+                        refundPercentage = refundPctInput,
+                        refundStatus,
+                        refundAmount,
+                        penaltyAmount
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+            }
+        }
     }
 }

@@ -97,4 +97,47 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid? ParticipantUserId { get; set; }
         public bool CheckInAllParticipants { get; set; } = true;
     }
+
+    // =========================================================================
+    // PHẦN 3: ROLE ADMIN (QUẢN LÝ TOÀN SÀN, THỐNG KÊ & XỬ LÝ KHIẾU NẠI)
+    // =========================================================================
+
+    public class AdminBookingFilterRequest
+    {
+        public Guid? FacilityId { get; set; }
+        public Guid? OwnerId { get; set; }
+        public Guid? CourtId { get; set; }
+        public Guid? HostId { get; set; }
+        public bool? IsWalkIn { get; set; }
+        public DateTime? Date { get; set; }
+        public DateTime? DateFrom { get; set; }
+        public DateTime? DateTo { get; set; }
+        public string? Status { get; set; }
+        public string? Search { get; set; }
+        public int Page { get; set; } = 1;
+        public int PageSize { get; set; } = 20;
+    }
+
+    public class AdminBookingStatisticsFilterRequest
+    {
+        public Guid? FacilityId { get; set; }
+        public Guid? OwnerId { get; set; }
+        public DateTime? DateFrom { get; set; }
+        public DateTime? DateTo { get; set; }
+    }
+
+    public class AdminCancelBookingRequest
+    {
+        /// <summary>Lý do Admin can thiệp hủy đơn / giải quyết khiếu nại.</summary>
+        public string? Reason { get; set; }
+
+        /// <summary>
+        /// Tỷ lệ hoàn tiền do Admin quyết định (từ 0 đến 100%). Mặc định = 100% (hoàn toàn bộ).
+        /// Ví dụ: 100 = hoàn 100%, 50 = hoàn 50%, 0 = không hoàn tiền.
+        /// </summary>
+        public decimal RefundPercentage { get; set; } = 100m;
+
+        /// <summary>Nếu = true, ca sân sẽ chuyển sang trạng thái Maintenance (Bảo trì) sau khi hủy.</summary>
+        public bool LockSlotAfterCancel { get; set; } = false;
+    }
 }

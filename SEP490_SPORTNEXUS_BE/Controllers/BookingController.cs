@@ -88,6 +88,12 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [Authorize]
         public async Task<IActionResult> GetBookingDetail(Guid bookingId)
         {
+            if (User.IsInRole("Admin"))
+            {
+                var adminRes = await _service.GetAdminBookingDetailAsync(bookingId);
+                return StatusCode(adminRes.StatusCode, adminRes);
+            }
+
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
 
@@ -169,6 +175,45 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
 
             var res = await _service.OwnerManualCheckInAsync(ownerId, bookingId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        // =========================================================================
+        // PHẦN 3: ROLE ADMIN (QUẢN LÝ TOÀN SÀN, THỐNG KÊ & XỬ LÝ KHIẾU NẠI)
+        // =========================================================================
+
+        [HttpGet("admin")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetAdminBookings([FromQuery] AdminBookingFilterRequest filter)
+        {
+            var res = await _service.GetAdminBookingsAsync(filter);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("admin/statistics")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetAdminStatistics([FromQuery] AdminBookingStatisticsFilterRequest filter)
+        {
+            var res = await _service.GetAdminBookingStatisticsAsync(filter);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("admin/{bookingId:guid}")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetAdminBookingDetail(Guid bookingId)
+        {
+            var res = await _service.GetAdminBookingDetailAsync(bookingId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpPost("admin/{bookingId:guid}/cancel")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> AdminCancelBooking(Guid bookingId, [FromBody] AdminCancelBookingRequest? request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid adminId)) return Unauthorized();
+
+            var res = await _service.AdminCancelBookingAsync(adminId, bookingId, request);
             return StatusCode(res.StatusCode, res);
         }
     }
