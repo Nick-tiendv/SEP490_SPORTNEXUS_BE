@@ -120,6 +120,7 @@ builder.Services.AddScoped<ITournamentRepository, TournamentRepository>();
 builder.Services.AddScoped<IBracketMatchRepository, BracketMatchRepository>();
 builder.Services.AddScoped<ITournamentService, TournamentService>();
 builder.Services.AddScoped<ITeamService, TeamService>();
+builder.Services.AddScoped<IAdminTeamService, AdminTeamService>();
 builder.Services.AddScoped<ICheckInService, CheckInService>();
 builder.Services.AddScoped<IFacilityReviewService, FacilityReviewService>();
 builder.Services.AddScoped<IOwnerFacilityReviewService, OwnerFacilityReviewService>();

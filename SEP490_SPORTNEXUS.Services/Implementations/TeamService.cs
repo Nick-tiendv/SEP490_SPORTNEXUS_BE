@@ -154,6 +154,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CreatedById = t.CreatedById,
                     CreatedByName = t.CreatedBy?.FullName,
                     CreateAt = t.CreateAt,
+                    IsLocked = t.IsLocked,
+                    LockedReason = t.LockedReason,
                     Members = t.Members.Select(m => new TeamMemberResponse
                     {
                         AccountId = m.AccountId,
@@ -193,6 +195,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CreatedById = team.CreatedById,
                     CreatedByName = team.CreatedBy?.FullName,
                     CreateAt = team.CreateAt,
+                    IsLocked = team.IsLocked,
+                    LockedReason = team.LockedReason,
                     Members = team.Members.Select(m => new TeamMemberResponse
                     {
                         AccountId = m.AccountId,
@@ -310,6 +314,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (team.CreatedById != captainUserId)
                 return Fail<TeamResponse>(403, "Chỉ đội trưởng mới có quyền sửa thông tin đội.");
 
+            if (team.IsLocked)
+                return Fail<TeamResponse>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Không thể sửa thông tin đội.");
+
             if (request.Name == null && request.Description == null && request.LogoUrl == null)
                 return Fail<TeamResponse>(400, "Vui lòng nhập thông tin cần sửa.");
 
@@ -407,6 +414,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return Fail<TeamResponse>(404, "Đội không tồn tại.");
             if (team.CreatedById != captainUserId)
                 return Fail<TeamResponse>(403, "Chỉ đội trưởng mới có quyền đổi logo đội.");
+            if (team.IsLocked)
+                return Fail<TeamResponse>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Không thể đổi logo.");
 
             try
             {
@@ -457,7 +466,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CaptainId = t.CreatedById,
                     CaptainName = t.CreatedBy.FullName,
                     TotalMembers = t.Members.Count(m => !m.IsDeleted),
-                    CreateAt = t.CreateAt
+                    CreateAt = t.CreateAt,
+                    IsLocked = t.IsLocked
                 })
                 .ToListAsync();
 
@@ -515,6 +525,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return Fail<TeamInvitationResponse?>(404, "Đội không tồn tại.");
             if (team.CreatedById != captainUserId)
                 return Fail<TeamInvitationResponse?>(403, "Chỉ đội trưởng mới có quyền mời thành viên.");
+            if (team.IsLocked)
+                return Fail<TeamInvitationResponse?>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Không thể mời thành viên.");
 
             var (target, error) = await ResolveAccountAsync(request.AccountId, request.Phone);
             if (error != null) return Fail<TeamInvitationResponse?>(error.Value.StatusCode, error.Value.Message);
@@ -589,6 +601,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (error != null) return Fail<TeamResponse>(error.Value.StatusCode, error.Value.Message);
 
             var team = invitation!.Team;
+            if (team.IsLocked)
+                return Fail<TeamResponse>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Chưa thể tham gia đội lúc này.");
             var inviteeActive = await _context.Accounts.AnyAsync(a => a.Id == userId && a.IsActive && !a.IsDeleted);
             if (!inviteeActive)
                 return Fail<TeamResponse>(403, "Tài khoản của bạn đang bị khóa.");

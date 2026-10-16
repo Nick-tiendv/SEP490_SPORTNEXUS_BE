@@ -12,6 +12,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid CreatedById { get; set; }
         public string? CreatedByName { get; set; }
         public DateTimeOffset CreateAt { get; set; }
+        /// <summary>Đội bị Admin khóa: không đăng ký giải, không mời/nhận thành viên, không sửa thông tin</summary>
+        public bool IsLocked { get; set; }
+        public string? LockedReason { get; set; }
         public int TotalMembers => Members.Count;
         public List<TeamMemberResponse> Members { get; set; } = new();
     }
@@ -26,6 +29,43 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? CaptainName { get; set; }
         public int TotalMembers { get; set; }
         public DateTimeOffset CreateAt { get; set; }
+        public bool IsLocked { get; set; }
+    }
+
+    public class AdminTeamListItemResponse : TeamSummaryResponse
+    {
+        public string? CaptainPhone { get; set; }
+        public string? LockedReason { get; set; }
+        public DateTimeOffset? LockedAt { get; set; }
+        public bool IsDisbanded { get; set; }
+        /// <summary>Số giải chưa kết thúc (OPEN / IN_PROGRESS) đội đang tham gia</summary>
+        public int ActiveTournamentCount { get; set; }
+        public int TotalTournaments { get; set; }
+    }
+
+    public class AdminTeamDetailResponse : AdminTeamListItemResponse
+    {
+        public string? CaptainEmail { get; set; }
+        public Guid? LockedById { get; set; }
+        public string? LockedByName { get; set; }
+        public DateTimeOffset? ModifiedAt { get; set; }
+        public int PendingInvitations { get; set; }
+        public List<TeamMemberResponse> Members { get; set; } = new();
+        public List<TeamTournamentHistoryResponse> Tournaments { get; set; } = new();
+    }
+
+    public class AdminTeamStatisticsResponse
+    {
+        /// <summary>Đội chưa giải tán</summary>
+        public int TotalTeams { get; set; }
+        public int ActiveTeams { get; set; }
+        public int LockedTeams { get; set; }
+        public int DisbandedTeams { get; set; }
+        /// <summary>Đội tạo trong tháng hiện tại (tính theo giờ Việt Nam)</summary>
+        public int NewTeamsThisMonth { get; set; }
+        /// <summary>Đội đang tham gia ít nhất 1 giải chưa kết thúc</summary>
+        public int TeamsInActiveTournaments { get; set; }
+        public double AverageMembersPerTeam { get; set; }
     }
 
     public class TeamInvitationResponse

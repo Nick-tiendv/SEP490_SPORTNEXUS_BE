@@ -32,6 +32,30 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid NewCaptainId { get; set; }
     }
 
+    public class AdminTeamFilterRequest
+    {
+        /// <summary>Tìm theo tên đội, tên / SĐT đội trưởng</summary>
+        public string? Keyword { get; set; }
+        public Guid? CaptainId { get; set; }
+        /// <summary>all (mặc định, gồm cả đội đã giải tán) | active | locked | disbanded</summary>
+        public string? Status { get; set; }
+        public int Page { get; set; } = 1;
+        public int PageSize { get; set; } = 20;
+    }
+
+    public class LockTeamRequest
+    {
+        [Required(ErrorMessage = "Vui lòng nhập lý do khóa đội.")]
+        [MaxLength(500, ErrorMessage = "Lý do tối đa 500 ký tự.")]
+        public string Reason { get; set; } = null!;
+    }
+
+    public class AdminDisbandTeamRequest
+    {
+        [MaxLength(500, ErrorMessage = "Lý do tối đa 500 ký tự.")]
+        public string? Reason { get; set; }
+    }
+
     public class CreateTeamInvitationRequest
     {
         /// <summary>Mời theo AccountId hoặc số điện thoại</summary>
