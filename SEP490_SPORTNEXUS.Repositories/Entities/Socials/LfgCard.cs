@@ -11,6 +11,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
 {
     public class LfgCard : Entity<Guid>
     {
+        /// <summary>Chủ kèo (người đặt sân)</summary>
+        [Required]
+        public Guid HostId { get; set; }
+        [ForeignKey(nameof(HostId))]
+        public Account Host { get; set; } = null!;
+
         [Required]
         public Guid BookingId { get; set; }
         [ForeignKey(nameof(BookingId))]
@@ -23,8 +29,27 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         [MaxLength(100)]
         public string? SkillLevelTag { get; set; }
 
+        [MaxLength(1000)]
+        public string? Description { get; set; }
+
+        /// <summary>Tổng số người chơi cần tìm (không tính chủ kèo)</summary>
+        public int TotalSlots { get; set; }
+
+        /// <summary>Số suất còn trống</summary>
         [Required]
         public int SlotsNeeded { get; set; }
+
+        /// <summary>Số tiền mỗi người tham gia trả cho chủ kèo</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal PricePerPerson { get; set; }
+
+        /// <summary>true = người tham gia phải chờ chủ kèo duyệt; false = vào thẳng</summary>
+        public bool RequireApproval { get; set; } = false;
+
+        public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+        public DateTimeOffset? CancelledAt { get; set; }
+        [MaxLength(500)]
+        public string? CancelReason { get; set; }
 
         [Required]
         [MaxLength(20)]

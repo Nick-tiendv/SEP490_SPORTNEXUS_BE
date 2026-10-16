@@ -8,36 +8,6 @@ using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.API.Controllers
 {
-    [Route("api/v1/lfgs")]
-    [ApiController]
-    public class LfgController : ControllerBase
-    {
-        private readonly ILfgService _service;
-        public LfgController(ILfgService service) { _service = service; }
-
-        [HttpPost]
-        [Authorize]
-        public async Task<IActionResult> CreateLfgCard(Guid courtSlotId, int slotsNeeded, string? skillTag, decimal totalAmount)
-        {
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
-
-            var res = await _service.CreateLfgCardAsync(userId, courtSlotId, slotsNeeded, skillTag, totalAmount);
-            return StatusCode(res.StatusCode, res);
-        }
-
-        [HttpPost("{cardId}/claim")]
-        [Authorize]
-        public async Task<IActionResult> ClaimSlot(Guid cardId)
-        {
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
-
-            var res = await _service.ClaimSlotAsync(userId, cardId);
-            return StatusCode(res.StatusCode, res);
-        }
-    }
-
     [Route("api/v1/community")]
     [ApiController]
     public class CommunityController : ControllerBase

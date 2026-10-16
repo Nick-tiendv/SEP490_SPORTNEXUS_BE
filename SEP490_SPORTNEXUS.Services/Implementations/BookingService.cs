@@ -596,7 +596,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> CancelBookingAsync(Guid bookingId, Guid userId, CancelBookingRequest? request)
         {
-            using var tx = await _context.Database.BeginTransactionAsync();
+            // Dùng chung transaction nếu được gọi bên trong một luồng lớn hơn (vd: hủy kèo LFG)
+            var ownsTransaction = _context.Database.CurrentTransaction == null;
+            using var tx = ownsTransaction ? await _context.Database.BeginTransactionAsync() : null;
             try
             {
                 var booking = await _context.Bookings
@@ -615,6 +617,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (booking.Status == BookingStatus.CHECKED_IN)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân đã check-in, không thể hủy", Data = null };
+
+                // Booking đang gắn với kèo LFG còn hoạt động: phải hủy qua kèo để hoàn tiền cho người tham gia
+                var activeLfgId = await _context.LfgCards
+                    .Where(c => c.BookingId == bookingId && !c.IsDeleted && c.Status != LfgCardStatus.CANCELLED)
+                    .Select(c => (Guid?)c.Id)
+                    .FirstOrDefaultAsync();
+                if (activeLfgId.HasValue)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Đơn đặt sân đang dùng cho kèo LFG. Vui lòng hủy kèo (POST /api/v1/lfgs/{activeLfgId}/cancel) để hoàn tiền cho người tham gia.", Data = null };
 
                 string finalReason = ResolveCancellationReason(request);
                 bool isWalkIn = ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn;
@@ -716,7 +726,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 booking.CourtSlot.Status = CourtSlotStatus.Available;
 
                 await _context.SaveChangesAsync();
-                await tx.CommitAsync();
+                if (tx != null) await tx.CommitAsync();
 
                 string policyMessage = isWalkIn
                     ? "Đã hủy đơn đặt sân vãng lai và mở lại ca sân."
@@ -741,7 +751,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             catch (Exception ex)
             {
-                await tx.RollbackAsync();
+                if (tx != null) await tx.RollbackAsync();
                 return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
             }
         }

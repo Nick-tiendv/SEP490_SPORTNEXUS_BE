@@ -179,6 +179,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasConversion<string>();
 
             modelBuilder.Entity<LfgParticipant>()
+                .Property(p => p.PaymentStatus)
+                .HasConversion<string>();
+
+            modelBuilder.Entity<LfgCard>()
+                .HasOne(c => c.Host)
+                .WithMany()
+                .HasForeignKey(c => c.HostId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<LfgParticipant>()
                 .HasOne(p => p.LfgCard)
                 .WithMany(c => c.Participants)
                 .HasForeignKey(p => p.LfgCardId)

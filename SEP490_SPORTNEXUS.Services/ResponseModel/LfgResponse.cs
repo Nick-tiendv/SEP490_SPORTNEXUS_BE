@@ -1,0 +1,87 @@
+using System;
+using System.Collections.Generic;
+
+namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
+{
+    public class LfgCardSummaryResponse
+    {
+        public Guid Id { get; set; }
+        public Guid BookingId { get; set; }
+        public Guid HostId { get; set; }
+        public string HostName { get; set; } = null!;
+        public string? HostAvatarUrl { get; set; }
+        public decimal HostFairPlayScore { get; set; }
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public string? FacilityAddress { get; set; }
+        public double? Latitude { get; set; }
+        public double? Longitude { get; set; }
+        /// <summary>Khoảng cách tới người dùng (km), chỉ có khi truyền lat/lng</summary>
+        public double? DistanceKm { get; set; }
+        public Guid CourtId { get; set; }
+        public string CourtName { get; set; } = null!;
+        public Guid SportCategoryId { get; set; }
+        public string SportName { get; set; } = null!;
+        public DateTimeOffset StartTime { get; set; }
+        public DateTimeOffset EndTime { get; set; }
+        public string? SkillLevelTag { get; set; }
+        public string? Description { get; set; }
+        public int TotalSlots { get; set; }
+        public int RemainingSlots { get; set; }
+        public decimal PricePerPerson { get; set; }
+        public bool RequireApproval { get; set; }
+        /// <summary>PENDING (đang mở) | FILLED (đủ người) | CANCELLED</summary>
+        public string Status { get; set; } = null!;
+        /// <summary>Đã qua giờ bắt đầu chơi</summary>
+        public bool IsStarted { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+    }
+
+    public class LfgParticipantResponse
+    {
+        public Guid UserId { get; set; }
+        public string FullName { get; set; } = null!;
+        public string? AvatarUrl { get; set; }
+        public decimal FairPlayScore { get; set; }
+        /// <summary>PENDING | ACCEPTED | REJECTED | LEFT | REMOVED | CANCELLED</summary>
+        public string Status { get; set; } = null!;
+        public string PaymentStatus { get; set; } = null!;
+        public decimal AmountPaid { get; set; }
+        public bool IsCheckedIn { get; set; }
+        public DateTimeOffset JoinedAt { get; set; }
+    }
+
+    public class LfgCardDetailResponse : LfgCardSummaryResponse
+    {
+        public decimal BookingTotalAmount { get; set; }
+        public int AcceptedCount { get; set; }
+        public int PendingCount { get; set; }
+        public DateTimeOffset? CancelledAt { get; set; }
+        public string? CancelReason { get; set; }
+        /// <summary>Người xem có phải chủ kèo không</summary>
+        public bool IsHost { get; set; }
+        /// <summary>Trạng thái của người xem trong kèo (null nếu chưa tham gia)</summary>
+        public string? MyStatus { get; set; }
+        /// <summary>Công khai: người đã vào kèo. Chủ kèo: tất cả (kể cả đang chờ duyệt / đã rời)</summary>
+        public List<LfgParticipantResponse> Participants { get; set; } = new();
+    }
+
+    public class LfgJoinedCardResponse : LfgCardSummaryResponse
+    {
+        public string MyStatus { get; set; } = null!;
+        public string MyPaymentStatus { get; set; } = null!;
+        public decimal MyAmountPaid { get; set; }
+        public bool MyIsCheckedIn { get; set; }
+    }
+
+    public class LfgQrTicketResponse
+    {
+        public Guid LfgCardId { get; set; }
+        public string QrCode { get; set; } = null!;
+        public string FacilityName { get; set; } = null!;
+        public string CourtName { get; set; } = null!;
+        public DateTimeOffset StartTime { get; set; }
+        public DateTimeOffset EndTime { get; set; }
+        public bool IsCheckedIn { get; set; }
+    }
+}
