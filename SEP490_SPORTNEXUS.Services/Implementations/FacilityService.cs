@@ -210,7 +210,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     UserAvatarUrl = r.User.AvatarUrl,
                     Rating = r.Rating,
                     Comment = r.Comment,
-                    CreatedAt = r.CreatedAt
+                    CreatedAt = r.CreatedAt,
+                    OwnerReply = r.OwnerReply,
+                    RepliedAt = r.RepliedAt
                 })
                 .ToListAsync();
 
