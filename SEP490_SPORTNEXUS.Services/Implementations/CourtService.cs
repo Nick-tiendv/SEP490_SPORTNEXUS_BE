@@ -169,6 +169,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (usedByMatch)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Sân con đang được xếp lịch cho trận đấu giải sắp tới, không thể xóa", Data = null };
 
+            var blockTournamentIds = await _context.CourtSlots
+                .Where(s => s.CourtId == courtId && !s.IsDeleted && s.TournamentId != null && s.Status == CourtSlotStatus.Reserved && s.EndTime > now)
+                .Select(s => s.TournamentId!.Value).Distinct().ToListAsync();
+            foreach (var tid in blockTournamentIds)
+            {
+                if (await Helpers.SlotHoldRules.IsTournamentActiveAsync(_context, tid))
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Sân con đang được giữ khung giờ cho giải đấu sắp tới, không thể xóa", Data = null };
+            }
+
             // Xóa mềm sân con và các ca tương lai chưa có người đặt; ca đã qua giữ lại làm lịch sử
             int removedSlots = await _context.CourtSlots
                 .Where(s => s.CourtId == courtId && !s.IsDeleted && s.StartTime > now && s.Status != CourtSlotStatus.Booked)

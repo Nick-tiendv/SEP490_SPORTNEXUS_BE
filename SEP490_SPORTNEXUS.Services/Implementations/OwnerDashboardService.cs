@@ -70,7 +70,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var slots = await _context.CourtSlots.AsNoTracking()
                 .Where(s => !s.IsDeleted && facilityIds.Contains(s.Court.FacilityId) && !s.Court.IsDeleted
-                    && s.StartTime >= fromUtc && s.StartTime < toUtc && s.Status != CourtSlotStatus.Maintenance)
+                    && s.StartTime >= fromUtc && s.StartTime < toUtc && s.Status != CourtSlotStatus.Maintenance && s.Status != CourtSlotStatus.Reserved)
                 .Select(s => new { s.CourtId, s.Status })
                 .ToListAsync();
 

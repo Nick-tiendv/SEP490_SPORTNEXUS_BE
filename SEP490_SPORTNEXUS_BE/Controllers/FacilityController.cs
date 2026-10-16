@@ -190,6 +190,40 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Lịch nhiều ngày (dạng tuần) của cơ sở: from / to theo giờ Việt Nam, mặc định 7 ngày từ hôm nay, tối đa 31 ngày</summary>
+        [HttpGet("{id:guid}/slots/range")]
+        [Authorize(Roles = "Owner,Admin")]
+        public async Task<IActionResult> GetCalendarRange(Guid id, [FromQuery] DateTime? from, [FromQuery] DateTime? to)
+        {
+            if (!TryGetUserId(out var userId)) return Unauthorized();
+            var res = await _slotService.GetFacilityCalendarRangeAsync(id, userId, from ?? default, to ?? default, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Lịch trống của mọi sân con trong cơ sở theo ngày (giờ Việt Nam, mặc định hôm nay) để người chơi chọn sân.
+        /// Lọc môn bằng categoryId. Mỗi ca có isBookable = đặt được ngay
+        /// </summary>
+        [HttpGet("{id:guid}/availability")]
+        public async Task<IActionResult> GetAvailability(Guid id, [FromQuery] DateTime? date, [FromQuery] Guid? categoryId)
+        {
+            var res = await _slotService.GetFacilityAvailabilityAsync(id, date ?? default, categoryId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Sinh ca cho nhiều sân con cùng lúc (courtIds bỏ trống = mọi sân con đang dùng). Tham số giống sinh ca 1 sân;
+        /// Price bỏ trống = giá mặc định của từng sân con. Trả kết quả theo từng sân con
+        /// </summary>
+        [HttpPost("{id:guid}/slots/generate")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> GenerateSlots(Guid id, [FromBody] GenerateFacilitySlotsRequest request)
+        {
+            if (!TryGetUserId(out var ownerId)) return Unauthorized();
+            var res = await _slotService.GenerateFacilitySlotsAsync(id, ownerId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>
         /// Thao tác hàng loạt trên ca chưa bắt đầu: action = LOCK (khóa ca trống, vd nghỉ lễ / bảo trì),
         /// UNLOCK (mở lại ca đã khóa), SET_PRICE (đổi giá ca chưa đặt, vd giờ vàng / cuối tuần).

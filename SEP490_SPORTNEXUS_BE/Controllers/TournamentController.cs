@@ -13,9 +13,11 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
     public class TournamentController : ControllerBase
     {
         private readonly ITournamentService _service;
-        public TournamentController(ITournamentService service)
+        private readonly ITournamentCourtService _courtService;
+        public TournamentController(ITournamentService service, ITournamentCourtService courtService)
         {
             _service = service;
+            _courtService = courtService;
         }
 
         #region CourtOwner Endpoints
@@ -38,6 +40,41 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// <summary>
         /// Lấy danh sách các giải đấu do CourtOwner đang đăng nhập tổ chức
         /// </summary>
+        /// <summary>
+        /// Giữ khung giờ sân cho giải (vd Sân 1, 8:00 - 10:00 ngày 20/10): các ca trong khung chuyển Reserved, khách không đặt được.
+        /// Không cần xếp từng trận vào ca: chủ sân cho người chơi vào sân và nhập điểm. Ca đã có khách đặt được trả về trong conflicts.
+        /// Nhập tỷ số chung kết thì các ca chưa dùng tự trả lại
+        /// </summary>
+        [HttpPost("{id:guid}/court-blocks")]
+        [Authorize(Roles = "Owner,Admin")]
+        public async Task<IActionResult> BlockCourts(Guid id, [FromBody] TournamentCourtBlockRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
+            var res = await _courtService.BlockAsync(userId, id, request, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Bỏ giữ khung giờ sân của giải (trả ca cho khách đặt). Bỏ trống bộ lọc = mọi ca chưa tới giờ đang giữ cho giải.
+        /// Ca đã xếp cho trận chưa đá vẫn giữ cho trận đó
+        /// </summary>
+        [HttpPost("{id:guid}/court-blocks/release")]
+        [Authorize(Roles = "Owner,Admin")]
+        public async Task<IActionResult> ReleaseCourts(Guid id, [FromBody] TournamentCourtReleaseRequest? request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
+            var res = await _courtService.ReleaseAsync(userId, id, request ?? new TournamentCourtReleaseRequest(), User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Lịch sân của giải: các khung giờ đã giữ (gộp theo sân con) và các trận đã xếp sân</summary>
+        [HttpGet("{id:guid}/court-schedule")]
+        public async Task<IActionResult> GetCourtSchedule(Guid id)
+        {
+            var res = await _courtService.GetScheduleAsync(id);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpGet("my-tournaments")]
         [Authorize(Roles = "Owner")]
         public async Task<IActionResult> GetMyTournaments()

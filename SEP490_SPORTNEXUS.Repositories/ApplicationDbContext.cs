@@ -165,6 +165,17 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasConversion<string>();
 
             modelBuilder.Entity<CourtSlot>()
+                .HasOne(s => s.Tournament)
+                .WithMany()
+                .HasForeignKey(s => s.TournamentId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<CourtSlot>()
+                .HasIndex(s => new { s.CourtId, s.StartTime })
+                .IsUnique()
+                .HasFilter("\"IsDeleted\" = false");
+
+            modelBuilder.Entity<CourtSlot>()
                 .HasOne(c => c.Court)
                 .WithMany()
                 .HasForeignKey(c => c.CourtId)

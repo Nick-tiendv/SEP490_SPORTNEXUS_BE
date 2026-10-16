@@ -5,6 +5,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -1654,6 +1655,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 await _context.SaveChangesAsync();
+
+                // Trả lại các ca sân chưa tới giờ đang giữ cho trận vừa xong (đấu sớm),
+                // hoặc cho mọi trận của giải nếu đây là trận chung kết (giải đã kết thúc)
+                if (match.MatchIndex == 1) await ReleaseTournamentCourtTimeAsync(match.TournamentId);
+                else await ReleaseFutureReservedSlotsAsync(_context.BracketMatches.Where(m => m.Id == matchId));
                 await tx.CommitAsync();
 
                 {
@@ -1766,6 +1772,44 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        /// <summary>
+        /// Trả về trạng thái trống các ca chưa tới giờ đang giữ (Reserved) riêng cho các trận được chọn,
+        /// trừ ca vẫn đang được 1 trận khác chưa kết thúc giữ. Ca thuộc khung giờ của giải (TournamentId) giữ nguyên
+        /// </summary>
+        private async Task ReleaseFutureReservedSlotsAsync(IQueryable<BracketMatch> matches)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var slotIds = await matches.Where(m => m.CourtSlotId != null).Select(m => m.CourtSlotId!.Value).Distinct().ToListAsync();
+            if (slotIds.Count == 0) return;
+
+            await _context.CourtSlots
+                .Where(s => slotIds.Contains(s.Id) && s.Status == CourtSlotStatus.Reserved && s.StartTime > now && s.TournamentId == null
+                    && !_context.BracketMatches.Any(m => m.CourtSlotId == s.Id && !m.IsDeleted && m.Status != "FINISHED"
+                        && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Available));
+        }
+
+        /// <summary>
+        /// Giải (bảng đấu) kết thúc: trả mọi ca chưa tới giờ của giải - ca giữ cho từng trận và khung giờ đã giữ cho giải.
+        /// Khung giờ của giải mẹ được trả khi mọi bảng con đều đã kết thúc
+        /// </summary>
+        private async Task ReleaseTournamentCourtTimeAsync(Guid tournamentId)
+        {
+            await ReleaseFutureReservedSlotsAsync(_context.BracketMatches.Where(m => m.TournamentId == tournamentId));
+
+            var tournamentIds = new List<Guid> { tournamentId };
+            var parentId = await _context.Tournaments.Where(t => t.Id == tournamentId).Select(t => t.ParentTournamentId).FirstOrDefaultAsync();
+            if (parentId.HasValue && !await SlotHoldRules.IsTournamentActiveAsync(_context, parentId.Value))
+                tournamentIds.Add(parentId.Value);
+
+            var now = DateTimeOffset.UtcNow;
+            await _context.CourtSlots
+                .Where(s => s.TournamentId != null && tournamentIds.Contains(s.TournamentId.Value) && s.Status == CourtSlotStatus.Reserved && s.StartTime > now
+                    && !_context.BracketMatches.Any(m => m.CourtSlotId == s.Id && !m.IsDeleted && m.Status != "FINISHED"
+                        && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Available).SetProperty(x => x.TournamentId, (Guid?)null));
+        }
+
         public async Task<ApiResponse<object?>> AssignMatchCourtAsync(Guid ownerId, Guid matchId, Guid courtSlotId, bool isAdmin = false)
         {
             var match = await _context.BracketMatches
@@ -1778,16 +1822,82 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (match.Tournament.Facility.OwnerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền phân sân cho trận đấu của cơ sở này." };
 
-            var courtSlot = await _context.CourtSlots.Include(s => s.Court).FirstOrDefaultAsync(s => s.Id == courtSlotId && !s.IsDeleted);
+            if (match.Status == "FINISHED")
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Trận đấu đã kết thúc, không thể phân sân." };
+
+            if (match.CourtSlotId == courtSlotId)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Trận đấu đã được phân vào ca sân này." };
+
+            var courtSlot = await _context.CourtSlots.Include(s => s.Court)
+                .FirstOrDefaultAsync(s => s.Id == courtSlotId && !s.IsDeleted && !s.Court.IsDeleted);
             if (courtSlot == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Khung giờ / Sân đấu không tồn tại." };
 
             if (courtSlot.Court.FacilityId != match.Tournament.FacilityId)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Sân đấu được chọn không thuộc cơ sở tổ chức giải này." };
 
+            if (courtSlot.StartTime <= DateTimeOffset.UtcNow)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã bắt đầu hoặc đã qua, hãy chọn ca khác." };
+
+            bool heldByOtherMatch = await SlotHoldRules.IsHeldByMatchAsync(_context, courtSlotId, matchId);
+            // Ca nằm trong khung giờ đã giữ cho chính giải này (hoặc giải mẹ của bảng đấu)
+            bool inOwnBlock = courtSlot.Status == CourtSlotStatus.Reserved && courtSlot.TournamentId.HasValue
+                && (courtSlot.TournamentId == match.TournamentId || courtSlot.TournamentId == match.Tournament.ParentTournamentId);
+            // Khung giờ của giải khác còn đang diễn ra
+            bool blockedByOtherTournament = courtSlot.Status == CourtSlotStatus.Reserved && courtSlot.TournamentId.HasValue && !inOwnBlock
+                && await SlotHoldRules.IsTournamentActiveAsync(_context, courtSlot.TournamentId.Value);
+            // Ca Reserved còn dùng được: trong khung giờ của giải, hoặc "mồ côi" (trận / giải giữ ca đã xong hoặc bị xóa)
+            bool orphanReserved = courtSlot.Status == CourtSlotStatus.Reserved && !heldByOtherMatch && !blockedByOtherTournament;
+
+            if (blockedByOtherTournament)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Khung giờ này đã được giữ cho giải đấu khác." };
+
+            // Ca phải còn trống: không có khách đặt, không bảo trì, không bị trận khác giữ
+            if (courtSlot.Status != CourtSlotStatus.Available && !orphanReserved)
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = courtSlot.Status switch
+                    {
+                        CourtSlotStatus.Booked or CourtSlotStatus.Locking => "Ca sân đã có khách đặt, hãy chọn ca khác hoặc hủy đơn của khách trước.",
+                        CourtSlotStatus.Reserved => "Ca sân đã được giữ cho trận đấu khác.",
+                        _ => "Ca sân đang khóa / bảo trì, hãy mở lại ca hoặc chọn ca khác."
+                    }
+                };
+
+            if (heldByOtherMatch)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã được giữ cho trận đấu khác." };
+
+            var keepTournamentId = inOwnBlock ? courtSlot.TournamentId : null;
+
+            using var transaction = await _context.Database.BeginTransactionAsync();
+
+            // Giữ ca mới (cập nhật có điều kiện để 2 request cùng lúc không giữ trùng 1 ca)
+            int reserved = await _context.CourtSlots
+                .Where(s => s.Id == courtSlotId && (s.Status == CourtSlotStatus.Available || (orphanReserved && s.Status == CourtSlotStatus.Reserved)))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Reserved).SetProperty(x => x.TournamentId, keepTournamentId));
+            if (reserved == 0)
+            {
+                await transaction.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 409, Message = "Ca sân vừa được người khác đặt / giữ, hãy chọn ca khác." };
+            }
+
+            // Ca cũ: nếu thuộc khung giờ của giải thì vẫn giữ cho giải; ngược lại trả về trống khi không còn trận nào khác dùng
+            if (match.CourtSlotId.HasValue)
+            {
+                var oldSlotId = match.CourtSlotId.Value;
+                bool usedByOther = await SlotHoldRules.IsHeldByMatchAsync(_context, oldSlotId, matchId);
+                if (!usedByOther)
+                {
+                    await _context.CourtSlots
+                        .Where(s => s.Id == oldSlotId && s.Status == CourtSlotStatus.Reserved && s.TournamentId == null)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Available));
+                }
+            }
+
             match.CourtSlotId = courtSlotId;
-            _context.BracketMatches.Update(match);
             await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
 
             return new ApiResponse<object?>
             {

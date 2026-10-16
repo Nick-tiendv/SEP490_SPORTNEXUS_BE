@@ -26,7 +26,64 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int BookedSlots { get; set; }
         public int AvailableSlots { get; set; }
         public int LockedSlots { get; set; }
+        /// <summary>Ca đang giữ cho trận đấu giải</summary>
+        public int ReservedSlots { get; set; }
         public List<CalendarCourtDto> Courts { get; set; } = new();
+    }
+
+    /// <summary>Lịch nhiều ngày của cơ sở (mỗi ngày 1 phần tử trong Days)</summary>
+    public class FacilityCalendarRangeResponse
+    {
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        public int TotalSlots { get; set; }
+        public int BookedSlots { get; set; }
+        public int AvailableSlots { get; set; }
+        public int LockedSlots { get; set; }
+        public int ReservedSlots { get; set; }
+        public List<FacilityCalendarResponse> Days { get; set; } = new();
+    }
+
+    /// <summary>Lịch trống của cả cơ sở trong 1 ngày (cho người chơi chọn sân)</summary>
+    public class FacilityAvailabilityResponse
+    {
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public DateTime Date { get; set; }
+        public TimeSpan? OpenTime { get; set; }
+        public TimeSpan? CloseTime { get; set; }
+        /// <summary>Tổng số ca đặt được trong ngày</summary>
+        public int AvailableSlots { get; set; }
+        public List<AvailabilityCourtDto> Courts { get; set; } = new();
+    }
+
+    public class AvailabilityCourtDto
+    {
+        public Guid CourtId { get; set; }
+        public string CourtName { get; set; } = null!;
+        public Guid CategoryId { get; set; }
+        public string? SportName { get; set; }
+        public string Status { get; set; } = null!;
+        public decimal DefaultPrice { get; set; }
+        /// <summary>Sân con đang nhận đặt (không bảo trì / ngưng)</summary>
+        public bool IsBookable { get; set; }
+        public int AvailableSlots { get; set; }
+        public List<CourtSlotResponse> Slots { get; set; } = new();
+    }
+
+    /// <summary>Kết quả sinh ca của từng sân con khi sinh cho cả cơ sở</summary>
+    public class FacilityGenerateResultItem
+    {
+        public Guid CourtId { get; set; }
+        public string CourtName { get; set; } = null!;
+        public bool Success { get; set; }
+        public string Message { get; set; } = null!;
+        public int CreatedSlots { get; set; }
+        public int UpdatedSlots { get; set; }
+        public int SkippedSlots { get; set; }
+        public int PastSlots { get; set; }
     }
 
     public class CalendarCourtDto
@@ -45,6 +102,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? CustomerName { get; set; }
         public string? CustomerPhone { get; set; }
         public bool IsWalkIn { get; set; }
+        /// <summary>Giải đấu đang giữ khung giờ chứa ca này</summary>
+        public Guid? TournamentId { get; set; }
+        public string? TournamentName { get; set; }
+        /// <summary>Trận đấu giải đang giữ ca (Status = Reserved)</summary>
+        public Guid? MatchId { get; set; }
+        public string? MatchName { get; set; }
     }
 
     public class BulkSlotResultResponse
