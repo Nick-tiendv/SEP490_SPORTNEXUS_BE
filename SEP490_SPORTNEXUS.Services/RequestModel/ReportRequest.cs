@@ -143,5 +143,61 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// </summary>
         public bool LockSlotForMaintenance { get; set; } = false;
     }
+
+    public class AdminReportFilterRequest
+    {
+        public Guid? FacilityId { get; set; }
+        public Guid? OwnerId { get; set; }
+        public Guid? ReporterId { get; set; }
+        public Guid? TargetUserId { get; set; }
+        public string? Status { get; set; }
+        public string? TargetType { get; set; }
+        public bool? HasOwnerResponded { get; set; }
+        public DateTimeOffset? FromDate { get; set; }
+        public DateTimeOffset? ToDate { get; set; }
+        public string? SearchKeyword { get; set; }
+        public int PageIndex { get; set; } = 1;
+        public int PageSize { get; set; } = 20;
+    }
+
+    public class AdminReportStatisticsFilterRequest
+    {
+        public Guid? FacilityId { get; set; }
+        public DateTimeOffset? FromDate { get; set; }
+        public DateTimeOffset? ToDate { get; set; }
+    }
+
+    public class AdminResolveReportRequest
+    {
+        /// <summary>
+        /// Phán quyết của Admin: "REFUND" (Chấp thuận hoàn tiền cho đơn đặt sân), "RESOLVE_NO_REFUND" (Chấp thuận báo cáo & xử lý vi phạm nhưng không hoàn tiền), hoặc "REJECT" (Bác bỏ khiếu nại).
+        /// </summary>
+        public string Decision { get; set; } = "REFUND";
+
+        /// <summary>
+        /// Ghi chú / Kết luận phân xử của Admin.
+        /// </summary>
+        public string AdminNote { get; set; } = null!;
+
+        /// <summary>
+        /// Phần trăm hoàn tiền (0 - 100) khi Decision = "REFUND". Nếu để trống sẽ lấy theo mức RequestedRefundPercentage hoặc 100%.
+        /// </summary>
+        public int? RefundPercentage { get; set; }
+
+        /// <summary>
+        /// Nếu true (khi xử lý khiếu nại BOOKING), khóa ca sân sang trạng thái Maintenance.
+        /// </summary>
+        public bool LockSlotForMaintenance { get; set; } = false;
+
+        /// <summary>
+        /// Số điểm FairPlay muốn trừ của người bị báo cáo (VD: trừ 5 hoặc 10 điểm khi bùng kèo / hành vi xấu, áp dụng khi có TargetUserId).
+        /// </summary>
+        public decimal? DeductTargetUserFairPlayPoints { get; set; }
+
+        /// <summary>
+        /// Nếu true và TargetType = COMMUNITY_POST, tự động xóa mềm (IsDeleted = true) bài viết cộng đồng vi phạm.
+        /// </summary>
+        public bool DeleteCommunityPost { get; set; } = false;
+    }
 }
 

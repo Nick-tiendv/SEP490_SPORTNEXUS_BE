@@ -933,6 +933,529 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        // =========================================================================
+        // ROLE ADMIN (PART 3)
+        // =========================================================================
+
+        public async Task<ApiResponse<AdminReportListResponse>> GetAdminReportsAsync(AdminReportFilterRequest filter)
+        {
+            int pageIndex = filter.PageIndex < 1 ? 1 : filter.PageIndex;
+            int pageSize = filter.PageSize < 1 ? 20 : (filter.PageSize > 100 ? 100 : filter.PageSize);
+
+            var query = _context.SystemReports
+                .AsNoTracking()
+                .Include(r => r.Reporter)
+                .Include(r => r.Facility)
+                .Include(r => r.TargetUser)
+                .Include(r => r.ResolvedByAdmin)
+                .Include(r => r.Booking)
+                    .ThenInclude(b => b!.CourtSlot)
+                        .ThenInclude(cs => cs.Court)
+                            .ThenInclude(c => c.Facility)
+                .AsQueryable();
+
+            if (filter.FacilityId.HasValue)
+            {
+                var facId = filter.FacilityId.Value;
+                query = query.Where(r => r.FacilityId == facId ||
+                                         (r.Booking != null && r.Booking.CourtSlot.Court.FacilityId == facId));
+            }
+
+            if (filter.OwnerId.HasValue)
+            {
+                var ownId = filter.OwnerId.Value;
+                query = query.Where(r => (r.Facility != null && r.Facility.OwnerId == ownId) ||
+                                         (r.Booking != null && r.Booking.CourtSlot.Court.Facility.OwnerId == ownId));
+            }
+
+            if (filter.ReporterId.HasValue)
+            {
+                query = query.Where(r => r.ReporterId == filter.ReporterId.Value);
+            }
+
+            if (filter.TargetUserId.HasValue)
+            {
+                query = query.Where(r => r.TargetUserId == filter.TargetUserId.Value);
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.Status))
+            {
+                if (!Enum.TryParse<ReportStatus>(filter.Status.Trim(), true, out var parsedStatus))
+                {
+                    return new ApiResponse<AdminReportListResponse>
+                    {
+                        StatusCode = 400,
+                        Message = $"Trạng thái lọc không hợp lệ. Hỗ trợ: {string.Join(", ", Enum.GetNames<ReportStatus>())}"
+                    };
+                }
+                query = query.Where(r => r.Status == parsedStatus);
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.TargetType))
+            {
+                if (!Enum.TryParse<ReportTargetType>(filter.TargetType.Trim(), true, out var parsedTargetType))
+                {
+                    return new ApiResponse<AdminReportListResponse>
+                    {
+                        StatusCode = 400,
+                        Message = $"TargetType không hợp lệ. Hỗ trợ: {string.Join(", ", Enum.GetNames<ReportTargetType>())}"
+                    };
+                }
+                query = query.Where(r => r.TargetType == parsedTargetType);
+            }
+
+            if (filter.HasOwnerResponded.HasValue)
+            {
+                if (filter.HasOwnerResponded.Value)
+                {
+                    query = query.Where(r => r.OwnerRespondedAt != null || r.OwnerResponse != null);
+                }
+                else
+                {
+                    query = query.Where(r => r.OwnerRespondedAt == null && r.OwnerResponse == null);
+                }
+            }
+
+            if (filter.FromDate.HasValue)
+            {
+                query = query.Where(r => r.CreatedAt >= filter.FromDate.Value);
+            }
+
+            if (filter.ToDate.HasValue)
+            {
+                query = query.Where(r => r.CreatedAt <= filter.ToDate.Value);
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.SearchKeyword))
+            {
+                var kw = filter.SearchKeyword.Trim().ToLower();
+                query = query.Where(r =>
+                    r.Reason.ToLower().Contains(kw) ||
+                    r.Description.ToLower().Contains(kw) ||
+                    (r.Facility != null && r.Facility.Name.ToLower().Contains(kw)) ||
+                    (r.Booking != null && r.Booking.CourtSlot.Court.Facility.Name.ToLower().Contains(kw)) ||
+                    (r.Reporter != null && (
+                        r.Reporter.FullName.ToLower().Contains(kw) ||
+                        r.Reporter.Username.ToLower().Contains(kw) ||
+                        r.Reporter.Phone.ToLower().Contains(kw) ||
+                        r.Reporter.Email.ToLower().Contains(kw)
+                    )) ||
+                    (r.TargetUser != null && (
+                        r.TargetUser.FullName.ToLower().Contains(kw) ||
+                        r.TargetUser.Username.ToLower().Contains(kw) ||
+                        r.TargetUser.Phone.ToLower().Contains(kw)
+                    ))
+                );
+            }
+
+            var allMatching = await query
+                .OrderByDescending(r => r.CreatedAt)
+                .ToListAsync();
+
+            var pagedItems = allMatching
+                .Skip((pageIndex - 1) * pageSize)
+                .Take(pageSize)
+                .Select(MapToDetailResponse)
+                .ToList();
+
+            var responseData = new AdminReportListResponse
+            {
+                TotalCount = allMatching.Count,
+                PendingCount = allMatching.Count(r => r.Status == ReportStatus.PENDING),
+                OwnerRespondedCount = allMatching.Count(r => r.Status == ReportStatus.OWNER_RESPONDED),
+                ResolvedRefundedCount = allMatching.Count(r => r.Status == ReportStatus.RESOLVED_REFUNDED),
+                ResolvedNoRefundCount = allMatching.Count(r => r.Status == ReportStatus.RESOLVED_NO_REFUND),
+                RejectedCount = allMatching.Count(r => r.Status == ReportStatus.REJECTED),
+                WithdrawnCount = allMatching.Count(r => r.Status == ReportStatus.WITHDRAWN),
+                TotalRefundedAmount = allMatching.Sum(r => r.RefundedAmount ?? 0m),
+                PageIndex = pageIndex,
+                PageSize = pageSize,
+                Items = pagedItems
+            };
+
+            return new ApiResponse<AdminReportListResponse>
+            {
+                StatusCode = 200,
+                Message = "Danh sách toàn bộ đơn khiếu nại/báo cáo hệ thống đã được tải thành công.",
+                Data = responseData
+            };
+        }
+
+        public async Task<ApiResponse<AdminReportStatisticsResponse>> GetAdminReportStatisticsAsync(AdminReportStatisticsFilterRequest filter)
+        {
+            var query = _context.SystemReports
+                .AsNoTracking()
+                .Include(r => r.Facility)
+                .Include(r => r.Booking)
+                    .ThenInclude(b => b!.CourtSlot)
+                        .ThenInclude(cs => cs.Court)
+                            .ThenInclude(c => c.Facility)
+                .AsQueryable();
+
+            if (filter.FacilityId.HasValue)
+            {
+                var facId = filter.FacilityId.Value;
+                query = query.Where(r => r.FacilityId == facId ||
+                                         (r.Booking != null && r.Booking.CourtSlot.Court.FacilityId == facId));
+            }
+
+            if (filter.FromDate.HasValue)
+            {
+                query = query.Where(r => r.CreatedAt >= filter.FromDate.Value);
+            }
+
+            if (filter.ToDate.HasValue)
+            {
+                query = query.Where(r => r.CreatedAt <= filter.ToDate.Value);
+            }
+
+            var reports = await query.ToListAsync();
+
+            int total = reports.Count;
+            int pending = reports.Count(r => r.Status == ReportStatus.PENDING);
+            int ownerResponded = reports.Count(r => r.Status == ReportStatus.OWNER_RESPONDED);
+            int resolvedRefunded = reports.Count(r => r.Status == ReportStatus.RESOLVED_REFUNDED);
+            int resolvedNoRefund = reports.Count(r => r.Status == ReportStatus.RESOLVED_NO_REFUND);
+            int rejected = reports.Count(r => r.Status == ReportStatus.REJECTED);
+            int withdrawn = reports.Count(r => r.Status == ReportStatus.WITHDRAWN);
+
+            int closedCount = resolvedRefunded + resolvedNoRefund + rejected + withdrawn;
+            decimal resolutionRate = total > 0 ? Math.Round((decimal)closedCount * 100m / total, 2) : 0m;
+
+            var byTargetType = reports
+                .GroupBy(r => r.TargetType.ToString())
+                .Select(g => new ReportTargetTypeCountDto
+                {
+                    TargetType = g.Key,
+                    Count = g.Count()
+                })
+                .OrderByDescending(x => x.Count)
+                .ToList();
+
+            var byReason = reports
+                .GroupBy(r => r.Reason)
+                .Select(g => new ReportReasonCountDto
+                {
+                    Reason = g.Key,
+                    Count = g.Count()
+                })
+                .OrderByDescending(x => x.Count)
+                .Take(10)
+                .ToList();
+
+            var topFacilities = reports
+                .Select(r => new
+                {
+                    Report = r,
+                    Facility = r.Facility ?? r.Booking?.CourtSlot?.Court?.Facility
+                })
+                .Where(x => x.Facility != null)
+                .GroupBy(x => x.Facility!.Id)
+                .Select(g =>
+                {
+                    var fac = g.First().Facility!;
+                    return new TopReportedFacilityDto
+                    {
+                        FacilityId = fac.Id,
+                        FacilityName = fac.Name,
+                        OwnerId = fac.OwnerId,
+                        TotalReportCount = g.Count(),
+                        PendingOrRespondedCount = g.Count(x => x.Report.Status == ReportStatus.PENDING || x.Report.Status == ReportStatus.OWNER_RESPONDED),
+                        ResolvedRefundedCount = g.Count(x => x.Report.Status == ReportStatus.RESOLVED_REFUNDED),
+                        TotalRefundedAmount = g.Sum(x => x.Report.RefundedAmount ?? 0m)
+                    };
+                })
+                .OrderByDescending(x => x.TotalReportCount)
+                .Take(10)
+                .ToList();
+
+            var stats = new AdminReportStatisticsResponse
+            {
+                TotalReports = total,
+                PendingReports = pending,
+                OwnerRespondedReports = ownerResponded,
+                ResolvedRefundedReports = resolvedRefunded,
+                ResolvedNoRefundReports = resolvedNoRefund,
+                RejectedReports = rejected,
+                WithdrawnReports = withdrawn,
+                ResolutionRatePercent = resolutionRate,
+                TotalDisputeRefundAmount = reports.Sum(r => r.RefundedAmount ?? 0m),
+                ByTargetType = byTargetType,
+                ByReason = byReason,
+                TopReportedFacilities = topFacilities
+            };
+
+            return new ApiResponse<AdminReportStatisticsResponse>
+            {
+                StatusCode = 200,
+                Message = "Thống kê khiếu nại/báo cáo toàn hệ thống đã được tải thành công.",
+                Data = stats
+            };
+        }
+
+        public async Task<ApiResponse<ReportDetailResponse?>> GetAdminReportDetailAsync(Guid reportId)
+        {
+            var report = await _context.SystemReports
+                .AsNoTracking()
+                .Include(r => r.Reporter)
+                .Include(r => r.Facility)
+                .Include(r => r.TargetUser)
+                .Include(r => r.ResolvedByAdmin)
+                .Include(r => r.Booking)
+                    .ThenInclude(b => b!.CourtSlot)
+                        .ThenInclude(cs => cs.Court)
+                            .ThenInclude(c => c.Facility)
+                .FirstOrDefaultAsync(r => r.Id == reportId);
+
+            if (report == null)
+            {
+                return new ApiResponse<ReportDetailResponse?>
+                {
+                    StatusCode = 404,
+                    Message = "Không tìm thấy đơn báo cáo/khiếu nại."
+                };
+            }
+
+            return new ApiResponse<ReportDetailResponse?>
+            {
+                StatusCode = 200,
+                Message = "Chi tiết đơn khiếu nại đã được tải thành công.",
+                Data = MapToDetailResponse(report)
+            };
+        }
+
+        public async Task<ApiResponse<object?>> AdminResolveReportAsync(Guid adminId, Guid reportId, AdminResolveReportRequest request)
+        {
+            if (string.IsNullOrWhiteSpace(request.AdminNote))
+            {
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Vui lòng nhập kết luận / ghi chú phân xử của Admin (AdminNote)."
+                };
+            }
+
+            string decision = (request.Decision ?? "REFUND").Trim().ToUpperInvariant();
+            if (decision != "REFUND" && decision != "RESOLVE_NO_REFUND" && decision != "REJECT")
+            {
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = "Decision không hợp lệ. Chỉ hỗ trợ: REFUND, RESOLVE_NO_REFUND, REJECT."
+                };
+            }
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var report = await _context.SystemReports
+                    .Include(r => r.Facility)
+                    .Include(r => r.TargetUser)
+                    .Include(r => r.Booking)
+                        .ThenInclude(b => b!.CourtSlot)
+                            .ThenInclude(cs => cs.Court)
+                                .ThenInclude(c => c.Facility)
+                    .Include(r => r.Booking)
+                        .ThenInclude(b => b!.Participants)
+                    .FirstOrDefaultAsync(r => r.Id == reportId);
+
+                if (report == null)
+                {
+                    return new ApiResponse<object?>
+                    {
+                        StatusCode = 404,
+                        Message = "Không tìm thấy đơn báo cáo/khiếu nại."
+                    };
+                }
+
+                if (report.Status != ReportStatus.PENDING && report.Status != ReportStatus.OWNER_RESPONDED)
+                {
+                    return new ApiResponse<object?>
+                    {
+                        StatusCode = 400,
+                        Message = $"Đơn khiếu nại này đã được giải quyết hoặc đã đóng trước đó (Trạng thái hiện tại: {report.Status})."
+                    };
+                }
+
+                string oldStatus = report.Status.ToString();
+                decimal refundedAmount = 0m;
+                int appliedRefundPct = 0;
+                decimal deductedFairPlay = 0m;
+                bool postDeleted = false;
+
+                if (decision == "REFUND")
+                {
+                    if (report.TargetType != ReportTargetType.BOOKING || report.Booking == null)
+                    {
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = "Phán quyết REFUND (hoàn tiền) chỉ áp dụng cho khiếu nại gắn với đơn đặt sân (TargetType = BOOKING). Với các báo cáo khác vui lòng chọn RESOLVE_NO_REFUND hoặc REJECT."
+                        };
+                    }
+
+                    appliedRefundPct = request.RefundPercentage ?? report.RequestedRefundPercentage ?? 100;
+                    if (appliedRefundPct < 1 || appliedRefundPct > 100)
+                    {
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = "RefundPercentage phải nằm trong khoảng từ 1 đến 100 khi chọn Decision = REFUND."
+                        };
+                    }
+
+                    refundedAmount = await ExecuteBookingRefundForReportAsync(
+                        report.Booking,
+                        adminId,
+                        appliedRefundPct,
+                        $"[Admin phân xử khiếu nại #{report.Id}] {request.AdminNote.Trim()}",
+                        "REFUNDED_BY_ADMIN_REPORT",
+                        request.LockSlotForMaintenance
+                    );
+
+                    report.Status = ReportStatus.RESOLVED_REFUNDED;
+                    report.AppliedRefundPercentage = appliedRefundPct;
+                    report.RefundedAmount = refundedAmount;
+                }
+                else if (decision == "RESOLVE_NO_REFUND")
+                {
+                    report.Status = ReportStatus.RESOLVED_NO_REFUND;
+                    report.AppliedRefundPercentage = 0;
+                    report.RefundedAmount = 0m;
+
+                    if (request.LockSlotForMaintenance && report.Booking?.CourtSlot != null)
+                    {
+                        report.Booking.CourtSlot.Status = CourtSlotStatus.Maintenance;
+                    }
+                }
+                else // REJECT
+                {
+                    report.Status = ReportStatus.REJECTED;
+                    report.AppliedRefundPercentage = 0;
+                    report.RefundedAmount = 0m;
+                }
+
+                // Optional penalty: deduct FairPlayScore from TargetUser if decision != REJECT
+                if (decision != "REJECT" && request.DeductTargetUserFairPlayPoints.HasValue && request.DeductTargetUserFairPlayPoints.Value > 0 && report.TargetUser != null)
+                {
+                    deductedFairPlay = request.DeductTargetUserFairPlayPoints.Value;
+                    report.TargetUser.FairPlayScore = Math.Max(0m, report.TargetUser.FairPlayScore - deductedFairPlay);
+                }
+
+                // Optional action: soft-delete CommunityPost if TargetType == COMMUNITY_POST and DeleteCommunityPost == true
+                if (decision != "REJECT" && request.DeleteCommunityPost && report.TargetType == ReportTargetType.COMMUNITY_POST && report.TargetObjectId.HasValue)
+                {
+                    var post = await _context.CommunityPosts.FirstOrDefaultAsync(p => p.Id == report.TargetObjectId.Value);
+                    if (post != null && !post.IsDeleted)
+                    {
+                        post.IsDeleted = true;
+                        postDeleted = true;
+                    }
+                }
+
+                report.AdminNote = request.AdminNote.Trim();
+                report.ResolvedByAdminId = adminId;
+                report.ResolvedAt = DateTimeOffset.UtcNow;
+                report.UpdatedAt = DateTimeOffset.UtcNow;
+
+                // Notify Reporter (Player)
+                string reporterNotificationTitle = decision switch
+                {
+                    "REFUND" => "Khiếu nại của bạn đã được Admin chấp thuận hoàn tiền",
+                    "RESOLVE_NO_REFUND" => "Báo cáo/khiếu nại của bạn đã được Admin xử lý",
+                    _ => "Đơn khiếu nại/báo cáo của bạn đã bị từ chối"
+                };
+
+                string reporterNotificationBody = decision switch
+                {
+                    "REFUND" => $"Admin đã ra phán quyết hoàn {appliedRefundPct}% ({refundedAmount:N0}đ) vào ví của bạn cho đơn khiếu nại #{report.Id}. Kết luận: {report.AdminNote}",
+                    "RESOLVE_NO_REFUND" => $"Admin đã xác nhận và xử lý vi phạm cho báo cáo #{report.Id}. Kết luận: {report.AdminNote}",
+                    _ => $"Sau khi đối chiếu bằng chứng, Admin đã bác bỏ đơn khiếu nại #{report.Id}. Lý do: {report.AdminNote}"
+                };
+
+                _context.NotificationLogs.Add(new NotificationLog
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = report.ReporterId,
+                    Title = reporterNotificationTitle,
+                    Body = reporterNotificationBody,
+                    Type = "REPORT",
+                    IsRead = false,
+                    CreatedAt = DateTimeOffset.UtcNow
+                });
+
+                // Notify CourtOwner if applicable
+                var facilityOwnerId = report.Facility?.OwnerId ?? report.Booking?.CourtSlot?.Court?.Facility?.OwnerId;
+                if (facilityOwnerId.HasValue && facilityOwnerId.Value != report.ReporterId)
+                {
+                    _context.NotificationLogs.Add(new NotificationLog
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = facilityOwnerId.Value,
+                        Title = $"Kết quả phân xử khiếu nại từ Admin ({report.Status})",
+                        Body = $"Đơn khiếu nại #{report.Id} tại cụm sân của bạn đã được Admin xử lý với trạng thái {report.Status}. Kết luận: {report.AdminNote}",
+                        Type = "REPORT",
+                        IsRead = false,
+                        CreatedAt = DateTimeOffset.UtcNow
+                    });
+                }
+
+                // Record AuditLog
+                _context.AuditLogs.Add(new AuditLog
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = adminId,
+                    Action = $"ADMIN_RESOLVE_REPORT_{decision}",
+                    TableName = "SystemReports",
+                    OldValues = JsonSerializer.Serialize(new { ReportId = report.Id, Status = oldStatus }),
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        ReportId = report.Id,
+                        Status = report.Status.ToString(),
+                        AppliedRefundPercentage = report.AppliedRefundPercentage,
+                        RefundedAmount = report.RefundedAmount,
+                        DeductedFairPlayPoints = deductedFairPlay,
+                        CommunityPostDeleted = postDeleted,
+                        AdminNote = report.AdminNote
+                    }),
+                    CreatedAt = DateTimeOffset.UtcNow
+                });
+
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = $"Admin đã phân xử đơn khiếu nại thành công (Trạng thái: {report.Status}).",
+                    Data = new
+                    {
+                        ReportId = report.Id,
+                        BookingId = report.BookingId,
+                        Decision = decision,
+                        Status = report.Status.ToString(),
+                        AppliedRefundPercentage = report.AppliedRefundPercentage,
+                        RefundedAmount = report.RefundedAmount,
+                        DeductedFairPlayPoints = deductedFairPlay,
+                        CommunityPostDeleted = postDeleted,
+                        AdminNote = report.AdminNote,
+                        ResolvedByAdminId = adminId,
+                        ResolvedAt = report.ResolvedAt
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 500,
+                    Message = "Lỗi hệ thống khi Admin xử lý khiếu nại: " + ex.Message,
+                    Data = null
+                };
+            }
+        }
+
         private async Task<decimal> ExecuteBookingRefundForReportAsync(
             Booking booking,
             Guid actorId,
