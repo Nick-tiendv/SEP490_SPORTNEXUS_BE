@@ -77,12 +77,23 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 
 ## 5. Tổ chức Giải đấu (Tournament), Đội thi đấu (Team) & Trận đấu (Match)
 - **TeamController**:
-  - `POST /api/v1/teams`: Tạo đội thi đấu mới.
+  - `POST /api/v1/teams`: Tạo đội thi đấu mới (người trong `memberAccountIds` / `memberPhones` nhận lời mời, không bị thêm thẳng).
+  - `GET /api/v1/teams?keyword=`: Tìm kiếm đội theo tên đội / tên đội trưởng (phân trang).
   - `GET /api/v1/teams/my-teams`: Lấy danh sách các đội của tôi (làm đội trưởng hoặc thành viên).
   - `GET /api/v1/teams/{id}`: Xem chi tiết đội và danh sách thành viên.
+  - `PUT /api/v1/teams/{id}`: (Đội trưởng) Sửa tên, mô tả, logo.
+  - `DELETE /api/v1/teams/{id}`: (Đội trưởng) Giải tán đội — bị chặn nếu đội đang tham gia giải chưa kết thúc.
+  - `POST /api/v1/teams/{id}/logo`: (Đội trưởng) Upload logo (multipart, field `file`).
+  - `PUT /api/v1/teams/{id}/captain`: (Đội trưởng) Chuyển quyền đội trưởng cho thành viên khác.
   - `GET /api/v1/teams/{id}/members`: Lấy danh sách thành viên trong đội.
-  - `POST /api/v1/teams/{id}/members`: Đội trưởng thêm thành viên qua accountId hoặc phone.
-  - `DELETE /api/v1/teams/{id}/members/{accountId}`: Xóa thành viên khỏi đội hoặc thành viên tự rời đội.
+  - `DELETE /api/v1/teams/{id}/members/{accountId}`: (Đội trưởng) Xóa thành viên khỏi đội.
+  - `POST /api/v1/teams/{id}/leave`: Thành viên rời đội.
+  - `GET /api/v1/teams/{id}/tournaments`: Lịch sử giải đấu của đội.
+  - `POST /api/v1/teams/{id}/invitations`: (Đội trưởng) Mời thành viên qua accountId hoặc phone (hết hạn sau 7 ngày).
+  - `GET /api/v1/teams/{id}/invitations`: (Đội trưởng) Xem lời mời đội đã gửi.
+  - `GET /api/v1/teams/invitations/me`: Lời mời tôi nhận được.
+  - `POST /api/v1/teams/invitations/{invitationId}/accept` | `/decline`: Chấp nhận / từ chối lời mời.
+  - `DELETE /api/v1/teams/invitations/{invitationId}`: (Đội trưởng) Hủy lời mời đang chờ.
 - **TournamentController**:
   - `POST /api/v1/tournaments`: (Owner) Tạo giải đấu mẹ kèm các bảng con & cơ cấu giải thưởng.
   - `GET /api/v1/tournaments/my-tournaments`: (Owner) Danh sách các giải do cơ sở tôi tổ chức.

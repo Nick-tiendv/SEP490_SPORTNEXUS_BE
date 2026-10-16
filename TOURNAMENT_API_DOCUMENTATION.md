@@ -62,7 +62,7 @@ stateDiagram-v2
 
 ## Nhóm 1: Quản lý Đội thi đấu (Team & Members)
 
-> Dành cho thể thức thi đấu Đội / Đôi cố định (`PREMADE_TEAMS`). Đội trưởng tạo Team và add các thành viên trước khi đăng ký giải.
+> Dành cho thể thức thi đấu Đội / Đôi cố định (`PREMADE_TEAMS`). Đội trưởng tạo Team và **mời** thành viên; người được mời phải chấp nhận mới trở thành thành viên. Hoàn tất đội trước khi đăng ký giải.
 
 ### 1.1. Tạo đội mới
 - **Endpoint**: `POST /api/v1/teams`
@@ -115,22 +115,49 @@ stateDiagram-v2
 - **Endpoint**: `GET /api/v1/teams/{id}/members`
 - **Quyền**: `Public` / `Authorize`
 
-### 1.5. Đội trưởng thêm thành viên vào đội
-- **Endpoint**: `POST /api/v1/teams/{id}/members`
-- **Quyền**: `Authorize` (Chỉ Đội trưởng `CreatedById` mới có quyền)
-- **Request Body** (Truyền `accountId` HOẶC `phone`):
+### 1.5. Mời thành viên vào đội
+> API thêm thẳng thành viên `POST /api/v1/teams/{id}/members` **đã bị bỏ**. Thành viên chỉ vào đội qua lời mời.
+
+- **Gửi lời mời**: `POST /api/v1/teams/{id}/invitations` — `Authorize` (chỉ Đội trưởng)
 ```json
 {
   "accountId": "8c9f52a1-...",
-  "phone": "0912345678"
+  "phone": "0912345678",
+  "message": "Vào đội đánh giải cuối tuần nhé"
 }
 ```
-- **Response** (`200 OK`): Báo thêm thành viên thành công (tự động chặn nếu thành viên đã có trong đội).
+  - Truyền `accountId` HOẶC `phone`. Lời mời hết hạn sau **7 ngày**, người được mời nhận thông báo.
+  - Lỗi: tài khoản bị khóa (`400`), đã là thành viên (`400`), đang có lời mời chờ (`409`), đội đã đủ **20** thành viên (`400`).
+- **Lời mời tôi nhận được**: `GET /api/v1/teams/invitations/me?status=PENDING`
+- **Lời mời đội đã gửi** (Đội trưởng): `GET /api/v1/teams/{id}/invitations?status=ALL`
+  - `status`: `ALL` | `PENDING` | `ACCEPTED` | `DECLINED` | `CANCELLED` | `EXPIRED`
+- **Chấp nhận**: `POST /api/v1/teams/invitations/{invitationId}/accept` → trả về thông tin đội.
+- **Từ chối**: `POST /api/v1/teams/invitations/{invitationId}/decline`
+- **Hủy lời mời** (Đội trưởng): `DELETE /api/v1/teams/invitations/{invitationId}`
 
-### 1.6. Xóa thành viên khỏi đội / Tự rời đội
+### 1.6. Xóa thành viên khỏi đội
 - **Endpoint**: `DELETE /api/v1/teams/{id}/members/{accountId}`
-- **Quyền**: `Authorize` (Đội trưởng xóa thành viên, HOẶC thành viên tự rời đội)
-- **Response** (`200 OK`): Báo xóa/rời đội thành công.
+- **Quyền**: `Authorize` (Đội trưởng)
+- **Lưu ý**: bị chặn khi đội đang tham gia giải chưa kết thúc (`OPEN` / `IN_PROGRESS`).
+
+### 1.7. Rời đội
+- **Endpoint**: `POST /api/v1/teams/{id}/leave`
+- **Quyền**: `Authorize` (Thành viên)
+- **Lưu ý**: Đội trưởng phải chuyển quyền trước (mục 1.9); bị chặn khi đội đang tham gia giải chưa kết thúc.
+
+### 1.8. Sửa / Giải tán đội / Đổi logo
+- **Sửa**: `PUT /api/v1/teams/{id}` — body `{ "name", "description", "logoUrl" }` (gửi field nào sửa field đó)
+- **Giải tán**: `DELETE /api/v1/teams/{id}` — bị chặn khi đội đang tham gia giải chưa kết thúc; lời mời đang chờ bị hủy theo.
+- **Upload logo**: `POST /api/v1/teams/{id}/logo` — `multipart/form-data`, field `file` (JPG/PNG/WEBP, tối đa 5MB)
+- **Quyền**: chỉ Đội trưởng.
+
+### 1.9. Chuyển quyền đội trưởng
+- **Endpoint**: `PUT /api/v1/teams/{id}/captain`
+- **Request Body**: `{ "newCaptainId": "..." }` (phải là thành viên hiện tại, tài khoản đang hoạt động)
+
+### 1.10. Tìm kiếm đội & lịch sử giải
+- **Tìm kiếm**: `GET /api/v1/teams?keyword=&page=1&pageSize=10` (Public)
+- **Lịch sử giải đấu của đội**: `GET /api/v1/teams/{id}/tournaments` (Public; giải đang diễn ra hiển thị trước)
 
 ---
 
