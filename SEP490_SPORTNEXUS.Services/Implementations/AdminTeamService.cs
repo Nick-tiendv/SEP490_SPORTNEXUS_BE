@@ -215,7 +215,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
 
             await NotifySafelyAsync(team.CreatedById, "Đội của bạn đã bị khóa",
-                $"Đội \"{team.Name}\" đã bị Quản trị viên khóa. Lý do: {team.LockedReason}. Đội không thể đăng ký giải, mời thành viên hoặc sửa thông tin cho tới khi được mở khóa.");
+                $"Đội \"{team.Name}\" đã bị Quản trị viên khóa. Lý do: {team.LockedReason}. Đội không thể đăng ký giải, mời thành viên hoặc sửa thông tin cho tới khi được mở khóa.", NotificationReferenceTypes.Team, team.Id);
 
             var res = await GetTeamDetailAsync(teamId);
             res.Message = pending.Count > 0 ? $"Đã khóa đội và hủy {pending.Count} lời mời đang chờ." : "Đã khóa đội.";
@@ -235,7 +235,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             team.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
-            await NotifySafelyAsync(team.CreatedById, "Đội của bạn đã được mở khóa", $"Đội \"{team.Name}\" đã được Quản trị viên mở khóa và hoạt động bình thường trở lại.");
+            await NotifySafelyAsync(team.CreatedById, "Đội của bạn đã được mở khóa", $"Đội \"{team.Name}\" đã được Quản trị viên mở khóa và hoạt động bình thường trở lại.", NotificationReferenceTypes.Team, team.Id);
 
             var res = await GetTeamDetailAsync(teamId);
             res.Message = "Đã mở khóa đội.";
@@ -266,17 +266,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var reason = string.IsNullOrWhiteSpace(request?.Reason) ? "" : $" Lý do: {request!.Reason!.Trim()}";
             foreach (var m in members)
-                await NotifySafelyAsync(m.AccountId, "Đội đã bị giải tán", $"Đội \"{team.Name}\" đã bị Quản trị viên giải tán.{reason}");
+                await NotifySafelyAsync(m.AccountId, "Đội đã bị giải tán", $"Đội \"{team.Name}\" đã bị Quản trị viên giải tán.{reason}", NotificationReferenceTypes.Team, team.Id);
 
             return new ApiResponse<object?> { StatusCode = 200, Message = "Đã giải tán đội." };
         }
 
-        private async Task NotifySafelyAsync(Guid userId, string title, string body)
+        private async Task NotifySafelyAsync(Guid userId, string title, string body, string? referenceType = null, Guid? referenceId = null)
         {
             // Thông báo là phụ: lỗi gửi thông báo không làm hỏng thao tác quản trị
             try
             {
-                await _notificationService.SendAndLogNotificationAsync(userId, title, body, "TEAM_MODERATION");
+                await _notificationService.SendAndLogNotificationAsync(userId, title, body, "TEAM_MODERATION", referenceType, referenceId);
             }
             catch (Exception ex)
             {

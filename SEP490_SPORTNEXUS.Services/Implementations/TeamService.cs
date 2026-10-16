@@ -108,7 +108,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await tx.CommitAsync();
 
                 foreach (var inviteeId in inviteeIds)
-                    await NotifySafelyAsync(inviteeId, "Lời mời tham gia đội", $"Bạn được mời tham gia đội \"{team.Name}\". Lời mời hết hạn sau {InvitationExpiryDays} ngày.");
+                    await NotifySafelyAsync(inviteeId, "Lời mời tham gia đội", $"Bạn được mời tham gia đội \"{team.Name}\". Lời mời hết hạn sau {InvitationExpiryDays} ngày.", NotificationReferenceTypes.Team, team.Id);
 
                 // Tài khoản không tìm thấy, bị khóa hoặc là chính đội trưởng sẽ bị bỏ qua
                 bool hasSkipped = requestedIds.Any(id => found.All(a => a.Id != id))
@@ -273,7 +273,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             member.IsDeleted = true;
             await _context.SaveChangesAsync();
 
-            await NotifySafelyAsync(accountId, "Bạn đã bị xóa khỏi đội", $"Đội trưởng đã xóa bạn khỏi đội \"{team.Name}\".");
+            await NotifySafelyAsync(accountId, "Bạn đã bị xóa khỏi đội", $"Đội trưởng đã xóa bạn khỏi đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
             return new ApiResponse<object?> { StatusCode = 200, Message = "Xóa thành viên khỏi đội thành công." };
         }
 
@@ -297,7 +297,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
 
             var leaverName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
-            await NotifySafelyAsync(team.CreatedById, "Thành viên rời đội", $"{leaverName} đã rời khỏi đội \"{team.Name}\".");
+            await NotifySafelyAsync(team.CreatedById, "Thành viên rời đội", $"{leaverName} đã rời khỏi đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
             return new ApiResponse<object?> { StatusCode = 200, Message = "Bạn đã rời khỏi đội." };
         }
 
@@ -364,7 +364,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
 
             foreach (var m in members.Where(m => m.AccountId != captainUserId))
-                await NotifySafelyAsync(m.AccountId, "Đội đã giải tán", $"Đội \"{team.Name}\" đã được đội trưởng giải tán.");
+                await NotifySafelyAsync(m.AccountId, "Đội đã giải tán", $"Đội \"{team.Name}\" đã được đội trưởng giải tán.", NotificationReferenceTypes.Team, team.Id);
 
             return new ApiResponse<object?> { StatusCode = 200, Message = "Đã giải tán đội." };
         }
@@ -393,7 +393,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             team.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
-            await NotifySafelyAsync(request.NewCaptainId, "Bạn đã trở thành đội trưởng", $"Bạn đã được chuyển giao quyền đội trưởng của đội \"{team.Name}\".");
+            await NotifySafelyAsync(request.NewCaptainId, "Bạn đã trở thành đội trưởng", $"Bạn đã được chuyển giao quyền đội trưởng của đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
 
             var res = await GetTeamDetailAsync(teamId);
             res.Message = "Chuyển quyền đội trưởng thành công.";
@@ -558,7 +558,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context.TeamInvitations.Add(invitation);
             await _context.SaveChangesAsync();
 
-            await NotifySafelyAsync(target.Id, "Lời mời tham gia đội", $"Bạn được mời tham gia đội \"{team.Name}\". Lời mời hết hạn sau {InvitationExpiryDays} ngày.");
+            await NotifySafelyAsync(target.Id, "Lời mời tham gia đội", $"Bạn được mời tham gia đội \"{team.Name}\". Lời mời hết hạn sau {InvitationExpiryDays} ngày.", NotificationReferenceTypes.TeamInvitation, invitation.Id);
 
             var data = await LoadInvitationAsync(invitation.Id);
             return new ApiResponse<TeamInvitationResponse?> { StatusCode = 201, Message = "Đã gửi lời mời.", Data = data };
@@ -622,7 +622,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
 
             var inviteeName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
-            await NotifySafelyAsync(team.CreatedById, "Lời mời đã được chấp nhận", $"{inviteeName} đã tham gia đội \"{team.Name}\".");
+            await NotifySafelyAsync(team.CreatedById, "Lời mời đã được chấp nhận", $"{inviteeName} đã tham gia đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
 
             var res = await GetTeamDetailAsync(team.Id);
             res.Message = $"Bạn đã tham gia đội \"{team.Name}\".";
@@ -639,7 +639,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
 
             var inviteeName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
-            await NotifySafelyAsync(invitation.Team.CreatedById, "Lời mời bị từ chối", $"{inviteeName} đã từ chối lời mời vào đội \"{invitation.Team.Name}\".");
+            await NotifySafelyAsync(invitation.Team.CreatedById, "Lời mời bị từ chối", $"{inviteeName} đã từ chối lời mời vào đội \"{invitation.Team.Name}\".", NotificationReferenceTypes.Team, invitation.Team.Id);
 
             return new ApiResponse<object?> { StatusCode = 200, Message = "Đã từ chối lời mời." };
         }
@@ -759,12 +759,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             RespondedAt = i.RespondedAt
         };
 
-        private async Task NotifySafelyAsync(Guid userId, string title, string body)
+        private async Task NotifySafelyAsync(Guid userId, string title, string body, string? referenceType = null, Guid? referenceId = null)
         {
             // Thông báo là phụ: lỗi gửi thông báo không làm hỏng thao tác chính
             try
             {
-                await _notificationService.SendAndLogNotificationAsync(userId, title, body, "TEAM");
+                await _notificationService.SendAndLogNotificationAsync(userId, title, body, "TEAM", referenceType, referenceId);
             }
             catch (Exception ex)
             {

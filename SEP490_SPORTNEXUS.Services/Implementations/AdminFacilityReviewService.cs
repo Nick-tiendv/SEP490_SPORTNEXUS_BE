@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -208,7 +209,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
 
             await NotifySafelyAsync(review.UserId, "Đánh giá của bạn đã bị ẩn",
-                $"Đánh giá của bạn tại \"{review.Facility.Name}\" đã bị Quản trị viên ẩn. Lý do: {review.HiddenReason}");
+                $"Đánh giá của bạn tại \"{review.Facility.Name}\" đã bị Quản trị viên ẩn. Lý do: {review.HiddenReason}", NotificationReferenceTypes.FacilityReview, review.Id);
 
             return await ReloadAsync(reviewId, "Đã ẩn đánh giá.");
         }
@@ -228,17 +229,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
 
             await NotifySafelyAsync(review.UserId, "Đánh giá của bạn đã được hiển thị lại",
-                $"Đánh giá của bạn tại \"{review.Facility.Name}\" đã được Quản trị viên hiển thị lại.");
+                $"Đánh giá của bạn tại \"{review.Facility.Name}\" đã được Quản trị viên hiển thị lại.", NotificationReferenceTypes.FacilityReview, review.Id);
 
             return await ReloadAsync(reviewId, "Đã hiển thị lại đánh giá.");
         }
 
-        private async Task NotifySafelyAsync(Guid userId, string title, string body)
+        private async Task NotifySafelyAsync(Guid userId, string title, string body, string? referenceType = null, Guid? referenceId = null)
         {
             // Thông báo là phụ: lỗi gửi thông báo không làm hỏng thao tác kiểm duyệt
             try
             {
-                await _notificationService.SendAndLogNotificationAsync(userId, title, body, "REVIEW_MODERATION");
+                await _notificationService.SendAndLogNotificationAsync(userId, title, body, "REVIEW_MODERATION", referenceType, referenceId);
             }
             catch (Exception ex)
             {

@@ -68,6 +68,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
             modelBuilder.Entity<Role>()
                 .HasIndex(r => r.Name)
                 .IsUnique();
+            modelBuilder.Entity<NotificationLog>()
+                .HasIndex(n => new { n.UserId, n.IsRead, n.CreatedAt });
+
             modelBuilder.Entity<Account>()
                 .HasIndex(a => a.Username)
                 .IsUnique();

@@ -85,7 +85,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             + (result.ChargedFromHost > 0 ? $" (trong đó {result.ChargedFromHost:N0}đ trừ từ ví của bạn vì đã được chuyển cho bạn trước đó)" : " từ tiền đang tạm giữ")
                             + $". Lý do: {reason}"
                         : $"{cancelledBy} {what} bạn tham gia." + (amount > 0 ? $" Bạn được hoàn {amount:N0}đ." : "") + $" Lý do: {reason}";
-                    await notificationService.SendAndLogNotificationAsync(userId, "Kèo đã bị hủy", body, "LFG");
+                    await notificationService.SendAndLogNotificationAsync(userId, "Kèo đã bị hủy", body, "LFG", NotificationReferenceTypes.LfgCard, result.CardId);
                 }
                 catch (Exception ex)
                 {

@@ -287,7 +287,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             if (post.AuthorId != userId && reaction == null)
-                await NotifySafelyAsync(post.AuthorId, "Có người thích bài viết của bạn", $"{await GetNameAsync(userId)} đã thích bài viết của bạn.");
+                await NotifySafelyAsync(post.AuthorId, "Có người thích bài viết của bạn", $"{await GetNameAsync(userId)} đã thích bài viết của bạn.", NotificationReferenceTypes.CommunityPost, postId);
 
             return new ApiResponse<object?> { StatusCode = 200, Message = "Đã thích bài viết.", Data = new { likeCount = await CountLikesAsync(postId) } };
         }
@@ -373,9 +373,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var name = await GetNameAsync(userId);
             if (post.AuthorId != userId)
-                await NotifySafelyAsync(post.AuthorId, "Bình luận mới", $"{name} đã bình luận bài viết của bạn.");
+                await NotifySafelyAsync(post.AuthorId, "Bình luận mới", $"{name} đã bình luận bài viết của bạn.", NotificationReferenceTypes.CommunityPost, postId);
             if (parentAuthorId.HasValue && parentAuthorId != userId && parentAuthorId != post.AuthorId)
-                await NotifySafelyAsync(parentAuthorId.Value, "Có người trả lời bình luận", $"{name} đã trả lời bình luận của bạn.");
+                await NotifySafelyAsync(parentAuthorId.Value, "Có người trả lời bình luận", $"{name} đã trả lời bình luận của bạn.", NotificationReferenceTypes.CommunityPost, postId);
 
             var data = await _context.PostComments.AsNoTracking().Where(c => c.Id == comment.Id).Select(ToCommentResponse(userId)).FirstAsync();
             return new ApiResponse<CommentResponse?> { StatusCode = 201, Message = "Đã bình luận.", Data = data };
@@ -460,12 +460,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private Task<string?> GetNameAsync(Guid userId) =>
             _context.Accounts.Where(a => a.Id == userId).Select(a => (string?)a.FullName).FirstOrDefaultAsync();
 
-        private async Task NotifySafelyAsync(Guid userId, string title, string body)
+        private async Task NotifySafelyAsync(Guid userId, string title, string body, string? referenceType = null, Guid? referenceId = null)
         {
             // Thông báo là phụ: lỗi gửi thông báo không làm hỏng thao tác chính
             try
             {
-                await _notificationService.SendAndLogNotificationAsync(userId, title, body, "COMMUNITY");
+                await _notificationService.SendAndLogNotificationAsync(userId, title, body, "COMMUNITY", referenceType, referenceId);
             }
             catch (Exception ex)
             {

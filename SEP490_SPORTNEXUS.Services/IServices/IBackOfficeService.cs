@@ -8,11 +8,4 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     {
         Task<ApiResponse<object?>> ProcessWebhookAsync(string gateway, string signature, string rawPayload);
     }
-
-    public interface INotificationService
-    {
-        Task SendAndLogNotificationAsync(Guid userId, string title, string body, string type);
-        Task<ApiResponse<object?>> GetUserNotificationsAsync(Guid userId);
-        Task<ApiResponse<object?>> MarkAsReadAsync(Guid notificationId);
-    }
 }

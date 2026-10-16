@@ -22,31 +22,4 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
     }
-
-    [Route("api/v1/notifications")]
-    [ApiController]
-    public class NotificationController : ControllerBase
-    {
-        private readonly INotificationService _service;
-        public NotificationController(INotificationService service) { _service = service; }
-
-        [HttpGet]
-        [Authorize]
-        public async Task<IActionResult> GetMyNotifications()
-        {
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
-
-            var res = await _service.GetUserNotificationsAsync(userId);
-            return StatusCode(res.StatusCode, res);
-        }
-
-        [HttpPut("{id}/read")]
-        [Authorize]
-        public async Task<IActionResult> MarkRead(Guid id)
-        {
-            var res = await _service.MarkAsReadAsync(id);
-            return StatusCode(res.StatusCode, res);
-        }
-    }
 }

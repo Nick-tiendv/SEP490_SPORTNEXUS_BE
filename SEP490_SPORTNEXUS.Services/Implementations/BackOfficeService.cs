@@ -35,32 +35,4 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
     }
-
-    public class NotificationService : INotificationService
-    {
-        private readonly ApplicationDbContext _context;
-        public NotificationService(ApplicationDbContext context) { _context = context; }
-
-        public async Task SendAndLogNotificationAsync(Guid userId, string title, string body, string type)
-        {
-            var notif = new NotificationLog { Id = Guid.NewGuid(), UserId = userId, Title = title, Body = body, Type = type };
-            _context.NotificationLogs.Add(notif);
-            await _context.SaveChangesAsync();
-            // TODO: Call SignalR Hub here
-        }
-
-        public async Task<ApiResponse<object?>> GetUserNotificationsAsync(Guid userId)
-        {
-            var data = await _context.NotificationLogs.Where(n => n.UserId == userId).OrderByDescending(n => n.CreatedAt).ToListAsync();
-            if (!data.Any()) return new ApiResponse<object?> { StatusCode = 200, Message = "Bạn chưa có thông báo nào", Data = data };
-            return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = data };
-        }
-
-        public async Task<ApiResponse<object?>> MarkAsReadAsync(Guid notificationId)
-        {
-            var n = await _context.NotificationLogs.FindAsync(notificationId);
-            if (n != null) { n.IsRead = true; _context.NotificationLogs.Update(n); await _context.SaveChangesAsync(); }
-            return new ApiResponse<object?> { StatusCode = 200, Message = "Read" };
-        }
-    }
 }

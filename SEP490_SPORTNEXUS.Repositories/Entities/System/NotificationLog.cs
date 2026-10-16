@@ -17,10 +17,17 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.System
 
         public string Body { get; set; } = null!;
 
+        /// <summary>Nhóm thông báo, xem NotificationTypes (BOOKING, LFG, TEAM, ... , SYSTEM)</summary>
         [MaxLength(50)]
-        public string Type { get; set; } = "PUSH";
+        public string Type { get; set; } = "SYSTEM";
+
+        /// <summary>Loại đối tượng được nhắc tới (xem NotificationReferenceTypes) để FE mở đúng màn hình</summary>
+        [MaxLength(50)]
+        public string? ReferenceType { get; set; }
+        public Guid? ReferenceId { get; set; }
 
         public bool IsRead { get; set; } = false;
+        public DateTimeOffset? ReadAt { get; set; }
 
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     }
