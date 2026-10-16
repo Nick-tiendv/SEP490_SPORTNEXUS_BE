@@ -100,7 +100,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.MinRating.HasValue)
             {
                 var minRating = request.MinRating.Value;
-                query = query.Where(f => (f.Reviews.Where(r => !r.IsDeleted).Average(r => (double?)r.Rating) ?? 0) >= minRating);
+                query = query.Where(f => (f.Reviews.Where(r => !r.IsDeleted && !r.IsHidden).Average(r => (double?)r.Rating) ?? 0) >= minRating);
             }
 
             if (hasLocation)
@@ -120,8 +120,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 "distance" => query.OrderBy(f => EF.Functions.Distance(f.Location!, userPoint!, true)),
                 "price_asc" => query.OrderBy(f => f.Courts.Where(c => !c.IsDeleted && c.Status.ToLower() == "active").Min(c => (decimal?)c.DefaultPrice)),
                 "price_desc" => query.OrderByDescending(f => f.Courts.Where(c => !c.IsDeleted && c.Status.ToLower() == "active").Max(c => (decimal?)c.DefaultPrice)),
-                "rating" => query.OrderByDescending(f => f.Reviews.Where(r => !r.IsDeleted).Average(r => (double?)r.Rating) ?? 0)
-                                 .ThenByDescending(f => f.Reviews.Count(r => !r.IsDeleted)),
+                "rating" => query.OrderByDescending(f => f.Reviews.Where(r => !r.IsDeleted && !r.IsHidden).Average(r => (double?)r.Rating) ?? 0)
+                                 .ThenByDescending(f => f.Reviews.Count(r => !r.IsDeleted && !r.IsHidden)),
                 _ => query.OrderByDescending(f => f.CreateAt)
             };
 
@@ -140,8 +140,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Thumbnail = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault(),
                     MinPrice = f.Courts.Where(c => !c.IsDeleted && c.Status.ToLower() == "active").Min(c => (decimal?)c.DefaultPrice),
                     MaxPrice = f.Courts.Where(c => !c.IsDeleted && c.Status.ToLower() == "active").Max(c => (decimal?)c.DefaultPrice),
-                    AverageRating = f.Reviews.Where(r => !r.IsDeleted).Average(r => (double?)r.Rating),
-                    ReviewCount = f.Reviews.Count(r => !r.IsDeleted),
+                    AverageRating = f.Reviews.Where(r => !r.IsDeleted && !r.IsHidden).Average(r => (double?)r.Rating),
+                    ReviewCount = f.Reviews.Count(r => !r.IsDeleted && !r.IsHidden),
                     CourtCount = f.Courts.Count(c => !c.IsDeleted && c.Status.ToLower() == "active"),
                     Sports = f.Courts.Where(c => !c.IsDeleted && c.Status.ToLower() == "active").Select(c => new { c.CategoryId, c.Category.Name }).ToList(),
                     Amenities = f.FacilityAmenities.Select(fa => new AmenityResponse { Id = fa.AmenityId, Name = fa.Amenity.Name, IconCode = fa.Amenity.IconCode }).ToList()
@@ -189,7 +189,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!exists)
                 return new ApiResponse<FacilityReviewPageResponse?> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
 
-            var baseQuery = _context.Set<FacilityReview>().AsNoTracking().Where(r => r.FacilityId == facilityId && !r.IsDeleted);
+            var baseQuery = _context.Set<FacilityReview>().AsNoTracking().Where(r => r.FacilityId == facilityId && !r.IsDeleted && !r.IsHidden);
 
             var distribution = await baseQuery.GroupBy(r => r.Rating).Select(g => new { Rating = g.Key, Count = g.Count() }).ToListAsync();
             int totalReviews = distribution.Sum(d => d.Count);
@@ -210,7 +210,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     UserAvatarUrl = r.User.AvatarUrl,
                     Rating = r.Rating,
                     Comment = r.Comment,
-                    CreatedAt = r.CreatedAt
+                    CreatedAt = r.CreatedAt,
+                    OwnerReply = r.OwnerReply,
+                    RepliedAt = r.RepliedAt
                 })
                 .ToListAsync();
 
@@ -266,7 +268,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (f == null) return new ApiResponse<FacilityResponse?> { StatusCode = 404, Message = "Facility not found", Data = null };
 
             var response = MapToResponse(f);
-            var ratings = _context.Set<FacilityReview>().Where(r => r.FacilityId == id && !r.IsDeleted);
+            var ratings = _context.Set<FacilityReview>().Where(r => r.FacilityId == id && !r.IsDeleted && !r.IsHidden);
             response.ReviewCount = await ratings.CountAsync();
             response.AverageRating = Math.Round(await ratings.AverageAsync(r => (double?)r.Rating) ?? 0, 1);
             return new ApiResponse<FacilityResponse?> { StatusCode = 200, Message = "Success", Data = response };

@@ -87,6 +87,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int Rating { get; set; }
         public string? Comment { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
+        public string? OwnerReply { get; set; }
+        public DateTimeOffset? RepliedAt { get; set; }
     }
 
     public class MyFacilityReviewResponse : FacilityReviewResponse
@@ -95,6 +97,34 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string FacilityName { get; set; } = null!;
         public string? FacilityAddress { get; set; }
         public string? FacilityThumbnailUrl { get; set; }
+        /// <summary>Đánh giá đã bị Admin ẩn (chỉ người viết và Admin thấy)</summary>
+        public bool IsHidden { get; set; }
+        public string? HiddenReason { get; set; }
+    }
+
+    public class AdminFacilityReviewResponse : MyFacilityReviewResponse
+    {
+        public string? UserEmail { get; set; }
+        public Guid FacilityOwnerId { get; set; }
+        public string FacilityOwnerName { get; set; } = null!;
+        public DateTimeOffset? HiddenAt { get; set; }
+        public Guid? HiddenById { get; set; }
+        public string? HiddenByName { get; set; }
+    }
+
+    public class AdminReviewStatisticsResponse
+    {
+        public int TotalReviews { get; set; }
+        public int VisibleReviews { get; set; }
+        public int HiddenReviews { get; set; }
+        /// <summary>Điểm trung bình toàn hệ thống (chỉ tính review đang hiển thị)</summary>
+        public double AverageRating { get; set; }
+        public int NewReviewsLast30Days { get; set; }
+        /// <summary>Tỷ lệ review đang hiển thị đã được chủ sân phản hồi (%)</summary>
+        public double OwnerReplyRate { get; set; }
+        public Dictionary<int, int> RatingDistribution { get; set; } = new();
+        public List<FacilityReviewStatisticsItem> TopRatedFacilities { get; set; } = new();
+        public List<FacilityReviewStatisticsItem> LowestRatedFacilities { get; set; } = new();
     }
 
     public class FacilityReviewEligibilityResponse
@@ -103,6 +133,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? Reason { get; set; }
         /// <summary>Review hiện có của user tại sân này (nếu đã đánh giá) để FE chuyển sang chế độ sửa</summary>
         public Guid? ExistingReviewId { get; set; }
+    }
+
+    public class OwnerReviewStatisticsResponse
+    {
+        public int TotalReviews { get; set; }
+        public double AverageRating { get; set; }
+        public int RepliedCount { get; set; }
+        public int UnrepliedCount { get; set; }
+        /// <summary>Tỷ lệ đã phản hồi (%)</summary>
+        public double ReplyRate { get; set; }
+        public int NewReviewsLast30Days { get; set; }
+        public Dictionary<int, int> RatingDistribution { get; set; } = new();
+        public List<FacilityReviewStatisticsItem> Facilities { get; set; } = new();
+    }
+
+    public class FacilityReviewStatisticsItem
+    {
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public int TotalReviews { get; set; }
+        public double AverageRating { get; set; }
+        public int UnrepliedCount { get; set; }
+        public Dictionary<int, int> RatingDistribution { get; set; } = new();
     }
 
     public class FacilityReviewPageResponse : PagedResponse<FacilityReviewResponse>
