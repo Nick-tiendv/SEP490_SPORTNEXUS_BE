@@ -53,6 +53,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
 
         public DbSet<Team> Teams { get; set; }
         public DbSet<TeamMember> TeamMembers { get; set; }
+        public DbSet<TeamInvitation> TeamInvitations { get; set; }
         public DbSet<SportCategory> SportCategories { get; set; }
         public DbSet<Amenity> Amenities { get; set; }
         public DbSet<Facility> Facilities { get; set; }
@@ -94,6 +95,27 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .WithMany()
                 .HasForeignKey(tm => tm.AccountId)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<TeamInvitation>()
+                .HasOne(ti => ti.Team)
+                .WithMany()
+                .HasForeignKey(ti => ti.TeamId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<TeamInvitation>()
+                .HasOne(ti => ti.Invitee)
+                .WithMany()
+                .HasForeignKey(ti => ti.InviteeId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TeamInvitation>()
+                .HasOne(ti => ti.InvitedBy)
+                .WithMany()
+                .HasForeignKey(ti => ti.InvitedById)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<TeamInvitation>()
+                .HasIndex(ti => new { ti.InviteeId, ti.Status });
             modelBuilder.Entity<FacilityAmenity>()
                 .HasKey(fa => new { fa.FacilityId, fa.AmenityId });
 
