@@ -1,57 +1,81 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.API.Controllers
 {
-    [Route("api/v1/ai/sessions")]
+    /// <summary>
+    /// Trợ lý AI (Google Gemini): hỏi bằng tiếng Việt tự nhiên để tìm sân trống, tìm kèo ghép,
+    /// hoặc hỏi cách dùng ứng dụng. Gợi ý sân / kèo là dữ liệu thật của hệ thống
+    /// </summary>
+    [Route("api/v1/ai")]
     [ApiController]
+    [Authorize]
     public class AiAssistantController : ControllerBase
     {
         private readonly IAiAssistantService _service;
         public AiAssistantController(IAiAssistantService service) { _service = service; }
 
-        [HttpPost]
-        [Authorize]
+        private bool TryGetUserId(out Guid userId) => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out userId);
+
+        /// <summary>
+        /// Gửi câu hỏi. sessionId bỏ trống = tạo cuộc trò chuyện mới (lấy sessionId trong kết quả để hỏi tiếp).
+        /// Kết quả có reply.facilities (sân còn ca trống, dùng courtSlotId để đặt) và reply.lfgCards (kèo còn suất)
+        /// </summary>
+        [HttpPost("chat")]
+        public async Task<IActionResult> Chat([FromBody] AiChatRequest request)
+        {
+            if (!TryGetUserId(out var userId)) return Unauthorized();
+            var res = await _service.ChatAsync(userId, request?.SessionId, request!);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Tạo cuộc trò chuyện trống</summary>
+        [HttpPost("sessions")]
         public async Task<IActionResult> CreateSession()
         {
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
-
+            if (!TryGetUserId(out var userId)) return Unauthorized();
             var res = await _service.CreateSessionAsync(userId);
             return StatusCode(res.StatusCode, res);
         }
 
-        [HttpGet]
-        [Authorize]
+        /// <summary>Danh sách cuộc trò chuyện của tôi (mới nhất trước, kèm tin nhắn cuối)</summary>
+        [HttpGet("sessions")]
         public async Task<IActionResult> GetSessions()
         {
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
-
-            var res = await _service.GetSessionHistoryAsync(userId);
+            if (!TryGetUserId(out var userId)) return Unauthorized();
+            var res = await _service.GetSessionsAsync(userId);
             return StatusCode(res.StatusCode, res);
         }
 
-        [HttpGet("{id}/messages")]
-        [Authorize]
+        /// <summary>Toàn bộ tin nhắn của một cuộc trò chuyện (chỉ chủ cuộc trò chuyện xem được)</summary>
+        [HttpGet("sessions/{id:guid}/messages")]
         public async Task<IActionResult> GetMessages(Guid id)
         {
-            var res = await _service.GetMessagesAsync(id);
+            if (!TryGetUserId(out var userId)) return Unauthorized();
+            var res = await _service.GetMessagesAsync(userId, id);
             return StatusCode(res.StatusCode, res);
         }
 
-        [HttpPost("{id}/chat")]
-        [Authorize]
-        public async Task<IActionResult> Chat(Guid id, [FromBody] string message)
+        /// <summary>Gửi câu hỏi trong một cuộc trò chuyện đã có (body: { "message": "..." })</summary>
+        [HttpPost("sessions/{id:guid}/chat")]
+        public async Task<IActionResult> ChatInSession(Guid id, [FromBody] AiChatRequest request)
         {
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+            if (!TryGetUserId(out var userId)) return Unauthorized();
+            var res = await _service.ChatAsync(userId, id, request);
+            return StatusCode(res.StatusCode, res);
+        }
 
-            var res = await _service.ProcessChatAsync(userId, id, message);
+        /// <summary>Xóa một cuộc trò chuyện</summary>
+        [HttpDelete("sessions/{id:guid}")]
+        public async Task<IActionResult> DeleteSession(Guid id)
+        {
+            if (!TryGetUserId(out var userId)) return Unauthorized();
+            var res = await _service.DeleteSessionAsync(userId, id);
             return StatusCode(res.StatusCode, res);
         }
     }
