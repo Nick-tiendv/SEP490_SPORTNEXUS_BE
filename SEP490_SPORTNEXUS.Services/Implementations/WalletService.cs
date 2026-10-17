@@ -192,7 +192,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var ownerBookings = _context.Bookings.AsNoTracking().Where(b => !b.IsDeleted && b.CourtSlot.Court.Facility.OwnerId == ownerId);
 
-            // Đơn đang giữ tiền: đã thanh toán / check-in, chưa chuyển cho chủ sân
+            // Đơn đang giữ tiền: đã xác nhận (đủ tiền), chưa tới giờ chuyển cho chủ sân
             var pending = await ownerBookings
                 .Where(b => b.SettledAt == null && (b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN)
                     && (b.DynamicQRCode == null || !b.DynamicQRCode.StartsWith("WALKIN|")))

@@ -24,12 +24,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
         private readonly IBookingSettlementService _settlementService;
+        private readonly IBookingService _bookingService;
         private readonly INotificationService _notificationService;
         private readonly ILogger<AdminWalletService> _logger;
 
         public AdminWalletService(ApplicationDbContext context, IWalletRepository walletRepo, IBookingSettlementService settlementService,
-            INotificationService notificationService, ILogger<AdminWalletService> logger)
+            INotificationService notificationService, ILogger<AdminWalletService> logger, IBookingService bookingService)
         {
+            _bookingService = bookingService;
             _context = context;
             _walletRepo = walletRepo;
             _settlementService = settlementService;
@@ -207,12 +209,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> RunSettlementAsync()
         {
-            int settled = await _settlementService.SettleDueAsync(DateTimeOffset.UtcNow);
+            var now = DateTimeOffset.UtcNow;
+            int expiredSplit = await _bookingService.ExpireUnpaidSplitBookingsAsync(now);
+            int expiredLfg = await _settlementService.ExpireUnfilledLfgAsync(now);
+            int settled = await _settlementService.SettleDueAsync(now);
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
                 Message = settled == 0 ? "Không có đơn nào đến hạn chuyển tiền" : $"Đã chuyển tiền cho chủ sân của {settled} đơn",
-                Data = new { SettledBookings = settled, HoldHours = _settlementService.HoldTime.TotalHours }
+                Data = new { SettledBookings = settled, ExpiredSplitBookings = expiredSplit, ExpiredLfgCards = expiredLfg, HoldHours = _settlementService.HoldTime.TotalHours }
             };
         }
 
@@ -264,8 +269,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 TotalFrozenBalance = await wallets.SumAsync(w => (decimal?)w.FrozenBalance) ?? 0,
                 NegativeWallets = await wallets.CountAsync(w => w.Balance < 0),
                 NegativeAmount = -(await wallets.Where(w => w.Balance < 0).SumAsync(w => (decimal?)w.Balance) ?? 0),
-                BookingEscrowHeld = await onlineBookings.Where(b => b.SettledAt == null && (b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN))
-                    .SumAsync(b => (decimal?)b.TotalAmount) ?? 0,
+                BookingEscrowHeld = await _context.BookingParticipants.AsNoTracking()
+                    .Where(p => !p.IsDeleted && p.PaymentStatus == PaymentStatus.HELD)
+                    .SumAsync(p => (decimal?)p.AmountContributed) ?? 0,
                 PrizeFundsHeld = await _context.Tournaments.AsNoTracking().Where(t => !t.IsDeleted && t.SettledAt == null)
                     .SumAsync(t => (decimal?)(t.PrizeFundAmount - t.PrizePaidAmount)) ?? 0,
 

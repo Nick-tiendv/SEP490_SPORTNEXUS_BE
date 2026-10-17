@@ -29,6 +29,25 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Người tạo đơn chia tiền trả nốt phần của những người chưa góp để xác nhận đơn ngay
+        /// (những người chưa góp được bỏ khỏi đơn)
+        /// </summary>
+        [HttpPost("{bookingId:guid}/pay-remaining")]
+        [Authorize]
+        public async Task<IActionResult> PayRemaining(Guid bookingId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.PayRemainingAsync(userId, bookingId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Người được mời trả phần của mình cho đơn chia tiền (tiền tạm giữ trong ví của chính họ tới khi chơi xong).
+        /// Đủ người trả thì đơn được xác nhận; quá hạn 30 phút mà chưa đủ thì đơn tự hủy và hoàn tiền
+        /// </summary>
         [HttpPost("{bookingId}/join")]
         [Authorize]
         public async Task<IActionResult> JoinBooking(Guid bookingId)

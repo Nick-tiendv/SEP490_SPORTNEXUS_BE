@@ -10,9 +10,10 @@ using System.Threading.Tasks;
 namespace SEP490_SPORTNEXUS_BE.API.BackgroundJobs
 {
     /// <summary>
-    /// Định kỳ chuyển tiền đặt sân đang giữ tạm cho chủ sân (đơn đã chơi xong, qua thời gian giữ, không có khiếu nại).
+    /// Định kỳ: hủy đơn chia tiền quá hạn 30 phút chưa đủ tiền, hủy kèo LFG chưa đủ người khi còn 2 ngày,
+    /// chuyển tiền đang giữ cho chủ sân khi hết giờ ca.
     /// Cấu hình: Wallet:SettlementEnabled (mặc định true), Wallet:SettlementIntervalMinutes (mặc định 5),
-    /// Wallet:BookingSettlementHoldHours (giữ tiền bao lâu sau giờ chơi, mặc định 24), Wallet:BookingFeePercent (phí nền tảng, mặc định 0).
+    /// Wallet:BookingSettlementHoldHours (giữ thêm bao lâu sau giờ chơi, mặc định 0), Wallet:BookingFeePercent (phí nền tảng, mặc định 0).
     /// </summary>
     public class BookingSettlementWorker : BackgroundService
     {
@@ -45,8 +46,13 @@ namespace SEP490_SPORTNEXUS_BE.API.BackgroundJobs
                 {
                     using var scope = _scopeFactory.CreateScope();
                     var service = scope.ServiceProvider.GetRequiredService<IBookingSettlementService>();
-                    int settled = await service.SettleDueAsync(DateTimeOffset.UtcNow, stoppingToken);
-                    if (settled > 0) _logger.LogInformation("Booking settlement: paid out {Count} bookings to owners", settled);
+                    var bookingService = scope.ServiceProvider.GetRequiredService<IBookingService>();
+                    var now = DateTimeOffset.UtcNow;
+                    int expiredSplit = await bookingService.ExpireUnpaidSplitBookingsAsync(now);
+                    int expiredLfg = await service.ExpireUnfilledLfgAsync(now, stoppingToken);
+                    int settled = await service.SettleDueAsync(now, stoppingToken);
+                    if (expiredSplit + expiredLfg + settled > 0)
+                        _logger.LogInformation("Booking money: {Split} split bookings expired, {Lfg} LFG cards expired, {Settled} bookings paid to owners", expiredSplit, expiredLfg, settled);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {

@@ -114,7 +114,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<decimal>("OwnerEarning")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<decimal>("PaidAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTimeOffset?>("PaymentDeadline")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<decimal>("PlatformFee")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("RefundedAmount")
                         .HasColumnType("decimal(18,2)");
 
                     b.Property<DateTimeOffset?>("ReminderSentAt")

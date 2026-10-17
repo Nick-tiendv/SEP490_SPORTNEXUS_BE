@@ -265,6 +265,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var slot = await _context.CourtSlots.AsNoTracking().FirstOrDefaultAsync(s => s.Id == request.CourtSlotId);
             if (slot == null) return Fail<LfgCardDetailResponse?>(404, "Không tìm thấy ca sân.");
+            // Kèo phải gom đủ người trước giờ chơi 2 ngày (quá hạn mà chưa đủ thì tự hủy kèo và đơn sân, hoàn 100%)
+            if (slot.StartTime <= DateTimeOffset.UtcNow + BookingSettlementService.LfgFillDeadline)
+                return Fail<LfgCardDetailResponse?>(400, "Kèo phải được tạo trước giờ chơi ít nhất 2 ngày để kịp gom người.");
 
             // Mặc định chia đều tiền sân cho (người cần tìm + chủ kèo), làm tròn xuống để chủ kèo không thu vượt tiền sân
             decimal price = request.PricePerPerson ?? Math.Floor(slot.Price / (request.SlotsNeeded + 1));

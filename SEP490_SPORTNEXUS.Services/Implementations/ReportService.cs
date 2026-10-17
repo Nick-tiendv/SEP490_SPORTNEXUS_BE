@@ -902,12 +902,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 });
 
                 await _context.SaveChangesAsync();
-                // Đối soát tiền chủ sân sau khi hoàn tiền (trừ lại nếu đơn đã được trả cho chủ sân)
-                if (report.BookingId.HasValue)
-                {
-                    await BookingPayoutHelper.SyncOwnerEarningAsync(_context, _walletRepo, _configuration, report.BookingId.Value);
-                    await _context.SaveChangesAsync();
-                }
                 await tx.CommitAsync();
 
                 return new ApiResponse<object?>
@@ -1416,12 +1410,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 });
 
                 await _context.SaveChangesAsync();
-                // Đối soát tiền chủ sân sau khi hoàn tiền (trừ lại nếu đơn đã được trả cho chủ sân)
-                if (report.BookingId.HasValue)
-                {
-                    await BookingPayoutHelper.SyncOwnerEarningAsync(_context, _walletRepo, _configuration, report.BookingId.Value);
-                    await _context.SaveChangesAsync();
-                }
                 await tx.CommitAsync();
 
                 return new ApiResponse<object?>
@@ -1464,151 +1452,37 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             string transactionStatus,
             bool lockSlotForMaintenance)
         {
-            bool isWalkIn = !string.IsNullOrWhiteSpace(booking.DynamicQRCode) &&
-                            booking.DynamicQRCode.StartsWith("WALKIN|", StringComparison.OrdinalIgnoreCase);
+            bool isWalkIn = BookingPayoutHelper.IsWalkIn(booking.DynamicQRCode);
+            decimal targetTotalRefund = isWalkIn ? 0m : Math.Round(booking.TotalAmount * refundPercentage / 100m, 0);
 
-            decimal refundRatio = refundPercentage / 100m;
-            decimal targetTotalRefund = isWalkIn ? 0m : Math.Round(booking.TotalAmount * refundRatio, 0);
+            var existingCancel = await _context.BookingCancellations.FirstOrDefaultAsync(bc => bc.BookingId == booking.Id);
 
-            var existingCancel = await _context.BookingCancellations
-                .FirstOrDefaultAsync(bc => bc.BookingId == booking.Id);
+            // Tiền còn giữ: hoàn từ tiền giữ của người đã trả. Tiền đã về ví chủ sân: trừ lại ví chủ sân để hoàn.
+            // Đơn đã hủy trước đó (vd hủy sát giờ không được hoàn) thì chỉ hoàn thêm phần chênh lệch
+            decimal amount = Math.Max(0m, targetTotalRefund - booking.RefundedAmount);
+            decimal actualRefundIssued = isWalkIn ? 0m
+                : await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, amount, transactionStatus);
+            decimal penaltyAmount = isWalkIn ? 0m : Math.Max(0m, booking.PaidAmount - booking.RefundedAmount);
 
-            decimal actualRefundIssued = 0m;
-
-            if (booking.Status != BookingStatus.CANCELLED)
+            if (existingCancel == null)
             {
-                decimal penaltyAmount = isWalkIn ? 0m : Math.Max(0m, booking.TotalAmount - targetTotalRefund);
-
-                if (existingCancel == null)
+                _context.BookingCancellations.Add(new BookingCancellation
                 {
-                    _context.BookingCancellations.Add(new BookingCancellation
-                    {
-                        Id = Guid.NewGuid(),
-                        BookingId = booking.Id,
-                        CancelledBy = actorId,
-                        Reason = reasonText,
-                        RefundAmount = targetTotalRefund,
-                        PenaltyAmount = penaltyAmount
-                    });
-                }
-                else
-                {
-                    existingCancel.Reason = reasonText;
-                    existingCancel.RefundAmount = targetTotalRefund;
-                    existingCancel.PenaltyAmount = penaltyAmount;
-                }
-
-                if (!isWalkIn && targetTotalRefund > 0)
-                {
-                    decimal totalRefundedToFriends = 0m;
-                    var paidFriends = booking.Participants
-                        .Where(p => p.UserId != booking.HostId && p.PaymentStatus == PaymentStatus.PAID && p.AmountContributed > 0)
-                        .ToList();
-
-                    foreach (var friendPart in paidFriends)
-                    {
-                        decimal friendRefund = Math.Round(friendPart.AmountContributed * refundRatio, 0);
-                        if (friendRefund > 0)
-                        {
-                            var friendWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(friendPart.UserId);
-                            friendWallet.Balance += friendRefund;
-                            _context.Wallets.Update(friendWallet);
-
-                            var friendAcc = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == friendPart.UserId);
-                            if (friendAcc != null)
-                            {
-                                friendAcc.WalletBalance = friendWallet.Balance;
-                            }
-
-                            _context.Transactions.Add(new Transaction
-                            {
-                                Id = Guid.NewGuid(),
-                                WalletId = friendWallet.Id,
-                                Type = TransactionType.REFUND,
-                                Amount = friendRefund,
-                                Status = transactionStatus,
-                                ReferenceId = booking.Id
-                            });
-
-                            totalRefundedToFriends += friendRefund;
-                        }
-                        friendPart.PaymentStatus = PaymentStatus.REFUNDED;
-                    }
-
-                    decimal hostRefundAmount = Math.Max(0m, targetTotalRefund - totalRefundedToFriends);
-                    if (hostRefundAmount > 0)
-                    {
-                        var hostWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(booking.HostId);
-                        hostWallet.Balance += hostRefundAmount;
-                        _context.Wallets.Update(hostWallet);
-
-                        var hostAcc = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == booking.HostId);
-                        if (hostAcc != null)
-                        {
-                            hostAcc.WalletBalance = hostWallet.Balance;
-                        }
-
-                        _context.Transactions.Add(new Transaction
-                        {
-                            Id = Guid.NewGuid(),
-                            WalletId = hostWallet.Id,
-                            Type = TransactionType.REFUND,
-                            Amount = hostRefundAmount,
-                            Status = transactionStatus,
-                            ReferenceId = booking.Id
-                        });
-                    }
-
-                    var hostPart = booking.Participants.FirstOrDefault(p => p.UserId == booking.HostId);
-                    if (hostPart != null)
-                    {
-                        hostPart.PaymentStatus = PaymentStatus.REFUNDED;
-                    }
-
-                    actualRefundIssued = targetTotalRefund;
-                }
-
-                booking.Status = BookingStatus.CANCELLED;
+                    Id = Guid.NewGuid(),
+                    BookingId = booking.Id,
+                    CancelledBy = actorId,
+                    Reason = reasonText,
+                    RefundAmount = booking.RefundedAmount,
+                    PenaltyAmount = penaltyAmount
+                });
             }
             else
             {
-                // Booking was already cancelled earlier (e.g. player cancelled late with 0% or 50% refund),
-                // so issue the remaining difference up to targetTotalRefund
-                decimal alreadyRefunded = existingCancel?.RefundAmount ?? 0m;
-                decimal additionalRefund = Math.Max(0m, targetTotalRefund - alreadyRefunded);
-
-                if (!isWalkIn && additionalRefund > 0)
-                {
-                    var hostWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(booking.HostId);
-                    hostWallet.Balance += additionalRefund;
-                    _context.Wallets.Update(hostWallet);
-
-                    var hostAcc = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == booking.HostId);
-                    if (hostAcc != null)
-                    {
-                        hostAcc.WalletBalance = hostWallet.Balance;
-                    }
-
-                    _context.Transactions.Add(new Transaction
-                    {
-                        Id = Guid.NewGuid(),
-                        WalletId = hostWallet.Id,
-                        Type = TransactionType.REFUND,
-                        Amount = additionalRefund,
-                        Status = transactionStatus,
-                        ReferenceId = booking.Id
-                    });
-
-                    if (existingCancel != null)
-                    {
-                        existingCancel.RefundAmount += additionalRefund;
-                        existingCancel.PenaltyAmount = Math.Max(0m, booking.TotalAmount - existingCancel.RefundAmount);
-                        existingCancel.Reason = $"{existingCancel.Reason} | {reasonText}";
-                    }
-
-                    actualRefundIssued = additionalRefund;
-                }
+                existingCancel.Reason = $"{existingCancel.Reason} | {reasonText}";
+                existingCancel.RefundAmount = booking.RefundedAmount;
+                existingCancel.PenaltyAmount = penaltyAmount;
             }
+            booking.Status = BookingStatus.CANCELLED;
 
             if (booking.CourtSlot != null)
             {

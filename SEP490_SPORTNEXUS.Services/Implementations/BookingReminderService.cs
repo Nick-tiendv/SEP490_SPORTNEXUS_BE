@@ -40,7 +40,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CourtName = b.CourtSlot.Court.Name,
                     b.CourtSlot.StartTime,
                     // Bạn bè đã góp tiền (không tính chủ đơn)
-                    Friends = b.Participants.Where(p => p.UserId != b.HostId && p.PaymentStatus == PaymentStatus.PAID).Select(p => p.UserId).ToList(),
+                    Friends = b.Participants.Where(p => p.UserId != b.HostId && !p.IsDeleted && (p.PaymentStatus == PaymentStatus.PAID || p.PaymentStatus == PaymentStatus.HELD)).Select(p => p.UserId).ToList(),
                     // Người đã vào kèo LFG của đơn
                     LfgPlayers = _context.LfgParticipants
                         .Where(p => p.LfgCard.BookingId == b.Id && !p.IsDeleted && !p.LfgCard.IsDeleted
