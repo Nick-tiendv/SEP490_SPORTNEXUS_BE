@@ -157,10 +157,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var intent = NormalizeIntent(ai, sports.Select(s => (s.Id, s.Name)).ToList());
             var facilities = new List<AiFacilitySuggestion>();
             var lfgCards = new List<AiLfgSuggestion>();
-            if (intent.Intent == "SEARCH_COURT") facilities = await SearchCourtsAsync(intent, request!.Lat, request.Lng);
-            else if (intent.Intent == "SEARCH_LFG") lfgCards = await SearchLfgAsync(intent, request!.Lat, request.Lng);
+            var unsupportedSport = intent.Sport != null && intent.SportCategoryId == null;
+            if (!unsupportedSport && intent.Intent == "SEARCH_COURT") facilities = await SearchCourtsAsync(intent, request!.Lat, request.Lng);
+            else if (!unsupportedSport && intent.Intent == "SEARCH_LFG") lfgCards = await SearchLfgAsync(intent, request!.Lat, request.Lng);
 
-            var replyText = ComposeReply(ai.Reply, intent, facilities, lfgCards);
+            var replyText = unsupportedSport && intent.Intent is ("SEARCH_COURT" or "SEARCH_LFG")
+                ? $"Hiện SportNexus chưa có sân / kèo cho môn {intent.Sport}. Bạn thử tìm môn khác nhé."
+                : ComposeReply(ai.Reply, intent, facilities, lfgCards);
 
             // 3. Lưu hội thoại
             var now = DateTimeOffset.UtcNow;
@@ -192,7 +195,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var weekday = new CultureInfo("vi-VN").DateTimeFormat.GetDayName(today.DayOfWeek);
             return $@"Bạn là trợ lý ảo của SportNexus - ứng dụng đặt sân thể thao, ghép kèo (tìm người chơi cùng) và tổ chức giải đấu tại Việt Nam.
 Hôm nay là {weekday}, ngày {today:dd/MM/yyyy}, bây giờ là {today:HH:mm} (giờ Việt Nam).
-Các môn thể thao có trên hệ thống: {string.Join(", ", sports)}.
+Các môn thể thao có trên hệ thống: {(sports.Any() ? string.Join(", ", sports) : "(chưa có môn nào)")}.
 
 Nhiệm vụ: đọc câu hỏi (và lịch sử trò chuyện) rồi trả về JSON theo schema.
 - intent:
@@ -200,7 +203,7 @@ Nhiệm vụ: đọc câu hỏi (và lịch sử trò chuyện) rồi trả về
   + SEARCH_LFG: muốn tìm kèo, tìm người chơi cùng, ghép đội, ""đánh vãng lai"".
   + APP_HELP: hỏi cách dùng ứng dụng (đặt sân, hủy, hoàn tiền, ví, nạp / rút tiền, ghép kèo, giải đấu, Fair Play, tài khoản...).
   + OTHER: chào hỏi hoặc câu hỏi khác.
-- sport: tên môn đúng như danh sách trên (chọn môn gần nghĩa nhất, ví dụ ""đá banh"" = Bóng đá, ""pick"" = Pickleball nếu có); null nếu không nói.
+- sport: nếu môn người dùng nói có trong danh sách trên thì ghi đúng tên trong danh sách (chọn môn gần nghĩa nhất, ví dụ ""đá banh"" = Bóng đá); nếu không có trong danh sách thì vẫn ghi tên môn người dùng nói (vd ""Cầu lông""); null nếu không nói môn.
 - location: khu vực / quận / tên sân người dùng nhắc (vd ""Quận 7"", ""Thủ Đức"", ""gần FPT""); null nếu không nói.
 - date: ngày chơi dạng yyyy-MM-dd, tự quy đổi ""hôm nay"", ""mai"", ""thứ 7 này"", ""cuối tuần""(= thứ 7 gần nhất); null nếu không nói.
 - timeFrom / timeTo: khung giờ bắt đầu HH:mm. ""sáng"" = 05:00-11:00, ""trưa"" = 11:00-13:00, ""chiều"" = 13:00-17:00, ""tối"" = 17:00-22:00, ""7h tối"" = 19:00-19:00. null nếu không nói.
@@ -269,7 +272,9 @@ Kiến thức về SportNexus:
                 var key = RemoveDiacritics(ai.Sport).ToLowerInvariant();
                 var match = sports.FirstOrDefault(s => RemoveDiacritics(s.Name).ToLowerInvariant() == key);
                 if (match == default) match = sports.FirstOrDefault(s => RemoveDiacritics(s.Name).ToLowerInvariant().Contains(key) || key.Contains(RemoveDiacritics(s.Name).ToLowerInvariant()));
+                // Không khớp môn nào trên hệ thống: giữ tên môn, không tìm (tránh gợi ý nhầm sân môn khác)
                 if (match != default) { result.SportCategoryId = match.Id; result.Sport = match.Name; }
+                else result.Sport = ai.Sport.Trim();
             }
             if (DateTime.TryParseExact(ai.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && d.Date >= VietnamTime.Today)
                 result.Date = d.ToString("yyyy-MM-dd");
