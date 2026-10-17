@@ -61,7 +61,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Gửi câu hỏi trong một cuộc trò chuyện đã có (body: { "message": "..." })</summary>
+        /// <summary>Gửi câu hỏi trong một cuộc trò chuyện đã có. Body giống POST /api/v1/ai/chat (bỏ qua sessionId)</summary>
         [HttpPost("sessions/{id:guid}/chat")]
         public async Task<IActionResult> ChatInSession(Guid id, [FromBody] AiChatRequest request)
         {
