@@ -25,12 +25,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly IWalletRepository _walletRepo;
         private readonly IBookingSettlementService _settlementService;
         private readonly IBookingService _bookingService;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
         private readonly INotificationService _notificationService;
         private readonly ILogger<AdminWalletService> _logger;
 
         public AdminWalletService(ApplicationDbContext context, IWalletRepository walletRepo, IBookingSettlementService settlementService,
-            INotificationService notificationService, ILogger<AdminWalletService> logger, IBookingService bookingService)
+            INotificationService notificationService, ILogger<AdminWalletService> logger, IBookingService bookingService,
+            Microsoft.Extensions.Configuration.IConfiguration configuration)
         {
+            _configuration = configuration;
             _bookingService = bookingService;
             _context = context;
             _walletRepo = walletRepo;
@@ -207,6 +210,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<WalletResponse?> { StatusCode = 200, Message = "Đã điều chỉnh số dư", Data = WalletService.Map(wallet) };
         }
 
+        public async Task<ApiResponse<CommissionSettingResponse?>> GetCommissionAsync()
+        {
+            var updatedAt = await _context.SystemSettings.AsNoTracking().Where(s => s.Key == PlatformSettings.BookingFeePercentKey)
+                .Select(s => (DateTimeOffset?)s.UpdatedAt).FirstOrDefaultAsync();
+            return new ApiResponse<CommissionSettingResponse?>
+            {
+                StatusCode = 200, Message = "Success",
+                Data = new CommissionSettingResponse { BookingFeePercent = await PlatformSettings.GetBookingFeePercentAsync(_context, _configuration), UpdatedAt = updatedAt }
+            };
+        }
+
+        public async Task<ApiResponse<CommissionSettingResponse?>> UpdateCommissionAsync(Guid adminId, CommissionSettingRequest request)
+        {
+            var pct = request?.BookingFeePercent ?? -1;
+            if (pct < 0 || pct > 50) return Fail<CommissionSettingResponse?>(400, "% hoa hồng phải từ 0 đến 50");
+            await PlatformSettings.SetAsync(_context, PlatformSettings.BookingFeePercentKey, pct.ToString(System.Globalization.CultureInfo.InvariantCulture), adminId);
+            var res = await GetCommissionAsync();
+            res.Message = $"Đã đặt hoa hồng {pct}% (áp dụng cho các đơn chuyển tiền cho chủ sân từ bây giờ)";
+            return res;
+        }
+
         public async Task<ApiResponse<object?>> RunSettlementAsync()
         {
             var now = DateTimeOffset.UtcNow;
@@ -280,7 +304,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 BookingRefunds = grouped.Where(g => g.Type == TransactionType.REFUND && g.Status != "PRIZE_FUND_RETURN"
                     && g.Status != LfgEscrowHelper.RefundStatus && !(g.Status == "SUCCESS")).Sum(g => g.Amount),
                 OwnerBookingEarnings = Sum(TransactionType.DEPOSIT, BookingPayoutHelper.EarningStatus) - Sum(TransactionType.PAYOUT, BookingPayoutHelper.ClawbackStatus),
-                PlatformRevenue = platformRevenue,
+                PlatformRevenue = platformRevenue + Sum(TransactionType.PAYOUT, PromotionService.PaymentStatus),
+                BookingCommissionRevenue = platformRevenue,
+                PromotionRevenue = Sum(TransactionType.PAYOUT, PromotionService.PaymentStatus),
+                WithdrawalsCompleted = Sum(TransactionType.RELEASE, "WITHDRAWN"),
+                WithdrawalsPending = await _context.WithdrawalRequests.AsNoTracking().Where(w => !w.IsDeleted && w.Status == WithdrawalService.Pending).SumAsync(w => (decimal?)w.Amount) ?? 0,
+                PendingDeposits = await _context.Transactions.AsNoTracking().Where(t => t.Type == TransactionType.DEPOSIT && t.Status == PaymentService.PendingStatus).SumAsync(t => (decimal?)t.Amount) ?? 0,
+                CurrentBookingFeePercent = await PlatformSettings.GetBookingFeePercentAsync(_context, _configuration),
                 TournamentFeesToOwners = Sum(TransactionType.DEPOSIT, "TOURNAMENT_FEE"),
                 PrizesPaid = Sum(TransactionType.RELEASE, "PRIZE_PAYOUT"),
                 AdminAdjustments = Sum(TransactionType.DEPOSIT, WalletTransactionDisplay.AdminAdjustStatus) - Sum(TransactionType.PAYOUT, WalletTransactionDisplay.AdminAdjustStatus),

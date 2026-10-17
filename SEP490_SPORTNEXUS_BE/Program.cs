@@ -144,12 +144,15 @@ builder.Services.AddScoped<IFacilityReviewService, FacilityReviewService>();
 builder.Services.AddScoped<IOwnerFacilityReviewService, OwnerFacilityReviewService>();
 builder.Services.AddScoped<IAdminFacilityReviewService, AdminFacilityReviewService>();
 builder.Services.AddScoped<IAiAssistantService, AiAssistantService>();
+builder.Services.AddHttpClient<IPayOsClient, PayOsClient>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<IAdminNotificationService, AdminNotificationService>();
 builder.Services.AddScoped<IBookingReminderService, BookingReminderService>();
 builder.Services.AddScoped<IBookingSettlementService, BookingSettlementService>();
 builder.Services.AddScoped<IAdminWalletService, AdminWalletService>();
+builder.Services.AddScoped<IWithdrawalService, WithdrawalService>();
+builder.Services.AddScoped<IPromotionService, PromotionService>();
 builder.Services.AddScoped<IReportService, ReportService>();
 
 // Configure Swagger/OpenAPI

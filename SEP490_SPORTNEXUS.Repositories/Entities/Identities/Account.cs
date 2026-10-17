@@ -44,6 +44,14 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         [Column(TypeName = "decimal(18,2)")]
         public decimal WalletBalance { get; set; }
 
+        /// <summary>Tài khoản ngân hàng nhận tiền khi rút tiền</summary>
+        [MaxLength(100)]
+        public string? BankName { get; set; }
+        [MaxLength(50)]
+        public string? BankAccountNumber { get; set; }
+        [MaxLength(100)]
+        public string? BankAccountHolder { get; set; }
+
         public DateTimeOffset CreateAt { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? ModifiedAt { get; set; }
     }

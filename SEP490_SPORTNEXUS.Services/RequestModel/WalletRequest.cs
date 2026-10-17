@@ -5,6 +5,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     public class DepositRequest
     {
         public decimal Amount { get; set; }
+        /// <summary>true: nạp giả lập (chỉ dùng cho môi trường test, tắt bằng Wallet:AllowMockDeposit = false)</summary>
+        public bool UseMock { get; set; }
     }
 
     public class WalletTransactionFilterRequest

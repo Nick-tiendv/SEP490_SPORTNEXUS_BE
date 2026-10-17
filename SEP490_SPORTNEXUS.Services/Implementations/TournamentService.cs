@@ -805,7 +805,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     query = query.Where(t => t.Status == tourStatus);
                 }
 
-                var parents = await query.OrderByDescending(t => t.Id).ToListAsync();
+                // Giải đang mua gói đẩy tin lên đầu
+                var promotedIds = PromotionService.ActiveTargetIds(_context, PromotionService.Tournament);
+                var promotedSet = (await promotedIds.ToListAsync()).ToHashSet();
+                var parents = (await query.OrderByDescending(t => t.Id).ToListAsync())
+                    .OrderByDescending(t => promotedSet.Contains(t.Id)).ToList();
                 var parentIds = parents.Select(p => p.Id).ToList();
 
                 var childrenCounts = await _context.Tournaments
@@ -830,7 +834,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     FacilityAddress = t.Facility?.Address,
                     CategoryId = t.CategoryId,
                     CategoryName = categories.GetValueOrDefault(t.CategoryId),
-                    TotalSubTournaments = childrenCounts.GetValueOrDefault(t.Id, 0)
+                    TotalSubTournaments = childrenCounts.GetValueOrDefault(t.Id, 0),
+                    IsPromoted = promotedSet.Contains(t.Id)
                 }).ToList();
 
                 return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = response };

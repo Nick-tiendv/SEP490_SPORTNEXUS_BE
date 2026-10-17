@@ -43,6 +43,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<AiChatSession> AiChatSessions { get; set; }
         public DbSet<AiPromptLog> AiPromptLogs { get; set; }
         public DbSet<PaymentGatewayLog> PaymentGatewayLogs { get; set; }
+        public DbSet<SystemSetting> SystemSettings { get; set; }
+        public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
+        public DbSet<PromotionPackage> PromotionPackages { get; set; }
+        public DbSet<Promotion> Promotions { get; set; }
         public DbSet<BookingCancellation> BookingCancellations { get; set; }
         public DbSet<NotificationLog> NotificationLogs { get; set; }
         public DbSet<NotificationBroadcast> NotificationBroadcasts { get; set; }
@@ -204,6 +208,18 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
             modelBuilder.Entity<Wallet>()
                 .HasIndex(w => w.UserId)
                 .IsUnique();
+
+            // Mã đơn PayOS (orderCode) để webhook tìm đúng giao dịch nạp tiền
+            modelBuilder.Entity<Transaction>()
+                .HasIndex(t => t.ExternalRef)
+                .IsUnique()
+                .HasFilter("\"ExternalRef\" IS NOT NULL");
+
+            modelBuilder.Entity<WithdrawalRequest>()
+                .HasIndex(w => new { w.Status, w.CreatedAt });
+
+            modelBuilder.Entity<Promotion>()
+                .HasIndex(p => new { p.TargetType, p.TargetId, p.EndAt });
 
             modelBuilder.Entity<LfgCard>()
                 .Property(c => c.Status)

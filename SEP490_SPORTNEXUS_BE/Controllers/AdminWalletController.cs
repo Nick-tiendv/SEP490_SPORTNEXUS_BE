@@ -51,6 +51,23 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>% hoa hồng nền tảng trên đơn đặt sân (mặc định 5%)</summary>
+        [HttpGet("settings/commission")]
+        public async Task<IActionResult> GetCommission()
+        {
+            var res = await _service.GetCommissionAsync();
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Đổi % hoa hồng (0 - 50); áp dụng cho các đơn được chuyển tiền cho chủ sân từ thời điểm này</summary>
+        [HttpPut("settings/commission")]
+        public async Task<IActionResult> UpdateCommission([FromBody] CommissionSettingRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var adminId)) return Unauthorized();
+            var res = await _service.UpdateCommissionAsync(adminId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Chạy ngay việc chuyển tiền đặt sân đến hạn cho chủ sân (worker vẫn tự chạy định kỳ)</summary>
         [HttpPost("settlements/run")]
         public async Task<IActionResult> RunSettlement()

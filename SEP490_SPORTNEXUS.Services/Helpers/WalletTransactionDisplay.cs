@@ -30,6 +30,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             ("FREEZE", "PRIZE_FUND") => "Giữ quỹ giải thưởng",
             ("RELEASE", "PRIZE_PAYOUT") => "Trả tiền thưởng giải đấu",
             ("REFUND", "PRIZE_FUND_RETURN") => "Hoàn phần quỹ thưởng chưa dùng",
+            ("DEPOSIT", "PENDING_PAYMENT") => "Nạp tiền qua chuyển khoản (chờ thanh toán)",
+            ("DEPOSIT", "CANCELLED") => "Nạp tiền qua chuyển khoản (đã hủy)",
+            ("DEPOSIT", "FAILED") => "Nạp tiền qua chuyển khoản (lỗi tạo link)",
+            ("FREEZE", "WITHDRAW_HOLD") => "Tạm giữ tiền yêu cầu rút",
+            ("RELEASE", "WITHDRAWN") => "Đã rút tiền về ngân hàng",
+            ("REFUND", "WITHDRAW_REJECTED") => "Yêu cầu rút tiền bị từ chối, hoàn lại ví",
+            ("REFUND", "WITHDRAW_CANCELLED") => "Hủy yêu cầu rút tiền, hoàn lại ví",
+            ("PAYOUT", "PROMOTION") => "Mua gói đẩy tin",
             ("DEPOSIT", AdminAdjustStatus) => "Quản trị viên cộng tiền",
             ("PAYOUT", AdminAdjustStatus) => "Quản trị viên trừ tiền",
             ("PAYOUT", var s) when s.StartsWith("PRIZE_") => "Nhận tiền thưởng giải đấu",
@@ -47,6 +55,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         /// </summary>
         public static decimal BalanceChange(TransactionType type, string status, decimal amount) => type switch
         {
+            TransactionType.DEPOSIT when status is "PENDING_PAYMENT" or "CANCELLED" or "FAILED" => 0,
             TransactionType.DEPOSIT => amount,
             TransactionType.REFUND => amount,
             TransactionType.PAYOUT when status.StartsWith("PRIZE_", StringComparison.Ordinal) => amount,

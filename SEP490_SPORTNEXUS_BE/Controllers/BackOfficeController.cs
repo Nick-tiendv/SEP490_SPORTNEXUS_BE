@@ -1,8 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
-using System;
-using System.Security.Claims;
+using System.IO;
 using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.API.Controllers
@@ -14,11 +13,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         private readonly IPaymentService _service;
         public PaymentController(IPaymentService service) { _service = service; }
 
-        [HttpPost("webhook")]
-        public async Task<IActionResult> Webhook([FromHeader(Name = "X-Signature")] string signature, [FromBody] object payload)
+        /// <summary>
+        /// Webhook PayOS (đăng ký URL này trong trang quản lý PayOS). Kiểm tra chữ ký, cộng tiền vào ví khi chuyển khoản thành công
+        /// </summary>
+        [HttpPost("payos/webhook")]
+        [AllowAnonymous]
+        public async Task<IActionResult> PayOsWebhook()
         {
-            string raw = System.Text.Json.JsonSerializer.Serialize(payload);
-            var res = await _service.ProcessWebhookAsync("VNPay", signature, raw);
+            using var reader = new StreamReader(Request.Body);
+            var raw = await reader.ReadToEndAsync();
+            var res = await _service.ProcessPayOsWebhookAsync(raw);
             return StatusCode(res.StatusCode, res);
         }
     }

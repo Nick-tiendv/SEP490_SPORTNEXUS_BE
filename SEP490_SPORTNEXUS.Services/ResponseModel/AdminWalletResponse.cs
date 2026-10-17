@@ -28,7 +28,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal PrizeFundsHeld { get; set; }
         /// <summary>Doanh thu đơn khách vãng lai (thu tiền mặt tại quầy, không qua ví)</summary>
         public decimal WalkInCashRevenue { get; set; }
-        /// <summary>Thực nhận vào ví trong kỳ = tiền đặt sân + phí hủy + phí giải - tiền thưởng</summary>
+        /// <summary>Tiền mua gói đẩy tin trong kỳ</summary>
+        public decimal PromotionSpending { get; set; }
+        /// <summary>Tiền đã rút về ngân hàng trong kỳ</summary>
+        public decimal Withdrawn { get; set; }
+        /// <summary>Thực nhận vào ví trong kỳ = tiền đặt sân + phí hủy + phí giải - tiền thưởng - mua gói đẩy tin</summary>
         public decimal NetIncome { get; set; }
 
         public List<OwnerEarningFacilityItem> ByFacility { get; set; } = new();
@@ -99,8 +103,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal BookingGrossValue { get; set; }
         public decimal BookingRefunds { get; set; }
         public decimal OwnerBookingEarnings { get; set; }
-        /// <summary>Doanh thu nền tảng (phí trên đơn đặt sân)</summary>
+        /// <summary>Doanh thu nền tảng = hoa hồng đơn đặt sân + tiền bán gói đẩy tin</summary>
         public decimal PlatformRevenue { get; set; }
+        public decimal BookingCommissionRevenue { get; set; }
+        public decimal PromotionRevenue { get; set; }
+        public decimal CurrentBookingFeePercent { get; set; }
+        /// <summary>Tiền đã chuyển khoản cho người rút trong kỳ</summary>
+        public decimal WithdrawalsCompleted { get; set; }
+        /// <summary>Tổng tiền các yêu cầu rút đang chờ Admin xử lý</summary>
+        public decimal WithdrawalsPending { get; set; }
+        /// <summary>Tổng tiền các lần nạp qua PayOS đang chờ chuyển khoản</summary>
+        public decimal PendingDeposits { get; set; }
         public decimal TournamentFeesToOwners { get; set; }
         public decimal PrizesPaid { get; set; }
         public decimal AdminAdjustments { get; set; }

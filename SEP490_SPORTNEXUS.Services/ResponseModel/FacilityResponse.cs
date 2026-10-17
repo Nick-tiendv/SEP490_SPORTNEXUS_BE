@@ -88,6 +88,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public double? Longitude { get; set; }
         public string Status { get; set; } = null!;
         public string? ThumbnailUrl { get; set; }
+        /// <summary>Cơ sở đang được đẩy tin (hiển thị nhãn "Nổi bật")</summary>
+        public bool IsPromoted { get; set; }
         public TimeSpan? OpenTime { get; set; }
         public TimeSpan? CloseTime { get; set; }
         /// <summary>Khoảng cách tới vị trí người dùng (km), chỉ có khi truyền lat/lng</summary>

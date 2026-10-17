@@ -27,10 +27,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly INotificationService _notificationService;
         private readonly IBookingSettlementService _settlementService;
         private readonly ILogger<WalletService> _logger;
+        private readonly IPayOsClient _payOs;
 
         public WalletService(ApplicationDbContext context, IWalletRepository walletRepo, IConfiguration configuration, INotificationService notificationService,
-            IBookingSettlementService settlementService, ILogger<WalletService> logger)
+            IBookingSettlementService settlementService, ILogger<WalletService> logger, IPayOsClient payOs)
         {
+            _payOs = payOs;
             _notificationService = notificationService;
             _context = context;
             _walletRepo = walletRepo;
@@ -54,62 +56,114 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<WalletResponse?> { StatusCode = 200, Message = "Success", Data = Map(wallet) };
         }
 
-        public async Task<ApiResponse<WalletResponse?>> DepositAsync(Guid userId, DepositRequest request)
+        /// <summary>
+        /// Nạp tiền. Có cấu hình PayOS: tạo giao dịch "chờ thanh toán" và trả link / mã VietQR, tiền vào ví khi PayOS gọi webhook.
+        /// Chưa cấu hình PayOS hoặc gửi useMock = true (môi trường test): nạp giả lập, cộng tiền ngay.
+        /// Tắt nạp giả lập bằng Wallet:AllowMockDeposit = false
+        /// </summary>
+        public async Task<ApiResponse<object?>> DepositAsync(Guid userId, DepositRequest request)
         {
-            // Nạp tiền giả lập (chưa nối cổng thanh toán thật). Có thể tắt bằng cấu hình Wallet:AllowMockDeposit = false.
-            var allowMock = !string.Equals(_configuration["Wallet:AllowMockDeposit"], "false", StringComparison.OrdinalIgnoreCase);
-            if (!allowMock)
-                return new ApiResponse<WalletResponse?> { StatusCode = 403, Message = "Chức năng nạp tiền giả lập đã bị tắt", Data = null };
+            if (request == null || request.Amount < MinDeposit || request.Amount > MaxDeposit || request.Amount != Math.Floor(request.Amount))
+                return new ApiResponse<object?> { StatusCode = 400, Message = $"Số tiền nạp phải là số nguyên từ {MinDeposit:N0}đ đến {MaxDeposit:N0}đ", Data = null };
 
-            if (request == null || request.Amount < MinDeposit || request.Amount > MaxDeposit)
-                return new ApiResponse<WalletResponse?>
+            bool allowMock = !string.Equals(_configuration["Wallet:AllowMockDeposit"], "false", StringComparison.OrdinalIgnoreCase);
+            if (!_payOs.IsConfigured || request.UseMock)
+            {
+                if (!allowMock)
+                    return new ApiResponse<object?> { StatusCode = 503, Message = "Chức năng nạp tiền tạm thời chưa sẵn sàng", Data = null };
+                return await MockDepositAsync(userId, request.Amount);
+            }
+
+            var wallet = await _walletRepo.GetOrCreateWalletAsync(userId);
+            // orderCode của PayOS là số nguyên dương, duy nhất
+            long orderCode = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 10 + Random.Shared.Next(10);
+            var tx = new Transaction
+            {
+                Id = Guid.NewGuid(),
+                WalletId = wallet.Id,
+                Type = TransactionType.DEPOSIT,
+                Amount = request.Amount,
+                Status = PaymentService.PendingStatus,
+                ExternalRef = orderCode.ToString()
+            };
+            _context.Transactions.Add(tx);
+            await _context.SaveChangesAsync();
+
+            try
+            {
+                var link = await _payOs.CreatePaymentLinkAsync(orderCode, (int)request.Amount, $"NAP VI {orderCode % 1_000_000:D6}");
+                return new ApiResponse<object?>
                 {
-                    StatusCode = 400,
-                    Message = $"Số tiền nạp phải từ {MinDeposit:N0}đ đến {MaxDeposit:N0}đ",
-                    Data = null
+                    StatusCode = 201,
+                    Message = "Đã tạo yêu cầu nạp tiền, vui lòng chuyển khoản theo mã QR",
+                    Data = new { orderCode, amount = request.Amount, status = tx.Status, checkoutUrl = link.CheckoutUrl, qrCode = link.QrCode }
                 };
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Create PayOS link failed for user {UserId}", userId);
+                tx.Status = "FAILED";
+                await _context.SaveChangesAsync();
+                return new ApiResponse<object?> { StatusCode = 502, Message = "Không tạo được link thanh toán, vui lòng thử lại sau", Data = null };
+            }
+        }
 
+        /// <summary>Xem trạng thái 1 lần nạp tiền qua PayOS (PENDING_PAYMENT | SUCCESS | CANCELLED | FAILED)</summary>
+        public async Task<ApiResponse<object?>> GetDepositAsync(Guid userId, string orderCode)
+        {
+            var tx = await _context.Transactions.AsNoTracking()
+                .FirstOrDefaultAsync(t => t.ExternalRef == orderCode && t.Type == TransactionType.DEPOSIT && t.Wallet.UserId == userId);
+            if (tx == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy yêu cầu nạp tiền", Data = null };
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = new { orderCode, amount = tx.Amount, status = tx.Status, createdAt = tx.CreatedAt } };
+        }
+
+        /// <summary>Hủy yêu cầu nạp tiền chưa thanh toán</summary>
+        public async Task<ApiResponse<object?>> CancelDepositAsync(Guid userId, string orderCode)
+        {
+            int updated = await _context.Transactions
+                .Where(t => t.ExternalRef == orderCode && t.Type == TransactionType.DEPOSIT && t.Wallet.UserId == userId && t.Status == PaymentService.PendingStatus)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, "CANCELLED"));
+            return updated == 0
+                ? new ApiResponse<object?> { StatusCode = 400, Message = "Không có yêu cầu nạp tiền đang chờ thanh toán", Data = null }
+                : new ApiResponse<object?> { StatusCode = 200, Message = "Đã hủy yêu cầu nạp tiền", Data = null };
+        }
+
+        private async Task<ApiResponse<object?>> MockDepositAsync(Guid userId, decimal amount)
+        {
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
                 var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(userId);
-                wallet.Balance += request.Amount;
-
+                wallet.Balance += amount;
                 _context.Transactions.Add(new Transaction
                 {
                     Id = Guid.NewGuid(),
                     WalletId = wallet.Id,
                     Type = TransactionType.DEPOSIT,
-                    Amount = request.Amount,
-                    Status = "SUCCESS"
+                    Amount = amount,
+                    Status = "SUCCESS",
+                    Note = "Nạp giả lập (môi trường test)"
                 });
-
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
                 try
                 {
                     await _notificationService.SendAndLogNotificationAsync(userId, "Nạp tiền thành công",
-                        $"Bạn đã nạp {request.Amount:N0}đ vào ví. Số dư hiện tại: {wallet.Balance:N0}đ.",
+                        $"Bạn đã nạp {amount:N0}đ vào ví. Số dư hiện tại: {wallet.Balance:N0}đ.",
                         NotificationTypes.Wallet, NotificationReferenceTypes.Wallet, wallet.Id);
                 }
                 catch
                 {
-                    // Thông báo là phụ: tiền đã vào ví, không báo lỗi cho người dùng
+                    // Thông báo là phụ: tiền đã vào ví
                 }
-
-                return new ApiResponse<WalletResponse?>
-                {
-                    StatusCode = 200,
-                    Message = $"Nạp thành công {request.Amount:N0}đ",
-                    Data = Map(wallet)
-                };
+                return new ApiResponse<object?> { StatusCode = 200, Message = $"Nạp thành công {amount:N0}đ", Data = Map(wallet) };
             }
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
                 _logger.LogError(ex, "Deposit failed for user {UserId}", userId);
-                return new ApiResponse<WalletResponse?> { StatusCode = 500, Message = "Nạp tiền thất bại, vui lòng thử lại sau", Data = null };
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Nạp tiền thất bại, vui lòng thử lại sau", Data = null };
             }
         }
 
@@ -220,6 +274,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var walletTx = _context.Transactions.AsNoTracking().Where(t => t.WalletId == wallet.Id && t.CreatedAt >= fromUtc && t.CreatedAt < toUtc);
             decimal tournamentFees = await walletTx.Where(t => t.Type == TransactionType.DEPOSIT && t.Status == "TOURNAMENT_FEE").SumAsync(t => (decimal?)t.Amount) ?? 0;
+            decimal promotionSpending = await walletTx.Where(t => t.Type == TransactionType.PAYOUT && t.Status == PromotionService.PaymentStatus).SumAsync(t => (decimal?)t.Amount) ?? 0;
+            decimal withdrawn = await walletTx.Where(t => t.Type == TransactionType.RELEASE && t.Status == "WITHDRAWN").SumAsync(t => (decimal?)t.Amount) ?? 0;
             decimal prizesPaid = await walletTx.Where(t => t.Type == TransactionType.RELEASE && t.Status == "PRIZE_PAYOUT").SumAsync(t => (decimal?)t.Amount) ?? 0;
             decimal prizeFundsHeld = await _context.Tournaments.AsNoTracking()
                 .Where(t => !t.IsDeleted && t.SettledAt == null && t.Facility.OwnerId == ownerId)
@@ -246,7 +302,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 PrizesPaid = prizesPaid,
                 PrizeFundsHeld = prizeFundsHeld,
                 WalkInCashRevenue = walkIn,
-                NetIncome = bookingEarnings + cancelFees + tournamentFees - prizesPaid,
+                PromotionSpending = promotionSpending,
+                Withdrawn = withdrawn,
+                NetIncome = bookingEarnings + cancelFees + tournamentFees - prizesPaid - promotionSpending,
                 ByFacility = facilities
                     .Select(f => new OwnerEarningFacilityItem
                     {
