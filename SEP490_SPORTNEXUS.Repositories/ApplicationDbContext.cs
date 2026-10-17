@@ -44,6 +44,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<AiPromptLog> AiPromptLogs { get; set; }
         public DbSet<PaymentGatewayLog> PaymentGatewayLogs { get; set; }
         public DbSet<SystemSetting> SystemSettings { get; set; }
+        public DbSet<UserSportProfile> UserSportProfiles { get; set; }
+        public DbSet<OwnerVerification> OwnerVerifications { get; set; }
         public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
         public DbSet<PromotionPackage> PromotionPackages { get; set; }
         public DbSet<Promotion> Promotions { get; set; }
@@ -214,6 +216,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasIndex(t => t.ExternalRef)
                 .IsUnique()
                 .HasFilter("\"ExternalRef\" IS NOT NULL");
+
+            modelBuilder.Entity<UserSportProfile>()
+                .HasIndex(p => new { p.UserId, p.SportCategoryId })
+                .IsUnique()
+                .HasFilter("\"IsDeleted\" = false");
+
+            modelBuilder.Entity<OwnerVerification>()
+                .HasIndex(v => new { v.UserId, v.CreatedAt });
+            modelBuilder.Entity<OwnerVerification>()
+                .HasIndex(v => v.Status);
 
             modelBuilder.Entity<WithdrawalRequest>()
                 .HasIndex(w => new { w.Status, w.CreatedAt });

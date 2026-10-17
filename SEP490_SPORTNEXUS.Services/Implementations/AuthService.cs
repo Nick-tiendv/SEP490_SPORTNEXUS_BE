@@ -24,6 +24,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     public class AuthService : IAuthService
     {
+        private readonly IUserProfileService _userProfileService;
         private readonly ApplicationDbContext _context;
         private readonly IConfiguration _configuration;
         private readonly ILogger<AuthService> _logger;
@@ -32,8 +33,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private const long MaxAvatarBytes = 5 * 1024 * 1024;
         private static readonly string[] AllowedAvatarTypes = { "image/jpeg", "image/png", "image/webp" };
 
-        public AuthService(ApplicationDbContext context, IConfiguration configuration, ILogger<AuthService> logger, IFileStorageService fileStorage)
+        public AuthService(ApplicationDbContext context, IConfiguration configuration, ILogger<AuthService> logger, IFileStorageService fileStorage, IUserProfileService userProfileService)
         {
+            _userProfileService = userProfileService;
             _context = context;
             _configuration = configuration;
             _logger = logger;
@@ -150,6 +152,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 isPhoneVerified = true;
             }
 
+            // Môn yêu thích + trình độ tự đánh giá (không bắt buộc)
+            var sportsError = await _userProfileService.ValidateSportsAsync(request.Sports);
+            if (sportsError != null)
+                return new ApiResponse<object?> { StatusCode = 400, Message = sportsError, Data = null };
+
             Guid targetRoleId = RoleIds.Player;
             if (!string.IsNullOrWhiteSpace(request.Role))
             {
@@ -187,6 +194,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 CreateAt = DateTimeOffset.UtcNow
             };
             _context.Accounts.Add(newAccount);
+            if (request.Sports != null && request.Sports.Count > 0)
+                await _userProfileService.ReplaceSportsAsync(accountId, request.Sports);
 
             // Tự động tạo Ví cho tài khoản mới
             _context.Wallets.Add(new Wallet
@@ -798,7 +807,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     IsActive = account.IsActive,
                     IsPhoneVerified = account.IsPhoneVerified,
                     CreatedAt = account.CreateAt,
-                    ModifiedAt = account.ModifiedAt
+                    ModifiedAt = account.ModifiedAt,
+                    Sports = await _userProfileService.GetSportsListAsync(userId),
+                    OwnerVerificationStatus = account.RoleId == RoleIds.Owner ? await _userProfileService.GetVerificationStatusAsync(userId) ?? "NOT_SUBMITTED" : null
                 }
             };
         }
