@@ -1,0 +1,142 @@
+using Microsoft.EntityFrameworkCore;
+using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace SEP490_SPORTNEXUS_BE.Services.Implementations
+{
+    /// <summary>
+    /// Dashboard tổng của Admin: người dùng, cơ sở, đặt sân, doanh thu nền tảng, giải đấu, ghép kèo, việc đang chờ xử lý.
+    /// Số liệu tiền lấy chung công thức với thống kê dòng tiền (AdminWalletService)
+    /// </summary>
+    public class AdminDashboardService : IAdminDashboardService
+    {
+        private const int MaxRangeDays = 366;
+        private readonly ApplicationDbContext _context;
+        private readonly IAdminWalletService _walletService;
+
+        public AdminDashboardService(ApplicationDbContext context, IAdminWalletService walletService)
+        {
+            _context = context;
+            _walletService = walletService;
+        }
+
+        public async Task<ApiResponse<AdminDashboardResponse?>> GetOverviewAsync(DateTime? fromDate, DateTime? toDate)
+        {
+            var to = (toDate ?? VietnamTime.Today).Date;
+            var from = (fromDate ?? to.AddDays(-29)).Date;
+            if (from > to) return Fail(400, "Ngày bắt đầu không được sau ngày kết thúc");
+            if ((to - from).TotalDays + 1 > MaxRangeDays) return Fail(400, $"Chỉ xem được tối đa {MaxRangeDays} ngày mỗi lần");
+            var fromUtc = VietnamTime.StartOfDayUtc(from);
+            var toUtc = VietnamTime.StartOfDayUtc(to.AddDays(1));
+            var now = DateTimeOffset.UtcNow;
+
+            var money = await _walletService.GetStatisticsAsync(from, to);
+            if (money.StatusCode != 200 || money.Data == null) return Fail(money.StatusCode, money.Message);
+            var m = money.Data;
+
+            var accounts = _context.Accounts.AsNoTracking().Where(a => !a.IsDeleted);
+            var minClaim = await FairPlayRules.GetMinClaimScoreAsync(_context);
+            var facilities = _context.Facilities.AsNoTracking().Where(f => !f.IsDeleted);
+            var bookings = _context.Bookings.AsNoTracking().Where(b => !b.IsDeleted && b.CreatedAt >= fromUtc && b.CreatedAt < toUtc);
+            var bookingByStatus = await bookings.GroupBy(b => b.Status).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count);
+            int bookingTotal = bookingByStatus.Values.Sum();
+            var parents = _context.Tournaments.AsNoTracking().Where(t => !t.IsDeleted && t.ParentTournamentId == null);
+            var boards = _context.Tournaments.AsNoTracking().Where(t => !t.IsDeleted
+                && (t.ParentTournamentId != null || !_context.Tournaments.Any(c => c.ParentTournamentId == t.Id && !c.IsDeleted)));
+            var boardByStatus = await boards.GroupBy(t => t.Status).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count);
+            var lfg = _context.LfgCards.AsNoTracking().Where(c => !c.IsDeleted);
+
+            var newUsers = await accounts.Where(a => a.CreateAt >= fromUtc && a.CreateAt < toUtc).Select(a => a.CreateAt).ToListAsync();
+            var dayBookings = await bookings.Select(b => new { b.CreatedAt, b.TotalAmount }).ToListAsync();
+
+            var data = new AdminDashboardResponse
+            {
+                From = from,
+                To = to,
+                Users = new DashboardUsers
+                {
+                    Total = await accounts.CountAsync(),
+                    Players = await accounts.CountAsync(a => a.RoleId == RoleIds.Player),
+                    Owners = await accounts.CountAsync(a => a.RoleId == RoleIds.Owner),
+                    Admins = await accounts.CountAsync(a => a.RoleId == RoleIds.Admin),
+                    Locked = await accounts.CountAsync(a => !a.IsActive),
+                    NewInRange = newUsers.Count,
+                    ClaimBanned = await accounts.CountAsync(a => a.IsClaimBanned && (a.ClaimBannedUntil == null || a.ClaimBannedUntil > now)),
+                    BelowFairPlayThreshold = await accounts.CountAsync(a => a.RoleId != RoleIds.Admin && a.FairPlayScore < minClaim)
+                },
+                Facilities = new DashboardFacilities
+                {
+                    Total = await facilities.CountAsync(),
+                    Approved = await facilities.CountAsync(f => f.ApprovalStatus == FacilityApprovalStatuses.Approved),
+                    Pending = await facilities.CountAsync(f => f.ApprovalStatus == FacilityApprovalStatuses.Pending),
+                    Rejected = await facilities.CountAsync(f => f.ApprovalStatus == FacilityApprovalStatuses.Rejected),
+                    Courts = await _context.Courts.AsNoTracking().CountAsync(c => !c.IsDeleted && !c.Facility.IsDeleted)
+                },
+                Bookings = new DashboardBookings
+                {
+                    InRange = bookingTotal,
+                    Pending = bookingByStatus.GetValueOrDefault(BookingStatus.PENDING),
+                    Paid = bookingByStatus.GetValueOrDefault(BookingStatus.PAID),
+                    CheckedIn = bookingByStatus.GetValueOrDefault(BookingStatus.CHECKED_IN),
+                    Cancelled = bookingByStatus.GetValueOrDefault(BookingStatus.CANCELLED),
+                    CancelRate = bookingTotal == 0 ? 0 : Math.Round(bookingByStatus.GetValueOrDefault(BookingStatus.CANCELLED) * 100m / bookingTotal, 2)
+                },
+                Revenue = new DashboardRevenue
+                {
+                    BookingGrossValue = m.BookingGrossValue,
+                    PlatformRevenue = m.PlatformRevenue,
+                    BookingCommissionRevenue = m.BookingCommissionRevenue,
+                    PromotionRevenue = m.PromotionRevenue,
+                    OwnerBookingEarnings = m.OwnerBookingEarnings,
+                    TotalDeposits = m.TotalDeposits,
+                    WithdrawalsCompleted = m.WithdrawalsCompleted,
+                    TotalWalletBalance = m.TotalBalance,
+                    TotalFrozenBalance = m.TotalFrozenBalance,
+                    CurrentBookingFeePercent = m.CurrentBookingFeePercent
+                },
+                Tournaments = new DashboardTournaments
+                {
+                    Total = await parents.CountAsync(),
+                    Locked = await parents.CountAsync(t => t.IsLocked),
+                    Open = boardByStatus.GetValueOrDefault(TournamentStatus.OPEN),
+                    InProgress = boardByStatus.GetValueOrDefault(TournamentStatus.IN_PROGRESS),
+                    Finished = boardByStatus.GetValueOrDefault(TournamentStatus.FINISHED),
+                    Cancelled = boardByStatus.GetValueOrDefault(TournamentStatus.CANCELLED)
+                },
+                Lfg = new DashboardLfg
+                {
+                    CreatedInRange = await lfg.CountAsync(c => c.CreatedAt >= fromUtc && c.CreatedAt < toUtc),
+                    Open = await lfg.CountAsync(c => c.Status == LfgCardStatus.PENDING),
+                    Filled = await lfg.CountAsync(c => c.Status == LfgCardStatus.FILLED),
+                    Cancelled = await lfg.CountAsync(c => c.Status == LfgCardStatus.CANCELLED)
+                },
+                Pending = new DashboardPending
+                {
+                    FacilityApprovals = await facilities.CountAsync(f => f.ApprovalStatus == FacilityApprovalStatuses.Pending),
+                    OwnerVerifications = await _context.OwnerVerifications.AsNoTracking().CountAsync(v => !v.IsDeleted && v.Status == UserProfileService.Pending),
+                    Withdrawals = await _context.WithdrawalRequests.AsNoTracking().CountAsync(w => !w.IsDeleted && w.Status == WithdrawalService.Pending),
+                    WithdrawalAmount = m.WithdrawalsPending,
+                    OpenReports = await _context.SystemReports.AsNoTracking().CountAsync(r => !r.IsDeleted
+                        && (r.Status == ReportStatus.PENDING || r.Status == ReportStatus.OWNER_RESPONDED))
+                },
+                ByDay = Enumerable.Range(0, (int)(to - from).TotalDays + 1).Select(i => from.AddDays(i)).Select(day => new AdminDashboardDayItem
+                {
+                    Date = day,
+                    NewUsers = newUsers.Count(c => VietnamTime.ToVietnam(c).Date == day),
+                    Bookings = dayBookings.Count(b => VietnamTime.ToVietnam(b.CreatedAt).Date == day),
+                    BookingGrossValue = dayBookings.Where(b => VietnamTime.ToVietnam(b.CreatedAt).Date == day).Sum(b => b.TotalAmount)
+                }).ToList()
+            };
+            return new ApiResponse<AdminDashboardResponse?> { StatusCode = 200, Message = "Success", Data = data };
+        }
+
+        private static ApiResponse<AdminDashboardResponse?> Fail(int statusCode, string message) => new() { StatusCode = statusCode, Message = message };
+    }
+}

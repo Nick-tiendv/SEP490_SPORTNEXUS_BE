@@ -25,5 +25,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         public string? Comment { get; set; }
         
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+        /// <summary>Admin ẩn đánh giá ác ý: không tính vào điểm Fair Play</summary>
+        public bool IsHidden { get; set; } = false;
+        [MaxLength(500)]
+        public string? HiddenReason { get; set; }
     }
 }

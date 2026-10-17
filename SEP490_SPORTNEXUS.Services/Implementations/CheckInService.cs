@@ -1,3 +1,4 @@
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
@@ -135,6 +136,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> RateFairPlayAsync(Guid reviewerId, Guid revieweeId, Guid contextId, int score, string comment)
         {
+            if (score < 1 || score > 5) return new ApiResponse<object?> { StatusCode = 400, Message = "Điểm đánh giá phải từ 1 đến 5." };
+            if (reviewerId == revieweeId) return new ApiResponse<object?> { StatusCode = 400, Message = "Không thể tự đánh giá bản thân." };
+            if (await _context.FairPlayRatings.AnyAsync(r => r.ReviewerId == reviewerId && r.RevieweeId == revieweeId && r.ContextId == contextId && !r.IsDeleted))
+                return new ApiResponse<object?> { StatusCode = 409, Message = "Bạn đã đánh giá người chơi này trong trận này rồi." };
+
             // Bảo vệ "Tấm khiên": Bắt buộc cả 2 phải có IsCheckedIn == true ở LFG hoặc Booking đó
             bool hasValidInteraction = await _context.LfgParticipants.AnyAsync(p => p.LfgCardId == contextId && p.UserId == reviewerId && p.IsCheckedIn) 
                                     && await _context.LfgParticipants.AnyAsync(p => p.LfgCardId == contextId && p.UserId == revieweeId && p.IsCheckedIn);
@@ -150,13 +156,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context.FairPlayRatings.Add(rating);
             
             // Tính lại điểm
-            var reviewee = await _context.Accounts.FindAsync(revieweeId);
-            if (reviewee != null) {
-                var allRatings = await _context.FairPlayRatings.Where(r => r.RevieweeId == revieweeId).Select(r => r.Score).ToListAsync();
-                allRatings.Add(score);
-                reviewee.FairPlayScore = (decimal)allRatings.Average();
-                _context.Accounts.Update(reviewee);
-            }
+            await FairPlayRules.RecomputeAsync(_context, revieweeId, newRatingScore: score);
 
             await _context.SaveChangesAsync();
             return new ApiResponse<object?> { StatusCode = 201, Message = "Đánh giá thành công!" };

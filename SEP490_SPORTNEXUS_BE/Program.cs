@@ -155,6 +155,9 @@ builder.Services.AddScoped<IAdminWalletService, AdminWalletService>();
 builder.Services.AddScoped<IWithdrawalService, WithdrawalService>();
 builder.Services.AddScoped<IPromotionService, PromotionService>();
 builder.Services.AddScoped<IReportService, ReportService>();
+builder.Services.AddScoped<IAdminFairPlayService, AdminFairPlayService>();
+builder.Services.AddScoped<IAdminTournamentService, AdminTournamentService>();
+builder.Services.AddScoped<IAdminDashboardService, AdminDashboardService>();
 
 // Configure Swagger/OpenAPI
 builder.Services.AddEndpointsApiExplorer();

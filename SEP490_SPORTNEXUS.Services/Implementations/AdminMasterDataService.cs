@@ -77,7 +77,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             int courts = await _context.Courts.CountAsync(c => c.CategoryId == id && !c.IsDeleted && !c.Facility.IsDeleted);
             if (courts > 0) return Fail<object?>(400, $"Đang có {courts} sân con dùng môn này, không thể xóa");
-            int tournaments = await _context.Tournaments.CountAsync(t => t.CategoryId == id && !t.IsDeleted && t.Status != TournamentStatus.FINISHED);
+            int tournaments = await _context.Tournaments.CountAsync(t => t.CategoryId == id && !t.IsDeleted && t.Status != TournamentStatus.FINISHED && t.Status != TournamentStatus.CANCELLED);
             if (tournaments > 0) return Fail<object?>(400, $"Đang có {tournaments} giải đấu chưa kết thúc dùng môn này, không thể xóa");
 
             sport.IsDeleted = true;

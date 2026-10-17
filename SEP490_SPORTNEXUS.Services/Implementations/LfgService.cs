@@ -1,3 +1,4 @@
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite.Geometries;
@@ -440,6 +441,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 var userActive = await _context.Accounts.AnyAsync(a => a.Id == userId && a.IsActive && !a.IsDeleted);
                 if (!userActive) return Fail<object?>(403, "Tài khoản của bạn đang bị khóa.");
+                var claimBlock = await FairPlayRules.GetClaimBlockReasonAsync(_context, userId);
+                if (claimBlock != null) return Fail<object?>(403, claimBlock);
 
                 var existing = await _context.LfgParticipants.FirstOrDefaultAsync(p => p.LfgCardId == cardId && p.UserId == userId && !p.IsDeleted);
                 if (existing?.Status == LfgParticipantStatus.ACCEPTED) return Fail<object?>(409, "Bạn đã tham gia kèo này.");

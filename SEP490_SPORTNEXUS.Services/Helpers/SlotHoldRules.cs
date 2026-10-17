@@ -20,19 +20,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
                 .Where(t => t.Id == tournamentId)
                 .Select(t => new { t.IsDeleted, t.Status })
                 .FirstOrDefaultAsync();
-            if (tour == null || tour.IsDeleted || tour.Status == TournamentStatus.FINISHED) return false;
+            if (tour == null || tour.IsDeleted || tour.Status == TournamentStatus.FINISHED || tour.Status == TournamentStatus.CANCELLED) return false;
 
             var children = await context.Tournaments.AsNoTracking()
                 .Where(c => c.ParentTournamentId == tournamentId && !c.IsDeleted)
                 .Select(c => c.Status)
                 .ToListAsync();
-            return children.Count == 0 || children.Any(s => s != TournamentStatus.FINISHED);
+            return children.Count == 0 || children.Any(s => s != TournamentStatus.FINISHED && s != TournamentStatus.CANCELLED);
         }
 
         /// <summary>Ca đang được 1 trận chưa kết thúc (trừ exceptMatchId) giữ</summary>
         public static Task<bool> IsHeldByMatchAsync(ApplicationDbContext context, Guid slotId, Guid? exceptMatchId = null) =>
             context.BracketMatches.AnyAsync(m => m.CourtSlotId == slotId && m.Id != exceptMatchId && !m.IsDeleted
-                && m.Status != "FINISHED" && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED);
+                && m.Status != "FINISHED" && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED && m.Tournament.Status != TournamentStatus.CANCELLED);
 
         /// <summary>Ca đang bị giữ thật sự: bởi trận chưa kết thúc hoặc bởi khung giờ của giải còn diễn ra</summary>
         public static async Task<bool> IsSlotHeldAsync(ApplicationDbContext context, Guid slotId)

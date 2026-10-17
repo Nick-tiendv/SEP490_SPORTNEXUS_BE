@@ -683,7 +683,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (upcoming > 0)
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"Cơ sở đang có {upcoming} đơn đặt sắp tới. Vui lòng hủy và hoàn tiền các đơn này trước khi đóng cơ sở", Data = null };
 
-            int tournaments = await _context.Tournaments.CountAsync(t => t.FacilityId == facilityId && !t.IsDeleted && t.Status != TournamentStatus.FINISHED);
+            int tournaments = await _context.Tournaments.CountAsync(t => t.FacilityId == facilityId && !t.IsDeleted && t.Status != TournamentStatus.FINISHED && t.Status != TournamentStatus.CANCELLED);
             if (tournaments > 0)
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"Cơ sở đang có {tournaments} giải đấu chưa kết thúc, không thể đóng", Data = null };
 

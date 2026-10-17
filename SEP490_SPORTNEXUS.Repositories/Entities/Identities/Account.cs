@@ -31,6 +31,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         public decimal FairPlayScore { get; set; } = 100.0m;
 
         public bool IsActive { get; set; } = true;
+
+        /// <summary>Admin cấm nhận suất Flash Claim (LFG); hết hạn khi tới ClaimBannedUntil (null = cấm vô thời hạn)</summary>
+        public bool IsClaimBanned { get; set; } = false;
+        [MaxLength(500)]
+        public string? ClaimBanReason { get; set; }
+        public DateTimeOffset? ClaimBannedUntil { get; set; }
         public bool IsPhoneVerified { get; set; } = false;
         public DateTimeOffset? TokenRevokedAt { get; set; }
 

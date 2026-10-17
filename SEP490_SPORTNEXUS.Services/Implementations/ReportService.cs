@@ -1,3 +1,5 @@
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
@@ -1323,7 +1325,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (decision != "REJECT" && request.DeductTargetUserFairPlayPoints.HasValue && request.DeductTargetUserFairPlayPoints.Value > 0 && report.TargetUser != null)
                 {
                     deductedFairPlay = request.DeductTargetUserFairPlayPoints.Value;
-                    report.TargetUser.FairPlayScore = Math.Max(0m, report.TargetUser.FairPlayScore - deductedFairPlay);
+                    _context.FairPlayAdjustments.Add(new FairPlayAdjustment
+                    {
+                        Id = Guid.NewGuid(), UserId = report.TargetUser.Id, Delta = -deductedFairPlay, Source = "REPORT", ReferenceId = report.Id,
+                        Reason = $"Phạt khi xử lý khiếu nại: {request.AdminNote?.Trim()}", CreatedById = adminId
+                    });
+                    report.TargetUser.FairPlayScore = await FairPlayRules.ComputeAsync(_context, report.TargetUser.Id, pendingDelta: -deductedFairPlay);
                 }
 
                 // Optional action: soft-delete CommunityPost if TargetType == COMMUNITY_POST and DeleteCommunityPost == true

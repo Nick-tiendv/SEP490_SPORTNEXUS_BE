@@ -31,7 +31,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private IQueryable<int> ActiveTournamentCount(Guid teamId) =>
             _context.TournamentParticipants
                 .Where(p => p.TeamId == teamId && !p.IsDeleted && p.PaymentStatus != PaymentStatus.REFUNDED
-                    && !p.Tournament.IsDeleted && p.Tournament.Status != TournamentStatus.FINISHED)
+                    && !p.Tournament.IsDeleted && p.Tournament.Status != TournamentStatus.FINISHED && p.Tournament.Status != TournamentStatus.CANCELLED)
                 .Select(p => 1);
 
         public async Task<ApiResponse<PagedResponse<AdminTeamListItemResponse>?>> GetTeamsAsync(AdminTeamFilterRequest filter)
@@ -81,7 +81,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     LockedAt = t.LockedAt,
                     IsDisbanded = t.IsDeleted,
                     ActiveTournamentCount = _context.TournamentParticipants.Count(p => p.TeamId == t.Id && !p.IsDeleted
-                        && p.PaymentStatus != PaymentStatus.REFUNDED && !p.Tournament.IsDeleted && p.Tournament.Status != TournamentStatus.FINISHED),
+                        && p.PaymentStatus != PaymentStatus.REFUNDED && !p.Tournament.IsDeleted && p.Tournament.Status != TournamentStatus.FINISHED && p.Tournament.Status != TournamentStatus.CANCELLED),
                     TotalTournaments = _context.TournamentParticipants.Count(p => p.TeamId == t.Id && !p.IsDeleted)
                 })
                 .ToListAsync();
@@ -152,7 +152,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 })
                 .ToListAsync();
             data.TotalTournaments = data.Tournaments.Count;
-            data.ActiveTournamentCount = data.Tournaments.Count(t => t.TournamentStatus != nameof(TournamentStatus.FINISHED) && t.PaymentStatus != nameof(PaymentStatus.REFUNDED));
+            data.ActiveTournamentCount = data.Tournaments.Count(t => t.TournamentStatus != nameof(TournamentStatus.FINISHED) && t.TournamentStatus != nameof(TournamentStatus.CANCELLED) && t.PaymentStatus != nameof(PaymentStatus.REFUNDED));
 
             return new ApiResponse<AdminTeamDetailResponse?> { StatusCode = 200, Message = "Success", Data = data };
         }
@@ -171,7 +171,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             int newThisMonth = await teams.CountAsync(t => t.CreateAt >= monthStartUtc);
             int inActiveTournaments = await _context.TournamentParticipants
                 .Where(p => p.TeamId != null && !p.IsDeleted && !p.Team!.IsDeleted && p.PaymentStatus != PaymentStatus.REFUNDED
-                    && !p.Tournament.IsDeleted && p.Tournament.Status != TournamentStatus.FINISHED)
+                    && !p.Tournament.IsDeleted && p.Tournament.Status != TournamentStatus.FINISHED && p.Tournament.Status != TournamentStatus.CANCELLED)
                 .Select(p => p.TeamId)
                 .Distinct()
                 .CountAsync();
