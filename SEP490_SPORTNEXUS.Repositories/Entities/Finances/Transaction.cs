@@ -27,6 +27,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances
         [MaxLength(50)]
         public string Status { get; set; } = "SUCCESS";
 
+        /// <summary>Ghi chú (vd lý do Admin điều chỉnh số dư)</summary>
+        [MaxLength(500)]
+        public string? Note { get; set; }
+
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     }
 }

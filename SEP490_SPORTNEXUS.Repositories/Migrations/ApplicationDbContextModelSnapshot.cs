@@ -111,7 +111,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<decimal>("OwnerEarning")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("PlatformFee")
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<DateTimeOffset?>("ReminderSentAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("SettledAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Status")
@@ -543,6 +552,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<Guid?>("ReferenceId")
                         .HasColumnType("uuid");
@@ -1610,6 +1623,15 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Property<Guid?>("ParentTournamentId")
                         .HasColumnType("uuid");
+
+                    b.Property<decimal>("PrizeFundAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("PrizePaidAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTimeOffset?>("SettledAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Status")
                         .IsRequired()

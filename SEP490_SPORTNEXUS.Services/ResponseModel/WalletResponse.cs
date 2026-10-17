@@ -24,6 +24,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Status { get; set; } = null!;
         /// <summary>Mô tả dễ đọc của giao dịch</summary>
         public string Description { get; set; } = null!;
+        /// <summary>Số dư khả dụng thay đổi: + tiền vào, - tiền ra, 0 nếu chỉ dịch chuyển tiền đang tạm giữ</summary>
+        public decimal BalanceChange { get; set; }
+        public string? Note { get; set; }
         public Guid? ReferenceId { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
     }

@@ -36,6 +36,19 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
         /// <summary>Đã gửi thông báo nhắc sắp tới giờ chơi (tránh nhắc trùng)</summary>
         public DateTimeOffset? ReminderSentAt { get; set; }
 
+        /// <summary>
+        /// Thời điểm tiền đơn được chuyển vào ví chủ sân. Trước đó tiền khách trả được nền tảng giữ tạm (escrow)
+        /// </summary>
+        public DateTimeOffset? SettledAt { get; set; }
+
+        /// <summary>Số tiền (đã trừ phí nền tảng) chủ sân đã nhận từ đơn này, gồm cả phí hủy</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal OwnerEarning { get; set; }
+
+        /// <summary>Phí nền tảng thu trên đơn này</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal PlatformFee { get; set; }
+
         public ICollection<BookingParticipant> Participants { get; set; } = new List<BookingParticipant>();
     }
 }

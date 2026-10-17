@@ -40,6 +40,17 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [MaxLength(20)]
         public TournamentStatus Status { get; set; } = TournamentStatus.OPEN;
 
+        /// <summary>Quỹ giải thưởng chủ sân đặt trước (bị giữ tạm trong ví chủ sân khi tạo giải)</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal PrizeFundAmount { get; set; }
+
+        /// <summary>Số tiền thưởng đã trả cho người thắng từ quỹ</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal PrizePaidAmount { get; set; }
+
+        /// <summary>Thời điểm đã chuyển phí tham gia cho chủ sân và trả lại phần quỹ thưởng chưa dùng</summary>
+        public DateTimeOffset? SettledAt { get; set; }
+
         public ICollection<TournamentPrize> Prizes { get; set; } = new List<TournamentPrize>();
         public ICollection<TournamentParticipant> Participants { get; set; } = new List<TournamentParticipant>();
     }

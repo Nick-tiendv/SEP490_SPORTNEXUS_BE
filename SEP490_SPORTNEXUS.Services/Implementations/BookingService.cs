@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
@@ -25,9 +26,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly IWalletRepository _walletRepo;
         private readonly INotificationService _notificationService;
         private readonly ILogger<BookingService> _logger;
+        private readonly IConfiguration _configuration;
 
-        public BookingService(ApplicationDbContext context, ICourtSlotRepository slotRepo, IWalletRepository walletRepo, INotificationService notificationService, ILogger<BookingService> logger)
+        public BookingService(ApplicationDbContext context, ICourtSlotRepository slotRepo, IWalletRepository walletRepo, INotificationService notificationService, ILogger<BookingService> logger, IConfiguration configuration)
         {
+            _configuration = configuration;
             _context = context;
             _slotRepo = slotRepo;
             _walletRepo = walletRepo;
@@ -274,7 +277,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 // 4. Kiểm tra số dư Ví của Host (Host ứng trước 100% tổng tiền các ca sân)
-                var wallet = await _walletRepo.GetOrCreateWalletAsync(hostId);
+                var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(hostId);
                 if (wallet.Balance < grandTotalAmount)
                 {
                     await transaction.RollbackAsync();
@@ -418,8 +421,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (participant == null || participant.PaymentStatus == PaymentStatus.PAID)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Không tìm thấy yêu cầu góp tiền hoặc bạn đã trả rồi", Data = null };
 
-                var friendWallet = await _walletRepo.GetOrCreateWalletAsync(userId);
-                var hostWallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+                var lockedWallets = await _walletRepo.GetOrCreateWalletsForUpdateAsync(new[] { userId, booking.HostId });
+                var friendWallet = lockedWallets[userId];
+                var hostWallet = lockedWallets[booking.HostId];
 
                 if (friendWallet.Balance < participant.AmountContributed)
                     return new ApiResponse<object?> { StatusCode = 400, Message = $"Số dư của bạn không đủ để góp tiền (Cần {participant.AmountContributed:N0}đ)", Data = null };
@@ -704,7 +708,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (!isWalkIn)
                 {
-                    var hostWallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+                    var hostWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(booking.HostId);
 
                     if (isEligibleForRefund && refundAmount > 0)
                     {
@@ -716,7 +720,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                         foreach (var friendPart in paidFriends)
                         {
-                            var friendWallet = await _walletRepo.GetOrCreateWalletAsync(friendPart.UserId);
+                            var friendWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(friendPart.UserId);
                             friendWallet.Balance += friendPart.AmountContributed;
                             _context.Wallets.Update(friendWallet);
 
@@ -776,6 +780,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 booking.Status = BookingStatus.CANCELLED;
                 booking.CourtSlot.Status = CourtSlotStatus.Available;
 
+                await _context.SaveChangesAsync();
+                // Phí hủy (phần không hoàn cho khách) chuyển vào ví chủ sân
+                await BookingPayoutHelper.SyncOwnerEarningAsync(_context, _walletRepo, _configuration, booking.Id);
                 await _context.SaveChangesAsync();
                 if (tx != null) await tx.CommitAsync();
 
@@ -1438,7 +1445,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                     foreach (var friendPart in paidFriends)
                     {
-                        var friendWallet = await _walletRepo.GetOrCreateWalletAsync(friendPart.UserId);
+                        var friendWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(friendPart.UserId);
                         friendWallet.Balance += friendPart.AmountContributed;
                         _context.Wallets.Update(friendWallet);
 
@@ -1457,7 +1464,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
 
                     decimal hostRefundAmount = Math.Max(0m, refundAmount - totalRefundedToFriends);
-                    var hostWallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+                    var hostWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(booking.HostId);
                     if (hostRefundAmount > 0)
                     {
                         hostWallet.Balance += hostRefundAmount;
@@ -1488,6 +1495,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 // Booking của kèo LFG: hủy kèo và hoàn tiền cho người tham gia (sau khi đã hoàn tiền sân cho chủ kèo)
                 var lfg = await CancelLinkedLfgAsync(booking.Id, $"Chủ sân hủy đặt sân: {finalReason}");
 
+                await _context.SaveChangesAsync();
+                await BookingPayoutHelper.SyncOwnerEarningAsync(_context, _walletRepo, _configuration, booking.Id);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
                 if (lfg != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, lfg, "Chủ sân", finalReason, bookingCancelled: true);
@@ -2041,7 +2050,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (!isWalkIn)
                 {
-                    var hostWallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+                    var hostWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(booking.HostId);
 
                     if (refundAmount > 0)
                     {
@@ -2055,7 +2064,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             decimal friendRefund = Math.Round(friendPart.AmountContributed * refundRatio, 0);
                             if (friendRefund > 0)
                             {
-                                var friendWallet = await _walletRepo.GetOrCreateWalletAsync(friendPart.UserId);
+                                var friendWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(friendPart.UserId);
                                 friendWallet.Balance += friendRefund;
                                 _context.Wallets.Update(friendWallet);
 
@@ -2122,6 +2131,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 // Booking của kèo LFG: người tham gia luôn được hoàn 100% (tỷ lệ hoàn của Admin chỉ áp dụng cho tiền sân)
                 var lfg = await CancelLinkedLfgAsync(booking.Id, reasonText);
 
+                await _context.SaveChangesAsync();
+                // Phần không hoàn cho khách chuyển cho chủ sân; đơn đã trả cho chủ sân thì trừ lại phần hoàn
+                await BookingPayoutHelper.SyncOwnerEarningAsync(_context, _walletRepo, _configuration, booking.Id);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
                 if (lfg != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, lfg, "Quản trị viên", reasonText, bookingCancelled: true);

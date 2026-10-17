@@ -9,7 +9,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     {
         Task<ApiResponse<WalletResponse?>> GetMyWalletAsync(Guid userId);
         Task<ApiResponse<WalletResponse?>> DepositAsync(Guid userId, DepositRequest request);
-        Task<ApiResponse<WalletTransactionPageResponse?>> GetMyTransactionsAsync(Guid userId, int page, int pageSize);
+        Task<ApiResponse<WalletTransactionPageResponse?>> GetMyTransactionsAsync(Guid userId, WalletTransactionFilterRequest filter);
+        /// <summary>Thu nhập của chủ sân: tiền đặt sân đang giữ / đã nhận, phí hủy, phí giải, tiền thưởng đã trả</summary>
+        Task<ApiResponse<OwnerEarningsResponse?>> GetOwnerEarningsAsync(Guid ownerId, DateTime? from, DateTime? to);
     }
 }
 

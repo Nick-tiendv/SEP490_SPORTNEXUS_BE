@@ -20,9 +20,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
 
-        public ReportService(ApplicationDbContext context, IWalletRepository walletRepo)
+        public ReportService(ApplicationDbContext context, IWalletRepository walletRepo, Microsoft.Extensions.Configuration.IConfiguration configuration)
         {
+            _configuration = configuration;
             _context = context;
             _walletRepo = walletRepo;
         }
@@ -900,6 +902,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 });
 
                 await _context.SaveChangesAsync();
+                // Đối soát tiền chủ sân sau khi hoàn tiền (trừ lại nếu đơn đã được trả cho chủ sân)
+                if (report.BookingId.HasValue)
+                {
+                    await BookingPayoutHelper.SyncOwnerEarningAsync(_context, _walletRepo, _configuration, report.BookingId.Value);
+                    await _context.SaveChangesAsync();
+                }
                 await tx.CommitAsync();
 
                 return new ApiResponse<object?>
@@ -1408,6 +1416,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 });
 
                 await _context.SaveChangesAsync();
+                // Đối soát tiền chủ sân sau khi hoàn tiền (trừ lại nếu đơn đã được trả cho chủ sân)
+                if (report.BookingId.HasValue)
+                {
+                    await BookingPayoutHelper.SyncOwnerEarningAsync(_context, _walletRepo, _configuration, report.BookingId.Value);
+                    await _context.SaveChangesAsync();
+                }
                 await tx.CommitAsync();
 
                 return new ApiResponse<object?>
@@ -1496,7 +1510,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         decimal friendRefund = Math.Round(friendPart.AmountContributed * refundRatio, 0);
                         if (friendRefund > 0)
                         {
-                            var friendWallet = await _walletRepo.GetOrCreateWalletAsync(friendPart.UserId);
+                            var friendWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(friendPart.UserId);
                             friendWallet.Balance += friendRefund;
                             _context.Wallets.Update(friendWallet);
 
@@ -1524,7 +1538,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     decimal hostRefundAmount = Math.Max(0m, targetTotalRefund - totalRefundedToFriends);
                     if (hostRefundAmount > 0)
                     {
-                        var hostWallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+                        var hostWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(booking.HostId);
                         hostWallet.Balance += hostRefundAmount;
                         _context.Wallets.Update(hostWallet);
 
@@ -1565,7 +1579,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (!isWalkIn && additionalRefund > 0)
                 {
-                    var hostWallet = await _walletRepo.GetOrCreateWalletAsync(booking.HostId);
+                    var hostWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(booking.HostId);
                     hostWallet.Balance += additionalRefund;
                     _context.Wallets.Update(hostWallet);
 
