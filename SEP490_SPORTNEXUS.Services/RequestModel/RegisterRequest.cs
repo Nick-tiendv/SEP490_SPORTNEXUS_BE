@@ -13,5 +13,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string Email { get; set; } = null!;
         public string? Role { get; set; }
         public string? OtpCode { get; set; }
+        /// <summary>Môn yêu thích + trình độ tự đánh giá (không bắt buộc, tối đa 10)</summary>
+        public System.Collections.Generic.List<SportProfileItem>? Sports { get; set; }
     }
 }

@@ -108,6 +108,54 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Đăng nhập / đăng ký bằng Google: gửi idToken lấy từ Google Sign-In. NeedsPhone = true thì cần bổ sung SĐT
+        /// </summary>
+        [HttpPost("google")]
+        [AllowAnonymous]
+        public async Task<IActionResult> LoginGoogle([FromBody] SocialLoginRequest request)
+        {
+            var result = await _authService.LoginWithGoogleAsync(request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Đăng nhập / đăng ký bằng Facebook: gửi accessToken lấy từ Facebook Login
+        /// </summary>
+        [HttpPost("facebook")]
+        [AllowAnonymous]
+        public async Task<IActionResult> LoginFacebook([FromBody] SocialLoginRequest request)
+        {
+            var result = await _authService.LoginWithFacebookAsync(request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Tài khoản Google/Facebook bổ sung số điện thoại: gọi send-otp (type REGISTER) trước rồi gửi mã OTP
+        /// </summary>
+        [HttpPost("me/phone")]
+        [Authorize]
+        public async Task<IActionResult> AddPhone([FromBody] AddPhoneRequest request)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var result = await _authService.AddPhoneAsync(userId.Value, request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Tài khoản Google/Facebook đặt mật khẩu lần đầu (HasPassword = false)
+        /// </summary>
+        [HttpPost("set-password")]
+        [Authorize]
+        public async Task<IActionResult> SetPassword([FromBody] SetPasswordRequest request)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var result = await _authService.SetPasswordAsync(userId.Value, request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
         /// Đổi mật khẩu cho người dùng hiện tại đang đăng nhập
         /// </summary>
         [HttpPost("change-password")]

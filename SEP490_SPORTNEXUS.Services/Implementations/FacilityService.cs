@@ -18,13 +18,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     public class FacilityService : IFacilityService
     {
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
         private readonly IFacilityRepository _repo;
         private readonly ApplicationDbContext _context; // For Transaction
         private readonly ILogger<FacilityService> _logger;
         private readonly IFileStorageService _fileStorage;
 
-        public FacilityService(IFacilityRepository repo, ApplicationDbContext context, ILogger<FacilityService> logger, IFileStorageService fileStorage)
+        public FacilityService(IFacilityRepository repo, ApplicationDbContext context, ILogger<FacilityService> logger, IFileStorageService fileStorage, Microsoft.Extensions.Configuration.IConfiguration configuration)
         {
+            _configuration = configuration;
             _repo = repo;
             _context = context;
             _logger = logger;
@@ -309,6 +311,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             if (request == null)
                 return new ApiResponse<FacilityResponse?> { StatusCode = 400, Message = "Dữ liệu cơ sở không hợp lệ", Data = null };
+
+            // Chủ sân phải được Admin duyệt hồ sơ eKYC mới tạo được cơ sở (tắt bằng Owner:RequireVerification = false)
+            if (!string.Equals(_configuration["Owner:RequireVerification"], "false", StringComparison.OrdinalIgnoreCase))
+            {
+                var kyc = await _context.OwnerVerifications.AsNoTracking().Where(v => v.UserId == ownerId && !v.IsDeleted)
+                    .OrderByDescending(v => v.CreatedAt).Select(v => v.Status).FirstOrDefaultAsync();
+                if (kyc != UserProfileService.Approved)
+                    return new ApiResponse<FacilityResponse?>
+                    {
+                        StatusCode = 403,
+                        Message = kyc == UserProfileService.Pending
+                            ? "Hồ sơ xác minh của bạn đang chờ duyệt, chưa thể tạo cơ sở"
+                            : "Vui lòng gửi hồ sơ xác minh danh tính (eKYC) và chờ Quản trị viên duyệt trước khi tạo cơ sở",
+                        Data = null
+                    };
+            }
 
             var name = request.Name?.Trim();
             var address = request.Address?.Trim();
@@ -665,7 +683,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (upcoming > 0)
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"Cơ sở đang có {upcoming} đơn đặt sắp tới. Vui lòng hủy và hoàn tiền các đơn này trước khi đóng cơ sở", Data = null };
 
-            int tournaments = await _context.Tournaments.CountAsync(t => t.FacilityId == facilityId && !t.IsDeleted && t.Status != TournamentStatus.FINISHED);
+            int tournaments = await _context.Tournaments.CountAsync(t => t.FacilityId == facilityId && !t.IsDeleted && t.Status != TournamentStatus.FINISHED && t.Status != TournamentStatus.CANCELLED);
             if (tournaments > 0)
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"Cơ sở đang có {tournaments} giải đấu chưa kết thúc, không thể đóng", Data = null };
 

@@ -273,6 +273,30 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Chủ sân / Admin hủy giải (giải mẹ thì hủy mọi bảng con chưa kết thúc): hoàn lệ phí, trả quỹ thưởng chưa dùng, trả ca sân, thông báo người tham gia
+        /// </summary>
+        [HttpPatch("{id:guid}/cancel-tournament")]
+        [Authorize(Roles = "Owner,Admin")]
+        public async Task<IActionResult> CancelTournament(Guid id, [FromBody] ReasonRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
+            var res = await _service.CancelTournamentAsync(userId, id, request?.Reason, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Xóa giải (kèm bảng con) khi chưa có ai đăng ký hoặc giải đã bị hủy
+        /// </summary>
+        [HttpDelete("{id:guid}")]
+        [Authorize(Roles = "Owner,Admin")]
+        public async Task<IActionResult> DeleteTournament(Guid id)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
+            var res = await _service.DeleteTournamentAsync(userId, id, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
         /// Xem sơ đồ nhánh đấu trực tiếp
         /// </summary>
         [HttpGet("{id:guid}/bracket")]

@@ -22,6 +22,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<UserProfileResponse?>> UpdateProfileAsync(Guid userId, UpdateProfileRequest request);
         Task<ApiResponse<UserProfileResponse?>> UploadAvatarAsync(Guid userId, System.IO.Stream fileStream, string fileName, string contentType, long length);
         Task<ApiResponse<object?>> DeleteMyAccountAsync(Guid userId, DeleteMyAccountRequest request);
+        Task<ApiResponse<LoginResponse?>> LoginWithGoogleAsync(SocialLoginRequest request);
+        Task<ApiResponse<LoginResponse?>> LoginWithFacebookAsync(SocialLoginRequest request);
+        Task<ApiResponse<object?>> AddPhoneAsync(Guid userId, AddPhoneRequest request);
+        Task<ApiResponse<object?>> SetPasswordAsync(Guid userId, SetPasswordRequest request);
     }
 }
 

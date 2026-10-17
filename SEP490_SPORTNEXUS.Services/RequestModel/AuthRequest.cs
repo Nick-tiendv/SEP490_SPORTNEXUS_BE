@@ -75,11 +75,30 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
     public class DeleteMyAccountRequest
     {
-        [Required(ErrorMessage = "Vui lòng nhập mật khẩu để xác nhận xóa tài khoản.")]
-        public string Password { get; set; } = null!;
+        /// <summary>Bắt buộc với tài khoản có mật khẩu; tài khoản Google/Facebook chưa đặt mật khẩu thì bỏ trống</summary>
+        public string? Password { get; set; }
 
         [MaxLength(500)]
         public string? Reason { get; set; }
+    }
+
+    /// <summary>Token = idToken (Google) hoặc accessToken (Facebook) lấy từ SDK phía frontend; Role = Owner khi đăng ký mới làm chủ sân</summary>
+    public class SocialLoginRequest
+    {
+        public string Token { get; set; } = null!;
+        public string? Role { get; set; }
+    }
+
+    public class AddPhoneRequest
+    {
+        public string Phone { get; set; } = null!;
+        public string OtpCode { get; set; } = null!;
+    }
+
+    public class SetPasswordRequest
+    {
+        public string NewPassword { get; set; } = null!;
+        public string ConfirmPassword { get; set; } = null!;
     }
 }
 

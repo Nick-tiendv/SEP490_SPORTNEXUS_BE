@@ -107,6 +107,7 @@ builder.Services.AddAuthentication(options =>
 });
 builder.Services.AddScoped<IFileStorageService, CloudinaryStorageService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<IUserProfileService, UserProfileService>();
 builder.Services.AddScoped<IAccountService, AccountService>();
 builder.Services.AddScoped<IMasterDataRepository, MasterDataRepository>();
 builder.Services.AddScoped<IFacilityRepository, FacilityRepository>();
@@ -145,6 +146,7 @@ builder.Services.AddScoped<IOwnerFacilityReviewService, OwnerFacilityReviewServi
 builder.Services.AddScoped<IAdminFacilityReviewService, AdminFacilityReviewService>();
 builder.Services.AddScoped<IAiAssistantService, AiAssistantService>();
 builder.Services.AddHttpClient<IPayOsClient, PayOsClient>();
+builder.Services.AddHttpClient("social", c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddScoped<IPaymentService, PaymentService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<IAdminNotificationService, AdminNotificationService>();
@@ -154,6 +156,9 @@ builder.Services.AddScoped<IAdminWalletService, AdminWalletService>();
 builder.Services.AddScoped<IWithdrawalService, WithdrawalService>();
 builder.Services.AddScoped<IPromotionService, PromotionService>();
 builder.Services.AddScoped<IReportService, ReportService>();
+builder.Services.AddScoped<IAdminFairPlayService, AdminFairPlayService>();
+builder.Services.AddScoped<IAdminTournamentService, AdminTournamentService>();
+builder.Services.AddScoped<IAdminDashboardService, AdminDashboardService>();
 
 // Configure Swagger/OpenAPI
 builder.Services.AddEndpointsApiExplorer();

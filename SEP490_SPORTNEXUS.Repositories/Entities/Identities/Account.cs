@@ -31,7 +31,21 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         public decimal FairPlayScore { get; set; } = 100.0m;
 
         public bool IsActive { get; set; } = true;
+
+        /// <summary>Admin cấm nhận suất Flash Claim (LFG); hết hạn khi tới ClaimBannedUntil (null = cấm vô thời hạn)</summary>
+        public bool IsClaimBanned { get; set; } = false;
+        [MaxLength(500)]
+        public string? ClaimBanReason { get; set; }
+        public DateTimeOffset? ClaimBannedUntil { get; set; }
         public bool IsPhoneVerified { get; set; } = false;
+
+        /// <summary>Id người dùng Google (sub) / Facebook đã liên kết để đăng nhập mạng xã hội</summary>
+        [MaxLength(100)]
+        public string? GoogleId { get; set; }
+        [MaxLength(100)]
+        public string? FacebookId { get; set; }
+        /// <summary>false = tài khoản tạo qua Google/Facebook, chưa tự đặt mật khẩu</summary>
+        public bool HasPassword { get; set; } = true;
         public DateTimeOffset? TokenRevokedAt { get; set; }
 
         /// <summary>Các nhóm thông báo người dùng đã tắt (xem NotificationTypes, trừ nhóm bắt buộc)</summary>

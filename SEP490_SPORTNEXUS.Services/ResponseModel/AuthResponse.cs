@@ -12,6 +12,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 
     public class UserProfileResponse
     {
+        public bool HasPassword { get; set; } = true;
+        public bool HasGoogle { get; set; }
+        public bool HasFacebook { get; set; }
         public Guid Id { get; set; }
         public string Username { get; set; } = null!;
         public string FullName { get; set; } = null!;
@@ -26,6 +29,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public bool IsPhoneVerified { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
         public DateTimeOffset? ModifiedAt { get; set; }
+        /// <summary>Môn yêu thích + trình độ tự đánh giá</summary>
+        public System.Collections.Generic.List<UserSportResponse> Sports { get; set; } = new();
+        /// <summary>Chỉ với chủ sân: NOT_SUBMITTED | PENDING | APPROVED | REJECTED (phải APPROVED mới tạo được cơ sở)</summary>
+        public string? OwnerVerificationStatus { get; set; }
     }
 }
 

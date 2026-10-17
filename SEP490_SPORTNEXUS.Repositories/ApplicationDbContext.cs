@@ -40,10 +40,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<MatchScoreDetail> MatchScoreDetails { get; set; }
         public DbSet<CheckInLog> CheckInLogs { get; set; }
         public DbSet<FairPlayRating> FairPlayRatings { get; set; }
+        public DbSet<FairPlayAdjustment> FairPlayAdjustments { get; set; }
         public DbSet<AiChatSession> AiChatSessions { get; set; }
         public DbSet<AiPromptLog> AiPromptLogs { get; set; }
         public DbSet<PaymentGatewayLog> PaymentGatewayLogs { get; set; }
         public DbSet<SystemSetting> SystemSettings { get; set; }
+        public DbSet<UserSportProfile> UserSportProfiles { get; set; }
+        public DbSet<OwnerVerification> OwnerVerifications { get; set; }
         public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
         public DbSet<PromotionPackage> PromotionPackages { get; set; }
         public DbSet<Promotion> Promotions { get; set; }
@@ -91,6 +94,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
             modelBuilder.Entity<Account>()
                 .HasIndex(a => a.Username)
                 .IsUnique();
+            modelBuilder.Entity<Account>().HasIndex(a => a.GoogleId).IsUnique().HasFilter("\"GoogleId\" IS NOT NULL");
+            modelBuilder.Entity<Account>().HasIndex(a => a.FacebookId).IsUnique().HasFilter("\"FacebookId\" IS NOT NULL");
             modelBuilder.Entity<Account>()
                 .HasOne(a => a.Role)
                 .WithMany(r => r.Accounts)
@@ -214,6 +219,19 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasIndex(t => t.ExternalRef)
                 .IsUnique()
                 .HasFilter("\"ExternalRef\" IS NOT NULL");
+
+            modelBuilder.Entity<FairPlayAdjustment>().HasIndex(a => a.UserId);
+            modelBuilder.Entity<FairPlayRating>().HasIndex(r => r.RevieweeId);
+
+            modelBuilder.Entity<UserSportProfile>()
+                .HasIndex(p => new { p.UserId, p.SportCategoryId })
+                .IsUnique()
+                .HasFilter("\"IsDeleted\" = false");
+
+            modelBuilder.Entity<OwnerVerification>()
+                .HasIndex(v => new { v.UserId, v.CreatedAt });
+            modelBuilder.Entity<OwnerVerification>()
+                .HasIndex(v => v.Status);
 
             modelBuilder.Entity<WithdrawalRequest>()
                 .HasIndex(w => new { w.Status, w.CreatedAt });

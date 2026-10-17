@@ -788,7 +788,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var query = _context.Tournaments
                     .Include(t => t.Facility)
-                    .Where(t => !t.ParentTournamentId.HasValue && !t.IsDeleted);
+                    .Where(t => !t.ParentTournamentId.HasValue && !t.IsDeleted && !t.IsLocked);
 
                 if (facilityId.HasValue)
                 {
@@ -1048,6 +1048,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     };
                 }
             }
+
+            if (await IsLockedAsync(tour))
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Giải đấu đang bị Quản trị viên tạm khóa, chưa thể đăng ký." };
 
             // 2. Kiểm tra trạng thái giải đấu
             if (tour.Status != TournamentStatus.OPEN)
@@ -1541,6 +1544,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Phân quyền: Chỉ CourtOwner sở hữu cơ sở thể thao này mới được cập nhật điểm
             if (match.Tournament.Facility.OwnerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền cập nhật điểm cho trận đấu của giải cơ sở này." };
+            if (match.Tournament.Status == TournamentStatus.CANCELLED)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy." };
+            if (!isAdmin && await IsLockedAsync(match.Tournament))
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Giải đấu đang bị Quản trị viên tạm khóa." };
 
             // Kiểm tra hai đấu thủ đã sẵn sàng thi đấu chưa
             if (!match.Participant1Id.HasValue || !match.Participant2Id.HasValue)
@@ -1775,6 +1782,186 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        #region Hủy / xóa giải
+
+        /// <summary>Giải (hoặc giải mẹ của bảng đấu) đang bị Admin khóa</summary>
+        private async Task<bool> IsLockedAsync(Tournament tour) =>
+            tour.IsLocked || (tour.ParentTournamentId.HasValue
+                && await _context.Tournaments.AnyAsync(t => t.Id == tour.ParentTournamentId.Value && t.IsLocked));
+
+        /// <summary>
+        /// Hủy giải (giải mẹ thì hủy mọi bảng con chưa kết thúc): hoàn toàn bộ lệ phí đang giữ cho người chơi,
+        /// trả chủ sân phần quỹ thưởng chưa dùng, trả các ca sân chưa tới giờ, thông báo cho người tham gia.
+        /// Tiền thưởng đã trả cho các trận đã xong được giữ nguyên
+        /// </summary>
+        public async Task<ApiResponse<object?>> CancelTournamentAsync(Guid actorId, Guid tournamentId, string? reason, bool isAdmin = false)
+        {
+            reason = reason?.Trim();
+            if (string.IsNullOrEmpty(reason)) return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng nhập lý do hủy giải." };
+            if (reason.Length > 500) return new ApiResponse<object?> { StatusCode = 400, Message = "Lý do tối đa 500 ký tự." };
+
+            var tour = await _context.Tournaments.Include(t => t.Facility).FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
+            if (tour == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
+            if (tour.Facility.OwnerId != actorId && !isAdmin)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu của cơ sở này." };
+            if (tour.Status == TournamentStatus.CANCELLED) return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy trước đó." };
+            if (tour.Status == TournamentStatus.FINISHED) return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã kết thúc, không thể hủy." };
+
+            var targets = await GetTargetsAsync(tour);
+            if (targets.Count == 1 && await _context.Tournaments.AnyAsync(t => t.ParentTournamentId == tour.Id && !t.IsDeleted)) return new ApiResponse<object?> { StatusCode = 400, Message = "Mọi bảng đấu đã kết thúc, không còn gì để hủy." };
+
+            var targetIds = targets.Select(t => t.Id).ToList();
+            var participantIds = await _context.TournamentParticipants.Where(p => targetIds.Contains(p.TournamentId) && !p.IsDeleted).Select(p => p.Id).ToListAsync();
+            var userIds = await GetParticipantUserIdsAsync(participantIds);
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                decimal refunded = 0, prizeReturned = 0;
+                foreach (var t in targets)
+                {
+                    var (r, p) = await ReturnTournamentMoneyAsync(t);
+                    refunded += r; prizeReturned += p;
+                    t.Status = TournamentStatus.CANCELLED;
+                    t.CancelledAt = DateTimeOffset.UtcNow;
+                    t.CancelReason = reason;
+                }
+                await _context.TournamentParticipants
+                    .Where(p => targetIds.Contains(p.TournamentId) && !p.IsDeleted && p.PaymentStatus == PaymentStatus.PAID)
+                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.PaymentStatus, PaymentStatus.REFUNDED));
+                await _context.SaveChangesAsync();
+                foreach (var id in targetIds) await ReleaseTournamentCourtTimeAsync(id);
+                await tx.CommitAsync();
+
+                var by = isAdmin && tour.Facility.OwnerId != actorId ? "Quản trị viên" : "Ban tổ chức";
+                await NotifyTournamentAsync(userIds, "Giải đấu đã bị hủy",
+                    $"{by} đã hủy giải \"{tour.Name}\". Lệ phí đã được hoàn về ví của bạn. Lý do: {reason}", tour.Id);
+                if (isAdmin && tour.Facility.OwnerId != actorId)
+                    await NotifyTournamentAsync(new[] { tour.Facility.OwnerId }, "Giải đấu của bạn đã bị hủy",
+                        $"Quản trị viên đã hủy giải \"{tour.Name}\". Phần quỹ thưởng chưa dùng ({prizeReturned:N0}đ) đã được trả về ví. Lý do: {reason}", tour.Id);
+
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = "Đã hủy giải đấu, hoàn lệ phí cho người tham gia và trả lại quỹ thưởng chưa dùng.",
+                    Data = new { cancelledTournaments = targetIds, refundedEntryFees = refunded, prizeFundReturned = prizeReturned, notifiedUsers = userIds.Count }
+                };
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+            }
+        }
+
+        /// <summary>
+        /// Xóa giải (xóa mềm, kèm các bảng con): chỉ khi chưa có ai đăng ký còn hiệu lực hoặc giải đã bị hủy.
+        /// Trả lại quỹ thưởng còn giữ và các ca sân đã giữ
+        /// </summary>
+        public async Task<ApiResponse<object?>> DeleteTournamentAsync(Guid actorId, Guid tournamentId, bool isAdmin = false)
+        {
+            var tour = await _context.Tournaments.Include(t => t.Facility).FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
+            if (tour == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
+            if (tour.Facility.OwnerId != actorId && !isAdmin)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu của cơ sở này." };
+
+            var all = await _context.Tournaments.Where(t => (t.Id == tournamentId || t.ParentTournamentId == tournamentId) && !t.IsDeleted).ToListAsync();
+            if (all.Any(t => t.Status == TournamentStatus.IN_PROGRESS || t.Status == TournamentStatus.FINISHED))
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đã diễn ra hoặc kết thúc, không thể xóa. Hãy dùng chức năng hủy giải." };
+            var ids = all.Select(t => t.Id).ToList();
+            var hasRegistrations = await _context.TournamentParticipants.AnyAsync(p => ids.Contains(p.TournamentId) && !p.IsDeleted
+                && p.PaymentStatus != PaymentStatus.REFUNDED && p.Tournament.Status != TournamentStatus.CANCELLED);
+            if (hasRegistrations)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đã có người đăng ký. Hãy hủy giải (hoàn lệ phí cho người chơi) trước khi xóa." };
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                decimal prizeReturned = 0;
+                foreach (var t in all)
+                {
+                    prizeReturned += (await ReturnTournamentMoneyAsync(t)).PrizeReturned;
+                    t.IsDeleted = true;
+                }
+                await _context.SaveChangesAsync();
+                foreach (var id in ids) await ReleaseTournamentCourtTimeAsync(id);
+                await tx.CommitAsync();
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = prizeReturned > 0 ? $"Đã xóa giải đấu và trả {prizeReturned:N0}đ quỹ thưởng về ví." : "Đã xóa giải đấu.",
+                    Data = new { deletedTournaments = ids, prizeFundReturned = prizeReturned }
+                };
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+            }
+        }
+
+        /// <summary>Bảng đấu chưa kết thúc / chưa hủy cần xử lý: bảng con của giải mẹ và chính nó</summary>
+        private async Task<List<Tournament>> GetTargetsAsync(Tournament tour)
+        {
+            var list = await _context.Tournaments.Where(t => t.ParentTournamentId == tour.Id && !t.IsDeleted
+                && t.Status != TournamentStatus.FINISHED && t.Status != TournamentStatus.CANCELLED).ToListAsync();
+            list.Add(tour);
+            return list;
+        }
+
+        /// <summary>
+        /// Trả tiền của 1 bảng đấu chưa quyết toán: hoàn phí đang giữ cho người chơi và phần quỹ thưởng chưa dùng cho chủ sân
+        /// </summary>
+        private async Task<(decimal Refunded, decimal PrizeReturned)> ReturnTournamentMoneyAsync(Tournament tour)
+        {
+            if (tour.SettledAt != null) return (0, 0);
+            var ownerId = await _context.Facilities.Where(f => f.Id == tour.FacilityId).Select(f => f.OwnerId).FirstAsync();
+
+            var held = await _context.Transactions.AsNoTracking()
+                .Where(t => t.ReferenceId == tour.Id && t.Status == "SUCCESS"
+                    && (t.Type == TransactionType.FREEZE || t.Type == TransactionType.REFUND))
+                .GroupBy(t => t.WalletId)
+                .Select(g => new { WalletId = g.Key, Amount = g.Sum(t => t.Type == TransactionType.FREEZE ? t.Amount : -t.Amount) })
+                .Where(x => x.Amount > 0)
+                .ToListAsync();
+            var payerUserIds = await _context.Wallets.AsNoTracking()
+                .Where(w => held.Select(h => h.WalletId).Contains(w.Id))
+                .ToDictionaryAsync(w => w.Id, w => w.UserId);
+            var wallets = await _walletRepo.GetOrCreateWalletsForUpdateAsync(payerUserIds.Values.Append(ownerId));
+
+            decimal refunded = 0;
+            foreach (var h in held)
+            {
+                var w = wallets[payerUserIds[h.WalletId]];
+                w.FrozenBalance = Math.Max(0, w.FrozenBalance - h.Amount);
+                w.Balance += h.Amount;
+                _context.Transactions.Add(new Transaction
+                {
+                    Id = Guid.NewGuid(), WalletId = w.Id, Type = TransactionType.REFUND, Amount = h.Amount,
+                    ReferenceId = tour.Id, Status = "SUCCESS", CreatedAt = DateTimeOffset.UtcNow
+                });
+                refunded += h.Amount;
+            }
+
+            decimal leftover = Math.Max(0, tour.PrizeFundAmount - tour.PrizePaidAmount);
+            if (leftover > 0)
+            {
+                var ownerWallet = wallets[ownerId];
+                ownerWallet.FrozenBalance = Math.Max(0, ownerWallet.FrozenBalance - leftover);
+                ownerWallet.Balance += leftover;
+                tour.PrizePaidAmount = tour.PrizeFundAmount;
+                _context.Transactions.Add(new Transaction
+                {
+                    Id = Guid.NewGuid(), WalletId = ownerWallet.Id, Type = TransactionType.REFUND, Amount = leftover,
+                    ReferenceId = tour.Id, Status = PrizeFundReturnStatus, CreatedAt = DateTimeOffset.UtcNow
+                });
+            }
+            tour.SettledAt = DateTimeOffset.UtcNow;
+            return (refunded, leftover);
+        }
+
+        #endregion
+
         private const string PrizeFundStatus = "PRIZE_FUND";
         private const string PrizeFundReturnStatus = "PRIZE_FUND_RETURN";
         private const string PrizePayoutStatus = "PRIZE_PAYOUT";
@@ -1947,7 +2134,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.CourtSlots
                 .Where(s => slotIds.Contains(s.Id) && s.Status == CourtSlotStatus.Reserved && s.StartTime > now && s.TournamentId == null
                     && !_context.BracketMatches.Any(m => m.CourtSlotId == s.Id && !m.IsDeleted && m.Status != "FINISHED"
-                        && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED))
+                        && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED && m.Tournament.Status != TournamentStatus.CANCELLED))
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Available));
         }
 
@@ -1968,7 +2155,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.CourtSlots
                 .Where(s => s.TournamentId != null && tournamentIds.Contains(s.TournamentId.Value) && s.Status == CourtSlotStatus.Reserved && s.StartTime > now
                     && !_context.BracketMatches.Any(m => m.CourtSlotId == s.Id && !m.IsDeleted && m.Status != "FINISHED"
-                        && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED))
+                        && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED && m.Tournament.Status != TournamentStatus.CANCELLED))
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Available).SetProperty(x => x.TournamentId, (Guid?)null));
         }
 
@@ -1983,6 +2170,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (match.Tournament.Facility.OwnerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền phân sân cho trận đấu của cơ sở này." };
+            if (match.Tournament.Status == TournamentStatus.CANCELLED)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy." };
+            if (!isAdmin && await IsLockedAsync(match.Tournament))
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Giải đấu đang bị Quản trị viên tạm khóa." };
 
             if (match.Status == "FINISHED")
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Trận đấu đã kết thúc, không thể phân sân." };

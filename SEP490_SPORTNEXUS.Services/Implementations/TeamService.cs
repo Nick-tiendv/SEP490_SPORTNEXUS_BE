@@ -670,7 +670,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context.TournamentParticipants.AnyAsync(p => p.TeamId == teamId && !p.IsDeleted
                 && p.PaymentStatus != PaymentStatus.REFUNDED
                 && !p.Tournament.IsDeleted
-                && p.Tournament.Status != TournamentStatus.FINISHED);
+                && p.Tournament.Status != TournamentStatus.FINISHED && p.Tournament.Status != TournamentStatus.CANCELLED);
 
         private Task<int> CountMembersAsync(Guid teamId) =>
             _context.TeamMembers.CountAsync(m => m.TeamId == teamId && !m.IsDeleted);

@@ -123,7 +123,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .FirstOrDefaultAsync(x => x.Id == request.TargetId && !x.IsDeleted && x.ParentTournamentId == null);
                 if (t == null) return Fail<PromotionResponse?>(404, "Không tìm thấy giải đấu");
                 if (t.Facility.OwnerId != ownerId) return Fail<PromotionResponse?>(403, "Bạn chỉ đẩy tin được giải đấu của mình");
-                if (t.Status == TournamentStatus.FINISHED) return Fail<PromotionResponse?>(400, "Giải đấu đã kết thúc, không thể đẩy tin");
+                if (t.Status == TournamentStatus.FINISHED || t.Status == TournamentStatus.CANCELLED) return Fail<PromotionResponse?>(400, "Giải đấu đã kết thúc hoặc bị hủy, không thể đẩy tin");
                 targetName = t.Name;
             }
 
