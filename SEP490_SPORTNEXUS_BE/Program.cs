@@ -146,6 +146,7 @@ builder.Services.AddScoped<IOwnerFacilityReviewService, OwnerFacilityReviewServi
 builder.Services.AddScoped<IAdminFacilityReviewService, AdminFacilityReviewService>();
 builder.Services.AddScoped<IAiAssistantService, AiAssistantService>();
 builder.Services.AddHttpClient<IPayOsClient, PayOsClient>();
+builder.Services.AddHttpClient<IGeminiClient, GeminiClient>(c => c.Timeout = TimeSpan.FromSeconds(40));
 builder.Services.AddHttpClient("social", c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddScoped<IPaymentService, PaymentService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
