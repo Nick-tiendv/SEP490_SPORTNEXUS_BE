@@ -126,7 +126,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     return new ApiResponse<object?> { StatusCode = 400, Message = $"Bảng đấu '{child.Name}' phải có số lượng người/đội tham gia tối đa từ 2 trở lên." };
                 }
+                if (child.EntryFee < 0)
+                {
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Phí tham gia của bảng đấu '{child.Name}' không được âm." };
+                }
+                if (child.Prizes != null && child.Prizes.Any(p => p.RewardAmount < 0))
+                {
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Tiền thưởng của bảng đấu '{child.Name}' không được âm." };
+                }
             }
+
+            // Tổng tiền thưởng chủ sân tự nhập: phải có đủ trong ví, bị giữ tạm tới khi giải kết thúc
+            decimal totalPrizeFund = request.Children.Sum(c => c.Prizes?.Sum(p => p.RewardAmount) ?? 0);
 
             using var tx = await _context.Database.BeginTransactionAsync();
             try
@@ -159,6 +170,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         EntryFee = childDto.EntryFee,
                         Status = TournamentStatus.OPEN
                     };
+                    child.PrizeFundAmount = childDto.Prizes?.Sum(p => p.RewardAmount) ?? 0;
                     _context.Tournaments.Add(child);
 
                     if (childDto.Prizes != null)
@@ -176,14 +188,45 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
                 }
 
+                if (totalPrizeFund > 0)
+                {
+                    var ownerWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(ownerId);
+                    if (ownerWallet.Balance < totalPrizeFund)
+                    {
+                        await tx.RollbackAsync();
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = $"Số dư ví không đủ để đặt quỹ giải thưởng. Cần {totalPrizeFund:N0}đ, số dư hiện tại {ownerWallet.Balance:N0}đ."
+                        };
+                    }
+                    ownerWallet.Balance -= totalPrizeFund;
+                    ownerWallet.FrozenBalance += totalPrizeFund;
+                    foreach (var child in _context.Tournaments.Local.Where(t => t.ParentTournamentId == parentId && t.PrizeFundAmount > 0).ToList())
+                    {
+                        _context.Transactions.Add(new Transaction
+                        {
+                            Id = Guid.NewGuid(),
+                            WalletId = ownerWallet.Id,
+                            Type = TransactionType.FREEZE,
+                            Amount = child.PrizeFundAmount,
+                            ReferenceId = child.Id,
+                            Status = PrizeFundStatus,
+                            CreatedAt = DateTimeOffset.UtcNow
+                        });
+                    }
+                }
+
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
                 return new ApiResponse<object?>
                 {
                     StatusCode = 201,
-                    Message = "Tạo Giải đấu thành công.",
-                    Data = new { parentId }
+                    Message = totalPrizeFund > 0
+                        ? $"Tạo Giải đấu thành công. Đã giữ {totalPrizeFund:N0}đ trong ví làm quỹ giải thưởng."
+                        : "Tạo Giải đấu thành công.",
+                    Data = new { parentId, prizeFund = totalPrizeFund }
                 };
             }
             catch (Exception ex)
@@ -762,7 +805,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     query = query.Where(t => t.Status == tourStatus);
                 }
 
-                var parents = await query.OrderByDescending(t => t.Id).ToListAsync();
+                // Giải đang mua gói đẩy tin lên đầu
+                var promotedIds = PromotionService.ActiveTargetIds(_context, PromotionService.Tournament);
+                var promotedSet = (await promotedIds.ToListAsync()).ToHashSet();
+                var parents = (await query.OrderByDescending(t => t.Id).ToListAsync())
+                    .OrderByDescending(t => promotedSet.Contains(t.Id)).ToList();
                 var parentIds = parents.Select(p => p.Id).ToList();
 
                 var childrenCounts = await _context.Tournaments
@@ -787,7 +834,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     FacilityAddress = t.Facility?.Address,
                     CategoryId = t.CategoryId,
                     CategoryName = categories.GetValueOrDefault(t.CategoryId),
-                    TotalSubTournaments = childrenCounts.GetValueOrDefault(t.Id, 0)
+                    TotalSubTournaments = childrenCounts.GetValueOrDefault(t.Id, 0),
+                    IsPromoted = promotedSet.Contains(t.Id)
                 }).ToList();
 
                 return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = response };
@@ -1113,6 +1161,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                // Khóa ví và kiểm tra lại số dư (tránh 2 request cùng lúc cùng trừ tiền)
+                wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(userId);
+                if (tour.EntryFee > 0 && wallet.Balance < tour.EntryFee)
+                {
+                    await tx.RollbackAsync();
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Số dư ví không đủ. Cần {tour.EntryFee:N0} VNĐ nhưng số dư hiện tại là {wallet.Balance:N0} VNĐ." };
+                }
+
                 // Trừ Balance và đóng băng vào FrozenBalance
                 if (tour.EntryFee > 0)
                 {
@@ -1288,7 +1344,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (participant.PaymentStatus == PaymentStatus.PAID && tour.EntryFee > 0 && participant.UserId.HasValue)
                 {
                     var payerId = participant.UserId.Value;
-                    var wallet = await _walletRepo.GetOrCreateWalletAsync(payerId);
+                    var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(payerId);
                     wallet.Balance += tour.EntryFee;
                     wallet.FrozenBalance = Math.Max(0, wallet.FrozenBalance - tour.EntryFee);
                     _context.Wallets.Update(wallet);
@@ -1656,6 +1712,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 await _context.SaveChangesAsync();
 
+                if (match.MatchIndex == 1)
+                {
+                    await SettleTournamentMoneyAsync(match.TournamentId);
+                    await _context.SaveChangesAsync();
+                }
+
                 // Trả lại các ca sân chưa tới giờ đang giữ cho trận vừa xong (đấu sớm),
                 // hoặc cho mọi trận của giải nếu đây là trận chung kết (giải đã kết thúc)
                 if (match.MatchIndex == 1) await ReleaseTournamentCourtTimeAsync(match.TournamentId);
@@ -1713,6 +1775,103 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        private const string PrizeFundStatus = "PRIZE_FUND";
+        private const string PrizeFundReturnStatus = "PRIZE_FUND_RETURN";
+        private const string PrizePayoutStatus = "PRIZE_PAYOUT";
+        private const string TournamentFeeStatus = "TOURNAMENT_FEE";
+
+        /// <summary>
+        /// Trừ tiền thưởng từ ví chủ sân: ưu tiên quỹ đã giữ khi tạo giải; giải tạo trước khi có quỹ thì trừ thẳng số dư
+        /// </summary>
+        private async Task DeductPrizeFromOwnerAsync(Guid tournamentId, decimal amount, string prizeStatus)
+        {
+            if (amount <= 0) return;
+            var tour = await _context.Tournaments.Include(t => t.Facility).FirstAsync(t => t.Id == tournamentId);
+            var ownerWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(tour.Facility.OwnerId);
+
+            decimal fromFund = Math.Min(amount, Math.Max(0, tour.PrizeFundAmount - tour.PrizePaidAmount));
+            ownerWallet.FrozenBalance = Math.Max(0, ownerWallet.FrozenBalance - fromFund);
+            ownerWallet.Balance -= amount - fromFund;
+            tour.PrizePaidAmount += amount;
+
+            _context.Transactions.Add(new Transaction
+            {
+                Id = Guid.NewGuid(),
+                WalletId = ownerWallet.Id,
+                Type = TransactionType.RELEASE,
+                Amount = amount,
+                ReferenceId = tournamentId,
+                Status = PrizePayoutStatus,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+        }
+
+        /// <summary>
+        /// Bảng đấu kết thúc: chuyển phí tham gia đang giữ tạm của người chơi vào ví chủ sân,
+        /// trả lại chủ sân phần quỹ thưởng chưa dùng (vd giải Ba không được trả tự động)
+        /// </summary>
+        private async Task SettleTournamentMoneyAsync(Guid tournamentId)
+        {
+            var tour = await _context.Tournaments.Include(t => t.Facility).FirstAsync(t => t.Id == tournamentId);
+            if (tour.SettledAt != null) return;
+            var ownerId = tour.Facility.OwnerId;
+
+            // Số phí còn đang giữ của từng ví = tiền đã giữ khi đăng ký - tiền đã hoàn khi hủy đăng ký
+            var held = await _context.Transactions.AsNoTracking()
+                .Where(t => t.ReferenceId == tournamentId && t.Status == "SUCCESS"
+                    && (t.Type == TransactionType.FREEZE || t.Type == TransactionType.REFUND))
+                .GroupBy(t => t.WalletId)
+                .Select(g => new
+                {
+                    WalletId = g.Key,
+                    Amount = g.Sum(t => t.Type == TransactionType.FREEZE ? t.Amount : -t.Amount)
+                })
+                .Where(x => x.Amount > 0)
+                .ToListAsync();
+
+            var payerUserIds = await _context.Wallets.AsNoTracking()
+                .Where(w => held.Select(h => h.WalletId).Contains(w.Id))
+                .ToDictionaryAsync(w => w.Id, w => w.UserId);
+            var wallets = await _walletRepo.GetOrCreateWalletsForUpdateAsync(payerUserIds.Values.Append(ownerId));
+            var ownerWallet = wallets[ownerId];
+
+            decimal totalFees = 0;
+            foreach (var h in held)
+            {
+                var payerWallet = wallets[payerUserIds[h.WalletId]];
+                payerWallet.FrozenBalance = Math.Max(0, payerWallet.FrozenBalance - h.Amount);
+                _context.Transactions.Add(new Transaction
+                {
+                    Id = Guid.NewGuid(), WalletId = payerWallet.Id, Type = TransactionType.RELEASE, Amount = h.Amount,
+                    ReferenceId = tournamentId, Status = TournamentFeeStatus, CreatedAt = DateTimeOffset.UtcNow
+                });
+                totalFees += h.Amount;
+            }
+            if (totalFees > 0)
+            {
+                ownerWallet.Balance += totalFees;
+                _context.Transactions.Add(new Transaction
+                {
+                    Id = Guid.NewGuid(), WalletId = ownerWallet.Id, Type = TransactionType.DEPOSIT, Amount = totalFees,
+                    ReferenceId = tournamentId, Status = TournamentFeeStatus, CreatedAt = DateTimeOffset.UtcNow
+                });
+            }
+
+            decimal leftover = Math.Max(0, tour.PrizeFundAmount - tour.PrizePaidAmount);
+            if (leftover > 0)
+            {
+                ownerWallet.FrozenBalance = Math.Max(0, ownerWallet.FrozenBalance - leftover);
+                ownerWallet.Balance += leftover;
+                tour.PrizePaidAmount = tour.PrizeFundAmount;
+                _context.Transactions.Add(new Transaction
+                {
+                    Id = Guid.NewGuid(), WalletId = ownerWallet.Id, Type = TransactionType.REFUND, Amount = leftover,
+                    ReferenceId = tournamentId, Status = PrizeFundReturnStatus, CreatedAt = DateTimeOffset.UtcNow
+                });
+            }
+            tour.SettledAt = DateTimeOffset.UtcNow;
+        }
+
         /// <summary>
         /// Phân chia giải ngân giải thưởng: Đấu đơn trao trực tiếp cho VĐV, Đấu đội chia đều cho các thành viên trong đội
         /// </summary>
@@ -1722,6 +1881,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .AnyAsync(t => t.ReferenceId == tournamentId && t.Type == TransactionType.PAYOUT && t.Status == prizeStatus);
 
             if (existingPayout) return; // Chống nhận đúp tiền thưởng
+
+            // Tiền thưởng do chủ sân trả: lấy từ quỹ đã giữ khi tạo giải
+            await DeductPrizeFromOwnerAsync(tournamentId, totalPrizeAmount, prizeStatus);
 
             if (participant.TeamId.HasValue)
             {
@@ -1734,7 +1896,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     decimal share = Math.Round(totalPrizeAmount / members.Count, 2);
                     foreach (var m in members)
                     {
-                        var wallet = await _walletRepo.GetOrCreateWalletAsync(m.AccountId);
+                        var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(m.AccountId);
                         wallet.Balance += share;
                         _context.Wallets.Update(wallet);
 
@@ -1755,7 +1917,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (participant.UserId.HasValue)
             {
-                var wallet = await _walletRepo.GetOrCreateWalletAsync(participant.UserId.Value);
+                var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(participant.UserId.Value);
                 wallet.Balance += totalPrizeAmount;
                 _context.Wallets.Update(wallet);
 

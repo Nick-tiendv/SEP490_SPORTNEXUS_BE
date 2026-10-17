@@ -1,0 +1,67 @@
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using System;
+
+namespace SEP490_SPORTNEXUS_BE.Services.Helpers
+{
+    /// <summary>Mô tả dễ đọc và ảnh hưởng tới số dư khả dụng (Balance) của từng loại giao dịch ví</summary>
+    public static class WalletTransactionDisplay
+    {
+        public const string AdminAdjustStatus = "ADMIN_ADJUST";
+
+        public static string Describe(string type, string status) => (type, status) switch
+        {
+            ("FREEZE", Implementations.LfgEscrowHelper.HoldStatus) => "Tạm giữ tiền tham gia kèo",
+            ("RELEASE", Implementations.LfgEscrowHelper.ReleaseStatus) => "Chuyển tiền tạm giữ cho chủ kèo",
+            ("DEPOSIT", Implementations.LfgEscrowHelper.ReleaseStatus) => "Nhận tiền từ người tham gia kèo",
+            ("REFUND", Implementations.LfgEscrowHelper.RefundStatus) => "Hoàn tiền kèo",
+            ("PAYOUT", Implementations.LfgEscrowHelper.RefundStatus) => "Hoàn tiền cho người tham gia kèo",
+            ("DEPOSIT", "LFG_JOIN") => "Nhận tiền từ người tham gia kèo",
+            ("PAYOUT", "LFG_JOIN") => "Thanh toán tham gia kèo",
+            ("FREEZE", Implementations.BookingPayoutHelper.HoldStatus) => "Tạm giữ tiền đặt sân",
+            ("RELEASE", Implementations.BookingPayoutHelper.ReleaseStatus) => "Tiền đặt sân đã chuyển cho chủ sân",
+            ("REFUND", "SPLIT_EXPIRED") => "Hoàn tiền: đơn chia tiền hết hạn chưa đủ người trả",
+            ("REFUND", "SPLIT_RESHARE") => "Hoàn chênh lệch khi chia lại tiền",
+            ("REFUND", "LFG_EXPIRED") => "Hoàn tiền: kèo chưa đủ người, đơn sân tự hủy",
+            ("DEPOSIT", Implementations.BookingPayoutHelper.EarningStatus) => "Nhận tiền đặt sân",
+            ("PAYOUT", Implementations.BookingPayoutHelper.ClawbackStatus) => "Trừ lại tiền đặt sân (khách được hoàn tiền)",
+            ("FREEZE", "SUCCESS") => "Tạm giữ phí tham gia giải đấu",
+            ("RELEASE", "TOURNAMENT_FEE") => "Phí tham gia giải đã chuyển cho chủ sân",
+            ("DEPOSIT", "TOURNAMENT_FEE") => "Nhận phí tham gia giải đấu",
+            ("FREEZE", "PRIZE_FUND") => "Giữ quỹ giải thưởng",
+            ("RELEASE", "PRIZE_PAYOUT") => "Trả tiền thưởng giải đấu",
+            ("REFUND", "PRIZE_FUND_RETURN") => "Hoàn phần quỹ thưởng chưa dùng",
+            ("DEPOSIT", "PENDING_PAYMENT") => "Nạp tiền qua chuyển khoản (chờ thanh toán)",
+            ("DEPOSIT", "CANCELLED") => "Nạp tiền qua chuyển khoản (đã hủy)",
+            ("DEPOSIT", "FAILED") => "Nạp tiền qua chuyển khoản (lỗi tạo link)",
+            ("FREEZE", "WITHDRAW_HOLD") => "Tạm giữ tiền yêu cầu rút",
+            ("RELEASE", "WITHDRAWN") => "Đã rút tiền về ngân hàng",
+            ("REFUND", "WITHDRAW_REJECTED") => "Yêu cầu rút tiền bị từ chối, hoàn lại ví",
+            ("REFUND", "WITHDRAW_CANCELLED") => "Hủy yêu cầu rút tiền, hoàn lại ví",
+            ("PAYOUT", "PROMOTION") => "Mua gói đẩy tin",
+            ("DEPOSIT", AdminAdjustStatus) => "Quản trị viên cộng tiền",
+            ("PAYOUT", AdminAdjustStatus) => "Quản trị viên trừ tiền",
+            ("PAYOUT", var s) when s.StartsWith("PRIZE_") => "Nhận tiền thưởng giải đấu",
+            ("DEPOSIT", _) => "Nạp tiền / nhận tiền",
+            ("FREEZE", _) => "Tạm giữ tiền",
+            ("RELEASE", _) => "Chuyển tiền tạm giữ",
+            ("PAYOUT", _) => "Thanh toán",
+            ("REFUND", _) => "Hoàn tiền",
+            _ => type
+        };
+
+        /// <summary>
+        /// Số dư khả dụng thay đổi bao nhiêu (+ tiền vào, - tiền ra, 0 nếu chỉ dịch chuyển tiền đang tạm giữ).
+        /// Lưu ý: tiền thưởng giải trả cho người thắng dùng loại PAYOUT nhưng là tiền vào
+        /// </summary>
+        public static decimal BalanceChange(TransactionType type, string status, decimal amount) => type switch
+        {
+            TransactionType.DEPOSIT when status is "PENDING_PAYMENT" or "CANCELLED" or "FAILED" => 0,
+            TransactionType.DEPOSIT => amount,
+            TransactionType.REFUND => amount,
+            TransactionType.PAYOUT when status.StartsWith("PRIZE_", StringComparison.Ordinal) => amount,
+            TransactionType.PAYOUT => -amount,
+            TransactionType.FREEZE => -amount,
+            _ => 0
+        };
+    }
+}

@@ -10,6 +10,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     {
         // Role Player / User
         Task<ApiResponse<object?>> CreateBookingAsync(Guid hostId, CreateBookingRequest request);
+        /// <summary>Người tạo đơn chia tiền trả nốt phần những người chưa góp để xác nhận đơn ngay</summary>
+        Task<ApiResponse<object?>> PayRemainingAsync(Guid hostId, Guid bookingId);
+        /// <summary>Đơn chia tiền quá hạn chưa đủ người trả: tự hủy, hoàn tiền người đã trả</summary>
+        Task<int> ExpireUnpaidSplitBookingsAsync(DateTimeOffset now);
         Task<ApiResponse<object?>> JoinBookingAsync(Guid userId, Guid bookingId);
         Task<ApiResponse<object?>> AddParticipantsAsync(Guid hostId, Guid bookingId, AddBookingParticipantsRequest request);
         Task<ApiResponse<string?>> GetDynamicQrTicketAsync(Guid userId, Guid bookingId);

@@ -56,8 +56,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 if (bp != null) {
-                    if (bp.Booking.Status == Repositories.Enums.BookingStatus.CANCELLED)
+                    if (bp.Booking.Status == Repositories.Enums.BookingStatus.CANCELLED || bp.IsDeleted)
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã bị hủy, không thể check-in!" };
+                    if (bp.Booking.Status == Repositories.Enums.BookingStatus.PENDING)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn chia tiền chưa góp đủ, chưa thể check-in!" };
 
                     if (bp.Booking.CourtSlot?.Court != null && bp.Booking.CourtSlot.Court.FacilityId != facilityId)
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Vé đặt sân này không thuộc cụm sân hiện tại!" };

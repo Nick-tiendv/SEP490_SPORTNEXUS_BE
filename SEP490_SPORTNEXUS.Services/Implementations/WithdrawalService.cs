@@ -1,0 +1,278 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Repositories.Repository;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
+using System;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+namespace SEP490_SPORTNEXUS_BE.Services.Implementations
+{
+    /// <summary>
+    /// Rút tiền duyệt thủ công: chủ sân gửi yêu cầu (tiền bị giữ tạm ngay), Admin chuyển khoản tay rồi bấm "Đã chuyển"
+    /// kèm mã giao dịch ngân hàng, hoặc "Từ chối" kèm lý do (tiền trả lại ví)
+    /// </summary>
+    public class WithdrawalService : IWithdrawalService
+    {
+        public const string Pending = "PENDING";
+        public const string Completed = "COMPLETED";
+        public const string Rejected = "REJECTED";
+        public const string Cancelled = "CANCELLED";
+        private const decimal DefaultMinWithdrawal = 50_000m;
+        private static readonly Regex AccountNumberRegex = new(@"^[0-9]{6,20}$");
+
+        private readonly ApplicationDbContext _context;
+        private readonly IWalletRepository _walletRepo;
+        private readonly IConfiguration _configuration;
+        private readonly INotificationService _notificationService;
+        private readonly ILogger<WithdrawalService> _logger;
+
+        public WithdrawalService(ApplicationDbContext context, IWalletRepository walletRepo, IConfiguration configuration,
+            INotificationService notificationService, ILogger<WithdrawalService> logger)
+        {
+            _context = context;
+            _walletRepo = walletRepo;
+            _configuration = configuration;
+            _notificationService = notificationService;
+            _logger = logger;
+        }
+
+        private decimal MinWithdrawal =>
+            decimal.TryParse(_configuration["Wallet:MinWithdrawal"], NumberStyles.Number, CultureInfo.InvariantCulture, out var m) && m > 0 ? m : DefaultMinWithdrawal;
+
+        public async Task<ApiResponse<BankAccountResponse?>> GetBankAccountAsync(Guid userId)
+        {
+            var acc = await _context.Accounts.AsNoTracking().Where(a => a.Id == userId)
+                .Select(a => new BankAccountResponse { BankName = a.BankName, BankAccountNumber = a.BankAccountNumber, BankAccountHolder = a.BankAccountHolder })
+                .FirstOrDefaultAsync();
+            if (acc == null) return Fail<BankAccountResponse?>(404, "Không tìm thấy tài khoản");
+            return new ApiResponse<BankAccountResponse?> { StatusCode = 200, Message = acc.BankAccountNumber == null ? "Chưa lưu tài khoản ngân hàng" : "Success", Data = acc };
+        }
+
+        public async Task<ApiResponse<BankAccountResponse?>> UpdateBankAccountAsync(Guid userId, BankAccountRequest request)
+        {
+            var bankName = request?.BankName?.Trim();
+            var number = request?.BankAccountNumber?.Replace(" ", "").Trim();
+            var holder = request?.BankAccountHolder?.Trim();
+            if (string.IsNullOrWhiteSpace(bankName) || bankName.Length > 100) return Fail<BankAccountResponse?>(400, "Vui lòng nhập tên ngân hàng (tối đa 100 ký tự)");
+            if (number == null || !AccountNumberRegex.IsMatch(number)) return Fail<BankAccountResponse?>(400, "Số tài khoản chỉ gồm 6 đến 20 chữ số");
+            if (string.IsNullOrWhiteSpace(holder) || holder.Length > 100) return Fail<BankAccountResponse?>(400, "Vui lòng nhập tên chủ tài khoản (tối đa 100 ký tự)");
+
+            var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == userId);
+            if (account == null) return Fail<BankAccountResponse?>(404, "Không tìm thấy tài khoản");
+            account.BankName = bankName;
+            account.BankAccountNumber = number;
+            account.BankAccountHolder = holder.ToUpperInvariant();
+            await _context.SaveChangesAsync();
+            return new ApiResponse<BankAccountResponse?>
+            {
+                StatusCode = 200,
+                Message = "Đã lưu tài khoản ngân hàng",
+                Data = new BankAccountResponse { BankName = account.BankName, BankAccountNumber = account.BankAccountNumber, BankAccountHolder = account.BankAccountHolder }
+            };
+        }
+
+        public async Task<ApiResponse<WithdrawalResponse?>> CreateAsync(Guid userId, CreateWithdrawalRequest request)
+        {
+            var amount = request?.Amount ?? 0;
+            if (amount < MinWithdrawal || amount != Math.Floor(amount))
+                return Fail<WithdrawalResponse?>(400, $"Số tiền rút phải là số nguyên, tối thiểu {MinWithdrawal:N0}đ");
+
+            var account = await _context.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == userId);
+            if (account == null) return Fail<WithdrawalResponse?>(404, "Không tìm thấy tài khoản");
+            if (string.IsNullOrWhiteSpace(account.BankAccountNumber))
+                return Fail<WithdrawalResponse?>(400, "Vui lòng lưu tài khoản ngân hàng trước khi rút tiền");
+            if (await _context.WithdrawalRequests.AnyAsync(w => w.UserId == userId && w.Status == Pending && !w.IsDeleted))
+                return Fail<WithdrawalResponse?>(400, "Bạn đang có 1 yêu cầu rút tiền chờ xử lý");
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(userId);
+            if (wallet.Balance < 0)
+            {
+                await tx.RollbackAsync();
+                return Fail<WithdrawalResponse?>(400, "Ví đang âm (còn nợ do hoàn tiền cho khách), chưa thể rút tiền");
+            }
+            if (wallet.Balance < amount)
+            {
+                await tx.RollbackAsync();
+                return Fail<WithdrawalResponse?>(400, $"Số dư không đủ (hiện có {wallet.Balance:N0}đ)");
+            }
+
+            var withdrawal = new WithdrawalRequest
+            {
+                Id = Guid.NewGuid(),
+                UserId = userId,
+                Amount = amount,
+                BankName = account.BankName!,
+                BankAccountNumber = account.BankAccountNumber!,
+                BankAccountHolder = account.BankAccountHolder!,
+                Status = Pending
+            };
+            _context.WithdrawalRequests.Add(withdrawal);
+            // Giữ tạm ngay để không tiêu được nữa
+            wallet.Balance -= amount;
+            wallet.FrozenBalance += amount;
+            _context.Transactions.Add(new Transaction
+            {
+                Id = Guid.NewGuid(), WalletId = wallet.Id, Type = TransactionType.FREEZE, Amount = amount,
+                Status = "WITHDRAW_HOLD", ReferenceId = withdrawal.Id
+            });
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            return new ApiResponse<WithdrawalResponse?> { StatusCode = 201, Message = "Đã gửi yêu cầu rút tiền, vui lòng chờ Quản trị viên xử lý", Data = Map(withdrawal, account.FullName) };
+        }
+
+        public async Task<ApiResponse<PagedResponse<WithdrawalResponse>?>> GetMineAsync(Guid userId, int page, int pageSize)
+        {
+            var filter = new AdminWithdrawalFilterRequest { UserId = userId, Page = page, PageSize = pageSize };
+            return await QueryAsync(filter);
+        }
+
+        public async Task<ApiResponse<WithdrawalResponse?>> CancelAsync(Guid userId, Guid withdrawalId)
+        {
+            using var tx = await _context.Database.BeginTransactionAsync();
+            var w = await LockAsync(withdrawalId);
+            if (w == null || w.UserId != userId) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(404, "Không tìm thấy yêu cầu rút tiền"); }
+            if (w.Status != Pending) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(400, "Chỉ hủy được yêu cầu đang chờ xử lý"); }
+
+            await ReturnToWalletAsync(w, "WITHDRAW_CANCELLED");
+            w.Status = Cancelled;
+            w.ProcessedAt = DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+            return new ApiResponse<WithdrawalResponse?> { StatusCode = 200, Message = "Đã hủy yêu cầu rút tiền, tiền đã trả lại ví", Data = Map(w, null) };
+        }
+
+        public Task<ApiResponse<PagedResponse<WithdrawalResponse>?>> GetAllAsync(AdminWithdrawalFilterRequest filter) => QueryAsync(filter ?? new AdminWithdrawalFilterRequest());
+
+        public async Task<ApiResponse<WithdrawalResponse?>> CompleteAsync(Guid adminId, Guid withdrawalId, CompleteWithdrawalRequest request)
+        {
+            var reference = request?.BankTransactionRef?.Trim();
+            if (string.IsNullOrWhiteSpace(reference) || reference.Length > 100) return Fail<WithdrawalResponse?>(400, "Vui lòng nhập mã giao dịch ngân hàng (tối đa 100 ký tự)");
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            var w = await LockAsync(withdrawalId);
+            if (w == null) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(404, "Không tìm thấy yêu cầu rút tiền"); }
+            if (w.Status != Pending) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(400, "Yêu cầu đã được xử lý trước đó"); }
+
+            var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(w.UserId);
+            wallet.FrozenBalance = Math.Max(0, wallet.FrozenBalance - w.Amount);
+            _context.Transactions.Add(new Transaction
+            {
+                Id = Guid.NewGuid(), WalletId = wallet.Id, Type = TransactionType.RELEASE, Amount = w.Amount,
+                Status = "WITHDRAWN", ReferenceId = w.Id, Note = $"Mã giao dịch ngân hàng: {reference}"
+            });
+            w.Status = Completed;
+            w.BankTransactionRef = reference;
+            w.ProcessedById = adminId;
+            w.ProcessedAt = DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            await NotifyAsync(w.UserId, "Rút tiền thành công",
+                $"Đã chuyển {w.Amount:N0}đ về tài khoản {w.BankName} - {w.BankAccountNumber}. Mã giao dịch: {reference}.", w.Id);
+            return new ApiResponse<WithdrawalResponse?> { StatusCode = 200, Message = "Đã xác nhận chuyển tiền", Data = Map(w, null) };
+        }
+
+        public async Task<ApiResponse<WithdrawalResponse?>> RejectAsync(Guid adminId, Guid withdrawalId, RejectWithdrawalRequest request)
+        {
+            var reason = request?.Reason?.Trim();
+            if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500) return Fail<WithdrawalResponse?>(400, "Vui lòng nhập lý do từ chối (tối đa 500 ký tự)");
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            var w = await LockAsync(withdrawalId);
+            if (w == null) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(404, "Không tìm thấy yêu cầu rút tiền"); }
+            if (w.Status != Pending) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(400, "Yêu cầu đã được xử lý trước đó"); }
+
+            await ReturnToWalletAsync(w, "WITHDRAW_REJECTED");
+            w.Status = Rejected;
+            w.RejectReason = reason;
+            w.ProcessedById = adminId;
+            w.ProcessedAt = DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            await NotifyAsync(w.UserId, "Yêu cầu rút tiền bị từ chối", $"Yêu cầu rút {w.Amount:N0}đ bị từ chối. Lý do: {reason}. Tiền đã được trả lại ví.", w.Id);
+            return new ApiResponse<WithdrawalResponse?> { StatusCode = 200, Message = "Đã từ chối yêu cầu, tiền đã trả lại ví", Data = Map(w, null) };
+        }
+
+        private async Task ReturnToWalletAsync(WithdrawalRequest w, string status)
+        {
+            var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(w.UserId);
+            wallet.FrozenBalance = Math.Max(0, wallet.FrozenBalance - w.Amount);
+            wallet.Balance += w.Amount;
+            _context.Transactions.Add(new Transaction
+            {
+                Id = Guid.NewGuid(), WalletId = wallet.Id, Type = TransactionType.REFUND, Amount = w.Amount, Status = status, ReferenceId = w.Id
+            });
+        }
+
+        private async Task<WithdrawalRequest?> LockAsync(Guid id)
+        {
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"WithdrawalRequests\" WHERE \"Id\" = {id} FOR UPDATE");
+            var w = await _context.WithdrawalRequests.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+            if (w != null) await _context.Entry(w).ReloadAsync();
+            return w;
+        }
+
+        private async Task<ApiResponse<PagedResponse<WithdrawalResponse>?>> QueryAsync(AdminWithdrawalFilterRequest filter)
+        {
+            int page = filter.Page < 1 ? 1 : filter.Page;
+            int pageSize = filter.PageSize < 1 ? 20 : Math.Min(filter.PageSize, 100);
+            var query = _context.WithdrawalRequests.AsNoTracking().Where(w => !w.IsDeleted);
+            if (filter.UserId.HasValue) query = query.Where(w => w.UserId == filter.UserId.Value);
+            if (!string.IsNullOrWhiteSpace(filter.Status))
+            {
+                var status = filter.Status.Trim().ToUpperInvariant();
+                if (status is not (Pending or Completed or Rejected or Cancelled))
+                    return Fail<PagedResponse<WithdrawalResponse>?>(400, "status chỉ nhận: PENDING, COMPLETED, REJECTED, CANCELLED");
+                query = query.Where(w => w.Status == status);
+            }
+            if (!string.IsNullOrWhiteSpace(filter.Keyword))
+            {
+                var pattern = $"%{filter.Keyword.Trim()}%";
+                query = query.Where(w => EF.Functions.ILike(w.User.FullName, pattern) || EF.Functions.ILike(w.BankAccountNumber, pattern) || EF.Functions.ILike(w.User.Email, pattern));
+            }
+
+            int total = await query.CountAsync();
+            // Yêu cầu đang chờ xử lý lên trước
+            var rows = await query
+                .OrderBy(w => w.Status == Pending ? 0 : 1).ThenByDescending(w => w.CreatedAt)
+                .Skip((page - 1) * pageSize).Take(pageSize)
+                .Select(w => new { W = w, w.User.FullName, w.User.Email, w.User.Phone })
+                .ToListAsync();
+            var items = rows.Select(r => { var m = Map(r.W, r.FullName); m.Email = r.Email; m.Phone = r.Phone; return m; }).ToList();
+            return new ApiResponse<PagedResponse<WithdrawalResponse>?>
+            {
+                StatusCode = 200,
+                Message = total == 0 ? "Chưa có yêu cầu rút tiền nào" : "Success",
+                Data = new PagedResponse<WithdrawalResponse> { Page = page, PageSize = pageSize, TotalItems = total, Items = items }
+            };
+        }
+
+        private static WithdrawalResponse Map(WithdrawalRequest w, string? fullName) => new()
+        {
+            Id = w.Id, UserId = w.UserId, FullName = fullName, Amount = w.Amount,
+            BankName = w.BankName, BankAccountNumber = w.BankAccountNumber, BankAccountHolder = w.BankAccountHolder,
+            Status = w.Status, RejectReason = w.RejectReason, BankTransactionRef = w.BankTransactionRef,
+            ProcessedAt = w.ProcessedAt, CreatedAt = w.CreatedAt
+        };
+
+        private async Task NotifyAsync(Guid userId, string title, string body, Guid id)
+        {
+            try { await _notificationService.SendAndLogNotificationAsync(userId, title, body, NotificationTypes.Wallet, NotificationReferenceTypes.Wallet, id); }
+            catch (Exception ex) { _logger.LogWarning(ex, "Notify withdrawal {Id} failed", id); }
+        }
+
+        private static ApiResponse<T> Fail<T>(int statusCode, string message) => new() { StatusCode = statusCode, Message = message, Data = default };
+    }
+}

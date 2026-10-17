@@ -25,6 +25,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context = context;
         }
 
+        private Task<decimal> GetWalletBalanceAsync(Guid userId) =>
+            _context.Wallets.Where(w => w.UserId == userId).Select(w => w.Balance).FirstOrDefaultAsync();
+
         public async Task<ApiResponse<IEnumerable<AccountReponse>>> GetAllAsync()
         {
             var accounts = await _context.Accounts
@@ -36,7 +39,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     FullName = a.FullName,
                     RoleId = a.RoleId,
                     RoleName = a.Role.Name,
-                    WalletBalance = a.WalletBalance,
+                    WalletBalance = _context.Wallets.Where(w => w.UserId == a.Id).Select(w => w.Balance).FirstOrDefault(),
                     Phone = a.Phone,
                     Email = a.Email,
                     AvatarUrl = a.AvatarUrl,
@@ -67,7 +70,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     FullName = a.FullName,
                     RoleId = a.RoleId,
                     RoleName = a.Role.Name,
-                    WalletBalance = a.WalletBalance,
+                    WalletBalance = _context.Wallets.Where(w => w.UserId == a.Id).Select(w => w.Balance).FirstOrDefault(),
                     Phone = a.Phone,
                     Email = a.Email,
                     AvatarUrl = a.AvatarUrl,
@@ -156,7 +159,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     FullName = a.FullName,
                     RoleId = a.RoleId,
                     RoleName = a.Role.Name,
-                    WalletBalance = a.WalletBalance,
+                    WalletBalance = _context.Wallets.Where(w => w.UserId == a.Id).Select(w => w.Balance).FirstOrDefault(),
                     Phone = a.Phone,
                     Email = a.Email,
                     AvatarUrl = a.AvatarUrl,
@@ -258,7 +261,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 PasswordHash = HashPassword(request.Password ?? Guid.NewGuid().ToString()),
                 FullName = request.FullName,
                 RoleId = request.RoleId,
-                WalletBalance = request.WalletBalance,
+                WalletBalance = 0, // Số dư chỉ thay đổi qua ví (nạp tiền / điều chỉnh có ghi lý do)
                 Phone = request.Phone,
                 Email = request.Email,
                 AvatarUrl = request.AvatarUrl,
@@ -276,7 +279,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 FullName = account.FullName,
                 RoleId = account.RoleId,
                 RoleName = role.Name,
-                WalletBalance = account.WalletBalance,
+                WalletBalance = await GetWalletBalanceAsync(account.Id),
                 Phone = account.Phone,
                 Email = account.Email,
                 AvatarUrl = account.AvatarUrl,
@@ -346,11 +349,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 account.RoleId = request.RoleId.Value;
             }
 
-            if (request.WalletBalance.HasValue)
-            {
-                account.WalletBalance = request.WalletBalance.Value;
-            }
-
             if (!string.IsNullOrWhiteSpace(request.Phone)) account.Phone = request.Phone;
             if (!string.IsNullOrWhiteSpace(request.Email)) account.Email = request.Email;
             if (request.AvatarUrl != null) account.AvatarUrl = request.AvatarUrl;
@@ -371,7 +369,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 FullName = updated.FullName,
                 RoleId = updated.RoleId,
                 RoleName = updated.Role.Name,
-                WalletBalance = updated.WalletBalance,
+                WalletBalance = await GetWalletBalanceAsync(updated.Id),
                 Phone = updated.Phone,
                 Email = updated.Email,
                 AvatarUrl = updated.AvatarUrl,
@@ -452,7 +450,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 FullName = account.FullName,
                 RoleId = account.RoleId,
                 RoleName = account.Role.Name,
-                WalletBalance = account.WalletBalance,
+                WalletBalance = await GetWalletBalanceAsync(account.Id),
                 Phone = account.Phone,
                 Email = account.Email,
                 AvatarUrl = account.AvatarUrl,

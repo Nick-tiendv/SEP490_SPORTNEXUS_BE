@@ -36,6 +36,32 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
         /// <summary>Đã gửi thông báo nhắc sắp tới giờ chơi (tránh nhắc trùng)</summary>
         public DateTimeOffset? ReminderSentAt { get; set; }
 
+        /// <summary>
+        /// Chia tiền (split payment): hạn để mọi người trả đủ phần của mình. Quá hạn mà chưa đủ thì đơn tự hủy và hoàn tiền
+        /// </summary>
+        public DateTimeOffset? PaymentDeadline { get; set; }
+
+        /// <summary>
+        /// Thời điểm tiền đơn rời khỏi tiền tạm giữ của người chơi (chuyển cho chủ sân khi chơi xong, hoặc hoàn / chuyển phí hủy khi hủy đơn)
+        /// </summary>
+        public DateTimeOffset? SettledAt { get; set; }
+
+        /// <summary>Tổng tiền người chơi đã trả cho đơn (chốt lúc SettledAt)</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal PaidAmount { get; set; }
+
+        /// <summary>Tổng tiền đã hoàn cho người chơi</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal RefundedAmount { get; set; }
+
+        /// <summary>Số tiền (đã trừ phí nền tảng) chủ sân đã nhận từ đơn này, gồm cả phí hủy</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal OwnerEarning { get; set; }
+
+        /// <summary>Phí nền tảng thu trên đơn này</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal PlatformFee { get; set; }
+
         public ICollection<BookingParticipant> Participants { get; set; } = new List<BookingParticipant>();
     }
 }

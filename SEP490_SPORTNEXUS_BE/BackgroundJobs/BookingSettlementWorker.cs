@@ -1,0 +1,77 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace SEP490_SPORTNEXUS_BE.API.BackgroundJobs
+{
+    /// <summary>
+    /// Định kỳ: hủy đơn chia tiền quá hạn 30 phút chưa đủ tiền, hủy kèo LFG chưa đủ người khi còn 2 ngày,
+    /// chuyển tiền đang giữ cho chủ sân khi hết giờ ca.
+    /// Cấu hình: Wallet:SettlementEnabled (mặc định true), Wallet:SettlementIntervalMinutes (mặc định 5),
+    /// Wallet:BookingSettlementHoldHours (giữ thêm bao lâu sau giờ chơi, mặc định 0), Wallet:BookingFeePercent (phí nền tảng, mặc định 0).
+    /// </summary>
+    public class BookingSettlementWorker : BackgroundService
+    {
+        private const double DefaultIntervalMinutes = 5;
+
+        private readonly IServiceScopeFactory _scopeFactory;
+        private readonly IConfiguration _configuration;
+        private readonly ILogger<BookingSettlementWorker> _logger;
+
+        public BookingSettlementWorker(IServiceScopeFactory scopeFactory, IConfiguration configuration, ILogger<BookingSettlementWorker> logger)
+        {
+            _scopeFactory = scopeFactory;
+            _configuration = configuration;
+            _logger = logger;
+        }
+
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            if (string.Equals(_configuration["Wallet:SettlementEnabled"], "false", StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogInformation("Booking settlement worker is disabled");
+                return;
+            }
+
+            var interval = TimeSpan.FromMinutes(double.TryParse(_configuration["Wallet:SettlementIntervalMinutes"], out var m) && m > 0 ? m : DefaultIntervalMinutes);
+
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    var service = scope.ServiceProvider.GetRequiredService<IBookingSettlementService>();
+                    var bookingService = scope.ServiceProvider.GetRequiredService<IBookingService>();
+                    var now = DateTimeOffset.UtcNow;
+                    int expiredSplit = await bookingService.ExpireUnpaidSplitBookingsAsync(now);
+                    int expiredLfg = await service.ExpireUnfilledLfgAsync(now, stoppingToken);
+                    int settled = await service.SettleDueAsync(now, stoppingToken);
+                    if (expiredSplit + expiredLfg + settled > 0)
+                        _logger.LogInformation("Booking money: {Split} split bookings expired, {Lfg} LFG cards expired, {Settled} bookings paid to owners", expiredSplit, expiredLfg, settled);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Booking settlement run failed");
+                }
+
+                try
+                {
+                    await Task.Delay(interval, stoppingToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        }
+    }
+}

@@ -132,14 +132,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             var sortBy = (request.SortBy ?? (hasLocation ? "distance" : "newest")).Trim().ToLowerInvariant();
+            // Cơ sở đang mua gói đẩy tin luôn lên đầu, sau đó mới tới tiêu chí sắp xếp người dùng chọn
+            var promotedIds = PromotionService.ActiveTargetIds(_context, PromotionService.Facility);
+            var promotedFirst = query.OrderByDescending(f => promotedIds.Contains(f.Id));
             IOrderedQueryable<Facility> ordered = sortBy switch
             {
-                "distance" => query.OrderBy(f => EF.Functions.Distance(f.Location!, userPoint!, true)),
-                "price_asc" => query.OrderBy(f => f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Min(c => (decimal?)c.DefaultPrice)),
-                "price_desc" => query.OrderByDescending(f => f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Max(c => (decimal?)c.DefaultPrice)),
-                "rating" => query.OrderByDescending(f => f.Reviews.Where(r => !r.IsDeleted && !r.IsHidden).Average(r => (double?)r.Rating) ?? 0)
+                "distance" => promotedFirst.ThenBy(f => EF.Functions.Distance(f.Location!, userPoint!, true)),
+                "price_asc" => promotedFirst.ThenBy(f => f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Min(c => (decimal?)c.DefaultPrice)),
+                "price_desc" => promotedFirst.ThenByDescending(f => f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Max(c => (decimal?)c.DefaultPrice)),
+                "rating" => promotedFirst.ThenByDescending(f => f.Reviews.Where(r => !r.IsDeleted && !r.IsHidden).Average(r => (double?)r.Rating) ?? 0)
                                  .ThenByDescending(f => f.Reviews.Count(r => !r.IsDeleted && !r.IsHidden)),
-                _ => query.OrderByDescending(f => f.CreateAt)
+                _ => promotedFirst.ThenByDescending(f => f.CreateAt)
             };
 
             int total = await query.CountAsync();
@@ -154,6 +157,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     f.Address,
                     f.Location,
                     f.Status,
+                    IsPromoted = promotedIds.Contains(f.Id),
                     f.OpenTime,
                     f.CloseTime,
                     Thumbnail = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault(),
@@ -176,6 +180,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Longitude = r.Location?.X,
                 Status = r.Status,
                 ThumbnailUrl = r.Thumbnail,
+                IsPromoted = r.IsPromoted,
                 OpenTime = r.OpenTime,
                 CloseTime = r.CloseTime,
                 DistanceKm = hasLocation && r.Location != null

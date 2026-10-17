@@ -5,6 +5,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
     public class TournamentListResponse
     {
+        /// <summary>Giải đang được đẩy tin (hiển thị nhãn "Nổi bật")</summary>
+        public bool IsPromoted { get; set; }
         public Guid Id { get; set; }
         public string Name { get; set; } = null!;
         public string Status { get; set; } = null!;
