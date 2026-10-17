@@ -12,6 +12,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 
     public class UserProfileResponse
     {
+        public bool HasPassword { get; set; } = true;
+        public bool HasGoogle { get; set; }
+        public bool HasFacebook { get; set; }
         public Guid Id { get; set; }
         public string Username { get; set; } = null!;
         public string FullName { get; set; } = null!;

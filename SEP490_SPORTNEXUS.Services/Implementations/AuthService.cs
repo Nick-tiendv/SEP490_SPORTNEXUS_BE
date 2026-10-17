@@ -22,19 +22,21 @@ using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
-    public class AuthService : IAuthService
+    public partial class AuthService : IAuthService
     {
         private readonly IUserProfileService _userProfileService;
         private readonly ApplicationDbContext _context;
         private readonly IConfiguration _configuration;
         private readonly ILogger<AuthService> _logger;
         private readonly IFileStorageService _fileStorage;
+        private readonly System.Net.Http.IHttpClientFactory _httpClientFactory;
 
         private const long MaxAvatarBytes = 5 * 1024 * 1024;
         private static readonly string[] AllowedAvatarTypes = { "image/jpeg", "image/png", "image/webp" };
 
-        public AuthService(ApplicationDbContext context, IConfiguration configuration, ILogger<AuthService> logger, IFileStorageService fileStorage, IUserProfileService userProfileService)
+        public AuthService(ApplicationDbContext context, IConfiguration configuration, ILogger<AuthService> logger, IFileStorageService fileStorage, IUserProfileService userProfileService, System.Net.Http.IHttpClientFactory httpClientFactory)
         {
+            _httpClientFactory = httpClientFactory;
             _userProfileService = userProfileService;
             _context = context;
             _configuration = configuration;
@@ -360,7 +362,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Role = account.Role?.Name ?? "Player",
                     Phone = account.Phone,
                     Email = account.Email,
-                    IsPhoneVerified = account.IsPhoneVerified
+                    IsPhoneVerified = account.IsPhoneVerified,
+                    NeedsPhone = string.IsNullOrEmpty(account.Phone),
+                    HasPassword = account.HasPassword
                 }
             };
         }
@@ -585,6 +589,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             otp.IsUsed = true;
             account.PasswordHash = HashPassword(request.NewPassword);
+            account.HasPassword = true;
             account.TokenRevokedAt = DateTimeOffset.UtcNow; // Thu hồi toàn bộ token cũ
             account.ModifiedAt = DateTimeOffset.UtcNow;
 
@@ -636,6 +641,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Message = "Không tìm thấy thông tin tài khoản.",
                     Data = null
                 };
+            }
+
+            if (!account.HasPassword)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Tài khoản đăng nhập bằng Google/Facebook chưa có mật khẩu. Vui lòng dùng chức năng đặt mật khẩu.", Data = null };
             }
 
             if (account.PasswordHash != HashPassword(request.OldPassword))
@@ -740,7 +750,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Role = account.Role?.Name ?? "Player",
                     Phone = account.Phone,
                     Email = account.Email,
-                    IsPhoneVerified = account.IsPhoneVerified
+                    IsPhoneVerified = account.IsPhoneVerified,
+                    NeedsPhone = string.IsNullOrEmpty(account.Phone),
+                    HasPassword = account.HasPassword
                 }
             };
         }
@@ -806,6 +818,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     RoleName = account.Role?.Name ?? "Player",
                     IsActive = account.IsActive,
                     IsPhoneVerified = account.IsPhoneVerified,
+                    HasPassword = account.HasPassword,
+                    HasGoogle = account.GoogleId != null,
+                    HasFacebook = account.FacebookId != null,
                     CreatedAt = account.CreateAt,
                     ModifiedAt = account.ModifiedAt,
                     Sports = await _userProfileService.GetSportsListAsync(userId),
@@ -863,6 +878,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     RoleName = account.Role?.Name ?? "Player",
                     IsActive = account.IsActive,
                     IsPhoneVerified = account.IsPhoneVerified,
+                    HasPassword = account.HasPassword,
+                    HasGoogle = account.GoogleId != null,
+                    HasFacebook = account.FacebookId != null,
                     CreatedAt = account.CreateAt,
                     ModifiedAt = account.ModifiedAt
                 }
@@ -924,7 +942,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Tài khoản Quản trị viên không thể tự xóa.", Data = null };
             }
 
-            if (string.IsNullOrEmpty(request.Password) || account.PasswordHash != HashPassword(request.Password))
+            if (account.HasPassword && (string.IsNullOrEmpty(request.Password) || account.PasswordHash != HashPassword(request.Password)))
             {
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Mật khẩu xác nhận không chính xác.", Data = null };
             }
