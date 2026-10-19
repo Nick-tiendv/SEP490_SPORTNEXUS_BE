@@ -15,7 +15,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<LfgCardDetailResponse?>> CreateAsync(Guid hostId, CreateLfgRequest request);
         Task<ApiResponse<LfgCardDetailResponse?>> UpdateAsync(Guid hostId, Guid cardId, UpdateLfgRequest request);
         Task<ApiResponse<object?>> CancelAsync(Guid hostId, Guid cardId, CancelLfgRequest? request);
-        Task<ApiResponse<object?>> ClaimSlotAsync(Guid userId, Guid cardId);
+        Task<ApiResponse<object?>> ClaimSlotAsync(Guid userId, Guid cardId, ClaimLfgRequest? request = null);
+        Task<ApiResponse<object?>> AcceptInvitationAsync(Guid userId, Guid cardId);
+        Task<ApiResponse<object?>> DeclineInvitationAsync(Guid userId, Guid cardId);
+        Task<ApiResponse<object?>> RemoveGroupMemberAsync(Guid leaderId, Guid cardId, Guid friendId);
         Task<ApiResponse<object?>> ApproveAsync(Guid hostId, Guid cardId, Guid userId);
         Task<ApiResponse<object?>> RejectAsync(Guid hostId, Guid cardId, Guid userId);
         Task<ApiResponse<object?>> LeaveAsync(Guid userId, Guid cardId);

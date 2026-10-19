@@ -39,6 +39,19 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         /// <summary>Thời điểm tiền tạm giữ được chốt: chuyển cho chủ kèo hoặc hoàn lại người chơi</summary>
         public DateTimeOffset? SettledAt { get; set; }
 
+        /// <summary>Kèo đối kháng: phe A (phe chủ kèo) hoặc B (đối thủ)</summary>
+        [MaxLength(1)]
+        public string? Side { get; set; }
+
+        /// <summary>Người đã mời người này đi cùng (chủ kèo hoặc người nhận nhiều suất); null = tự nhận suất</summary>
+        public Guid? InvitedById { get; set; }
+
+        /// <summary>Người trả hộ suất này (tiền nằm trong phần AmountPaid của người trả hộ); null = tự trả</summary>
+        public Guid? PaidById { get; set; }
+
+        /// <summary>Hạn tự xác nhận và trả tiền khi đang INVITED</summary>
+        public DateTimeOffset? InviteExpiresAt { get; set; }
+
         public DateTimeOffset JoinedAt { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? RespondedAt { get; set; }
     }

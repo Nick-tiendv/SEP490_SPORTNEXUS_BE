@@ -27,9 +27,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         internal record RefundResult(decimal Amount, decimal ChargedFromHost);
 
         /// <summary>Tạm giữ PricePerPerson trong ví người chơi; trả về thông báo lỗi nếu không đủ số dư</summary>
-        internal static async Task<string?> HoldAsync(ApplicationDbContext context, IWalletRepository walletRepo, LfgCard card, LfgParticipant participant, Guid userId)
+        internal static Task<string?> HoldAsync(ApplicationDbContext context, IWalletRepository walletRepo, LfgCard card, LfgParticipant participant, Guid userId)
+            => HoldAmountAsync(context, walletRepo, card, participant, userId, card.PricePerPerson);
+
+        /// <summary>Tạm giữ một số tiền bất kỳ (vd phần của mình + phần trả hộ bạn bè) trong ví người chơi</summary>
+        internal static async Task<string?> HoldAmountAsync(ApplicationDbContext context, IWalletRepository walletRepo, LfgCard card, LfgParticipant participant, Guid userId, decimal price)
         {
-            var price = card.PricePerPerson;
             if (price > 0)
             {
                 var wallet = await walletRepo.GetOrCreateWalletForUpdateAsync(userId);
@@ -97,6 +100,43 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             return (null, null);
+        }
+
+        /// <summary>
+        /// Hoàn một phần tiền của người trả hộ (khi một người được trả hộ rời / bị loại). HELD: mở khóa phần đó trong ví người trả hộ;
+        /// RELEASED: tiền đã ở ví chủ kèo nên trừ lại từ chủ kèo. Giảm AmountPaid của người trả hộ tương ứng
+        /// </summary>
+        internal static async Task<string?> RefundShareAsync(ApplicationDbContext context, IWalletRepository walletRepo, ILogger logger,
+            LfgParticipant payer, LfgCard card, decimal amount, bool allowHostNegative)
+        {
+            if (!payer.UserId.HasValue || amount <= 0) return null;
+            amount = Math.Min(amount, payer.AmountPaid);
+            if (amount <= 0) return null;
+
+            if (payer.PaymentStatus == PaymentStatus.HELD)
+            {
+                var wallet = await walletRepo.GetOrCreateWalletForUpdateAsync(payer.UserId.Value);
+                if (wallet.FrozenBalance < amount)
+                    logger.LogError("Frozen balance of wallet {WalletId} ({Frozen}) is less than LFG share {Amount} for card {CardId}", wallet.Id, wallet.FrozenBalance, amount, card.Id);
+                wallet.FrozenBalance = Math.Max(0, wallet.FrozenBalance - amount);
+                wallet.Balance += amount;
+                context.Transactions.Add(new Transaction { Id = Guid.NewGuid(), WalletId = wallet.Id, Type = TransactionType.REFUND, Amount = amount, Status = RefundStatus, ReferenceId = card.Id });
+            }
+            else if (payer.PaymentStatus == PaymentStatus.RELEASED || payer.PaymentStatus == PaymentStatus.PAID)
+            {
+                var wallets = await walletRepo.GetOrCreateWalletsForUpdateAsync(new[] { payer.UserId.Value, card.HostId });
+                var hostWallet = wallets[card.HostId];
+                if (!allowHostNegative && hostWallet.Balance < amount)
+                    return "Tiền đã được chuyển cho chủ kèo và ví chủ kèo không đủ số dư để hoàn lại lúc này.";
+                hostWallet.Balance -= amount;
+                wallets[payer.UserId.Value].Balance += amount;
+                context.Transactions.Add(new Transaction { Id = Guid.NewGuid(), WalletId = hostWallet.Id, Type = TransactionType.PAYOUT, Amount = amount, Status = RefundStatus, ReferenceId = card.Id });
+                context.Transactions.Add(new Transaction { Id = Guid.NewGuid(), WalletId = wallets[payer.UserId.Value].Id, Type = TransactionType.REFUND, Amount = amount, Status = RefundStatus, ReferenceId = card.Id });
+            }
+            else return null;
+
+            payer.AmountPaid -= amount;
+            return null;
         }
 
         /// <summary>Chuyển tiền đang tạm giữ của người chơi cho chủ kèo. Trả về false nếu người chơi không ở trạng thái HELD.</summary>
