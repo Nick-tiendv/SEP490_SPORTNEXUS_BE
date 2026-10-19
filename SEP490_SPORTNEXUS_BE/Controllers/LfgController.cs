@@ -166,22 +166,60 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         // ============================== NGƯỜI CHƠI ==============================
 
         /// <summary>
-        /// Nhận 1 suất trong kèo. Kèo không cần duyệt: trừ tiền ngay và có vé QR.
-        /// Kèo cần duyệt: gửi yêu cầu, chỉ trừ tiền khi chủ kèo duyệt
+        /// Nhận suất trong kèo (body không bắt buộc). Có thể kéo theo bạn bè (friendIds): friendPayMode SELF = mỗi bạn tự xác nhận
+        /// và trả trong 24 giờ; PAYER = bạn trả hộ cả nhóm. Kèo đối kháng chọn phe A / B (side).
+        /// Kèo không cần duyệt: trừ tiền ngay và có vé QR. Kèo cần duyệt: gửi yêu cầu cho cả nhóm, chỉ trừ tiền khi chủ kèo duyệt
         /// </summary>
         [HttpPost("{cardId:guid}/claim")]
         [Authorize]
-        public async Task<IActionResult> ClaimSlot(Guid cardId)
+        public async Task<IActionResult> ClaimSlot(Guid cardId, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] ClaimLfgRequest? request)
         {
             var userId = GetCurrentUserId();
             if (!userId.HasValue) return Unauthorized();
 
-            var res = await _service.ClaimSlotAsync(userId.Value, cardId);
+            var res = await _service.ClaimSlotAsync(userId.Value, cardId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Người được mời đi cùng xác nhận vào kèo: tạm giữ phần tiền của mình và nhận vé QR</summary>
+        [HttpPost("{cardId:guid}/invitation/accept")]
+        [Authorize]
+        public async Task<IActionResult> AcceptInvitation(Guid cardId)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var res = await _service.AcceptInvitationAsync(userId.Value, cardId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Người được mời đi cùng từ chối: suất giữ chỗ được mở lại cho người khác</summary>
+        [HttpPost("{cardId:guid}/invitation/decline")]
+        [Authorize]
+        public async Task<IActionResult> DeclineInvitation(Guid cardId)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var res = await _service.DeclineInvitationAsync(userId.Value, cardId);
             return StatusCode(res.StatusCode, res);
         }
 
         /// <summary>
-        /// Rời kèo (hoàn 100% tiền) hoặc rút yêu cầu đang chờ duyệt. Không được rời trong vòng 2 tiếng trước giờ chơi
+        /// Người đã mời bạn bè (chủ kèo hoặc người nhận nhiều suất) bỏ bớt một người trong nhóm của mình:
+        /// đang chờ xác nhận thì hủy lời mời; đã vào thì hoàn tiền (cho người trả hộ hoặc cho chính người đó)
+        /// </summary>
+        [HttpDelete("{cardId:guid}/group/{friendId:guid}")]
+        [Authorize]
+        public async Task<IActionResult> RemoveGroupMember(Guid cardId, Guid friendId)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var res = await _service.RemoveGroupMemberAsync(userId.Value, cardId, friendId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Rời kèo (hoàn 100% tiền) hoặc rút yêu cầu đang chờ duyệt / từ chối lời mời. Không được rời trong vòng 2 tiếng trước giờ chơi.
+        /// Người trả hộ rời thì những người được trả hộ cũng rời theo; người được trả hộ rời thì phần tiền hoàn cho người trả hộ
         /// </summary>
         [HttpPost("{cardId:guid}/leave")]
         [Authorize]

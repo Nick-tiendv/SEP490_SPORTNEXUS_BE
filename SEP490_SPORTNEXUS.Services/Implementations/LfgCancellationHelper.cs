@@ -35,7 +35,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var participants = await context.LfgParticipants
                 .Where(p => p.LfgCardId == card.Id && !p.IsDeleted && p.UserId != null
-                    && (p.Status == LfgParticipantStatus.ACCEPTED || p.Status == LfgParticipantStatus.PENDING))
+                    && (p.Status == LfgParticipantStatus.ACCEPTED || p.Status == LfgParticipantStatus.PENDING || p.Status == LfgParticipantStatus.INVITED))
                 .ToListAsync();
 
             // Khóa trước tất cả ví liên quan theo cùng thứ tự để tránh deadlock

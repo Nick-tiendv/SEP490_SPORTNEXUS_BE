@@ -3,11 +3,13 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -97,8 +99,73 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return settled;
         }
 
+        /// <summary>Lời mời đi cùng (INVITED) quá hạn tự xác nhận: nhả suất giữ chỗ cho người khác</summary>
+        public async Task<int> ExpireLfgInvitesAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
+        {
+            var cardIds = await _context.LfgParticipants.AsNoTracking()
+                .Where(p => !p.IsDeleted && p.Status == LfgParticipantStatus.INVITED && p.InviteExpiresAt <= now)
+                .Select(p => p.LfgCardId).Distinct().Take(100).ToListAsync(cancellationToken);
+
+            int expired = 0;
+            foreach (var cardId in cardIds)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    List<LfgParticipant> rows;
+                    Guid hostId;
+                    using (var tx = await _context.Database.BeginTransactionAsync(cancellationToken))
+                    {
+                        await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"LfgCards\" WHERE \"Id\" = {cardId} FOR UPDATE", cancellationToken);
+                        var card = await _context.LfgCards.FirstAsync(c => c.Id == cardId, cancellationToken);
+                        hostId = card.HostId;
+                        rows = await _context.LfgParticipants
+                            .Where(p => p.LfgCardId == cardId && !p.IsDeleted && p.Status == LfgParticipantStatus.INVITED && p.InviteExpiresAt <= now)
+                            .ToListAsync(cancellationToken);
+                        foreach (var p in rows)
+                        {
+                            p.Status = LfgParticipantStatus.DECLINED;
+                            p.RespondedAt = now;
+                            p.InviteExpiresAt = null;
+                        }
+                        if (card.Status != LfgCardStatus.CANCELLED)
+                        {
+                            card.SlotsNeeded = Math.Min(card.TotalSlots, card.SlotsNeeded + rows.Count);
+                            if (card.Status == LfgCardStatus.FILLED && card.SlotsNeeded > 0) card.Status = LfgCardStatus.PENDING;
+                        }
+                        await _context.SaveChangesAsync(cancellationToken);
+                        await tx.CommitAsync(cancellationToken);
+                    }
+                    _context.ChangeTracker.Clear();
+                    expired += rows.Count;
+
+                    foreach (var p in rows.Where(r => r.UserId.HasValue))
+                    {
+                        await SafeNotifyLfgAsync(p.UserId!.Value, "Lời mời vào kèo đã hết hạn", "Bạn chưa xác nhận lời mời vào kèo trong thời hạn nên suất giữ chỗ đã được nhả cho người khác.", cardId);
+                        foreach (var target in new[] { p.InvitedById, (Guid?)hostId }.Where(x => x.HasValue).Distinct())
+                            await SafeNotifyLfgAsync(target!.Value, "Bạn bè chưa xác nhận vào kèo", "Một người được mời chưa xác nhận trong thời hạn, kèo được mở lại 1 suất.", cardId);
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    _context.ChangeTracker.Clear();
+                    _logger.LogError(ex, "Expire LFG invitations of card {CardId} failed", cardId);
+                }
+            }
+            return expired;
+        }
+
+        private async Task SafeNotifyLfgAsync(Guid userId, string title, string body, Guid cardId)
+        {
+            try { await _notificationService.SendAndLogNotificationAsync(userId, title, body, NotificationTypes.Lfg, NotificationReferenceTypes.LfgCard, cardId); }
+            catch (Exception ex) { _logger.LogWarning(ex, "Send LFG notification to {UserId} failed", userId); }
+        }
+
         public async Task<int> ExpireUnfilledLfgAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
         {
+            // Nhả các lời mời quá hạn trước, để kèo được tính đúng số suất còn trống
+            await ExpireLfgInvitesAsync(now, cancellationToken);
             var deadline = now + LfgFillDeadline;
             var cardIds = await _context.LfgCards.AsNoTracking()
                 .Where(c => !c.IsDeleted && c.Status == LfgCardStatus.PENDING && c.Booking.CourtSlot.StartTime <= deadline

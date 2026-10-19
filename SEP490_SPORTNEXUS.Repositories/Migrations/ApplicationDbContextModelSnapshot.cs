@@ -1506,6 +1506,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<bool>("RequireApproval")
                         .HasColumnType("boolean");
 
+                    b.Property<int?>("SideSize")
+                        .HasColumnType("integer");
+
                     b.Property<string>("SkillLevelTag")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -1544,6 +1547,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<decimal>("AmountPaid")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<DateTimeOffset?>("InviteExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("InvitedById")
+                        .HasColumnType("uuid");
+
                     b.Property<bool>("IsCheckedIn")
                         .HasColumnType("boolean");
 
@@ -1554,6 +1563,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("LfgCardId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("PaidById")
                         .HasColumnType("uuid");
 
                     b.Property<string>("PaymentStatus")
@@ -1569,6 +1581,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Property<DateTimeOffset?>("SettledAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Side")
+                        .HasMaxLength(1)
+                        .HasColumnType("character varying(1)");
 
                     b.Property<string>("Status")
                         .IsRequired()
