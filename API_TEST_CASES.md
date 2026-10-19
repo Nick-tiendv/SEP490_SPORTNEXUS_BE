@@ -87,6 +87,7 @@
 | `TC_AUTH_LOG_02` | Đăng nhập với username không tồn tại | Negative | `username: "non_existing_user"` | HTTP 401 Unauthorized. `message: "Invalid username or password"`. | |
 | `TC_AUTH_LOG_03` | Đăng nhập sai mật khẩu | Negative | Đúng username, sai password | HTTP 401 Unauthorized. `message: "Invalid username or password"`. | |
 | `TC_AUTH_LOG_04` | Bỏ trống Username hoặc Password | Negative | `username: ""` hoặc `password: ""` | HTTP 400 Bad Request hoặc 401 Unauthorized. | |
+| `TC_AUTH_LOG_05` | Đăng nhập sai liên tục quá 10 lần trong 1 phút (cùng IP) | Security | Gọi login 11 lần liên tiếp | Lần 1-10 trả kết quả bình thường, lần 11 trả HTTP 429. `message: "Bạn thao tác quá nhiều lần, vui lòng thử lại sau ít phút."`. | |
 
 ---
 
@@ -435,6 +436,7 @@
 | `TC_WAL_DEP_01` | Nạp tiền thành công | Positive | `amount: 500000` | HTTP 200 OK. Số dư `balance` tăng đúng 500,000đ. Tạo bản ghi giao dịch `DEPOSIT`. | |
 | `TC_WAL_DEP_02` | Nạp số tiền <= 0 | Negative | `amount: 0` hoặc `amount: -10000` | HTTP 400 Bad Request. `message: "Số tiền nạp phải lớn hơn 0"`. | |
 | `TC_WAL_DEP_03` | Nạp số tiền quá nhỏ (< 10,000đ) | Business Rule | `amount: 5000` | HTTP 400 Bad Request. `message: "Số tiền nạp tối thiểu là 10,000 VNĐ"`. | |
+| `TC_WAL_DEP_04` | Nạp giả lập khi tắt cấu hình | Security | Server không bật `Wallet:AllowMockDeposit`, `useMock: true` | HTTP 503. `message: "Chức năng nạp tiền tạm thời chưa sẵn sàng"`. Số dư không đổi. | |
 
 ---
 
@@ -457,6 +459,11 @@
 | `TC_CHK_SCAN_02` | Quét lại mã QR đã điểm danh trước đó | Business Rule | Vé cá nhân này đã `IsCheckedIn = true` | HTTP 400 Bad Request. `message: "Vé cá nhân này đã được điểm danh!"`. | |
 | `TC_CHK_SCAN_03` | Quét mã QR không tồn tại | Negative | `qrCode: "INVALID_CODE_123"` | HTTP 404 Not Found. `message: "Không tìm thấy mã QR hợp lệ."`. | |
 | `TC_CHK_SCAN_04` | Tài khoản thường (Player) cố tình gọi API quét QR | Security | Token của Player | HTTP 403 Forbidden. Chỉ Owner mới được quét. | |
+| `TC_CHK_SCAN_05` | Chủ sân khác quét vé tại cơ sở không phải của mình | Security | Token Owner B, `facilityId` của Owner A | HTTP 403 Forbidden. `message: "Bạn không phải chủ của cơ sở này nên không thể check-in tại đây."`. | |
+| `TC_CHK_SCAN_06` | Quét vé đặt sân của cơ sở khác tại cơ sở của mình | Business Rule | Token Owner B, `facilityId` của Owner B, `qrCode` vé sân của A | HTTP 400 Bad Request. `message: "Vé đặt sân này không thuộc cụm sân hiện tại!"`. | |
+| `TC_CHK_SCAN_07` | Check-in quá sớm (hơn 1 tiếng trước giờ chơi) | Business Rule | Vé có ca bắt đầu sau 5 ngày | HTTP 400 Bad Request. `message: "Chưa tới giờ check-in. Chỉ được check-in từ ... (trước giờ chơi 60 phút)."`. Vé vẫn `IsCheckedIn = false`. | |
+| `TC_CHK_SCAN_08` | Check-in sau khi ca đã kết thúc | Business Rule | Vé có ca đã kết thúc | HTTP 400 Bad Request. `message: "Ca chơi đã kết thúc, không thể check-in."`. | |
+| `TC_CHK_SCAN_09` | Quét vé giải đấu của cơ sở khác | Business Rule | `qrCode` vé giải tổ chức ở cơ sở khác | HTTP 400 Bad Request. `message: "Vé giải đấu này không thuộc cụm sân hiện tại!"`. | |
 
 ---
 
@@ -659,9 +666,13 @@
 ## MODULE 14: SYSTEM SEEDER
 *Controller: `SeederController` | Base Route: `/api/v1/seeder`*
 
-### 14.1 `POST /api/v1/seeder/run?secret={secret}` - Sinh dữ liệu mẫu thử nghiệm
+### 14.1 `POST /api/v1/seeder/run` - Sinh dữ liệu mẫu thử nghiệm
+- **Quyền hạn**: Role `Admin`, chỉ chạy ở môi trường Development (ẩn khỏi Swagger)
+
 | Test Case ID | Mục tiêu Test (Scenario) | Loại Test | Input Data | Kết quả mong đợi (Expected Output) | Trạng thái |
 |---|---|---|---|---|---|
-| `TC_SEED_01` | Chạy Seeder thành công với Secret Key đúng | Positive | `secret: "SEP490_ADMIN_SECRET_KEY"` | HTTP 200 OK. Tự động sinh User mẫu, Sân mẫu, Lịch ca, Booking mẫu và Giải đấu mẫu. | |
-| `TC_SEED_02` | Chạy Seeder với Secret Key sai | Security | `secret: "wrong_key"` | HTTP 401 Unauthorized. `message: "Invalid secret key"`. | |
+| `TC_SEED_01` | Admin chạy Seeder ở môi trường Development | Positive | Token Admin, server `ASPNETCORE_ENVIRONMENT=Development` | HTTP 200 OK. Tự động sinh User mẫu, Sân mẫu, Lịch ca, Booking mẫu và Giải đấu mẫu. | |
+| `TC_SEED_02` | Gọi Seeder khi chưa đăng nhập | Security | Không có Token | HTTP 401 Unauthorized. | |
+| `TC_SEED_03` | Player / Owner gọi Seeder | Security | Token Player hoặc Owner | HTTP 403 Forbidden. | |
+| `TC_SEED_04` | Admin gọi Seeder trên Production | Security | Token Admin, server Production | HTTP 404 Not Found. | |
 
