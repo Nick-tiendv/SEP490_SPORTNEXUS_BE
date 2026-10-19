@@ -134,6 +134,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     return new ApiResponse<object?> { StatusCode = 400, Message = $"Tiền thưởng của bảng đấu '{child.Name}' không được âm." };
                 }
+                if ((child.MinTeamSize.HasValue && (child.MinTeamSize < 1 || child.MinTeamSize > 50))
+                    || (child.MaxTeamSize.HasValue && (child.MaxTeamSize < 1 || child.MaxTeamSize > 50)))
+                {
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Số thành viên mỗi đội của bảng đấu '{child.Name}' phải từ 1 đến 50." };
+                }
+                if (child.MinTeamSize.HasValue && child.MaxTeamSize.HasValue && child.MinTeamSize > child.MaxTeamSize)
+                {
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Bảng đấu '{child.Name}': số thành viên tối thiểu không được lớn hơn tối đa." };
+                }
             }
 
             // Tổng tiền thưởng chủ sân tự nhập: phải có đủ trong ví, bị giữ tạm tới khi giải kết thúc
@@ -168,7 +177,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         CategoryType = childDto.CategoryType,
                         MaxParticipants = childDto.MaxParticipants,
                         EntryFee = childDto.EntryFee,
-                        Status = TournamentStatus.OPEN
+                        Status = TournamentStatus.OPEN,
+                        MinTeamSize = childDto.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? childDto.MinTeamSize : null,
+                        MaxTeamSize = childDto.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? childDto.MaxTeamSize : null
                     };
                     child.PrizeFundAmount = childDto.Prizes?.Sum(p => p.RewardAmount) ?? 0;
                     _context.Tournaments.Add(child);
@@ -287,6 +298,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         RegistrationGuide = GetRegistrationGuide(c.CategoryType),
                         Format = c.Format,
                         MaxParticipants = c.MaxParticipants,
+                        MinTeamSize = c.MinTeamSize,
+                        MaxTeamSize = c.MaxTeamSize,
                         CurrentParticipants = participantCounts.GetValueOrDefault(c.Id, 0),
                         EntryFee = c.EntryFee,
                         Status = c.Status.ToString(),
@@ -542,6 +555,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (team.IsLocked)
                     return new ApiResponse<object?> { StatusCode = 403, Message = $"Đội '{team.Name}' đang bị Quản trị viên khóa, không thể thêm vào giải đấu." };
+
+                var sizeError = await TeamSizeErrorAsync(tour, team);
+                if (sizeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = sizeError };
 
                 var teamAlreadyJoined = await _context.TournamentParticipants
                     .AnyAsync(p => p.TournamentId == tournamentId && p.TeamId == team.Id && !p.IsDeleted);
@@ -884,6 +900,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         RegistrationGuide = GetRegistrationGuide(c.CategoryType),
                         Format = c.Format,
                         MaxParticipants = c.MaxParticipants,
+                        MinTeamSize = c.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? c.MinTeamSize ?? category?.MinTeamSize : null,
+                        MaxTeamSize = c.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? c.MaxTeamSize ?? category?.MaxTeamSize : null,
                         CurrentParticipants = participantCounts.GetValueOrDefault(c.Id, 0),
                         EntryFee = c.EntryFee,
                         Status = c.Status.ToString(),
@@ -911,6 +929,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         CategoryTypeName = GetCategoryTypeName(tour.CategoryType),
                         RegistrationGuide = GetRegistrationGuide(tour.CategoryType),
                         MaxParticipants = tour.MaxParticipants,
+                        MinTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? tour.MinTeamSize ?? category?.MinTeamSize : null,
+                        MaxTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? tour.MaxTeamSize ?? category?.MaxTeamSize : null,
                         CurrentParticipants = childDtos.Sum(c => c.CurrentParticipants),
                         EntryFee = tour.EntryFee,
                         Prizes = tour.Prizes.Select(pr => new TournamentPrizeResponse
@@ -949,6 +969,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         CategoryTypeName = GetCategoryTypeName(tour.CategoryType),
                         RegistrationGuide = GetRegistrationGuide(tour.CategoryType),
                         MaxParticipants = tour.MaxParticipants,
+                        MinTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? tour.MinTeamSize ?? category?.MinTeamSize : null,
+                        MaxTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? tour.MaxTeamSize ?? category?.MaxTeamSize : null,
                         CurrentParticipants = currentParticipants,
                         EntryFee = tour.EntryFee,
                         Prizes = tour.Prizes.Select(pr => new TournamentPrizeResponse
@@ -1106,6 +1128,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Message = "Bạn không phải là đội trưởng hoặc thành viên của đội này, không thể đại diện đội đăng ký!"
                     };
                 }
+
+                var sizeError = await TeamSizeErrorAsync(tour, team);
+                if (sizeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = sizeError };
 
                 // Kiểm tra đội này đã đăng ký bảng này chưa
                 var teamAlreadyJoined = await _context.TournamentParticipants
@@ -1456,7 +1481,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 P1 = m.Participant1?.Team?.Name ?? m.Participant1?.User?.FullName ?? "TBD",
                 P2 = m.Participant2?.Team?.Name ?? m.Participant2?.User?.FullName ?? "TBD",
                 Winner = m.Winner?.Team?.Name ?? m.Winner?.User?.FullName,
-                Scores = m.Scores.OrderBy(s => s.SetNumber).Select(s => new { s.SetNumber, s.ScoreP1, s.ScoreP2 })
+                Scores = m.Scores.OrderBy(s => s.SetNumber).Select(s => new { s.SetNumber, s.ScoreP1, s.ScoreP2, IsTiebreak = s.SetNumber == SportScoringRules.TiebreakSetNumber })
             });
             return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = result };
         }
@@ -1509,7 +1534,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     {
                         SetNumber = s.SetNumber,
                         ScoreP1 = s.ScoreP1,
-                        ScoreP2 = s.ScoreP2
+                        ScoreP2 = s.ScoreP2,
+                        IsTiebreak = s.SetNumber == SportScoringRules.TiebreakSetNumber
                     }).ToList()
                 };
 
@@ -1594,33 +1620,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var category = await _context.SportCategories.FirstOrDefaultAsync(c => c.Id == match.Tournament.CategoryId);
             string? sportName = category?.Name;
 
-            // Validate điểm số từng hiệp theo luật của từng môn thể thao
-            for (int i = 0; i < sets.Count; i++)
-            {
-                var s = sets[i];
-                s.SetNumber = i + 1; // Đảm bảo số thứ tự hiệp 1, 2, 3...
-                var validationError = ValidateScoreForSport(sportName, s.ScoreP1, s.ScoreP2, s.SetNumber);
-                if (validationError != null)
-                {
-                    return new ApiResponse<object?> { StatusCode = 400, Message = validationError };
-                }
-            }
-
-            // Tính số hiệp thắng của mỗi bên
-            int setsWonP1 = sets.Count(s => s.ScoreP1 > s.ScoreP2);
-            int setsWonP2 = sets.Count(s => s.ScoreP2 > s.ScoreP1);
-
-            if (setsWonP1 == setsWonP2)
-            {
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 400,
-                    Message = $"Tổng số hiệp thắng của hai đấu thủ đang hòa ({setsWonP1} - {setsWonP2}). Trong giải đấu loại trực tiếp (Knockout), kết quả trận đấu không thể hòa."
-                };
-            }
-
-            // Tự động suy ra bên chiến thắng thực tế
-            Guid actualWinnerId = (setsWonP1 > setsWonP2) ? match.Participant1Id.Value : match.Participant2Id.Value;
+            // Kiểm tra tỉ số theo luật từng môn và xác định bên thắng
+            for (int i = 0; i < sets.Count; i++) sets[i].SetNumber = i + 1;
+            var rules = SportScoringRules.Resolve(category?.ScoringRule, sportName);
+            var outcome = SportScoringRules.Evaluate(rules, sets.Select(x => (x.ScoreP1, x.ScoreP2)).ToList(), request.TiebreakP1, request.TiebreakP2);
+            if (outcome.Error != null)
+                return new ApiResponse<object?> { StatusCode = 400, Message = outcome.Error };
+            Guid actualWinnerId = outcome.WinnerSide == 1 ? match.Participant1Id.Value : match.Participant2Id.Value;
+            bool hasTiebreak = request.TiebreakP1.HasValue && request.TiebreakP2.HasValue;
 
             // Nếu người dùng có gửi WinnerId lên, kiểm tra xem có khớp với kết quả điểm số không
             if (request.WinnerId.HasValue && request.WinnerId.Value != actualWinnerId)
@@ -1631,7 +1638,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 400,
-                    Message = $"Đấu thủ thắng được chỉ định không hợp lệ. Theo điểm các hiệp ({setsWonP1} - {setsWonP2}), bên chiến thắng phải là '{expectedWinner}'."
+                    Message = $"Đấu thủ thắng được chỉ định không hợp lệ. Theo tỉ số {outcome.Summary}, bên chiến thắng phải là '{expectedWinner}'."
                 };
             }
 
@@ -1660,6 +1667,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         ScoreP2 = s.ScoreP2
                     });
                 }
+                // Loạt sút luân lưu (bóng đá) lưu thành 1 dòng riêng với SetNumber = 99
+                if (hasTiebreak)
+                    _context.MatchScoreDetails.Add(new MatchScoreDetail
+                    {
+                        Id = Guid.NewGuid(), BracketMatchId = matchId, SetNumber = SportScoringRules.TiebreakSetNumber,
+                        ScoreP1 = request.TiebreakP1!.Value, ScoreP2 = request.TiebreakP2!.Value
+                    });
 
                 // Tiến đội thắng lên vòng tiếp theo trong cây nhị phân (Binary Tree Bracket)
                 if (match.MatchIndex > 1)
@@ -1736,7 +1750,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     var name2 = mParticipantDisplayName(match.Participant2) ?? "Đấu thủ 2";
                     var winnerName = actualWinnerId == match.Participant1Id ? name1 : name2;
                     var loserId = actualWinnerId == match.Participant1Id ? match.Participant2Id!.Value : match.Participant1Id!.Value;
-                    string score = $"{name1} {setsWonP1} - {setsWonP2} {name2}";
+                    string score = $"{name1} {outcome.Summary} {name2}";
                     await NotifyTournamentAsync(await GetParticipantUserIdsAsync(new[] { actualWinnerId }), "Bạn đã thắng trận",
                         $"Kết quả {match.RoundName}: {score}. Chúc mừng {winnerName}!", match.TournamentId);
                     await NotifyTournamentAsync(await GetParticipantUserIdsAsync(new[] { loserId }), "Kết quả trận đấu",
@@ -1761,7 +1775,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Cập nhật tỉ số thành công. '{winnerStr}' chiến thắng với tỉ số hiệp ({setsWonP1} - {setsWonP2}).",
+                    Message = $"Cập nhật tỉ số thành công. '{winnerStr}' chiến thắng với tỉ số {outcome.Summary}.",
                     Data = new
                     {
                         matchId = match.Id,
@@ -1769,8 +1783,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         status = "FINISHED",
                         winnerId = actualWinnerId,
                         winnerName = winnerStr,
-                        scoreSummary = $"{p1Str} ({setsWonP1}) - ({setsWonP2}) {p2Str}",
+                        scoreSummary = $"{p1Str} {outcome.Summary} {p2Str}",
+                        scoringMode = rules.Mode == SportScoringRules.ScoringMode.Sets ? "SETS" : "TOTAL_SCORE",
+                        scoreP1 = outcome.ScoreP1,
+                        scoreP2 = outcome.ScoreP2,
                         sets = sets.Select(s => new { s.SetNumber, s.ScoreP1, s.ScoreP2 }),
+                        tiebreak = hasTiebreak ? new { scoreP1 = request.TiebreakP1, scoreP2 = request.TiebreakP2 } : null,
                         isTournamentFinished = (match.MatchIndex == 1)
                     }
                 };
@@ -1780,6 +1798,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await tx.RollbackAsync();
                 return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
             }
+        }
+
+        /// <summary>
+        /// Bảng đấu đội: số thành viên (gồm đội trưởng) phải nằm trong giới hạn của bảng, bảng không đặt thì theo cấu hình môn
+        /// </summary>
+        private async Task<string?> TeamSizeErrorAsync(Tournament tour, Team team)
+        {
+            var sport = await _context.SportCategories.AsNoTracking()
+                .Where(c => c.Id == tour.CategoryId).Select(c => new { c.Name, c.MinTeamSize, c.MaxTeamSize }).FirstOrDefaultAsync();
+            int? min = tour.MinTeamSize ?? sport?.MinTeamSize;
+            int? max = tour.MaxTeamSize ?? sport?.MaxTeamSize;
+            if (min == null && max == null) return null;
+
+            var memberIds = await _context.TeamMembers.AsNoTracking()
+                .Where(m => m.TeamId == team.Id && !m.IsDeleted).Select(m => m.AccountId).ToListAsync();
+            int count = memberIds.Append(team.CreatedById).Distinct().Count();
+            if (min.HasValue && count < min)
+                return $"Đội '{team.Name}' mới có {count} thành viên, bảng đấu {sport?.Name} này yêu cầu tối thiểu {min} thành viên mỗi đội.";
+            if (max.HasValue && count > max)
+                return $"Đội '{team.Name}' có {count} thành viên, vượt quá tối đa {max} thành viên mỗi đội của bảng đấu này.";
+            return null;
         }
 
         #region Hủy / xóa giải
@@ -2267,104 +2306,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        /// <summary>
-        /// Bộ thẩm định luật điểm số theo từng môn thể thao (Cầu lông, Bóng rổ, Bóng đá, Pickleball, Bóng bàn, Tennis, v.v.)
-        /// </summary>
-        private static string? ValidateScoreForSport(string? sportName, int scoreP1, int scoreP2, int setNumber)
-        {
-            if (scoreP1 < 0 || scoreP2 < 0)
-                return $"Hiệp {setNumber}: Điểm số không được là số âm ({scoreP1} - {scoreP2}).";
-
-            if (scoreP1 == scoreP2)
-                return $"Hiệp {setNumber}: Điểm số hai bên không thể bằng nhau ({scoreP1} - {scoreP2}). Trong thể thức loại trực tiếp, mỗi hiệp bắt buộc phải có bên chiến thắng.";
-
-            var sport = (sportName ?? "").ToLower().Trim();
-
-            // 1. Cầu lông (Badminton - Luật BWF)
-            if (sport.Contains("cầu lông") || sport.Contains("badminton"))
-            {
-                // Trần tối đa 30 điểm (Khi 29-29, ai đạt 30 điểm trước sẽ thắng 30-29)
-                if (scoreP1 > 30 || scoreP2 > 30)
-                    return $"Hiệp {setNumber}: Môn Cầu lông có điểm số tối đa trong 1 hiệp là 30 điểm (theo luật BWF). Điểm nhập: ({scoreP1} - {scoreP2}).";
-
-                int maxScore = Math.Max(scoreP1, scoreP2);
-                int minScore = Math.Min(scoreP1, scoreP2);
-
-                // Bên thắng phải đạt tối thiểu 21 điểm
-                if (maxScore < 21)
-                    return $"Hiệp {setNumber}: Môn Cầu lông yêu cầu bên thắng hiệp phải đạt tối thiểu 21 điểm. Điểm nhập: ({scoreP1} - {scoreP2}).";
-
-                // Khi điểm bên thắng là 21, bên thua tối đa 19 (cách biệt >= 2)
-                if (maxScore == 21 && minScore > 19)
-                    return $"Hiệp {setNumber}: Môn Cầu lông khi tỷ số 20-20 phải cách biệt tối thiểu 2 điểm mới thắng (VD: 22-20). Điểm ({scoreP1} - {scoreP2}) không hợp lệ.";
-
-                // Khi điểm > 21 và < 30, phải cách biệt đúng 2 điểm
-                if (maxScore > 21 && maxScore < 30 && (maxScore - minScore) != 2)
-                    return $"Hiệp {setNumber}: Môn Cầu lông trong loạt điểm mở rộng (từ 20-20 đến 29-29) bên thắng phải cách biệt đúng 2 điểm (VD: 22-20, 23-21,...). Điểm ({scoreP1} - {scoreP2}) không hợp lệ.";
-
-                // Khi đạt 30 điểm, tỷ số hợp lệ là 30-28 hoặc 30-29
-                if (maxScore == 30 && minScore < 28)
-                    return $"Hiệp {setNumber}: Môn Cầu lông chỉ kết thúc ở 30 điểm khi có loạt Deuce kéo dài (tỷ số 30-28 hoặc 30-29). Điểm ({scoreP1} - {scoreP2}) không hợp lệ.";
-            }
-            // 2. Bóng rổ (Basketball)
-            else if (sport.Contains("bóng rổ") || sport.Contains("basketball"))
-            {
-                // Bóng rổ điểm số rất cao (VD: 85 - 78, 102 - 95), trần điểm tối đa 250
-                if (scoreP1 > 250 || scoreP2 > 250)
-                    return $"Hiệp {setNumber}: Môn Bóng rổ điểm số tối đa không được vượt quá 250 điểm. Điểm nhập: ({scoreP1} - {scoreP2}).";
-            }
-            // 3. Bóng đá / Futsal (Football / Soccer)
-            else if (sport.Contains("bóng đá") || sport.Contains("football") || sport.Contains("futsal") || sport.Contains("soccer"))
-            {
-                // Điểm số tính theo số bàn thắng (thường <= 30 bàn thắng)
-                if (scoreP1 > 30 || scoreP2 > 30)
-                    return $"Hiệp {setNumber}: Môn Bóng đá số bàn thắng tối đa không được vượt quá 30. Điểm nhập: ({scoreP1} - {scoreP2}).";
-            }
-            // 4. Pickleball
-            else if (sport.Contains("pickleball"))
-            {
-                if (scoreP1 > 30 || scoreP2 > 30)
-                    return $"Hiệp {setNumber}: Môn Pickleball điểm số tối đa trong 1 hiệp không được vượt quá 30 điểm. Điểm nhập: ({scoreP1} - {scoreP2}).";
-
-                int maxScore = Math.Max(scoreP1, scoreP2);
-                int minScore = Math.Min(scoreP1, scoreP2);
-
-                if (maxScore < 11)
-                    return $"Hiệp {setNumber}: Môn Pickleball yêu cầu bên thắng phải đạt tối thiểu 11 điểm. Điểm nhập: ({scoreP1} - {scoreP2}).";
-
-                if (maxScore - minScore < 2 && maxScore < 30)
-                    return $"Hiệp {setNumber}: Môn Pickleball yêu cầu bên thắng phải cách biệt tối thiểu 2 điểm. Điểm ({scoreP1} - {scoreP2}) không hợp lệ.";
-            }
-            // 5. Bóng bàn (Table Tennis)
-            else if (sport.Contains("bóng bàn") || sport.Contains("table tennis") || sport.Contains("ping pong"))
-            {
-                if (scoreP1 > 30 || scoreP2 > 30)
-                    return $"Hiệp {setNumber}: Môn Bóng bàn điểm số tối đa trong 1 hiệp không được vượt quá 30 điểm. Điểm nhập: ({scoreP1} - {scoreP2}).";
-
-                int maxScore = Math.Max(scoreP1, scoreP2);
-                int minScore = Math.Min(scoreP1, scoreP2);
-
-                if (maxScore < 11)
-                    return $"Hiệp {setNumber}: Môn Bóng bàn yêu cầu bên thắng phải đạt tối thiểu 11 điểm. Điểm nhập: ({scoreP1} - {scoreP2}).";
-
-                if (maxScore - minScore < 2 && maxScore < 30)
-                    return $"Hiệp {setNumber}: Môn Bóng bàn yêu cầu bên thắng phải cách biệt tối thiểu 2 điểm. Điểm ({scoreP1} - {scoreP2}) không hợp lệ.";
-            }
-            // 6. Tennis (Quần vợt)
-            else if (sport.Contains("tennis") || sport.Contains("quần vợt"))
-            {
-                if (scoreP1 > 30 || scoreP2 > 30)
-                    return $"Hiệp {setNumber}: Môn Tennis điểm số không được vượt quá 30. Điểm nhập: ({scoreP1} - {scoreP2}).";
-            }
-            // 7. Môn khác (General cap)
-            else
-            {
-                if (scoreP1 > 99 || scoreP2 > 99)
-                    return $"Hiệp {setNumber}: Điểm số không được vượt quá 99. Điểm nhập: ({scoreP1} - {scoreP2}).";
-            }
-
-            return null; // Hợp lệ
-        }
 
         #endregion
     }

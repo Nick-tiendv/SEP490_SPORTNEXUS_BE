@@ -58,15 +58,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var rangeError = ValidateDateRange(request.DateFrom, request.DateTo, allowPast: false);
             if (rangeError != null) return Bad(rangeError);
-            if (request.DurationMinutes < MinDurationMinutes || request.DurationMinutes > MaxDurationMinutes)
+            if (request.DurationMinutes.HasValue && (request.DurationMinutes < MinDurationMinutes || request.DurationMinutes > MaxDurationMinutes))
                 return Bad($"Thời lượng mỗi ca phải từ {MinDurationMinutes} đến {MaxDurationMinutes} phút");
             if (request.Price.HasValue && (request.Price <= 0 || request.Price > MaxPrice))
                 return Bad($"Giá ca phải lớn hơn 0 và không vượt quá {MaxPrice:N0}đ");
 
-            var court = await _context.Courts.AsNoTracking().Include(c => c.Facility)
+            var court = await _context.Courts.AsNoTracking().Include(c => c.Facility).Include(c => c.Category)
                 .FirstOrDefaultAsync(c => c.Id == courtId && !c.IsDeleted && !c.Facility.IsDeleted);
             if (court == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy sân con", Data = null };
             if (court.Facility.OwnerId != ownerId) return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền sinh ca cho sân con này", Data = null };
+            // Không truyền thời lượng thì lấy thời lượng mặc định của môn (cầu lông 60 phút, bóng đá 90 phút...)
+            int duration = request.DurationMinutes ?? (court.Category?.DefaultSlotMinutes is int d && d >= MinDurationMinutes ? d : 60);
 
             // Không truyền giờ thì lấy giờ mở / đóng cửa của cơ sở
             var openTime = request.OpenTime ?? court.Facility.OpenTime;
@@ -78,7 +80,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (openTime >= closeTime)
                 return Bad("OpenTime phải nhỏ hơn CloseTime");
 
-            int slotsPerDay = (int)((closeTime.Value - openTime.Value).TotalMinutes / request.DurationMinutes);
+            int slotsPerDay = (int)((closeTime.Value - openTime.Value).TotalMinutes / duration);
             if (slotsPerDay == 0)
                 return Bad("Khoảng giờ mở cửa ngắn hơn thời lượng 1 ca");
             int days = (int)(request.DateTo.Date - request.DateFrom.Date).TotalDays + 1;
@@ -110,11 +112,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             for (var currentDate = request.DateFrom.Date; currentDate <= request.DateTo.Date; currentDate = currentDate.AddDays(1))
             {
                 for (var currentTime = openTime.Value;
-                     currentTime.Add(TimeSpan.FromMinutes(request.DurationMinutes)) <= closeTime.Value;
-                     currentTime = currentTime.Add(TimeSpan.FromMinutes(request.DurationMinutes)))
+                     currentTime.Add(TimeSpan.FromMinutes(duration)) <= closeTime.Value;
+                     currentTime = currentTime.Add(TimeSpan.FromMinutes(duration)))
                 {
                     var startTime = VietnamTime.ToUtc(currentDate, currentTime);
-                    var endTime = startTime.AddMinutes(request.DurationMinutes);
+                    var endTime = startTime.AddMinutes(duration);
 
                     if (startTime <= now)
                     {

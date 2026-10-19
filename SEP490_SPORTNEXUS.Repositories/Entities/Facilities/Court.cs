@@ -30,5 +30,19 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
         [Required]
         [Column(TypeName = "decimal(18,2)")]
         public decimal DefaultPrice { get; set; }
+
+        /// <summary>Loại sân, vd "Sân 5 người", "Sân 7 người", "Sân đơn", "Full court"</summary>
+        [MaxLength(50)]
+        public string? CourtType { get; set; }
+
+        /// <summary>true = trong nhà, false = ngoài trời, null = chưa khai báo</summary>
+        public bool? IsIndoor { get; set; }
+
+        /// <summary>Mặt sân, vd "Cỏ nhân tạo", "Thảm PU", "Sàn gỗ", "Đất nện"</summary>
+        [MaxLength(50)]
+        public string? SurfaceType { get; set; }
+
+        /// <summary>Số người chơi tối đa cùng lúc trên sân</summary>
+        public int? MaxPlayers { get; set; }
     }
 }

@@ -51,6 +51,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         /// <summary>Thời điểm đã chuyển phí tham gia cho chủ sân và trả lại phần quỹ thưởng chưa dùng</summary>
         public DateTimeOffset? SettledAt { get; set; }
 
+        /// <summary>Bảng đấu đội: số thành viên tối thiểu / tối đa của mỗi đội (null = theo cấu hình môn)</summary>
+        public int? MinTeamSize { get; set; }
+        public int? MaxTeamSize { get; set; }
+
         /// <summary>Admin khóa giải vi phạm: ẩn khỏi danh sách công khai, không nhận đăng ký</summary>
         public bool IsLocked { get; set; } = false;
         [MaxLength(500)]

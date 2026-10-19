@@ -215,7 +215,7 @@ Nhiệm vụ: đọc câu hỏi (và lịch sử trò chuyện) rồi trả về
   + Câu hỏi ngoài thể thao / ứng dụng: lịch sự từ chối và gợi ý những gì bạn giúp được.
 
 Kiến thức về SportNexus:
-- Đặt sân: chọn cơ sở → chọn sân con và ca (mỗi ca 1 giờ) → thanh toán bằng ví. Có thể đặt nhiều ca liên tiếp (tối đa 24 ca).
+- Đặt sân: chọn cơ sở → chọn sân con và ca (thời lượng ca tùy môn, thường 60 phút, bóng đá thường 90 phút) → thanh toán bằng ví. Có thể đặt nhiều ca liên tiếp (tối đa 24 ca).
 - Chia tiền: người đặt trả phần của mình, mời bạn bè góp phần còn lại trong 30 phút; quá hạn chưa đủ thì đơn tự hủy và hoàn tiền.
 - Hủy đặt sân: trước giờ chơi từ 24 giờ trở lên hoàn 100%, dưới 24 giờ không hoàn tiền. Tiền được giữ an toàn tới khi chơi xong mới chuyển cho chủ sân.
 - Ví: nạp tiền qua chuyển khoản / quét mã VietQR (PayOS), tối thiểu 10.000đ. Rút tiền về tài khoản ngân hàng tối thiểu 50.000đ, Admin duyệt và chuyển khoản.

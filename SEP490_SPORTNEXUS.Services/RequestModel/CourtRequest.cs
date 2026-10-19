@@ -7,6 +7,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid CategoryId { get; set; }
         public string Name { get; set; } = null!;
         public decimal DefaultPrice { get; set; }
+        /// <summary>Loại sân, vd "Sân 5 người" (tối đa 50 ký tự)</summary>
+        public string? CourtType { get; set; }
+        /// <summary>true = trong nhà, false = ngoài trời</summary>
+        public bool? IsIndoor { get; set; }
+        /// <summary>Mặt sân, vd "Cỏ nhân tạo", "Thảm PU" (tối đa 50 ký tự)</summary>
+        public string? SurfaceType { get; set; }
+        /// <summary>Số người chơi tối đa cùng lúc (1-100)</summary>
+        public int? MaxPlayers { get; set; }
     }
     
     public class UpdateCourtRequest
@@ -15,5 +23,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? Name { get; set; }
         public string? Status { get; set; }
         public decimal? DefaultPrice { get; set; }
+        /// <summary>Gửi chuỗi rỗng "" để xóa loại sân</summary>
+        public string? CourtType { get; set; }
+        public bool? IsIndoor { get; set; }
+        /// <summary>Gửi chuỗi rỗng "" để xóa mặt sân</summary>
+        public string? SurfaceType { get; set; }
+        /// <summary>Gửi 0 để xóa giới hạn số người</summary>
+        public int? MaxPlayers { get; set; }
     }
 }

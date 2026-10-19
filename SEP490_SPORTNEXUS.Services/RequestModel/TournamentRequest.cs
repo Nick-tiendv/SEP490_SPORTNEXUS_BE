@@ -19,6 +19,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public int MaxParticipants { get; set; }
         public decimal EntryFee { get; set; }
         public List<PrizeDto> Prizes { get; set; } = new List<PrizeDto>();
+        /// <summary>Chỉ dùng cho bảng đấu đội (categoryType = 1): số thành viên tối thiểu / tối đa mỗi đội. Bỏ trống = theo cấu hình môn</summary>
+        public int? MinTeamSize { get; set; }
+        public int? MaxTeamSize { get; set; }
     }
 
     public class PrizeDto
@@ -45,6 +48,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// ID đấu thủ chiến thắng (Tùy chọn: nếu để null hệ thống sẽ tự động tính dựa trên tổng tỉ số các hiệp)
         /// </summary>
         public Guid? WinnerId { get; set; }
+
+        /// <summary>
+        /// Loạt sút luân lưu (chỉ môn bóng đá / futsal, chỉ khi tổng tỉ số các hiệp hòa). Vd 5 - 4
+        /// </summary>
+        public int? TiebreakP1 { get; set; }
+        public int? TiebreakP2 { get; set; }
     }
 
     public class MatchSetScoreDto

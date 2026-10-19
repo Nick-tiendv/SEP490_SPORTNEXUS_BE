@@ -161,7 +161,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Courts = f.Courts.OrderBy(c => c.Name).Select(c => new CourtResponse
                 {
                     Id = c.Id, FacilityId = c.FacilityId, CategoryId = c.CategoryId, CategoryName = c.Category?.Name ?? "",
-                    Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice
+                    Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice,
+                    CourtType = c.CourtType, IsIndoor = c.IsIndoor, SurfaceType = c.SurfaceType, MaxPlayers = c.MaxPlayers
                 }).ToList(),
                 OwnerName = f.Owner.FullName,
                 OwnerEmail = f.Owner.Email,

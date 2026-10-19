@@ -1,3 +1,4 @@
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -18,7 +19,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<IEnumerable<SportCategoryResponse>>> GetAllSportCategoriesAsync()
         {
             var data = await _repo.GetAllSportCategoriesAsync();
-            var mapped = data.Select(x => new SportCategoryResponse { Id = x.Id, Name = x.Name, RulesDescription = x.RulesDescription });
+            var mapped = data.Select(x =>
+            {
+                var rule = SportScoringRules.EffectiveRule(x.ScoringRule, x.Name);
+                return new SportCategoryResponse
+                {
+                    Id = x.Id, Name = x.Name, RulesDescription = x.RulesDescription,
+                    ScoringRule = rule, ScoringMode = SportScoringRules.ModeName(SportScoringRules.Resolve(rule, x.Name)),
+                    DefaultSlotMinutes = x.DefaultSlotMinutes, MinTeamSize = x.MinTeamSize, MaxTeamSize = x.MaxTeamSize
+                };
+            });
             return new ApiResponse<IEnumerable<SportCategoryResponse>> { StatusCode = 200, Message = "Success", Data = mapped };
         }
 
