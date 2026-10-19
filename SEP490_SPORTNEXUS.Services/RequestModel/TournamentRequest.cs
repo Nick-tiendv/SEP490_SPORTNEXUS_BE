@@ -45,6 +45,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// ID đấu thủ chiến thắng (Tùy chọn: nếu để null hệ thống sẽ tự động tính dựa trên tổng tỉ số các hiệp)
         /// </summary>
         public Guid? WinnerId { get; set; }
+
+        /// <summary>
+        /// Loạt sút luân lưu (chỉ môn bóng đá / futsal, chỉ khi tổng tỉ số các hiệp hòa). Vd 5 - 4
+        /// </summary>
+        public int? TiebreakP1 { get; set; }
+        public int? TiebreakP2 { get; set; }
     }
 
     public class MatchSetScoreDto

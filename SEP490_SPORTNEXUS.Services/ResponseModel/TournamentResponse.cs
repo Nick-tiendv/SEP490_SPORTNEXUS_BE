@@ -165,6 +165,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int SetNumber { get; set; }
         public int ScoreP1 { get; set; }
         public int ScoreP2 { get; set; }
+        /// <summary>true = dòng kết quả loạt sút luân lưu (SetNumber = 99), không phải một hiệp</summary>
+        public bool IsTiebreak { get; set; }
     }
 }
 
