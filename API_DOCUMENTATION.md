@@ -8,21 +8,24 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 
 ### A. Xác thực người dùng (`/api/auth`)
 - `POST /api/auth/register`: Đăng ký tài khoản (Hỗ trợ xác thực SĐT qua OTP, mặc định Role: Player hoặc CourtOwner, tự động khởi tạo Ví).
-- `POST /api/auth/register-admin`: Tạo tài khoản Quản trị viên (Chỉ Admin mới có quyền gọi, chặn truy cập trái phép).
+- `POST /api/auth/register-admin`: Tạo tài khoản Quản trị viên (Chỉ Admin mới có quyền gọi; kiểm tra định dạng và trùng lặp giống hệt `register`).
 - `POST /api/auth/login`: Đăng nhập hệ thống (Hỗ trợ Username / Số điện thoại / Email + Mật khẩu, chặn tài khoản bị khóa `isActive == false`, cấp Access Token + Refresh Token).
-- `POST /api/auth/send-otp`: Gửi mã OTP xác thực SĐT (Hỗ trợ loại `REGISTER` và `FORGOT_PASSWORD`, tự động chặn spam gửi liên tục < 60s, OTP hiệu lực 5 phút).
-- `POST /api/auth/verify-otp`: Xác thực mã OTP (Kiểm tra tính hợp lệ, trả về `verificationToken` và đánh dấu số điện thoại đã xác thực).
-- `POST /api/auth/forgot-password`: Yêu cầu gửi OTP quên mật khẩu về SĐT hoặc Email.
-- `POST /api/auth/reset-password`: Đặt lại mật khẩu mới bằng mã OTP (Tự động thu hồi và đăng xuất tất cả các phiên đăng nhập cũ).
+- `POST /api/auth/send-otp`: Gửi mã OTP xác thực SĐT (Hỗ trợ loại `REGISTER` và `FORGOT_PASSWORD`, tự động chặn spam gửi liên tục < 60s, OTP hiệu lực 5 phút). Chưa có cổng SMS: mã chỉ trả trong `data.devOtp` khi server bật `Auth:ExposeDevOtp` (Development đã bật), còn lại `devOtp = null`.
+- `POST /api/auth/verify-otp`: Xác thực mã OTP (Kiểm tra tính hợp lệ, trả về `verificationToken` và đánh dấu số điện thoại đã xác thực). Với `FORGOT_PASSWORD`: `phone` nhận số điện thoại hoặc email, mã không bị tiêu (còn dùng cho `reset-password`).
+- `POST /api/auth/forgot-password`: Yêu cầu gửi OTP quên mật khẩu (nhập SĐT hoặc Email, mã gửi về SĐT của tài khoản). **Luôn trả 200 cùng một câu** dù tài khoản có tồn tại hay không, để không ai dò được SĐT / email đã đăng ký.
+- `POST /api/auth/reset-password`: Đặt lại mật khẩu mới bằng mã OTP (trường `phone` nhận SĐT hoặc Email đã nhập ở bước quên mật khẩu; tự động thu hồi và đăng xuất tất cả các phiên đăng nhập cũ).
 - `POST /api/auth/refresh-token`: Làm mới mã truy cập JWT bằng Refresh Token (Cơ chế Rotating Refresh Token).
 - `POST /api/auth/change-password`: Đổi mật khẩu cho người dùng hiện tại (`[Authorize]`, yêu cầu mật khẩu cũ).
 - `POST /api/auth/logout`: Đăng xuất (`[Authorize]`, thu hồi Refresh Token và vô hiệu hóa JWT trên máy chủ thông qua sự kiện `OnTokenValidated`).
 - `GET /api/auth/me`: Lấy thông tin hồ sơ của tài khoản đang đăng nhập (`[Authorize]`).
-- `PUT /api/auth/me`: Cập nhật thông tin hồ sơ của tài khoản đang đăng nhập (`[Authorize]`, cho phép cập nhật FullName, AvatarUrl).
+- `PUT /api/auth/me`: Cập nhật thông tin hồ sơ của tài khoản đang đăng nhập (`[Authorize]`, cho phép cập nhật FullName tối đa 100 ký tự, AvatarUrl phải là link http/https).
+- `POST /api/auth/me/email/send-otp`: (`[Authorize]`) Gửi mã OTP 6 số (hiệu lực 10 phút) về email của tài khoản để xác thực email. Cần cấu hình SMTP (`Email__SmtpHost`, `Email__SmtpPort`, `Email__SmtpUser`, `Email__SmtpPassword`, `Email__FromAddress`), chưa cấu hình trả 503.
+- `POST /api/auth/me/email/verify`: (`[Authorize]`) Body `{ "otpCode": "123456" }`, xác thực email. `login` và `GET /api/auth/me` trả thêm `isEmailVerified`.
+- Đăng nhập Google / Facebook chỉ tự liên kết vào tài khoản có cùng email khi email đó **đã xác thực**; chưa xác thực trả 409, người dùng phải đăng nhập mật khẩu và xác thực email trước.
 
 **🛡️ Giới hạn số lần gọi (theo IP):**
 - `login`, `register`, `verify-otp`, `reset-password`, `refresh-token`, đăng nhập Google / Facebook: tối đa **10 lần / 1 phút**.
-- `send-otp`, `forgot-password`: tối đa **5 lần / 10 phút**.
+- `send-otp`, `forgot-password`, `me/email/send-otp`: tối đa **5 lần / 10 phút**; `me/email/verify`: 10 lần / phút.
 - Vượt giới hạn trả **HTTP 429**: `{ "statusCode": 429, "message": "Bạn thao tác quá nhiều lần, vui lòng thử lại sau ít phút." }`. FE nên hiện thông báo này và chờ rồi thử lại.
 
 ### B. Quản trị & Tra cứu Tài khoản (`/api/accounts`)

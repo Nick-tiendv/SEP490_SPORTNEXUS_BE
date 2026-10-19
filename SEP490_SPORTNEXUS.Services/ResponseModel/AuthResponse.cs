@@ -27,6 +27,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string RoleName { get; set; } = null!;
         public bool IsActive { get; set; }
         public bool IsPhoneVerified { get; set; }
+        public bool IsEmailVerified { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
         public DateTimeOffset? ModifiedAt { get; set; }
         /// <summary>Môn yêu thích + trình độ tự đánh giá</summary>

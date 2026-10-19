@@ -100,5 +100,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string NewPassword { get; set; } = null!;
         public string ConfirmPassword { get; set; } = null!;
     }
+
+    public class VerifyEmailRequest
+    {
+        [Required(ErrorMessage = "Vui lòng nhập mã OTP.")]
+        public string OtpCode { get; set; } = null!;
+    }
 }
 

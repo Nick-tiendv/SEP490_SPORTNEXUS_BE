@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
@@ -19,6 +20,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     public class TournamentService : ITournamentService
     {
         private readonly ApplicationDbContext _context;
+        private readonly Microsoft.Extensions.Logging.ILogger<TournamentService> _logger;
         private readonly ITournamentRepository _tourRepo;
         private readonly IBracketMatchRepository _bracketRepo;
         private readonly IWalletRepository _walletRepo;
@@ -29,9 +31,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             ITournamentRepository tourRepo,
             IBracketMatchRepository bracketRepo,
             IWalletRepository walletRepo,
-            INotificationService notificationService)
+            INotificationService notificationService,
+            Microsoft.Extensions.Logging.ILogger<TournamentService> logger)
         {
             _notificationService = notificationService;
+            _logger = logger;
             _context = context;
             _tourRepo = tourRepo;
             _bracketRepo = bracketRepo;
@@ -243,7 +247,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "CreateTournamentAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -330,7 +335,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             catch (Exception ex)
             {
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "GetMyTournamentsAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -420,7 +426,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "ExecuteRandomPairingAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -515,7 +522,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "GenerateBracketAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -858,7 +866,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             catch (Exception ex)
             {
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "GetTournamentsAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -987,7 +996,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             catch (Exception ex)
             {
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "GetTournamentDetailAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -1055,7 +1065,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             catch (Exception ex)
             {
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "GetTournamentParticipantsAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -1337,7 +1348,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "RegisterTournamentAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -1377,7 +1389,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             catch (Exception ex)
             {
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "GetQrTicketAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -1447,7 +1460,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "CancelRegistrationAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -1490,7 +1504,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             catch (Exception ex)
             {
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "GetMyRegistrationsAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -1578,7 +1593,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             catch (Exception ex)
             {
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "GetMatchDetailAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -1831,7 +1847,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "UpdateScoreAndAdvanceAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -1924,7 +1941,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "CancelTournamentAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -1970,7 +1988,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "DeleteTournamentAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 

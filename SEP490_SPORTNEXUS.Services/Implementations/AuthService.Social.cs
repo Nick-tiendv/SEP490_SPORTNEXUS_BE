@@ -107,8 +107,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             bool isNew = false;
             if (account == null && email != null)
             {
-                // Email đã đăng ký thường: liên kết luôn (email từ Google/Facebook đã được họ xác minh)
+                // Email đã đăng ký thường: chỉ liên kết khi chủ tài khoản đã xác thực email. Nếu không, người khác có thể
+                // đăng ký trước bằng email của nạn nhân rồi chờ nạn nhân đăng nhập Google / Facebook để chiếm tài khoản
                 account = await _context.Accounts.Include(a => a.Role).FirstOrDefaultAsync(a => a.Email.ToLower() == email);
+                if (account != null && !account.IsEmailVerified && !account.IsDeleted)
+                    return SocialFail(409, "Email này đã được dùng để đăng ký tài khoản nhưng chưa được xác thực. Vui lòng đăng nhập bằng mật khẩu và xác thực email (POST /api/auth/me/email/send-otp) trước khi liên kết với Google / Facebook.");
                 if (account != null)
                 {
                     if (isGoogle) account.GoogleId = p.ProviderId; else account.FacebookId = p.ProviderId;
@@ -140,6 +143,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     RoleId = roleId,
                     IsActive = true,
                     IsPhoneVerified = false,
+                    // Email do Google (email_verified) / Facebook cung cấp đã được họ xác minh
+                    IsEmailVerified = email != null,
                     GoogleId = isGoogle ? p.ProviderId : null,
                     FacebookId = isGoogle ? null : p.ProviderId,
                     CreateAt = DateTimeOffset.UtcNow
@@ -188,6 +193,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Phone = string.IsNullOrEmpty(account.Phone) ? null : account.Phone,
                     Email = account.Email,
                     IsPhoneVerified = account.IsPhoneVerified,
+                    IsEmailVerified = account.IsEmailVerified,
                     NeedsPhone = string.IsNullOrEmpty(account.Phone),
                     HasPassword = account.HasPassword
                 }

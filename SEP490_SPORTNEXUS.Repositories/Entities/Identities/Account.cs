@@ -38,6 +38,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         public string? ClaimBanReason { get; set; }
         public DateTimeOffset? ClaimBannedUntil { get; set; }
         public bool IsPhoneVerified { get; set; } = false;
+        /// <summary>Email đã được xác thực (nhập đúng mã OTP gửi qua email, hoặc email do Google / Facebook xác minh)</summary>
+        public bool IsEmailVerified { get; set; } = false;
 
         /// <summary>Id người dùng Google (sub) / Facebook đã liên kết để đăng nhập mạng xã hội</summary>
         [MaxLength(100)]
