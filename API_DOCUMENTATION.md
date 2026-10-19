@@ -164,7 +164,7 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
     "Jwt": { "Key": "chuỗi ngẫu nhiên tối thiểu 32 ký tự" }
   }
   ```
-- **Render / server:** biến môi trường `ConnectionStrings__DefaultConnection`, `Jwt__Key` (và `Wallet__AllowMockDeposit=true` nếu cần bật nạp giả lập để demo).
+- **Render / server:** biến môi trường `ConnectionStrings__DefaultConnection`, `Jwt__Key` và PayOS: `PayOS__ClientId`, `PayOS__ApiKey`, `PayOS__ChecksumKey`, `PayOS__ReturnUrl`, `PayOS__CancelUrl` (trang FE sau khi thanh toán / hủy). Webhook PayOS trỏ về `/api/v1/payments/payos/webhook`. Hệ thống chỉ nạp tiền thật, không có nạp giả lập.
 - Thiếu một trong hai giá trị trên thì server dừng ngay khi khởi động kèm thông báo thiếu cấu hình nào.
 
 ---
@@ -212,7 +212,7 @@ Dưới đây là danh sách toàn bộ các API đã được code trong Backen
 
 ### 💰 WalletController (Ví tiền)
 - **GET** `/api/v1/wallet` : Xem số dư ví của tôi (`balance`, `frozenBalance`, `availableBalance`)
-- **POST** `/api/v1/wallet/deposit` : Nạp tiền vào ví (từ 10.000đ đến 50.000.000đ, số nguyên). Body: `{ "amount": 200000 }` (không cần gửi `useMock`). Có PayOS: trả 201 kèm `orderCode`, `checkoutUrl`, `qrCode`; tiền vào ví khi PayOS gọi webhook, FE hỏi lại `GET /api/v1/wallet/deposits/{orderCode}`. Nạp giả lập (cộng tiền ngay, 200) chỉ chạy khi server bật `Wallet:AllowMockDeposit=true` và FE gửi `useMock: true` (hoặc chưa cấu hình PayOS); tắt nạp giả lập thì `useMock` bị bỏ qua (mặc định tắt; môi trường Development đã bật sẵn). Khi tắt trả 503 `"Chức năng nạp tiền tạm thời chưa sẵn sàng"`
+- **POST** `/api/v1/wallet/deposit` : Nạp tiền thật vào ví qua PayOS (từ 10.000đ đến 50.000.000đ, số nguyên). Body: `{ "amount": 200000 }`. Trả 201 kèm `orderCode`, `checkoutUrl`, `qrCode`; tiền vào ví khi PayOS gọi webhook, FE hỏi lại `GET /api/v1/wallet/deposits/{orderCode}`. Chưa cấu hình PayOS trả 503 `"Chức năng nạp tiền tạm thời chưa sẵn sàng"`
 - **GET** `/api/v1/wallet/transactions?page=1&pageSize=20` : Lịch sử giao dịch ví (DEPOSIT / PAYOUT / REFUND...)
 
 ### 📸 CheckInController

@@ -57,19 +57,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Nạp tiền. Có cấu hình PayOS: tạo giao dịch "chờ thanh toán" và trả link / mã VietQR, tiền vào ví khi PayOS gọi webhook.
-        /// Nạp giả lập (cộng tiền ngay) chỉ chạy khi bật rõ ràng Wallet:AllowMockDeposit = true (mặc định TẮT để production
-        /// không bị tạo tiền ảo) và FE gửi useMock = true hoặc chưa cấu hình PayOS. Tắt nạp giả lập thì useMock bị bỏ qua.
+        /// Nạp tiền thật qua PayOS: tạo giao dịch "chờ thanh toán" và trả link / mã VietQR, tiền vào ví khi PayOS gọi webhook.
+        /// Không có nạp giả lập; chưa cấu hình PayOS thì trả 503.
         /// </summary>
         public async Task<ApiResponse<object?>> DepositAsync(Guid userId, DepositRequest request)
         {
             if (request == null || request.Amount < MinDeposit || request.Amount > MaxDeposit || request.Amount != Math.Floor(request.Amount))
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"Số tiền nạp phải là số nguyên từ {MinDeposit:N0}đ đến {MaxDeposit:N0}đ", Data = null };
 
-            bool allowMock = string.Equals(_configuration["Wallet:AllowMockDeposit"], "true", StringComparison.OrdinalIgnoreCase);
-            if (allowMock && (request.UseMock || !_payOs.IsConfigured))
-                return await MockDepositAsync(userId, request.Amount);
-            // Server thật: luôn đi PayOS, FE gửi nhầm useMock = true cũng không bị chặn
             if (!_payOs.IsConfigured)
                 return new ApiResponse<object?> { StatusCode = 503, Message = "Chức năng nạp tiền tạm thời chưa sẵn sàng", Data = null };
 
@@ -125,45 +120,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return updated == 0
                 ? new ApiResponse<object?> { StatusCode = 400, Message = "Không có yêu cầu nạp tiền đang chờ thanh toán", Data = null }
                 : new ApiResponse<object?> { StatusCode = 200, Message = "Đã hủy yêu cầu nạp tiền", Data = null };
-        }
-
-        private async Task<ApiResponse<object?>> MockDepositAsync(Guid userId, decimal amount)
-        {
-            using var tx = await _context.Database.BeginTransactionAsync();
-            try
-            {
-                var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(userId);
-                wallet.Balance += amount;
-                _context.Transactions.Add(new Transaction
-                {
-                    Id = Guid.NewGuid(),
-                    WalletId = wallet.Id,
-                    Type = TransactionType.DEPOSIT,
-                    Amount = amount,
-                    Status = "SUCCESS",
-                    Note = "Nạp giả lập (môi trường test)"
-                });
-                await _context.SaveChangesAsync();
-                await tx.CommitAsync();
-
-                try
-                {
-                    await _notificationService.SendAndLogNotificationAsync(userId, "Nạp tiền thành công",
-                        $"Bạn đã nạp {amount:N0}đ vào ví. Số dư hiện tại: {wallet.Balance:N0}đ.",
-                        NotificationTypes.Wallet, NotificationReferenceTypes.Wallet, wallet.Id);
-                }
-                catch
-                {
-                    // Thông báo là phụ: tiền đã vào ví
-                }
-                return new ApiResponse<object?> { StatusCode = 200, Message = $"Nạp thành công {amount:N0}đ", Data = Map(wallet) };
-            }
-            catch (Exception ex)
-            {
-                await tx.RollbackAsync();
-                _logger.LogError(ex, "Deposit failed for user {UserId}", userId);
-                return new ApiResponse<object?> { StatusCode = 500, Message = "Nạp tiền thất bại, vui lòng thử lại sau", Data = null };
-            }
         }
 
         public async Task<ApiResponse<WalletTransactionPageResponse?>> GetMyTransactionsAsync(Guid userId, WalletTransactionFilterRequest filter)

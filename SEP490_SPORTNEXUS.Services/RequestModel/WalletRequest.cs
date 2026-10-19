@@ -1,17 +1,11 @@
 using System;
-using System.ComponentModel;
 
 namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 {
     public class DepositRequest
     {
+        /// <summary>Số tiền nạp (số nguyên, 10.000đ - 50.000.000đ), thanh toán thật qua PayOS</summary>
         public decimal Amount { get; set; }
-        /// <summary>
-        /// Chỉ dùng khi test: true = nạp giả lập (cộng tiền ngay). Chỉ có tác dụng khi server bật Wallet:AllowMockDeposit;
-        /// server thật bỏ qua trường này và luôn tạo link thanh toán PayOS. FE không cần gửi.
-        /// </summary>
-        [DefaultValue(false)]
-        public bool UseMock { get; set; }
     }
 
     public class WalletTransactionFilterRequest
