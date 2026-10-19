@@ -212,7 +212,7 @@ Dưới đây là danh sách toàn bộ các API đã được code trong Backen
 
 ### 💰 WalletController (Ví tiền)
 - **GET** `/api/v1/wallet` : Xem số dư ví của tôi (`balance`, `frozenBalance`, `availableBalance`)
-- **POST** `/api/v1/wallet/deposit` : Nạp tiền vào ví (giả lập, từ 10.000đ đến 50.000.000đ). Body: `{ "amount": 200000 }`. Chỉ chạy khi bật cấu hình `Wallet:AllowMockDeposit=true` (mặc định tắt; môi trường Development đã bật sẵn). Khi tắt trả 503 `"Chức năng nạp tiền tạm thời chưa sẵn sàng"`
+- **POST** `/api/v1/wallet/deposit` : Nạp tiền vào ví (từ 10.000đ đến 50.000.000đ, số nguyên). Body: `{ "amount": 200000 }` (không cần gửi `useMock`). Có PayOS: trả 201 kèm `orderCode`, `checkoutUrl`, `qrCode`; tiền vào ví khi PayOS gọi webhook, FE hỏi lại `GET /api/v1/wallet/deposits/{orderCode}`. Nạp giả lập (cộng tiền ngay, 200) chỉ chạy khi server bật `Wallet:AllowMockDeposit=true` và FE gửi `useMock: true` (hoặc chưa cấu hình PayOS); tắt nạp giả lập thì `useMock` bị bỏ qua (mặc định tắt; môi trường Development đã bật sẵn). Khi tắt trả 503 `"Chức năng nạp tiền tạm thời chưa sẵn sàng"`
 - **GET** `/api/v1/wallet/transactions?page=1&pageSize=20` : Lịch sử giao dịch ví (DEPOSIT / PAYOUT / REFUND...)
 
 ### 📸 CheckInController

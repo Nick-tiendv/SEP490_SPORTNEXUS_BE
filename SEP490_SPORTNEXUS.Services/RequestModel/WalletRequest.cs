@@ -1,11 +1,16 @@
 using System;
+using System.ComponentModel;
 
 namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 {
     public class DepositRequest
     {
         public decimal Amount { get; set; }
-        /// <summary>true: nạp giả lập (chỉ dùng cho môi trường test, chỉ chạy khi cấu hình Wallet:AllowMockDeposit = true)</summary>
+        /// <summary>
+        /// Chỉ dùng khi test: true = nạp giả lập (cộng tiền ngay). Chỉ có tác dụng khi server bật Wallet:AllowMockDeposit;
+        /// server thật bỏ qua trường này và luôn tạo link thanh toán PayOS. FE không cần gửi.
+        /// </summary>
+        [DefaultValue(false)]
         public bool UseMock { get; set; }
     }
 

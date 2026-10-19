@@ -58,8 +58,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>
         /// Nạp tiền. Có cấu hình PayOS: tạo giao dịch "chờ thanh toán" và trả link / mã VietQR, tiền vào ví khi PayOS gọi webhook.
-        /// Nạp giả lập (cộng tiền ngay, khi chưa cấu hình PayOS hoặc gửi useMock = true) chỉ chạy khi bật rõ ràng
-        /// Wallet:AllowMockDeposit = true (mặc định TẮT để production không bị tạo tiền ảo)
+        /// Nạp giả lập (cộng tiền ngay) chỉ chạy khi bật rõ ràng Wallet:AllowMockDeposit = true (mặc định TẮT để production
+        /// không bị tạo tiền ảo) và FE gửi useMock = true hoặc chưa cấu hình PayOS. Tắt nạp giả lập thì useMock bị bỏ qua.
         /// </summary>
         public async Task<ApiResponse<object?>> DepositAsync(Guid userId, DepositRequest request)
         {
@@ -67,12 +67,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"Số tiền nạp phải là số nguyên từ {MinDeposit:N0}đ đến {MaxDeposit:N0}đ", Data = null };
 
             bool allowMock = string.Equals(_configuration["Wallet:AllowMockDeposit"], "true", StringComparison.OrdinalIgnoreCase);
-            if (!_payOs.IsConfigured || request.UseMock)
-            {
-                if (!allowMock)
-                    return new ApiResponse<object?> { StatusCode = 503, Message = "Chức năng nạp tiền tạm thời chưa sẵn sàng", Data = null };
+            if (allowMock && (request.UseMock || !_payOs.IsConfigured))
                 return await MockDepositAsync(userId, request.Amount);
-            }
+            // Server thật: luôn đi PayOS, FE gửi nhầm useMock = true cũng không bị chặn
+            if (!_payOs.IsConfigured)
+                return new ApiResponse<object?> { StatusCode = 503, Message = "Chức năng nạp tiền tạm thời chưa sẵn sàng", Data = null };
 
             var wallet = await _walletRepo.GetOrCreateWalletAsync(userId);
             // orderCode của PayOS là số nguyên dương, duy nhất

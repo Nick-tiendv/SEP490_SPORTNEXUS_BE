@@ -1042,7 +1042,7 @@ Luật chung: điểm không âm; mỗi hiệp / ván phải có bên thắng (v
 | API | Điều kiện | Mã | Thông báo |
 |---|---|---|---|
 | `POST /wallet/deposit` | `amount` không phải số nguyên, < 10.000đ hoặc > 50.000.000đ | 400 | Số tiền nạp phải là số nguyên từ 10,000đ đến 50,000,000đ |
-| | Nạp giả lập (`useMock = true` hoặc chưa cấu hình PayOS) mà server không bật `Wallet:AllowMockDeposit` | 503 | Chức năng nạp tiền tạm thời chưa sẵn sàng |
+| | Server chưa cấu hình PayOS và không bật nạp giả lập (`Wallet:AllowMockDeposit`) | 503 | Chức năng nạp tiền tạm thời chưa sẵn sàng |
 | | PayOS không tạo được link | 502 | Không tạo được link thanh toán, vui lòng thử lại sau |
 | `GET /wallet/deposits/{orderCode}` | Không phải lệnh nạp của mình | 404 | Không tìm thấy yêu cầu nạp tiền |
 | `POST /wallet/deposits/{orderCode}/cancel` | Lệnh không còn chờ thanh toán | 400 | Không có yêu cầu nạp tiền đang chờ thanh toán |
@@ -1050,6 +1050,7 @@ Luật chung: điểm không âm; mỗi hiệp / ván phải có bên thắng (v
 | `GET /wallet/owner/earnings` (Owner) | `from` > `to` / quá 366 ngày | 400 | Ngày bắt đầu không được sau ngày kết thúc / Chỉ xem được tối đa 366 ngày mỗi lần |
 
 - Webhook PayOS (`POST /api/v1/payments/payos/webhook`): sai cấu trúc 400 `Dữ liệu webhook không hợp lệ`; sai chữ ký 400 `Sai chữ ký webhook`; số tiền không khớp lệnh 400 `Số tiền không khớp với giao dịch nạp`. Webhook gửi lại nhiều lần chỉ cộng tiền 1 lần.
+- **Chọn cách nạp:** server bật `Wallet:AllowMockDeposit` và FE gửi `useMock: true` (hoặc chưa cấu hình PayOS) → nạp giả lập, cộng tiền ngay (200). Còn lại → luôn tạo link **PayOS** thật (201, trả `checkoutUrl` / `qrCode`); `useMock` bị bỏ qua khi tắt nạp giả lập. FE không cần gửi `useMock` (mặc định `false`).
 - Số dư khả dụng = `balance`; tiền đang giữ (đặt sân, kèo, lệ phí giải, quỹ thưởng) nằm ở `frozenBalance`.
 
 ### Rút tiền (Owner)
