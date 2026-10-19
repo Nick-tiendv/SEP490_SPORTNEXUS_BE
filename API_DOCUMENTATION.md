@@ -21,7 +21,7 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 - `PUT /api/auth/me`: Cập nhật thông tin hồ sơ của tài khoản đang đăng nhập (`[Authorize]`, cho phép cập nhật FullName, AvatarUrl).
 
 **🛡️ Giới hạn số lần gọi (theo IP):**
-- `login`, `register`, `register-admin`, `verify-otp`, `reset-password`, `refresh-token`, đăng nhập Google / Facebook: tối đa **10 lần / 1 phút**.
+- `login`, `register`, `verify-otp`, `reset-password`, `refresh-token`, đăng nhập Google / Facebook: tối đa **10 lần / 1 phút**.
 - `send-otp`, `forgot-password`: tối đa **5 lần / 10 phút**.
 - Vượt giới hạn trả **HTTP 429**: `{ "statusCode": 429, "message": "Bạn thao tác quá nhiều lần, vui lòng thử lại sau ít phút." }`. FE nên hiện thông báo này và chờ rồi thử lại.
 
