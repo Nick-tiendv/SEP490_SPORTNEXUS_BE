@@ -35,6 +35,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string RegistrationGuide { get; set; } = null!;
         public string Format { get; set; } = "Knockout";
         public int MaxParticipants { get; set; }
+        /// <summary>Bảng đấu đội: số thành viên tối thiểu / tối đa mỗi đội (đã tính cả cấu hình môn), null = không giới hạn</summary>
+        public int? MinTeamSize { get; set; }
+        public int? MaxTeamSize { get; set; }
         public int CurrentParticipants { get; set; }
         public int AvailableSlots => Math.Max(0, MaxParticipants - CurrentParticipants);
         public decimal EntryFee { get; set; }
@@ -60,6 +63,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? CategoryTypeName { get; set; }
         public string? RegistrationGuide { get; set; }
         public int MaxParticipants { get; set; }
+        /// <summary>Bảng đấu đội: số thành viên tối thiểu / tối đa mỗi đội (đã tính cả cấu hình môn), null = không giới hạn</summary>
+        public int? MinTeamSize { get; set; }
+        public int? MaxTeamSize { get; set; }
         public int CurrentParticipants { get; set; }
         public int AvailableSlots => Math.Max(0, MaxParticipants - CurrentParticipants);
         public decimal EntryFee { get; set; }

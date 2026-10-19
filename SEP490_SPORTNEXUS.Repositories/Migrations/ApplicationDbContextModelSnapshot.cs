@@ -271,6 +271,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<Guid>("CategoryId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("CourtType")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
                     b.Property<decimal>("DefaultPrice")
                         .HasColumnType("decimal(18,2)");
 
@@ -280,6 +284,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<bool?>("IsIndoor")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("MaxPlayers")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -287,6 +297,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Property<string>("Status")
                         .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("SurfaceType")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
@@ -1286,8 +1300,17 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<int>("DefaultSlotMinutes")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
+
+                    b.Property<int?>("MaxTeamSize")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("MinTeamSize")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -1296,6 +1319,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Property<string>("RulesDescription")
                         .HasColumnType("text");
+
+                    b.Property<string>("ScoringRule")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
 
                     b.HasKey("Id");
 
@@ -2015,6 +2042,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasColumnType("character varying(500)");
 
                     b.Property<int>("MaxParticipants")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("MaxTeamSize")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("MinTeamSize")
                         .HasColumnType("integer");
 
                     b.Property<string>("Name")

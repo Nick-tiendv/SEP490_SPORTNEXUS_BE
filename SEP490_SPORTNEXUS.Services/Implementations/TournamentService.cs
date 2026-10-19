@@ -134,6 +134,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     return new ApiResponse<object?> { StatusCode = 400, Message = $"Tiền thưởng của bảng đấu '{child.Name}' không được âm." };
                 }
+                if ((child.MinTeamSize.HasValue && (child.MinTeamSize < 1 || child.MinTeamSize > 50))
+                    || (child.MaxTeamSize.HasValue && (child.MaxTeamSize < 1 || child.MaxTeamSize > 50)))
+                {
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Số thành viên mỗi đội của bảng đấu '{child.Name}' phải từ 1 đến 50." };
+                }
+                if (child.MinTeamSize.HasValue && child.MaxTeamSize.HasValue && child.MinTeamSize > child.MaxTeamSize)
+                {
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Bảng đấu '{child.Name}': số thành viên tối thiểu không được lớn hơn tối đa." };
+                }
             }
 
             // Tổng tiền thưởng chủ sân tự nhập: phải có đủ trong ví, bị giữ tạm tới khi giải kết thúc
@@ -168,7 +177,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         CategoryType = childDto.CategoryType,
                         MaxParticipants = childDto.MaxParticipants,
                         EntryFee = childDto.EntryFee,
-                        Status = TournamentStatus.OPEN
+                        Status = TournamentStatus.OPEN,
+                        MinTeamSize = childDto.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? childDto.MinTeamSize : null,
+                        MaxTeamSize = childDto.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? childDto.MaxTeamSize : null
                     };
                     child.PrizeFundAmount = childDto.Prizes?.Sum(p => p.RewardAmount) ?? 0;
                     _context.Tournaments.Add(child);
@@ -287,6 +298,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         RegistrationGuide = GetRegistrationGuide(c.CategoryType),
                         Format = c.Format,
                         MaxParticipants = c.MaxParticipants,
+                        MinTeamSize = c.MinTeamSize,
+                        MaxTeamSize = c.MaxTeamSize,
                         CurrentParticipants = participantCounts.GetValueOrDefault(c.Id, 0),
                         EntryFee = c.EntryFee,
                         Status = c.Status.ToString(),
@@ -542,6 +555,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (team.IsLocked)
                     return new ApiResponse<object?> { StatusCode = 403, Message = $"Đội '{team.Name}' đang bị Quản trị viên khóa, không thể thêm vào giải đấu." };
+
+                var sizeError = await TeamSizeErrorAsync(tour, team);
+                if (sizeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = sizeError };
 
                 var teamAlreadyJoined = await _context.TournamentParticipants
                     .AnyAsync(p => p.TournamentId == tournamentId && p.TeamId == team.Id && !p.IsDeleted);
@@ -884,6 +900,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         RegistrationGuide = GetRegistrationGuide(c.CategoryType),
                         Format = c.Format,
                         MaxParticipants = c.MaxParticipants,
+                        MinTeamSize = c.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? c.MinTeamSize ?? category?.MinTeamSize : null,
+                        MaxTeamSize = c.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? c.MaxTeamSize ?? category?.MaxTeamSize : null,
                         CurrentParticipants = participantCounts.GetValueOrDefault(c.Id, 0),
                         EntryFee = c.EntryFee,
                         Status = c.Status.ToString(),
@@ -911,6 +929,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         CategoryTypeName = GetCategoryTypeName(tour.CategoryType),
                         RegistrationGuide = GetRegistrationGuide(tour.CategoryType),
                         MaxParticipants = tour.MaxParticipants,
+                        MinTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? tour.MinTeamSize ?? category?.MinTeamSize : null,
+                        MaxTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? tour.MaxTeamSize ?? category?.MaxTeamSize : null,
                         CurrentParticipants = childDtos.Sum(c => c.CurrentParticipants),
                         EntryFee = tour.EntryFee,
                         Prizes = tour.Prizes.Select(pr => new TournamentPrizeResponse
@@ -949,6 +969,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         CategoryTypeName = GetCategoryTypeName(tour.CategoryType),
                         RegistrationGuide = GetRegistrationGuide(tour.CategoryType),
                         MaxParticipants = tour.MaxParticipants,
+                        MinTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? tour.MinTeamSize ?? category?.MinTeamSize : null,
+                        MaxTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? tour.MaxTeamSize ?? category?.MaxTeamSize : null,
                         CurrentParticipants = currentParticipants,
                         EntryFee = tour.EntryFee,
                         Prizes = tour.Prizes.Select(pr => new TournamentPrizeResponse
@@ -1106,6 +1128,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Message = "Bạn không phải là đội trưởng hoặc thành viên của đội này, không thể đại diện đội đăng ký!"
                     };
                 }
+
+                var sizeError = await TeamSizeErrorAsync(tour, team);
+                if (sizeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = sizeError };
 
                 // Kiểm tra đội này đã đăng ký bảng này chưa
                 var teamAlreadyJoined = await _context.TournamentParticipants
@@ -1597,7 +1622,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             // Kiểm tra tỉ số theo luật từng môn và xác định bên thắng
             for (int i = 0; i < sets.Count; i++) sets[i].SetNumber = i + 1;
-            var rules = SportScoringRules.Resolve(sportName);
+            var rules = SportScoringRules.Resolve(category?.ScoringRule, sportName);
             var outcome = SportScoringRules.Evaluate(rules, sets.Select(x => (x.ScoreP1, x.ScoreP2)).ToList(), request.TiebreakP1, request.TiebreakP2);
             if (outcome.Error != null)
                 return new ApiResponse<object?> { StatusCode = 400, Message = outcome.Error };
@@ -1773,6 +1798,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await tx.RollbackAsync();
                 return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
             }
+        }
+
+        /// <summary>
+        /// Bảng đấu đội: số thành viên (gồm đội trưởng) phải nằm trong giới hạn của bảng, bảng không đặt thì theo cấu hình môn
+        /// </summary>
+        private async Task<string?> TeamSizeErrorAsync(Tournament tour, Team team)
+        {
+            var sport = await _context.SportCategories.AsNoTracking()
+                .Where(c => c.Id == tour.CategoryId).Select(c => new { c.Name, c.MinTeamSize, c.MaxTeamSize }).FirstOrDefaultAsync();
+            int? min = tour.MinTeamSize ?? sport?.MinTeamSize;
+            int? max = tour.MaxTeamSize ?? sport?.MaxTeamSize;
+            if (min == null && max == null) return null;
+
+            var memberIds = await _context.TeamMembers.AsNoTracking()
+                .Where(m => m.TeamId == team.Id && !m.IsDeleted).Select(m => m.AccountId).ToListAsync();
+            int count = memberIds.Append(team.CreatedById).Distinct().Count();
+            if (min.HasValue && count < min)
+                return $"Đội '{team.Name}' mới có {count} thành viên, bảng đấu {sport?.Name} này yêu cầu tối thiểu {min} thành viên mỗi đội.";
+            if (max.HasValue && count > max)
+                return $"Đội '{team.Name}' có {count} thành viên, vượt quá tối đa {max} thành viên mỗi đội của bảng đấu này.";
+            return null;
         }
 
         #region Hủy / xóa giải

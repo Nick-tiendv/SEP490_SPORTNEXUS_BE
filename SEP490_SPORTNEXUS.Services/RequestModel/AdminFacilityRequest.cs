@@ -46,6 +46,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
         [MaxLength(5000, ErrorMessage = "Luật chơi tối đa 5000 ký tự.")]
         public string? RulesDescription { get; set; }
+
+        /// <summary>
+        /// Luật tính điểm: BADMINTON | PICKLEBALL | TABLE_TENNIS | TENNIS | VOLLEYBALL | FOOTBALL | BASKETBALL | GENERIC_SETS | GENERIC_TOTAL.
+        /// Bỏ trống = tự nhận theo tên môn
+        /// </summary>
+        public string? ScoringRule { get; set; }
+
+        /// <summary>Thời lượng ca mặc định (15-480 phút). Bỏ trống = 60</summary>
+        public int? DefaultSlotMinutes { get; set; }
+
+        /// <summary>Số người tối thiểu / tối đa một đội (1-50, bỏ trống = không giới hạn)</summary>
+        public int? MinTeamSize { get; set; }
+        public int? MaxTeamSize { get; set; }
     }
 
     public class AmenityRequest

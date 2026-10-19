@@ -11,5 +11,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Name { get; set; } = null!;
         public string Status { get; set; } = null!;
         public decimal DefaultPrice { get; set; }
+        public string? CourtType { get; set; }
+        public bool? IsIndoor { get; set; }
+        public string? SurfaceType { get; set; }
+        public int? MaxPlayers { get; set; }
     }
 }

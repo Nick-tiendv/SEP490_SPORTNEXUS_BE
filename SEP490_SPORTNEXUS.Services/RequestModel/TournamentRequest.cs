@@ -19,6 +19,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public int MaxParticipants { get; set; }
         public decimal EntryFee { get; set; }
         public List<PrizeDto> Prizes { get; set; } = new List<PrizeDto>();
+        /// <summary>Chỉ dùng cho bảng đấu đội (categoryType = 1): số thành viên tối thiểu / tối đa mỗi đội. Bỏ trống = theo cấu hình môn</summary>
+        public int? MinTeamSize { get; set; }
+        public int? MaxTeamSize { get; set; }
     }
 
     public class PrizeDto

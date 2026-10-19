@@ -29,8 +29,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static CourtResponse Map(Court c) => new CourtResponse
         {
             Id = c.Id, FacilityId = c.FacilityId, CategoryId = c.CategoryId,
-            CategoryName = c.Category?.Name ?? "", Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice
+            CategoryName = c.Category?.Name ?? "", Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice,
+            CourtType = c.CourtType, IsIndoor = c.IsIndoor, SurfaceType = c.SurfaceType, MaxPlayers = c.MaxPlayers
         };
+
+        /// <summary>Kiểm tra thuộc tính sân: loại sân, mặt sân tối đa 50 ký tự; số người 1-100</summary>
+        private static string? ValidateCourtInfo(string? courtType, string? surfaceType, int? maxPlayers, bool allowClear)
+        {
+            if (courtType != null && courtType.Trim().Length > 50) return "Loại sân tối đa 50 ký tự";
+            if (surfaceType != null && surfaceType.Trim().Length > 50) return "Mặt sân tối đa 50 ký tự";
+            if (maxPlayers.HasValue && (maxPlayers < (allowClear ? 0 : 1) || maxPlayers > 100)) return "Số người chơi tối đa phải từ 1 đến 100";
+            return null;
+        }
+
+        private static string? CleanText(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
         /// <summary>Đơn còn hiệu lực (chưa hủy) của sân con mà giờ chơi chưa kết thúc</summary>
         private IQueryable<Repositories.Entities.Bookings.Booking> UpcomingBookings(Guid courtId)
@@ -65,6 +77,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Name = c.Name,
                     Status = c.Status,
                     DefaultPrice = c.DefaultPrice,
+                    CourtType = c.CourtType,
+                    IsIndoor = c.IsIndoor,
+                    SurfaceType = c.SurfaceType,
+                    MaxPlayers = c.MaxPlayers,
                     FacilityName = c.Facility.Name,
                     FacilityAddress = c.Facility.Address,
                     FacilityOpenTime = c.Facility.OpenTime,
@@ -88,7 +104,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (facility.OwnerId != ownerId) return new ApiResponse<CourtResponse?> { StatusCode = 403, Message = "Bạn không có quyền thêm sân con cho cơ sở này", Data = null };
 
             var name = request.Name?.Trim();
-            var error = ValidateName(name) ?? ValidatePrice(request.DefaultPrice) ?? await ValidateCategoryAsync(request.CategoryId);
+            var error = ValidateName(name) ?? ValidatePrice(request.DefaultPrice)
+                ?? ValidateCourtInfo(request.CourtType, request.SurfaceType, request.MaxPlayers, false) ?? await ValidateCategoryAsync(request.CategoryId);
             if (error != null) return Bad(error);
             if (await NameTakenAsync(facilityId, name!, null))
                 return new ApiResponse<CourtResponse?> { StatusCode = 409, Message = $"Cơ sở đã có sân con tên \"{name}\"", Data = null };
@@ -100,7 +117,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 CategoryId = request.CategoryId,
                 Name = name!,
                 DefaultPrice = request.DefaultPrice,
-                Status = CourtStatuses.Active
+                Status = CourtStatuses.Active,
+                CourtType = CleanText(request.CourtType),
+                IsIndoor = request.IsIndoor,
+                SurfaceType = CleanText(request.SurfaceType),
+                MaxPlayers = request.MaxPlayers
             };
 
             await _courtRepo.AddAsync(court);
@@ -124,6 +145,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             string? error = null;
             if (name != null) error = ValidateName(name);
             if (error == null && request.DefaultPrice.HasValue) error = ValidatePrice(request.DefaultPrice.Value);
+            if (error == null) error = ValidateCourtInfo(request.CourtType, request.SurfaceType, request.MaxPlayers, true);
             if (error == null && request.CategoryId.HasValue && request.CategoryId != court.CategoryId) error = await ValidateCategoryAsync(request.CategoryId.Value);
             if (error == null && !string.IsNullOrEmpty(request.Status))
             {
@@ -143,6 +165,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (name != null) court.Name = name;
             if (status != null) court.Status = status;
             if (request.DefaultPrice.HasValue) court.DefaultPrice = request.DefaultPrice.Value;
+            if (request.CourtType != null) court.CourtType = CleanText(request.CourtType);
+            if (request.IsIndoor.HasValue) court.IsIndoor = request.IsIndoor;
+            if (request.SurfaceType != null) court.SurfaceType = CleanText(request.SurfaceType);
+            if (request.MaxPlayers.HasValue) court.MaxPlayers = request.MaxPlayers == 0 ? null : request.MaxPlayers;
 
             await _context.SaveChangesAsync();
             var updated = await _context.Courts.AsNoTracking().Include(c => c.Category).FirstAsync(c => c.Id == courtId);

@@ -43,7 +43,43 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             public string Summary { get; init; } = "";
         }
 
-        public static Profile Resolve(string? sportName)
+        /// <summary>Các luật tính điểm Admin chọn được cho một môn</summary>
+        public static readonly IReadOnlyList<string> RuleKeys = new[]
+            { "BADMINTON", "PICKLEBALL", "TABLE_TENNIS", "TENNIS", "VOLLEYBALL", "FOOTBALL", "BASKETBALL", "GENERIC_SETS", "GENERIC_TOTAL" };
+
+        private static readonly Dictionary<string, string> SampleName = new()
+        {
+            ["BADMINTON"] = "cầu lông", ["PICKLEBALL"] = "pickleball", ["TABLE_TENNIS"] = "bóng bàn", ["TENNIS"] = "tennis",
+            ["VOLLEYBALL"] = "bóng chuyền", ["FOOTBALL"] = "bóng đá", ["BASKETBALL"] = "bóng rổ"
+        };
+
+        /// <summary>Chuẩn hóa mã luật; null nếu không hợp lệ</summary>
+        public static string? NormalizeRule(string? rule)
+        {
+            var r = rule?.Trim().ToUpperInvariant();
+            return r != null && RuleKeys.Contains(r) ? r : null;
+        }
+
+        /// <summary>Luật đang áp dụng: luật Admin đã chọn, chưa chọn thì tự nhận theo tên môn</summary>
+        public static string EffectiveRule(string? rule, string? sportName) => NormalizeRule(rule) ?? ResolveByName(sportName).Key;
+
+        public static Profile Resolve(string? rule, string? sportName)
+        {
+            var key = NormalizeRule(rule);
+            if (key == null) return ResolveByName(sportName);
+            if (key == "GENERIC_TOTAL")
+                return new Profile
+                {
+                    Key = key, SportLabel = string.IsNullOrWhiteSpace(sportName) ? "Môn này" : sportName!, Mode = ScoringMode.TotalScore,
+                    PeriodLabel = "Hiệp", MaxPeriods = 9, ValidatePeriod = (n, a, b) => Cap(n, a, b, "này", "Hiệp", 999, "điểm")
+                };
+            if (key == "GENERIC_SETS") return Generic(sportName);
+            return ResolveByName(SampleName[key]);
+        }
+
+        public static string ModeName(Profile p) => p.Mode == ScoringMode.Sets ? "SETS" : "TOTAL_SCORE";
+
+        private static Profile ResolveByName(string? sportName)
         {
             var s = (sportName ?? "").ToLowerInvariant().Trim();
             bool Has(params string[] keys) => keys.Any(k => s.Contains(k));
@@ -92,9 +128,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
                     Key = "BASKETBALL", SportLabel = "Bóng rổ", Mode = ScoringMode.TotalScore, PeriodLabel = "Hiệp", MaxPeriods = 8,
                     ValidatePeriod = (n, a, b) => Cap(n, a, b, "Bóng rổ", "Hiệp", 100, "điểm")
                 };
+            return Generic(sportName);
+        }
+
+        private static Profile Generic(string? sportName)
+        {
             return new Profile
             {
-                Key = "OTHER", SportLabel = string.IsNullOrWhiteSpace(sportName) ? "Môn này" : sportName!, Mode = ScoringMode.Sets, PeriodLabel = "Hiệp", MaxPeriods = 9,
+                Key = "GENERIC_SETS", SportLabel = string.IsNullOrWhiteSpace(sportName) ? "Môn này" : sportName!, Mode = ScoringMode.Sets, PeriodLabel = "Hiệp", MaxPeriods = 9,
                 ValidatePeriod = (n, a, b) =>
                 {
                     if (a == b) return $"Hiệp {n}: điểm hai bên không thể bằng nhau ({a} - {b}), mỗi hiệp phải có bên thắng.";
