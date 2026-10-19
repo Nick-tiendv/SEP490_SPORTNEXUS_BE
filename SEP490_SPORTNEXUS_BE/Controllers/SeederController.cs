@@ -17,24 +17,30 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Hosting;
 
 namespace SEP490_SPORTNEXUS_BE.API.Controllers
 {
+    /// <summary>Sinh dữ liệu giả để test: chỉ chạy ở môi trường Development và chỉ Admin được gọi</summary>
     [Route("api/v1/seeder")]
     [ApiController]
+    [Authorize(Roles = "Admin")]
+    [ApiExplorerSettings(IgnoreApi = true)]
     public class SeederController : ControllerBase
     {
         private readonly ApplicationDbContext _context;
+        private readonly Microsoft.AspNetCore.Hosting.IWebHostEnvironment _env;
 
-        public SeederController(ApplicationDbContext context)
+        public SeederController(ApplicationDbContext context, Microsoft.AspNetCore.Hosting.IWebHostEnvironment env)
         {
             _context = context;
+            _env = env;
         }
 
         [HttpPost("run")]
-        public async Task<IActionResult> RunSeeder([FromQuery] string secret)
+        public async Task<IActionResult> RunSeeder()
         {
-            if (secret != "SEP490_ADMIN_SECRET_KEY") return Unauthorized(new { message = "Invalid secret key" });
+            if (!_env.IsDevelopment()) return NotFound();
 
             try
             {

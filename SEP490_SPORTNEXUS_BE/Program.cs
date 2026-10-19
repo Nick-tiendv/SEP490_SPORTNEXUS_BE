@@ -6,17 +6,51 @@ using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
+using SEP490_SPORTNEXUS_BE.API;
 
 using System.Security.Claims;
 using System.IdentityModel.Tokens.Jwt;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Secret (chuỗi kết nối DB, JWT key...) KHÔNG để trong appsettings.json. Máy dev: appsettings.Local.json (đã gitignore);
+// server (Render): biến môi trường ConnectionStrings__DefaultConnection, Jwt__Key. Nạp lại biến môi trường để luôn ưu tiên hơn file local
+builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true).AddEnvironmentVariables();
+
+if (string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("DefaultConnection")))
+    throw new InvalidOperationException("Thiếu cấu hình ConnectionStrings:DefaultConnection (đặt biến môi trường ConnectionStrings__DefaultConnection hoặc file appsettings.Local.json).");
+
 // Add services to the container.
 builder.Services.AddControllers();
 
+// Giới hạn số lần gọi các API đăng nhập / OTP theo IP (chống dò mật khẩu, spam OTP)
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, token) =>
+    {
+        context.HttpContext.Response.ContentType = "application/json";
+        await context.HttpContext.Response.WriteAsJsonAsync(new SEP490_SPORTNEXUS_BE.Services.ResponseModel.ApiResponse<object?>
+        {
+            StatusCode = 429,
+            Message = "Bạn thao tác quá nhiều lần, vui lòng thử lại sau ít phút.",
+            Data = null
+        }, token);
+    };
+    // Đăng nhập, đăng ký, xác thực OTP, đặt lại mật khẩu: 10 lần / phút / IP
+    options.AddPolicy(RateLimitPolicies.Auth, ctx => RateLimitPartition.GetFixedWindowLimiter(RateLimitPolicies.ClientIp(ctx),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Gửi OTP / quên mật khẩu (tốn SMS, email): 5 lần / 10 phút / IP
+    options.AddPolicy(RateLimitPolicies.Otp, ctx => RateLimitPartition.GetFixedWindowLimiter(RateLimitPolicies.ClientIp(ctx),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(10), QueueLimit = 0 }));
+});
+
 // Configure JWT Authentication
-var jwtKey = builder.Configuration["Jwt:Key"] ?? "SportNexus_Super_Secret_Key_SEP490_FPTU_2026_Secure_JWT_Key_!@#$%";
+var jwtKey = builder.Configuration["Jwt:Key"];
+if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32)
+    throw new InvalidOperationException("Thiếu cấu hình Jwt:Key hoặc key ngắn hơn 32 byte (đặt biến môi trường Jwt__Key hoặc file appsettings.Local.json).");
 var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "SportNexusAPI";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "SportNexusClients";
 
@@ -223,6 +257,8 @@ app.UseHttpsRedirection();
 app.UseCors("AllowAll");
 
 // Khai báo xác thực (Authentication) trước phân quyền (Authorization)
+app.UseRateLimiter();
+
 app.UseAuthentication();
 app.UseAuthorization();
 

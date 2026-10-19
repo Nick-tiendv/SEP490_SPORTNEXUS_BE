@@ -19,7 +19,9 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [Authorize(Roles = "Owner")]
         public async Task<IActionResult> ScanQr([FromQuery] Guid facilityId, [FromQuery] string qrCode)
         {
-            var res = await _service.ScanQrCodeAsync(facilityId, qrCode);
+            var ownerIdStr = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(ownerIdStr, out var ownerId)) return Unauthorized();
+            var res = await _service.ScanQrCodeAsync(ownerId, facilityId, qrCode);
             return StatusCode(res.StatusCode, res);
         }
     }

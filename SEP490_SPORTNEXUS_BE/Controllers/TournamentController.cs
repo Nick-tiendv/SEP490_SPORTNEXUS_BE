@@ -223,7 +223,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             Guid? currentUserId = Guid.TryParse(userIdStr, out Guid uid) ? uid : null;
 
-            var res = await _service.GetTournamentParticipantsAsync(id, currentUserId);
+            var res = await _service.GetTournamentParticipantsAsync(id, currentUserId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 
@@ -325,7 +325,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpGet("{matchId:guid}")]
         public async Task<IActionResult> GetMatchDetail(Guid matchId)
         {
-            var res = await _service.GetMatchDetailAsync(matchId);
+            Guid? viewerId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var vid) ? vid : null;
+            var res = await _service.GetMatchDetailAsync(matchId, viewerId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 

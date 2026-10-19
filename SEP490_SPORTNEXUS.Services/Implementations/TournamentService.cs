@@ -991,7 +991,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<object?>> GetTournamentParticipantsAsync(Guid tournamentId, Guid? currentUserId = null)
+        public async Task<ApiResponse<object?>> GetTournamentParticipantsAsync(Guid tournamentId, Guid? currentUserId = null, bool isAdmin = false)
         {
             try
             {
@@ -1019,6 +1019,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .Where(p => targetIds.Contains(p.TournamentId) && !p.IsDeleted)
                     .ToListAsync();
 
+                // Số điện thoại và mã QR check-in chỉ cho chủ sân của giải / Admin, hoặc chính người đó (và đồng đội cùng đội)
+                bool organizer = isAdmin || (currentUserId.HasValue && tour.Facility?.OwnerId == currentUserId.Value);
+                var myTeamIds = currentUserId.HasValue
+                    ? participants.Where(p => p.UserId == currentUserId.Value && p.TeamId.HasValue).Select(p => p.TeamId!.Value).ToHashSet()
+                    : new HashSet<Guid>();
+                bool CanSee(Guid? userId, Guid? teamId) => organizer || (currentUserId.HasValue && userId == currentUserId.Value)
+                    || (teamId.HasValue && myTeamIds.Contains(teamId.Value));
+
                 var response = participants.Select(p => new TournamentParticipantResponse
                 {
                     ParticipantId = p.Id,
@@ -1026,18 +1034,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     UserId = p.UserId,
                     FullName = p.User?.FullName,
                     Username = p.User?.Username,
-                    Phone = p.User?.Phone,
+                    Phone = CanSee(p.UserId, p.TeamId) ? p.User?.Phone : null,
                     AvatarUrl = p.User?.AvatarUrl,
                     TeamId = p.TeamId,
                     TeamName = p.Team?.Name,
                     PaymentStatus = p.PaymentStatus.ToString(),
-                    QrCode = $"TOURNAMENT:{p.TournamentId}:{p.Id}:{p.UserId}",
+                    QrCode = organizer || (currentUserId.HasValue && p.UserId == currentUserId.Value) ? p.QrCode ?? $"TOURNAMENT:{p.TournamentId}:{p.Id}:{p.UserId}" : null,
                     IsCheckedIn = (p.PaymentStatus == PaymentStatus.CHECKED_IN),
                     TeamMembers = p.Team?.Members?.Where(m => !m.IsDeleted).Select(m => new TeamMemberResponse
                     {
                         AccountId = m.AccountId,
                         FullName = m.Account?.FullName ?? "",
-                        Phone = m.Account?.Phone,
+                        Phone = CanSee(m.AccountId, p.TeamId) ? m.Account?.Phone : null,
                         AvatarUrl = m.Account?.AvatarUrl,
                         JoinedAt = m.JoinedAt
                     }).ToList() ?? new List<TeamMemberResponse>()
@@ -1189,6 +1197,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                // Khóa dòng bảng đấu: các lượt đăng ký cùng lúc xếp hàng, rồi kiểm tra lại trùng / đủ suất (tránh vượt MaxParticipants)
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Tournaments\" WHERE \"Id\" = {tournamentId} FOR UPDATE");
+                bool duplicate = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS && teamId.HasValue
+                    ? await _context.TournamentParticipants.AnyAsync(p => p.TournamentId == tournamentId && p.TeamId == teamId.Value && !p.IsDeleted)
+                    : await _context.TournamentParticipants.AnyAsync(p => p.TournamentId == tournamentId && p.UserId == userId && !p.IsDeleted);
+                if (duplicate)
+                {
+                    await tx.RollbackAsync();
+                    return new ApiResponse<object?> { StatusCode = 400, Message = teamId.HasValue ? "Đội đã đăng ký tham gia bảng đấu này rồi!" : "Bạn đã đăng ký tham gia bảng đấu này rồi!" };
+                }
+                if (tour.MaxParticipants > 0)
+                {
+                    int lockedCount = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS
+                        ? await _context.TournamentParticipants.Where(p => p.TournamentId == tournamentId && !p.IsDeleted).Select(p => p.TeamId ?? p.Id).Distinct().CountAsync()
+                        : await _context.TournamentParticipants.CountAsync(p => p.TournamentId == tournamentId && !p.IsDeleted);
+                    if (lockedCount >= tour.MaxParticipants)
+                    {
+                        await tx.RollbackAsync();
+                        return new ApiResponse<object?> { StatusCode = 400, Message = $"Bảng đấu đã đủ số lượng {(tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? "đội" : "người")} đăng ký tối đa!" };
+                    }
+                }
+
                 // Khóa ví và kiểm tra lại số dư (tránh 2 request cùng lúc cùng trừ tiền)
                 wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(userId);
                 if (tour.EntryFee > 0 && wallet.Balance < tour.EntryFee)
@@ -1486,7 +1516,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = result };
         }
 
-        public async Task<ApiResponse<object?>> GetMatchDetailAsync(Guid matchId)
+        public async Task<ApiResponse<object?>> GetMatchDetailAsync(Guid matchId, Guid? currentUserId = null, bool isAdmin = false)
         {
             try
             {
@@ -1506,6 +1536,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 var category = await _context.SportCategories.FirstOrDefaultAsync(c => c.Id == match.Tournament.CategoryId);
 
+                // Số điện thoại 2 bên chỉ cho chủ sân của giải / Admin / chính 2 người thi đấu
+                var ownerId = await _context.Facilities.Where(f => f.Id == match.Tournament.FacilityId).Select(f => f.OwnerId).FirstOrDefaultAsync();
+                bool seePhones = isAdmin || (currentUserId.HasValue && (currentUserId.Value == ownerId
+                    || match.Participant1?.UserId == currentUserId.Value || match.Participant2?.UserId == currentUserId.Value));
+
                 var p1Name = mParticipantDisplayName(match.Participant1);
                 var p2Name = mParticipantDisplayName(match.Participant2);
                 var winnerName = mParticipantDisplayName(match.Winner);
@@ -1523,11 +1558,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Participant1Id = match.Participant1Id,
                     Participant1Name = p1Name,
                     Participant1Avatar = match.Participant1?.User?.AvatarUrl,
-                    Participant1Phone = match.Participant1?.User?.Phone,
+                    Participant1Phone = seePhones ? match.Participant1?.User?.Phone : null,
                     Participant2Id = match.Participant2Id,
                     Participant2Name = p2Name,
                     Participant2Avatar = match.Participant2?.User?.AvatarUrl,
-                    Participant2Phone = match.Participant2?.User?.Phone,
+                    Participant2Phone = seePhones ? match.Participant2?.User?.Phone : null,
                     WinnerId = match.WinnerId,
                     WinnerName = winnerName,
                     Scores = match.Scores.OrderBy(s => s.SetNumber).Select(s => new MatchSetScoreResponse

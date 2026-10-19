@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -24,6 +25,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Đăng ký tài khoản mới (Player / CourtOwner)
         /// </summary>
         [HttpPost("register")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         [AllowAnonymous]
         public async Task<IActionResult> Register([FromBody] RegisterRequest request)
         {
@@ -45,6 +47,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Đăng nhập (Hỗ trợ Username / Email / Số điện thoại)
         /// </summary>
         [HttpPost("login")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         [AllowAnonymous]
         public async Task<IActionResult> Login([FromBody] LoginRequest request)
         {
@@ -56,6 +59,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Gửi mã OTP xác thực số điện thoại (cho REGISTER hoặc FORGOT_PASSWORD)
         /// </summary>
         [HttpPost("send-otp")]
+        [EnableRateLimiting(RateLimitPolicies.Otp)]
         [AllowAnonymous]
         public async Task<IActionResult> SendOtp([FromBody] SendOtpRequest request)
         {
@@ -67,6 +71,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Kiểm tra và xác thực mã OTP
         /// </summary>
         [HttpPost("verify-otp")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         [AllowAnonymous]
         public async Task<IActionResult> VerifyOtp([FromBody] VerifyOtpRequest request)
         {
@@ -78,6 +83,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Yêu cầu quên mật khẩu (gửi mã OTP về Số điện thoại / Email)
         /// </summary>
         [HttpPost("forgot-password")]
+        [EnableRateLimiting(RateLimitPolicies.Otp)]
         [AllowAnonymous]
         public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request)
         {
@@ -89,6 +95,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Đặt lại mật khẩu mới bằng mã OTP
         /// </summary>
         [HttpPost("reset-password")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         [AllowAnonymous]
         public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest request)
         {
@@ -100,6 +107,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Làm mới Access Token bằng Refresh Token
         /// </summary>
         [HttpPost("refresh-token")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         [AllowAnonymous]
         public async Task<IActionResult> RefreshToken([FromBody] RefreshTokenRequest request)
         {
@@ -111,6 +119,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Đăng nhập / đăng ký bằng Google: gửi idToken lấy từ Google Sign-In. NeedsPhone = true thì cần bổ sung SĐT
         /// </summary>
         [HttpPost("google")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         [AllowAnonymous]
         public async Task<IActionResult> LoginGoogle([FromBody] SocialLoginRequest request)
         {
@@ -122,6 +131,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Đăng nhập / đăng ký bằng Facebook: gửi accessToken lấy từ Facebook Login
         /// </summary>
         [HttpPost("facebook")]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
         [AllowAnonymous]
         public async Task<IActionResult> LoginFacebook([FromBody] SocialLoginRequest request)
         {
