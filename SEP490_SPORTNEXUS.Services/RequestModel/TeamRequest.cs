@@ -6,7 +6,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 {
     public class CreateTeamRequest
     {
+        [MaxLength(100, ErrorMessage = "Tên đội tối đa 100 ký tự.")]
         public string Name { get; set; } = null!;
+
+        [MaxLength(1000, ErrorMessage = "Mô tả tối đa 1000 ký tự.")]
         public string? Description { get; set; }
         public string? LogoUrl { get; set; }
         /// <summary>Những người này sẽ nhận LỜI MỜI vào đội (phải chấp nhận mới trở thành thành viên)</summary>

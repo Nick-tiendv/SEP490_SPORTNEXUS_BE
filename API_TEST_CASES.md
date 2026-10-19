@@ -67,7 +67,8 @@
 | Test Case ID | Mục tiêu Test (Scenario) | Loại Test | Input Data | Kết quả mong đợi (Expected Output) | Trạng thái |
 |---|---|---|---|---|---|
 | `TC_AUTH_REGADMIN_01` | Đăng ký Admin thành công | Positive | Thông tin đầy đủ, hợp lệ, username mới | HTTP 201 Created. Tạo tài khoản với `RoleId` là Admin. | |
-| `TC_AUTH_REGADMIN_02` | Đăng ký Admin trùng username/phone | Negative | Trùng thông tin với tài khoản khác | HTTP 400 Bad Request. Thông báo trùng lặp. | |
+| `TC_AUTH_REGADMIN_02` | Đăng ký Admin trùng username/phone/email | Negative | Trùng thông tin với tài khoản khác (email viết hoa vẫn tính là trùng) | HTTP 400 Bad Request. `Tên đăng nhập đã tồn tại.` / `Số điện thoại này đã được sử dụng.` / `Email này đã được sử dụng.` | |
+| `TC_AUTH_REGADMIN_03` | Đăng ký Admin sai định dạng | Negative | Username có dấu cách, email sai, mật khẩu < 6 ký tự | HTTP 400 Bad Request, thông báo giống `register`. | |
 
 ---
 
@@ -134,7 +135,7 @@
 | Test Case ID | Mục tiêu Test (Scenario) | Loại Test | Input Data | Kết quả mong đợi (Expected Output) | Trạng thái |
 |---|---|---|---|---|---|
 | `TC_ACC_GETBYID_01` | Lấy chi tiết tài khoản tồn tại | Positive | `id`: Guid hợp lệ | HTTP 200 OK. Chi tiết tài khoản. | |
-| `TC_ACC_GETBYID_02` | Id không tồn tại trong hệ thống | Negative | `id`: Guid ngẫu nhiên | HTTP 404 Not Found. `message: "Account not found"`. | |
+| `TC_ACC_GETBYID_02` | Id không tồn tại trong hệ thống | Negative | `id`: Guid ngẫu nhiên | HTTP 404 Not Found. `message: "Không tìm thấy tài khoản"`. | |
 | `TC_ACC_GETBYID_03` | Id sai định dạng Guid | Negative | `id: "12345-abc"` | HTTP 400 hoặc 404 Route Constraint mismatch. | |
 
 ---
@@ -145,7 +146,9 @@
 | `TC_ACC_CRUD_01` | Tạo mới tài khoản qua CRUD API | Positive | Body `CreateAccountRequest` đầy đủ | HTTP 201 Created. | |
 | `TC_ACC_CRUD_02` | Cập nhật thông tin tài khoản | Positive | `PUT /api/accounts/{id}` với `fullName`, `phone`, `email` | HTTP 200 OK. Dữ liệu được cập nhật thành công. | |
 | `TC_ACC_CRUD_03` | Cập nhật tài khoản với Id không tồn tại | Negative | `PUT /api/accounts/{randomGuid}` | HTTP 404 Not Found. | |
-| `TC_ACC_CRUD_04` | Xóa tài khoản | Positive | `DELETE /api/accounts/{id}` | HTTP 200 OK. | |
+| `TC_ACC_CRUD_04` | Xóa tài khoản | Positive | `DELETE /api/accounts/{id}` (ví bằng 0, không sở hữu cơ sở) | HTTP 200 OK. Xóa mềm: `IsDeleted = true`, không đăng nhập được. | |
+| `TC_ACC_CRUD_05` | Tạo / sửa tài khoản sai định dạng | Negative | SĐT `123`, email `abc`, Fair Play 150, role không tồn tại | HTTP 400 Bad Request, thông báo tiếng Việt tương ứng. | |
+| `TC_ACC_CRUD_06` | Xóa tài khoản lần 2 | Negative | `DELETE` tài khoản đã xóa | HTTP 400. `Tài khoản đã bị xóa trước đó` | |
 
 ---
 

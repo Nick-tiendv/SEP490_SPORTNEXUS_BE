@@ -151,7 +151,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        private static string? CheckTimeWindow(DateTimeOffset start, DateTimeOffset end)
+        internal static string? CheckTimeWindow(DateTimeOffset start, DateTimeOffset end)
         {
             var now = DateTimeOffset.UtcNow;
             if (now < start - CheckInOpensBefore)

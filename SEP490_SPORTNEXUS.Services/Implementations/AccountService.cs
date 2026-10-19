@@ -3,6 +3,7 @@ using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
@@ -86,7 +87,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<AccountReponse?>
                 {
                     StatusCode = 404,
-                    Message = "Account not found",
+                    Message = "Không tìm thấy tài khoản",
                     Data = null
                 };
             }
@@ -233,37 +234,33 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<AccountReponse?>> CreateAsync(CreateAccountRequest request)
         {
-            if (await _context.Accounts.AnyAsync(x => x.Username == request.Username))
-            {
-                return new ApiResponse<AccountReponse?>
-                {
-                    StatusCode = 400,
-                    Message = "Username already exists",
-                    Data = null
-                };
-            }
+            if (request == null) return Bad("Dữ liệu tài khoản không hợp lệ");
+
+            // Cùng luật định dạng và kiểm tra trùng như đăng ký; mật khẩu bỏ trống thì hệ thống tự sinh
+            var cleanPhone = AccountRules.NormalizePhone(request.Phone);
+            var formatError = AccountRules.ValidateNewAccount(request.Username, cleanPhone, request.Email, request.FullName,
+                request.Password ?? new string('x', AccountRules.MinPasswordLength));
+            if (formatError != null) return Bad(formatError);
+            if (request.FairPlayScore < 0 || request.FairPlayScore > FairPlayRules.MaxScore) return Bad("Điểm Fair Play phải từ 0 đến 100");
+            var avatarError = AccountRules.ValidateAvatarUrl(request.AvatarUrl);
+            if (avatarError != null) return Bad(avatarError);
+
+            var duplicateError = await AccountRules.FindDuplicateAsync(_context, request.Username, cleanPhone, request.Email);
+            if (duplicateError != null) return Bad(duplicateError);
 
             var role = await _context.Roles.FindAsync(request.RoleId);
-            if (role == null)
-            {
-                return new ApiResponse<AccountReponse?>
-                {
-                    StatusCode = 400,
-                    Message = "Invalid role",
-                    Data = null
-                };
-            }
+            if (role == null) return Bad("Vai trò không hợp lệ");
 
             var account = new Account
             {
                 Id = Guid.NewGuid(),
                 Username = request.Username,
                 PasswordHash = HashPassword(request.Password ?? Guid.NewGuid().ToString()),
-                FullName = request.FullName,
+                FullName = request.FullName.Trim(),
                 RoleId = request.RoleId,
                 WalletBalance = 0, // Số dư chỉ thay đổi qua ví (nạp tiền / điều chỉnh có ghi lý do)
-                Phone = request.Phone,
-                Email = request.Email,
+                Phone = cleanPhone,
+                Email = AccountRules.NormalizeEmail(request.Email),
                 AvatarUrl = request.AvatarUrl,
                 FairPlayScore = request.FairPlayScore,
                 IsActive = request.IsActive
@@ -292,7 +289,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<AccountReponse?>
             {
                 StatusCode = 201,
-                Message = "Created",
+                Message = "Tạo tài khoản thành công",
                 Data = dto
             };
         }
@@ -305,55 +302,56 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<AccountReponse?>
                 {
                     StatusCode = 404,
-                    Message = "Account not found",
+                    Message = "Không tìm thấy tài khoản",
                     Data = null
                 };
             }
 
-            if (!string.IsNullOrWhiteSpace(request.Username) && request.Username != account.Username)
-            {
-                if (await _context.Accounts.AnyAsync(x => x.Username == request.Username && x.Id != id))
-                {
-                    return new ApiResponse<AccountReponse?>
-                    {
-                        StatusCode = 400,
-                        Message = "Username already in use",
-                        Data = null
-                    };
-                }
-                account.Username = request.Username;
-            }
+            // Chỉ kiểm tra các trường có gửi lên; cùng luật định dạng như đăng ký
+            string? newUsername = !string.IsNullOrWhiteSpace(request.Username) && request.Username != account.Username ? request.Username : null;
+            string? newPhone = !string.IsNullOrWhiteSpace(request.Phone) ? AccountRules.NormalizePhone(request.Phone) : null;
+            if (newPhone == account.Phone) newPhone = null;
+            string? newEmail = !string.IsNullOrWhiteSpace(request.Email) ? AccountRules.NormalizeEmail(request.Email) : null;
+            if (newEmail != null && newEmail == account.Email.ToLower()) newEmail = null;
 
-            if (!string.IsNullOrWhiteSpace(request.Password))
-            {
-                account.PasswordHash = HashPassword(request.Password);
-            }
+            if (newUsername != null && !AccountRules.IsValidUsername(newUsername)) return Bad(AccountRules.InvalidUsername);
+            if (newPhone != null && !AccountRules.IsValidPhone(newPhone)) return Bad(AccountRules.InvalidPhone);
+            if (newEmail != null && !AccountRules.IsValidEmail(newEmail)) return Bad(AccountRules.InvalidEmail);
+            if (request.FullName != null && AccountRules.ValidateFullName(request.FullName) is string nameError) return Bad(nameError);
+            if (!string.IsNullOrEmpty(request.Password) && AccountRules.ValidatePassword(request.Password) is string passwordError) return Bad(passwordError);
+            if (request.FairPlayScore.HasValue && (request.FairPlayScore < 0 || request.FairPlayScore > FairPlayRules.MaxScore)) return Bad("Điểm Fair Play phải từ 0 đến 100");
+            if (AccountRules.ValidateAvatarUrl(request.AvatarUrl) is string avatarError) return Bad(avatarError);
 
-            if (!string.IsNullOrWhiteSpace(request.FullName))
-            {
-                account.FullName = request.FullName;
-            }
+            var duplicateError = await AccountRules.FindDuplicateAsync(_context, newUsername, newPhone, newEmail, id);
+            if (duplicateError != null) return Bad(duplicateError);
 
             if (request.RoleId.HasValue)
             {
                 var role = await _context.Roles.FindAsync(request.RoleId.Value);
-                if (role == null)
-                {
-                    return new ApiResponse<AccountReponse?>
-                    {
-                        StatusCode = 400,
-                        Message = "Invalid role",
-                        Data = null
-                    };
-                }
+                if (role == null) return Bad("Vai trò không hợp lệ");
                 account.RoleId = request.RoleId.Value;
             }
 
-            if (!string.IsNullOrWhiteSpace(request.Phone)) account.Phone = request.Phone;
-            if (!string.IsNullOrWhiteSpace(request.Email)) account.Email = request.Email;
-            if (request.AvatarUrl != null) account.AvatarUrl = request.AvatarUrl;
+            if (newUsername != null) account.Username = newUsername;
+            if (newPhone != null) { account.Phone = newPhone; account.IsPhoneVerified = false; }
+            if (newEmail != null) { account.Email = newEmail; account.IsEmailVerified = false; }
+            if (request.FullName != null) account.FullName = request.FullName.Trim();
+            if (request.AvatarUrl != null) account.AvatarUrl = string.IsNullOrWhiteSpace(request.AvatarUrl) ? null : request.AvatarUrl.Trim();
             if (request.FairPlayScore.HasValue) account.FairPlayScore = request.FairPlayScore.Value;
             if (request.IsActive.HasValue) account.IsActive = request.IsActive.Value;
+
+            // Đổi mật khẩu hoặc khóa tài khoản: đăng xuất mọi phiên đang dùng
+            bool revokeSessions = !string.IsNullOrEmpty(request.Password) || request.IsActive == false;
+            if (!string.IsNullOrEmpty(request.Password))
+            {
+                account.PasswordHash = HashPassword(request.Password);
+                account.HasPassword = true;
+            }
+            if (revokeSessions)
+            {
+                account.TokenRevokedAt = DateTimeOffset.UtcNow;
+                foreach (var t in await _context.RefreshTokens.Where(r => r.AccountId == id && !r.IsRevoked).ToListAsync()) t.IsRevoked = true;
+            }
             account.ModifiedAt = DateTimeOffset.UtcNow;
 
             await _context.SaveChangesAsync();
@@ -382,7 +380,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<AccountReponse?>
             {
                 StatusCode = 200,
-                Message = "Updated",
+                Message = "Cập nhật tài khoản thành công",
                 Data = dto
             };
         }
@@ -395,18 +393,31 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 404,
-                    Message = "Account not found",
+                    Message = "Không tìm thấy tài khoản",
                     Data = null
                 };
             }
 
-            _context.Accounts.Remove(account);
+            // Xóa mềm như khi người dùng tự xóa: giữ lịch sử đặt sân / giao dịch, chặn đăng nhập và thu hồi mọi phiên
+            if (account.IsDeleted) return Fail(400, "Tài khoản đã bị xóa trước đó");
+            var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == id);
+            if (wallet != null && (wallet.Balance != 0 || wallet.FrozenBalance != 0))
+                return Fail(400, "Ví của tài khoản vẫn còn số dư hoặc tiền đang giữ, hãy xử lý ví trước khi xóa tài khoản");
+            if (await _context.Facilities.AnyAsync(f => f.OwnerId == id && !f.IsDeleted))
+                return Fail(400, "Tài khoản đang sở hữu cơ sở thể thao, hãy đóng hoặc chuyển cơ sở trước khi xóa tài khoản");
+
+            var now = DateTimeOffset.UtcNow;
+            account.IsDeleted = true;
+            account.IsActive = false;
+            account.TokenRevokedAt = now;
+            account.ModifiedAt = now;
+            foreach (var t in await _context.RefreshTokens.Where(r => r.AccountId == id && !r.IsRevoked).ToListAsync()) t.IsRevoked = true;
             await _context.SaveChangesAsync();
 
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = "Deleted",
+                Message = "Đã xóa tài khoản",
                 Data = null
             };
         }
@@ -422,7 +433,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<AccountReponse?>
                 {
                     StatusCode = 404,
-                    Message = "Account not found",
+                    Message = "Không tìm thấy tài khoản",
                     Data = null
                 };
             }
@@ -474,5 +485,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var hashedBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(password));
             return BitConverter.ToString(hashedBytes).Replace("-", "").ToLowerInvariant();
         }
+
+        private static ApiResponse<AccountReponse?> Bad(string message) => new() { StatusCode = 400, Message = message, Data = null };
+        private static ApiResponse<object?> Fail(int statusCode, string message) => new() { StatusCode = statusCode, Message = message, Data = null };
     }
 }

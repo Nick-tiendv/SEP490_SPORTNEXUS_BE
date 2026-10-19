@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using Microsoft.EntityFrameworkCore;
@@ -21,12 +22,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     public class ReportService : IReportService
     {
         private readonly ApplicationDbContext _context;
+        private readonly Microsoft.Extensions.Logging.ILogger<ReportService> _logger;
         private readonly IWalletRepository _walletRepo;
         private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
 
-        public ReportService(ApplicationDbContext context, IWalletRepository walletRepo, Microsoft.Extensions.Configuration.IConfiguration configuration)
+        public ReportService(ApplicationDbContext context, IWalletRepository walletRepo, Microsoft.Extensions.Configuration.IConfiguration configuration, Microsoft.Extensions.Logging.ILogger<ReportService> logger)
         {
             _configuration = configuration;
+            _logger = logger;
             _context = context;
             _walletRepo = walletRepo;
         }
@@ -926,10 +929,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
+                _logger.LogError(ex, "OwnerAcceptRefundAsync failed");
                 return new ApiResponse<object?>
                 {
                     StatusCode = 500,
-                    Message = "Lỗi hệ thống khi xử lý hoàn tiền khiếu nại: " + ex.Message,
+                    Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau.",
                     Data = null
                 };
             }
@@ -1442,10 +1446,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
+                _logger.LogError(ex, "AdminResolveReportAsync failed");
                 return new ApiResponse<object?>
                 {
                     StatusCode = 500,
-                    Message = "Lỗi hệ thống khi Admin xử lý khiếu nại: " + ex.Message,
+                    Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau.",
                     Data = null
                 };
             }

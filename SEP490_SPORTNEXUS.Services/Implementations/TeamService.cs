@@ -123,7 +123,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
-                return new ApiResponse<TeamResponse> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "CreateTeamAsync failed");
+                return new ApiResponse<TeamResponse> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -170,7 +171,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             catch (Exception ex)
             {
-                return new ApiResponse<IEnumerable<TeamResponse>> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "GetMyTeamsAsync failed");
+                return new ApiResponse<IEnumerable<TeamResponse>> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -216,7 +218,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             catch (Exception ex)
             {
-                return new ApiResponse<TeamResponse> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "GetTeamDetailAsync failed");
+                return new ApiResponse<TeamResponse> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 
@@ -245,7 +248,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             catch (Exception ex)
             {
-                return new ApiResponse<IEnumerable<TeamMemberResponse>> { StatusCode = 500, Message = ex.Message };
+                _logger.LogError(ex, "GetTeamMembersAsync failed");
+                return new ApiResponse<IEnumerable<TeamMemberResponse>> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
         }
 

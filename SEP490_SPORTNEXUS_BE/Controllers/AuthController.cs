@@ -166,6 +166,34 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Gửi mã OTP xác thực về email của tài khoản đang đăng nhập (hiệu lực 10 phút)
+        /// </summary>
+        [HttpPost("me/email/send-otp")]
+        [Authorize]
+        [EnableRateLimiting(RateLimitPolicies.Otp)]
+        public async Task<IActionResult> SendEmailOtp()
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var result = await _authService.SendEmailOtpAsync(userId.Value);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Xác thực email bằng mã OTP đã gửi
+        /// </summary>
+        [HttpPost("me/email/verify")]
+        [Authorize]
+        [EnableRateLimiting(RateLimitPolicies.Auth)]
+        public async Task<IActionResult> VerifyEmail([FromBody] VerifyEmailRequest request)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var result = await _authService.VerifyEmailAsync(userId.Value, request);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
         /// Đổi mật khẩu cho người dùng hiện tại đang đăng nhập
         /// </summary>
         [HttpPost("change-password")]

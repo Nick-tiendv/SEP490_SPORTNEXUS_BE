@@ -413,7 +413,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await transaction.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+                _logger.LogError(ex, "CreateBookingAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau.", Data = null };
             }
         }
 
@@ -856,7 +857,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 if (tx != null) await tx.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+                _logger.LogError(ex, "CancelBookingAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau.", Data = null };
             }
         }
 
@@ -1421,7 +1423,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await transaction.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+                _logger.LogError(ex, "CreateWalkInBookingAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau.", Data = null };
             }
         }
 
@@ -1524,7 +1527,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+                _logger.LogError(ex, "OwnerCancelBookingAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau.", Data = null };
             }
         }
 
@@ -1549,6 +1553,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (booking.Status == BookingStatus.PENDING)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn chia tiền chưa góp đủ, chưa thể check-in", Data = null };
+
+                // Cùng khung giờ với quét QR: từ 1 tiếng trước giờ chơi tới khi hết ca
+                var timeError = CheckInService.CheckTimeWindow(booking.CourtSlot.StartTime, booking.CourtSlot.EndTime);
+                if (timeError != null)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = timeError, Data = null };
 
                 Guid facilityId = booking.CourtSlot.Court.FacilityId;
                 var targetParticipants = new List<BookingParticipant>();
@@ -1615,7 +1624,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+                _logger.LogError(ex, "OwnerManualCheckInAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau.", Data = null };
             }
         }
 
@@ -2104,7 +2114,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
-                return new ApiResponse<object?> { StatusCode = 500, Message = "Lỗi hệ thống: " + ex.Message, Data = null };
+                _logger.LogError(ex, "AdminCancelBookingAsync failed");
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau.", Data = null };
             }
         }
     }

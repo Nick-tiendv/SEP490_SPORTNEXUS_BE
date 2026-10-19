@@ -59,8 +59,9 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | API | Giới hạn | Vượt quá |
 |---|---|---|
 | `register`, `login`, `verify-otp`, `reset-password`, `refresh-token`, `google`, `facebook` | 10 lần / 1 phút | 429 `Bạn thao tác quá nhiều lần, vui lòng thử lại sau ít phút.` |
-| `send-otp`, `forgot-password` | 5 lần / 10 phút | 429 (như trên) |
-| `send-otp` (thêm luật riêng): gửi lại OTP cho cùng số trong vòng 60 giây | | 429 `Vui lòng chờ ít nhất 60 giây trước khi yêu cầu mã OTP mới.` |
+| `send-otp`, `forgot-password`, `me/email/send-otp` | 5 lần / 10 phút | 429 (như trên) |
+| `me/email/verify` | 10 lần / 1 phút | 429 (như trên) |
+| `send-otp`, `me/email/send-otp` (thêm luật riêng): gửi lại OTP cho cùng số / email trong vòng 60 giây | | 429 `Vui lòng chờ ít nhất 60 giây trước khi yêu cầu mã OTP mới.` |
 | Trợ lý AI: mỗi người 5 câu hỏi / phút | | 429 `Bạn gửi câu hỏi quá nhanh, vui lòng đợi khoảng 1 phút rồi thử lại` |
 
 ### 1.4. Phân trang
@@ -75,15 +76,20 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | Không phải JPG / PNG / WEBP (kiểm theo Content-Type) | 400 | Chỉ hỗ trợ ảnh định dạng JPG, PNG hoặc WEBP. (eKYC: `Chỉ hỗ trợ ảnh JPG, PNG hoặc WEBP`) |
 | Cloudinary lỗi / chưa cấu hình | 500 | Tải ảnh lên thất bại, vui lòng thử lại sau. |
 
-### 1.6. Luật hiển thị / nhận đặt dùng chung
+### 1.6. Mã OTP khi chưa có cổng SMS
+- Hệ thống **chưa có cổng SMS**: OTP số điện thoại chỉ được lưu, chưa gửi tin nhắn thật.
+- Mã OTP chỉ được trả trong response (`data.devOtp`) khi server bật cấu hình `Auth:ExposeDevOtp = true` (môi trường Development đã bật sẵn). Mặc định **tắt**: response vẫn có trường `devOtp` nhưng giá trị là `null`.
+- Không bật trên server thật: ai biết số điện thoại / email của người khác sẽ lấy được mã để đặt lại mật khẩu của họ.
+
+### 1.7. Luật hiển thị / nhận đặt dùng chung
 - **Cơ sở công khai** (hiện trong tìm kiếm, danh sách): chưa xóa, đang hoạt động (`Active`), **đã được Admin duyệt**, không bị khóa. Cơ sở không công khai thì chỉ chủ sân và Admin xem được chi tiết (người khác nhận 404).
 - **Sân con nhận đặt**: sân con chưa xóa và `Active`, cơ sở của nó chưa xóa, `Active`, đã duyệt, không bị khóa. Nếu không → `Sân này hiện đang tạm ngưng nhận đặt (sân con hoặc cơ sở đang bảo trì / ngưng hoạt động)`.
 - **Ca được đặt** (`isBookable`): ca trống (`Available`), chưa tới giờ bắt đầu, sân con đang nhận đặt.
 - Tham số ngày (`date`, `from`, `to`...) dạng `yyyy-MM-dd`, hiểu theo ngày Việt Nam.
 - Xóa đa số là **xóa mềm** (`IsDeleted`), dữ liệu đã xóa không hiện và coi như không tồn tại (404).
 
-### 1.7. Lỗi hệ thống
-- Lỗi ngoài dự kiến trả **500**. Một số API dùng câu chung (`... thất bại, vui lòng thử lại sau`), một số khác trả kèm nội dung lỗi kỹ thuật (xem Phần 24).
+### 1.8. Lỗi hệ thống
+- Lỗi ngoài dự kiến trả **500** với câu chung (`... thất bại, vui lòng thử lại sau` hoặc `Hệ thống đang gặp sự cố, vui lòng thử lại sau.`), không trả nội dung lỗi kỹ thuật; chi tiết lỗi chỉ ghi vào log server.
 - Dịch vụ ngoài chưa cấu hình → **503**; dịch vụ ngoài lỗi → **502** (PayOS, Google, Facebook, Gemini).
 
 ---
@@ -96,7 +102,7 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | `username` trống hoặc không khớp `^[a-zA-Z0-9._]{3,30}$` (3-30 ký tự, chỉ chữ không dấu, số, `.`, `_`, không dấu cách) | 400 | Tên đăng nhập không hợp lệ. Phải viết liền không dấu, từ 3-30 ký tự, chỉ chứa chữ cái, số, dấu chấm (.) hoặc gạch dưới (_). |
 | `phone` (sau khi bỏ dấu cách, `-`, `.`; đổi `+84`/`84` thành `0`) không khớp `^0(3\|5\|7\|8\|9)[0-9]{8}$` | 400 | Số điện thoại không đúng định dạng Việt Nam (ví dụ: 0912345678 hoặc +84912345678). |
 | `email` trống hoặc không khớp `^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$` | 400 | Email không đúng định dạng (phải chứa ký tự '@' và tên miền hợp lệ như .com). |
-| `fullName` trống | 400 | Họ và tên không được để trống. |
+| `fullName` trống / > 100 ký tự | 400 | Họ và tên không được để trống. / Họ và tên tối đa 100 ký tự. |
 | `password` trống hoặc < 6 ký tự | 400 | Mật khẩu phải có ít nhất 6 ký tự. |
 | `username` đã tồn tại (phân biệt hoa thường) | 400 | Tên đăng nhập đã tồn tại. |
 | `phone` đã được dùng | 400 | Số điện thoại này đã được sử dụng. |
@@ -105,17 +111,16 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | `sports` (môn yêu thích): xem luật ở [mục 4](#put-apiauthmesports---cập-nhật-môn-yêu-thích-đăng-nhập) | 400 | (thông báo tương ứng) |
 | Role không hợp lệ / chưa có trong hệ thống | 500 | Vai trò người dùng không hợp lệ hoặc chưa được cấu hình. |
 
-- Email lưu dạng chữ thường. Không gửi xác thực email. `otpCode` không bắt buộc; có OTP đúng thì số điện thoại được đánh dấu đã xác thực.
+- Email lưu dạng chữ thường, ở trạng thái **chưa xác thực** (`isEmailVerified = false`); xác thực sau bằng [`/api/auth/me/email/...`](#xác-thực-email-đăng-nhập). `otpCode` không bắt buộc; có OTP đúng thì số điện thoại được đánh dấu đã xác thực.
 - Tự tạo ví khi đăng ký. Đăng ký thành công **chưa trả token**, phải gọi login.
 
 ### `POST /api/auth/register-admin` - Tạo tài khoản Admin (Admin)
 | Điều kiện | Mã | Thông báo |
 |---|---|---|
 | Người gọi không phải Admin | 403 | Bạn không có quyền tạo tài khoản Quản trị viên (Chỉ Admin mới có thể thực hiện thao tác này). |
-| Trùng username, email hoặc số điện thoại | 400 | Tên đăng nhập, email hoặc số điện thoại đã tồn tại trong hệ thống. |
+| Định dạng username / số điện thoại / email / họ tên / mật khẩu | 400 | (giống hệt `register`) |
+| Trùng username / số điện thoại / email (email không phân biệt hoa thường) | 400 | Tên đăng nhập đã tồn tại. / Số điện thoại này đã được sử dụng. / Email này đã được sử dụng. |
 | Role Admin chưa có trong DB | 500 | Cấu hình vai trò Admin không tồn tại. |
-
-- **Không** kiểm tra định dạng username / email / số điện thoại / độ dài mật khẩu như `register` (xem Phần 24).
 
 ### `POST /api/auth/login` - Đăng nhập (Công khai)
 | Điều kiện | Mã | Thông báo |
@@ -129,10 +134,10 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | Thiếu `phone` / `type` | 400 | Số điện thoại là bắt buộc. / Loại yêu cầu OTP là bắt buộc. |
 | Số điện thoại sai định dạng Việt Nam | 400 | Số điện thoại không đúng định dạng Việt Nam. |
 | `type = REGISTER` mà số đã có tài khoản | 400 | Số điện thoại này đã được sử dụng bởi một tài khoản khác. |
-| `type = FORGOT_PASSWORD` mà số chưa có tài khoản | 404 | Không tìm thấy tài khoản nào gắn với số điện thoại này. |
-| Đã gửi OTP cho số này trong 60 giây gần đây | 429 | Vui lòng chờ ít nhất 60 giây trước khi yêu cầu mã OTP mới. |
+| Đã gửi OTP cho số này trong 60 giây gần đây (`REGISTER`) | 429 | Vui lòng chờ ít nhất 60 giây trước khi yêu cầu mã OTP mới. |
 
-- OTP có hiệu lực **5 phút**.
+- OTP có hiệu lực **5 phút**. `devOtp` chỉ có giá trị khi bật `Auth:ExposeDevOtp` ([1.6](#16-mã-otp-khi-chưa-có-cổng-sms)).
+- `type = FORGOT_PASSWORD`: luôn trả **200** cùng một câu như `forgot-password` (dù số có tài khoản hay không, dù đang trong 60 giây chờ), để không ai dò được số nào đã đăng ký.
 
 ### `POST /api/auth/verify-otp` - Xác thực OTP (Công khai)
 | Điều kiện | Mã | Thông báo |
@@ -140,11 +145,15 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | Thiếu `phone`, `otpCode`, `type` | 400 | Số điện thoại là bắt buộc. / Mã OTP là bắt buộc. / Loại OTP là bắt buộc. |
 | OTP sai, hết hạn hoặc đã dùng | 400 | Mã OTP không chính xác hoặc đã hết hạn. |
 
+- `type = FORGOT_PASSWORD`: trường `phone` nhận **số điện thoại hoặc email** đã nhập ở bước quên mật khẩu. Bước này chỉ kiểm tra mã, **không** làm mã hết hiệu lực (mã còn dùng ở `reset-password`).
+
 ### `POST /api/auth/forgot-password` - Quên mật khẩu (Công khai)
 | Điều kiện | Mã | Thông báo |
 |---|---|---|
 | Thiếu `identifier` | 400 | Số điện thoại hoặc Email là bắt buộc. |
-| Không có tài khoản khớp số điện thoại hoặc email | 404 | Không tìm thấy tài khoản nào khớp với số điện thoại hoặc email đã cung cấp. |
+| Mọi trường hợp còn lại (có hay không có tài khoản khớp số điện thoại / email, đang trong 60 giây chờ) | 200 | Nếu thông tin khớp với một tài khoản, mã OTP đặt lại mật khẩu đã được gửi về số điện thoại của tài khoản đó. Mã có hiệu lực trong 5 phút. |
+
+- Không tiết lộ tài khoản có tồn tại hay không. OTP gửi về số điện thoại của tài khoản. FE giữ lại thông tin người dùng đã nhập để dùng ở `verify-otp` / `reset-password`.
 
 ### `POST /api/auth/reset-password` - Đặt lại mật khẩu bằng OTP (Công khai)
 | Điều kiện | Mã | Thông báo |
@@ -152,9 +161,9 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | Thiếu `phone`, `otpCode`, `newPassword`, `confirmPassword` | 400 | (câu "... là bắt buộc." tương ứng) |
 | `newPassword` < 6 ký tự | 400 | Mật khẩu mới phải có ít nhất 6 ký tự. |
 | `confirmPassword` khác `newPassword` | 400 | Xác nhận mật khẩu mới không trùng khớp. |
-| OTP sai / hết hạn | 400 | Mã OTP không chính xác hoặc đã hết hạn. |
-| Không tìm thấy tài khoản | 404 | Không tìm thấy tài khoản để đặt lại mật khẩu. |
+| OTP sai / hết hạn, hoặc không có tài khoản khớp | 400 | Mã OTP không chính xác hoặc đã hết hạn. |
 
+- Trường `phone` nhận **số điện thoại hoặc email** (thông tin đã nhập ở `forgot-password`).
 - Thành công: đăng xuất mọi phiên cũ (token cũ hết hiệu lực).
 
 ### `POST /api/auth/refresh-token` - Làm mới token (Công khai)
@@ -173,10 +182,12 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | Google: token cấp cho app khác (sai `aud`, sai `iss`) | 401 | Token Google không dành cho ứng dụng này. |
 | Facebook: token sai / cấp cho app khác / không lấy được thông tin / user_id không khớp | 401 | Token Facebook không hợp lệ hoặc đã hết hạn. / Token Facebook không dành cho ứng dụng này. / Không lấy được thông tin tài khoản Facebook. / Token Facebook không hợp lệ. |
 | Không kết nối được Google / Facebook | 502 | Không kết nối được tới Google, vui lòng thử lại. / Không kết nối được tới Facebook, vui lòng thử lại. |
+| Email Google / Facebook trùng một tài khoản đăng ký thường **chưa xác thực email** | 409 | Email này đã được dùng để đăng ký tài khoản nhưng chưa được xác thực. Vui lòng đăng nhập bằng mật khẩu và xác thực email (POST /api/auth/me/email/send-otp) trước khi liên kết với Google / Facebook. |
 | Tài khoản liên kết đã bị xóa | 403 | Tài khoản liên kết đã bị xóa. |
 | Tài khoản bị khóa | 403 | Tài khoản của bạn đã bị vô hiệu hóa hoặc tạm khóa. Vui lòng liên hệ Quản trị viên để được hỗ trợ. |
 
-- Lần đầu đăng nhập tự tạo tài khoản Player (`isNewUser = true`), chưa có số điện thoại (`needsPhone = true`) và chưa có mật khẩu (`hasPassword = false`).
+- Lần đầu đăng nhập tự tạo tài khoản Player (`isNewUser = true`), chưa có số điện thoại (`needsPhone = true`) và chưa có mật khẩu (`hasPassword = false`). Email lấy từ Google (chỉ khi Google đã xác minh) / Facebook được coi là đã xác thực.
+- Email trùng tài khoản đăng ký thường **đã xác thực email**: tự liên kết vào tài khoản đó. Chưa xác thực thì từ chối (409) để chống chiếm tài khoản bằng cách đăng ký trước email của người khác.
 
 ### `POST /api/auth/me/phone` - Bổ sung số điện thoại (Đăng nhập)
 | Điều kiện | Mã | Thông báo |
@@ -187,6 +198,23 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | Tài khoản đã có số điện thoại đã xác thực | 400 | Tài khoản đã có số điện thoại đã xác thực. |
 | Số đã thuộc tài khoản khác | 400 | Số điện thoại này đã được sử dụng. |
 | OTP sai / hết hạn | 400 | Mã OTP không chính xác hoặc đã hết hạn. |
+
+### Xác thực email (Đăng nhập)
+| API | Điều kiện | Mã | Thông báo |
+|---|---|---|---|
+| `POST /api/auth/me/email/send-otp` | Tài khoản không tồn tại | 404 | Không tìm thấy thông tin tài khoản. |
+| | Email đã xác thực | 400 | Email của tài khoản đã được xác thực. |
+| | Tài khoản chưa có email thật (tài khoản Facebook không có email) | 400 | Tài khoản chưa có email hợp lệ để xác thực. |
+| | Server chưa cấu hình SMTP (và không bật `Auth:ExposeDevOtp`) | 503 | Chức năng gửi email chưa được cấu hình, vui lòng thử lại sau. |
+| | Gửi lại trong 60 giây | 429 | Vui lòng chờ ít nhất 60 giây trước khi yêu cầu mã OTP mới. |
+| | SMTP lỗi | 502 | Không gửi được email, vui lòng thử lại sau. |
+| `POST /api/auth/me/email/verify` `{ otpCode }` | Thiếu mã | 400 | Vui lòng nhập mã OTP. |
+| | Email đã xác thực | 400 | Email của tài khoản đã được xác thực. |
+| | Mã sai / hết hạn (10 phút) | 400 | Mã OTP không chính xác hoặc đã hết hạn. |
+
+- Mã 6 số, hiệu lực **10 phút**, gửi về email của tài khoản (message trả email đã che, vd `n******@gmail.com`).
+- Cấu hình gửi email (biến môi trường): `Email__SmtpHost`, `Email__SmtpPort` (mặc định 587), `Email__SmtpUser`, `Email__SmtpPassword`, `Email__FromAddress`, `Email__FromName`, `Email__EnableSsl` (mặc định true).
+- `login`, `GET /api/auth/me` trả thêm `isEmailVerified`. Admin đổi email của tài khoản thì email về lại trạng thái chưa xác thực.
 
 ### `POST /api/auth/set-password` - Đặt mật khẩu lần đầu (Đăng nhập)
 | Điều kiện | Mã | Thông báo |
@@ -211,10 +239,12 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | API | Điều kiện | Mã | Thông báo |
 |---|---|---|---|
 | `GET /api/auth/me`, `PUT /api/auth/me` | Tài khoản không tồn tại | 404 | Không tìm thấy thông tin tài khoản. |
+| `PUT /api/auth/me` | `fullName` có gửi mà trống / > 100 ký tự | 400 | Họ và tên không được để trống. / Họ và tên tối đa 100 ký tự. |
+| | `avatarUrl` không phải link http/https (gửi chuỗi rỗng = xóa ảnh) | 400 | Link ảnh đại diện không hợp lệ (phải là link http/https). |
 | `POST /api/auth/me/avatar` | Luật upload ảnh ([1.5](#15-upload-ảnh-avatar-logo-đội-ảnh-bài-viết-ảnh-cơ-sở-ảnh-cccd)) | 400 / 500 | |
 | `POST /api/auth/logout` | Không có điều kiện riêng; thu hồi refresh token và mọi token đang dùng | | |
 
-- `PUT /api/auth/me` chỉ sửa `fullName`, `avatarUrl`; không kiểm tra độ dài.
+- `PUT /api/auth/me` chỉ sửa `fullName`, `avatarUrl`.
 
 ### `DELETE /api/auth/me` - Tự xóa tài khoản (Đăng nhập)
 | Điều kiện | Mã | Thông báo |
@@ -242,10 +272,19 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | API | Điều kiện | Mã | Thông báo |
 |---|---|---|---|
 | `GET /admin/by-phone` | `phone` trống | 400 | Số điện thoại không được để trống |
-| `GET /{id}`, `PUT /{id}`, `DELETE /{id}`, `PATCH /{id}/toggle-status` | Không tìm thấy | 404 | Account not found |
-| `POST /api/accounts` | Trùng username | 400 | Username already exists |
-| `POST`, `PUT` | Role không hợp lệ | 400 | Invalid role |
-| `PUT /{id}` | Username trùng tài khoản khác | 400 | Username already in use |
+| `GET /{id}`, `PUT /{id}`, `DELETE /{id}`, `PATCH /{id}/toggle-status` | Không tìm thấy | 404 | Không tìm thấy tài khoản |
+| `POST /api/accounts` | Body rỗng | 400 | Dữ liệu tài khoản không hợp lệ |
+| `POST`, `PUT` | Định dạng username / số điện thoại / email / họ tên / mật khẩu (`PUT`: chỉ kiểm trường có gửi; `POST`: mật khẩu bỏ trống thì hệ thống tự sinh) | 400 | (giống hệt `register`) |
+| | Trùng username / số điện thoại / email với tài khoản khác | 400 | Tên đăng nhập đã tồn tại. / Số điện thoại này đã được sử dụng. / Email này đã được sử dụng. |
+| | Điểm Fair Play ngoài 0-100 | 400 | Điểm Fair Play phải từ 0 đến 100 |
+| | `avatarUrl` không phải link http/https | 400 | Link ảnh đại diện không hợp lệ (phải là link http/https). |
+| | Role không hợp lệ | 400 | Vai trò không hợp lệ |
+| `DELETE /{id}` | Đã xóa trước đó | 400 | Tài khoản đã bị xóa trước đó |
+| | Ví còn số dư / tiền đang giữ | 400 | Ví của tài khoản vẫn còn số dư hoặc tiền đang giữ, hãy xử lý ví trước khi xóa tài khoản |
+| | Đang sở hữu cơ sở | 400 | Tài khoản đang sở hữu cơ sở thể thao, hãy đóng hoặc chuyển cơ sở trước khi xóa tài khoản |
+
+- `PUT`: đổi mật khẩu hoặc khóa tài khoản thì đăng xuất mọi phiên đang dùng; đổi số điện thoại / email thì trạng thái xác thực tương ứng về `false`.
+- `DELETE` là **xóa mềm** (giữ lịch sử đặt sân, giao dịch), tài khoản không đăng nhập được nữa.
 
 ---
 
@@ -294,7 +333,7 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | `sortBy` không thuộc `distance, price_asc, price_desc, rating, newest` | 400 | sortBy chỉ nhận: distance, price_asc, price_desc, rating, newest |
 | `sortBy = distance` mà không có vị trí | 400 | Sắp xếp theo khoảng cách cần truyền vị trí lat/lng |
 
-- Chỉ trả cơ sở công khai ([1.6](#16-luật-hiển-thị--nhận-đặt-dùng-chung)).
+- Chỉ trả cơ sở công khai ([1.7](#17-luật-hiển-thị--nhận-đặt-dùng-chung)).
 
 ### `GET /api/v1/facilities/{id}` - Chi tiết (Công khai)
 | Điều kiện | Mã | Thông báo |
@@ -472,7 +511,7 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | Ca đã qua giờ bắt đầu | 400 | Ca sân ({HH:mm} - {HH:mm} ngày {dd/MM/yyyy}) đã qua giờ bắt đầu, không thể đặt |
 | Ca không còn trống (đã đặt, bảo trì, đang giữ) | 400 | Ca sân (...) đã có người đặt hoặc đang bảo trì |
 | Giá ca ≤ 0 trong DB | 400 | Giá ca sân trong hệ thống không hợp lệ |
-| Sân con / cơ sở không nhận đặt ([1.6](#16-luật-hiển-thị--nhận-đặt-dùng-chung)) | 400 | Sân này hiện đang tạm ngưng nhận đặt (sân con hoặc cơ sở đang bảo trì / ngưng hoạt động) |
+| Sân con / cơ sở không nhận đặt ([1.7](#17-luật-hiển-thị--nhận-đặt-dùng-chung)) | 400 | Sân này hiện đang tạm ngưng nhận đặt (sân con hoặc cơ sở đang bảo trì / ngưng hoạt động) |
 | *(Chia tiền)* Có người được mời không tồn tại / bị khóa | 400 | Một hoặc nhiều người chơi được mời góp tiền không tồn tại hoặc tài khoản đang bị khóa |
 | Số dư khả dụng không đủ | 400 | Số dư không đủ để thanh toán {n} ca sân (Cần {x}đ, số dư hiện tại {y}đ) / *(chia tiền)* Số dư không đủ để trả phần của bạn ({x}đ, số dư hiện tại {y}đ) |
 
@@ -547,6 +586,7 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | `POST /owner/{id}/cancel` | Không tồn tại / không phải cơ sở của mình / đã hủy | 404 / 403 / 400 | Không tìm thấy đơn đặt sân / Bạn không có quyền hủy đơn đặt sân của cơ sở khác / Đơn đặt sân này đã được hủy trước đó |
 | `POST /owner/{id}/check-in` (điểm danh thủ công) | Không tồn tại / không phải cơ sở của mình | 404 / 403 | Không tìm thấy đơn đặt sân / Bạn không có quyền điểm danh đơn đặt sân của cơ sở khác |
 | | Đơn đã hủy / chia tiền chưa đủ | 400 | Đơn đặt sân đã bị hủy, không thể điểm danh / Đơn chia tiền chưa góp đủ, chưa thể check-in |
+| | Ngoài khung giờ (giống quét QR: từ 1 tiếng trước giờ chơi tới khi hết ca) | 400 | Chưa tới giờ check-in. Chỉ được check-in từ {HH:mm dd/MM/yyyy} (trước giờ chơi 60 phút). / Ca chơi đã kết thúc, không thể check-in. |
 | | `participantUserId` không có trong đơn | 404 | Người chơi này không nằm trong danh sách tham gia đơn đặt sân |
 
 - Chủ sân hủy đơn → **luôn hoàn 100%** cho khách (bất kể còn bao lâu tới giờ chơi). Đơn của kèo LFG thì hủy luôn kèo và hoàn cho người tham gia.
@@ -772,6 +812,7 @@ Hệ thống tự đặt sân cho chủ kèo (gọi luồng đặt sân ở [m�
 | Điều kiện | Mã | Thông báo |
 |---|---|---|
 | Tên trống | 400 | Tên đội không được để trống. |
+| Tên > 100 / mô tả > 1000 ký tự | 400 | Tên đội tối đa 100 ký tự. / Mô tả tối đa 1000 ký tự. |
 | Người tạo không tồn tại | 404 | Người dùng không tồn tại. |
 | Số người được mời + đội trưởng > 20 | 400 | Đội chỉ được tối đa 20 thành viên (bao gồm đội trưởng). |
 
@@ -1184,9 +1225,10 @@ Luật chung: điểm không âm; mỗi hiệp / ván phải có bên thắng (v
 | Giới hạn | Giá trị |
 |---|---|
 | Username | 3-30 ký tự, `a-z A-Z 0-9 . _` |
+| Họ tên | không trống, tối đa 100 ký tự |
 | Mật khẩu | tối thiểu 6 ký tự |
 | Số điện thoại Việt Nam | `0` + (3/5/7/8/9) + 8 số; chấp nhận `+84`/`84`, dấu cách, `-`, `.` |
-| OTP | hiệu lực 5 phút, gửi lại sau 60 giây |
+| OTP số điện thoại / email | hiệu lực 5 phút / 10 phút, gửi lại sau 60 giây |
 | Access token / refresh token | 7 ngày / 7 ngày, refresh dùng 1 lần |
 | Ảnh upload | ≤ 5MB, JPG / PNG / WEBP |
 | Ảnh cơ sở | ≤ 10 ảnh |
@@ -1221,13 +1263,20 @@ Luật chung: điểm không âm; mỗi hiệp / ván phải có bên thắng (v
 
 ## 24. Những chỗ kiểm tra còn lỏng (nên bổ sung)
 
-Phát hiện khi rà code để viết tài liệu này. Chưa sửa, liệt kê để nhóm quyết định:
+Các mục phát hiện khi rà code đã được sửa ở branch `feature/SCRUM-32-Validation-Hardening`:
 
-1. **Điểm danh thủ công không giới hạn giờ:** `POST /api/v1/bookings/owner/{id}/check-in` không áp khung "1 tiếng trước giờ chơi tới hết ca" như khi quét QR. Chủ sân có thể điểm danh đơn của ngày khác.
-2. **`register-admin` kiểm tra lỏng:** không kiểm tra định dạng username / email / số điện thoại / độ dài mật khẩu, và so trùng email có phân biệt hoa thường (khác `register`).
-3. **Email không được xác thực:** đăng ký chỉ kiểm tra định dạng, không gửi mã / link xác nhận email.
-4. **API `/api/accounts` của Admin:** thông báo tiếng Anh (`Account not found`, `Username already exists`...), không kiểm tra định dạng dữ liệu như `register`.
-5. **Lộ lỗi kỹ thuật ở lỗi 500:** một số API trả `"Lỗi hệ thống: " + ex.Message` hoặc nguyên `ex.Message` (đặt sân, hủy đơn, walk-in, khiếu nại, đội, giải đấu). Nên đổi sang câu chung và ghi log như các API khác.
-6. **`PUT /api/auth/me`:** không giới hạn độ dài `fullName`, không kiểm tra `avatarUrl` là link hợp lệ.
-7. **Quên mật khẩu báo 404 khi không có tài khoản:** người ngoài có thể dò email / số điện thoại nào đã đăng ký.
-8. **Tạo đội không giới hạn độ dài:** `POST /api/v1/teams` không giới hạn độ dài tên / mô tả (chỉ `PUT` mới giới hạn 100 / 1000 ký tự).
+| Vấn đề | Cách sửa |
+|---|---|
+| Mã OTP trả thẳng trong response (`devOtp`) trên mọi môi trường, ai biết số điện thoại / email của người khác cũng đặt lại được mật khẩu của họ | Chỉ trả khi bật `Auth:ExposeDevOtp` (chỉ Development) |
+| Quên mật khẩu báo 404 khi không có tài khoản (dò được số / email đã đăng ký) | Luôn trả 200 cùng một câu |
+| `verify-otp` làm mã quên mật khẩu hết hiệu lực, `reset-password` sau đó luôn báo sai mã | `verify-otp` chỉ kiểm tra mã quên mật khẩu, không tiêu mã |
+| Email không được xác thực; đăng nhập Google / Facebook tự liên kết vào tài khoản có email trùng (chiếm được tài khoản bằng cách đăng ký trước email của người khác) | Thêm xác thực email bằng OTP (`isEmailVerified`); chỉ tự liên kết với tài khoản đã xác thực email |
+| Điểm danh thủ công không giới hạn giờ | Áp cùng khung giờ với quét QR |
+| `register-admin` và API `/api/accounts` của Admin kiểm tra lỏng, thông báo tiếng Anh, `DELETE` xóa hẳn | Dùng chung luật với `register`, thông báo tiếng Việt, xóa mềm |
+| Lỗi 500 trả nguyên nội dung exception | Trả câu chung, ghi log |
+| `PUT /api/auth/me` không giới hạn họ tên, không kiểm tra link ảnh | Họ tên ≤ 100 ký tự, ảnh phải là link http/https |
+| Tạo đội không giới hạn độ dài | Tên ≤ 100, mô tả ≤ 1000 ký tự |
+
+Còn lại:
+1. **Chưa có cổng SMS:** OTP số điện thoại chưa thật sự được gửi. Khi `Auth:ExposeDevOtp` tắt (server thật), chức năng quên mật khẩu và xác thực số điện thoại chưa dùng được cho tới khi tích hợp nhà cung cấp SMS.
+2. **Gửi email cần cấu hình SMTP** (`Email__...`), chưa cấu hình thì `me/email/send-otp` trả 503.

@@ -26,6 +26,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<LoginResponse?>> LoginWithFacebookAsync(SocialLoginRequest request);
         Task<ApiResponse<object?>> AddPhoneAsync(Guid userId, AddPhoneRequest request);
         Task<ApiResponse<object?>> SetPasswordAsync(Guid userId, SetPasswordRequest request);
+        Task<ApiResponse<object?>> SendEmailOtpAsync(Guid userId);
+        Task<ApiResponse<object?>> VerifyEmailAsync(Guid userId, VerifyEmailRequest request);
     }
 }
 
