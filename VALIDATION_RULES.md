@@ -444,7 +444,7 @@ Tài liệu liệt kê **toàn bộ** những gì hệ thống kiểm tra: kiể
 | Giờ ngoài 00:00 - 24:00 / mở ≥ đóng | 400 | Giờ mở / đóng cửa phải nằm trong khoảng 00:00 - 24:00 / OpenTime phải nhỏ hơn CloseTime |
 | Khoảng giờ mở cửa ngắn hơn 1 ca | 400 | Khoảng giờ mở cửa ngắn hơn thời lượng 1 ca |
 | Tổng số ca sinh ra > 5000 | 400 | Mỗi lần chỉ được sinh tối đa 5000 ca, hãy chia nhỏ khoảng ngày |
-| Bảng giá (`priceRules`): giờ sai / giá sai / thứ ngoài 0-6 | 400 | Khung giờ của bảng giá không hợp lệ (...) / Giá trong bảng giá phải lớn hơn 0 và không vượt quá 100,000,000đ / Thứ trong bảng giá chỉ nhận 0 (Chủ nhật) đến 6 (Thứ 7) |
+| Bảng giá (`priceRules`): giờ sai / giá sai / thứ ngoài 0-6 | 400 | Khung giờ của bảng giá không hợp lệ (StartTime phải trước EndTime, trong khoảng 00:00 - 24:00) / Giá trong bảng giá phải lớn hơn 0 và không vượt quá 100,000,000đ / Thứ trong bảng giá chỉ nhận 0 (Chủ nhật) đến 6 (Thứ 7) |
 | Đang có request sinh ca khác cho cùng sân | 409 | Đang có thao tác sinh ca khác cho sân này, vui lòng thử lại |
 
 - Bỏ trống thời lượng = thời lượng mặc định của môn; bỏ trống giờ = giờ mở cửa cơ sở; bỏ trống giá = giá mặc định sân con.
@@ -637,7 +637,7 @@ Nhận cả 3 loại vé: đặt sân, kèo LFG, giải đấu.
 | Đã chấm người này trong cùng trận (`contextId`) | 409 | Bạn đã đánh giá người chơi này trong trận này rồi. |
 | Hai người không cùng check-in trong trận đó (`contextId` = id kèo LFG hoặc id đơn đặt sân) | 403 | Chỉ những người cùng Check-in tại sân mới được đánh giá thái độ nhau! |
 
-- Điểm Fair Play (0-100) = trung bình số sao × 20 (chưa có đánh giá = 100), cộng / trừ các lần Admin điều chỉnh.
+- Điểm Fair Play = trung bình số sao × 20 (chưa có đánh giá = 100), cộng / trừ các lần Admin điều chỉnh, kết quả luôn giới hạn trong 0-100 (làm tròn 2 chữ số). Đánh giá bị Admin ẩn không được tính.
 
 ---
 
@@ -671,7 +671,7 @@ Nhận cả 3 loại vé: đặt sân, kèo LFG, giải đấu.
 | Tất cả | Đánh giá không tồn tại / không thuộc cơ sở của mình | 404 / 403 | Không tìm thấy đánh giá. / Bạn chỉ có thể phản hồi đánh giá thuộc cơ sở của mình. |
 | `POST .../reply` | Đã phản hồi rồi | 409 | Bạn đã phản hồi đánh giá này. Vui lòng dùng chức năng sửa phản hồi. |
 | `POST`, `PUT .../reply` | Nội dung trống / > 1000 ký tự | 400 | Vui lòng nhập nội dung phản hồi. / Nội dung phản hồi tối đa 1000 ký tự. |
-| `PUT`, `DELETE .../reply` | Chưa có phản hồi | 404 | Đánh giá này chưa có phản hồi để sửa. / ... để xóa. |
+| `PUT`, `DELETE .../reply` | Chưa có phản hồi | 404 | Đánh giá này chưa có phản hồi để sửa. / Đánh giá này chưa có phản hồi để xóa. |
 | `GET /owner/facility-reviews`, `/statistics` | `rating` ngoài 1-5 | 400 | Số sao lọc phải từ 1 đến 5. |
 | | Lọc theo cơ sở không phải của mình | 404 / 403 | Không tìm thấy cơ sở thể thao. / Bạn không có quyền quản lý cơ sở này. |
 
@@ -785,7 +785,9 @@ Hệ thống tự đặt sân cho chủ kèo (gọi luồng đặt sân ở [m�
 | Đã check-in | 400 | Bạn đã check-in, không thể rời kèo. |
 | Trong vòng 2 tiếng trước giờ chơi | 400 | Không thể rời kèo trong vòng 2 tiếng trước giờ chơi. |
 
-- Rời kèo hợp lệ: hoàn lại phần tiền đã tạm giữ.
+- Rời kèo hợp lệ: hoàn lại phần tiền đã tạm giữ về ví người đó.
+- Đang chờ chủ kèo duyệt mà rời (rút yêu cầu): chưa bị trừ tiền nên không có gì để hoàn; cả nhóm đi cùng rút theo.
+- Người được trả hộ tự rời: phần tiền đó hoàn về người đã trả hộ. Người trả hộ rời: những người được trả hộ cũng rời theo.
 
 ### Vé & danh sách kèo
 | API | Điều kiện | Mã | Thông báo |
@@ -893,7 +895,7 @@ Hệ thống tự đặt sân cho chủ kèo (gọi luồng đặt sân ở [m�
 | | Đội không tồn tại / bị khóa | 404 / 403 | Đội được chọn không tồn tại. / Đội của bạn đang bị Quản trị viên khóa, không thể đăng ký giải đấu. Lý do: ... |
 | | Người gọi không thuộc đội | 403 | Bạn không phải là đội trưởng hoặc thành viên của đội này, không thể đại diện đội đăng ký! |
 | | Số thành viên đội ngoài giới hạn của bảng / của môn | 400 | Đội '{tên}' mới có {n} thành viên, bảng đấu {môn} này yêu cầu tối thiểu {m} thành viên mỗi đội. / Đội '{tên}' có {n} thành viên, vượt quá tối đa {m} thành viên mỗi đội của bảng đấu này. |
-| | Đã đăng ký (cá nhân / đội) | 400 | Bạn đã đăng ký tham gia bảng đấu này rồi! / Đội '{tên}' đã đăng ký tham gia bảng đấu này rồi! |
+| | Đã đăng ký (cá nhân / đội) | 400 | Bạn đã đăng ký tham gia bảng đấu này rồi! / Đội '{tên}' đã đăng ký tham gia bảng đấu này rồi! / Đội đã đăng ký tham gia bảng đấu này rồi! (khi kiểm tra lại lúc nhiều người đăng ký cùng lúc) |
 | | Bảng đủ người / đủ đội | 400 | Bảng đấu đã đủ số lượng {người/đội} đăng ký tối đa! |
 | | Không đủ tiền lệ phí | 400 | Số dư ví không đủ. Cần {x} VNĐ nhưng số dư hiện tại là {y} VNĐ. |
 | `POST /{id}/cancel` (rút lui) | Chưa đăng ký | 404 | Không tìm thấy thông tin đăng ký giải đấu của bạn. |
@@ -928,6 +930,11 @@ Hệ thống tự đặt sân cho chủ kèo (gọi luồng đặt sân ở [m�
 | | Đã có người đăng ký | 400 | Giải đã có người đăng ký. Hãy hủy giải (hoàn lệ phí cho người chơi) trước khi xóa. |
 
 - Hủy giải: hoàn lệ phí cho mọi người, trả quỹ thưởng chưa dùng, trả các ca sân đang giữ.
+
+**Chốt tiền khi bảng đấu kết thúc** (nhập điểm trận chung kết):
+- Giải Nhất trả cho đội / VĐV thắng chung kết, giải Nhì trả cho bên thua chung kết, lấy từ quỹ thưởng chủ sân đã giữ khi tạo giải. Đấu đội: chia đều cho các thành viên của đội (làm tròn 2 chữ số). Mỗi giải chỉ trả 1 lần.
+- Các giải khác (vd giải Ba) **không** được trả tự động; phần quỹ thưởng chưa dùng trả lại vào số dư của chủ sân.
+- Lệ phí đang giữ của người chơi chuyển toàn bộ cho chủ sân (không trừ phí nền tảng, khác với tiền đặt sân).
 
 ### Giữ khung giờ sân cho giải (Owner, Admin)
 | API | Điều kiện | Mã | Thông báo |
@@ -1217,6 +1224,8 @@ Luật chung: điểm không âm; mỗi hiệp / ván phải có bên thắng (v
 | Chuyển tiền kèo cho chủ kèo | 5 phút | Sau giờ chơi + **2 giờ** chờ (`Lfg:EscrowReleaseGraceHours`): chuyển tiền tạm giữ của người không check-in cho chủ kèo. Đang có khiếu nại mở về kèo / đơn thì giữ tiền tới khi xử lý xong. |
 | Nhắc lịch | 5 phút | Gửi thông báo trước giờ chơi **120 phút**. |
 | Gửi thông báo hẹn giờ | 60 giây | Gửi các đợt thông báo Admin đã hẹn giờ. |
+
+Không chạy theo lịch nhưng tự động khi nhập điểm trận chung kết: trả giải Nhất / Nhì, chuyển lệ phí cho chủ sân, trả lại quỹ thưởng thừa ([mục 13](#13-giải-đấu--trận-đấu)).
 
 ---
 
