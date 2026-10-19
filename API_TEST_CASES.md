@@ -436,10 +436,11 @@
 
 | Test Case ID | Mục tiêu Test (Scenario) | Loại Test | Input Data | Kết quả mong đợi (Expected Output) | Trạng thái |
 |---|---|---|---|---|---|
-| `TC_WAL_DEP_01` | Nạp tiền thành công | Positive | `amount: 500000` | HTTP 200 OK. Số dư `balance` tăng đúng 500,000đ. Tạo bản ghi giao dịch `DEPOSIT`. | |
-| `TC_WAL_DEP_02` | Nạp số tiền <= 0 | Negative | `amount: 0` hoặc `amount: -10000` | HTTP 400 Bad Request. `message: "Số tiền nạp phải lớn hơn 0"`. | |
-| `TC_WAL_DEP_03` | Nạp số tiền quá nhỏ (< 10,000đ) | Business Rule | `amount: 5000` | HTTP 400 Bad Request. `message: "Số tiền nạp tối thiểu là 10,000 VNĐ"`. | |
-| `TC_WAL_DEP_04` | Nạp giả lập khi tắt cấu hình | Security | Server không bật `Wallet:AllowMockDeposit`, `useMock: true` | HTTP 503. `message: "Chức năng nạp tiền tạm thời chưa sẵn sàng"`. Số dư không đổi. | |
+| `TC_WAL_DEP_01` | Tạo lệnh nạp tiền | Positive | `amount: 500000` | HTTP 201. Trả `orderCode`, `checkoutUrl`, `qrCode`, trạng thái `PENDING_PAYMENT`. Số dư chưa đổi cho tới khi PayOS gọi webhook. | |
+| `TC_WAL_DEP_02` | Nạp số tiền <= 0 hoặc không phải số nguyên | Negative | `amount: 0`, `amount: -10000`, `amount: 100000.5` | HTTP 400 Bad Request. `message: "Số tiền nạp phải là số nguyên từ 10,000đ đến 50,000,000đ"`. | |
+| `TC_WAL_DEP_03` | Nạp ngoài khoảng cho phép | Business Rule | `amount: 5000` hoặc `amount: 60000000` | HTTP 400 Bad Request. `message: "Số tiền nạp phải là số nguyên từ 10,000đ đến 50,000,000đ"`. | |
+| `TC_WAL_DEP_04` | Nạp khi server chưa cấu hình PayOS | Negative | Thiếu `PayOS__ClientId` / `ApiKey` / `ChecksumKey` | HTTP 503. `message: "Chức năng nạp tiền tạm thời chưa sẵn sàng"`. Số dư không đổi. | |
+| `TC_WAL_DEP_05` | Webhook PayOS xác nhận thanh toán | Positive | PayOS gọi webhook đúng chữ ký, đúng số tiền | Số dư tăng đúng số tiền, lệnh nạp `SUCCESS`; webhook gửi lại lần 2 không cộng thêm. | |
 
 ---
 

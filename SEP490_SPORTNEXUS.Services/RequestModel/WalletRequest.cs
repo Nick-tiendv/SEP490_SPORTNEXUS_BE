@@ -4,9 +4,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 {
     public class DepositRequest
     {
+        /// <summary>Số tiền nạp (số nguyên, 10.000đ - 50.000.000đ), thanh toán thật qua PayOS</summary>
         public decimal Amount { get; set; }
-        /// <summary>true: nạp giả lập (chỉ dùng cho môi trường test, chỉ chạy khi cấu hình Wallet:AllowMockDeposit = true)</summary>
-        public bool UseMock { get; set; }
     }
 
     public class WalletTransactionFilterRequest

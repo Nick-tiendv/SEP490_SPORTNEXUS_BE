@@ -48,8 +48,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Nạp tiền: có cấu hình PayOS thì trả về link / mã VietQR (tiền vào ví khi chuyển khoản xong);
-        /// chưa cấu hình hoặc useMock = true thì nạp giả lập (môi trường test)
+        /// Nạp tiền thật qua PayOS: trả về link / mã VietQR, tiền vào ví khi chuyển khoản xong (PayOS gọi webhook).
+        /// Chưa cấu hình PayOS thì trả 503
         /// </summary>
         [HttpPost("deposit")]
         public async Task<IActionResult> Deposit([FromBody] DepositRequest request)
