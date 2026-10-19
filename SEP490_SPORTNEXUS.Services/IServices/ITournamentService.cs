@@ -19,7 +19,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         // General & Player Flow
         Task<ApiResponse<object?>> GetTournamentsAsync(Guid? facilityId = null, Guid? categoryId = null, string? status = null);
         Task<ApiResponse<object?>> GetTournamentDetailAsync(Guid tournamentId);
-        Task<ApiResponse<object?>> GetTournamentParticipantsAsync(Guid tournamentId, Guid? currentUserId = null);
+        Task<ApiResponse<object?>> GetTournamentParticipantsAsync(Guid tournamentId, Guid? currentUserId = null, bool isAdmin = false);
         Task<ApiResponse<object?>> RegisterTournamentAsync(Guid userId, Guid tournamentId, Guid? teamId);
         Task<ApiResponse<object?>> GetQrTicketAsync(Guid userId, Guid tournamentId);
         Task<ApiResponse<object?>> CancelRegistrationAsync(Guid userId, Guid tournamentId);
@@ -27,7 +27,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
 
         // Match & Bracket
         Task<ApiResponse<object?>> GetBracketAsync(Guid tournamentId);
-        Task<ApiResponse<object?>> GetMatchDetailAsync(Guid matchId);
+        Task<ApiResponse<object?>> GetMatchDetailAsync(Guid matchId, Guid? currentUserId = null, bool isAdmin = false);
         Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin = false);
         Task<ApiResponse<object?>> AssignMatchCourtAsync(Guid ownerId, Guid matchId, Guid courtSlotId, bool isAdmin = false);
         Task<ApiResponse<object?>> CancelTournamentAsync(Guid actorId, Guid tournamentId, string? reason, bool isAdmin = false);

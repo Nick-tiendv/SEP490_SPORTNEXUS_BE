@@ -10,8 +10,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     {
         Task<ApiResponse<TeamResponse>> CreateTeamAsync(Guid creatorUserId, CreateTeamRequest request);
         Task<ApiResponse<IEnumerable<TeamResponse>>> GetMyTeamsAsync(Guid userId);
-        Task<ApiResponse<TeamResponse>> GetTeamDetailAsync(Guid teamId);
-        Task<ApiResponse<IEnumerable<TeamMemberResponse>>> GetTeamMembersAsync(Guid teamId);
+        Task<ApiResponse<TeamResponse>> GetTeamDetailAsync(Guid teamId, Guid? viewerId = null, bool isAdmin = false);
+        Task<ApiResponse<IEnumerable<TeamMemberResponse>>> GetTeamMembersAsync(Guid teamId, Guid? viewerId = null, bool isAdmin = false);
         Task<ApiResponse<object?>> RemoveTeamMemberAsync(Guid captainUserId, Guid teamId, Guid accountId);
         Task<ApiResponse<object?>> LeaveTeamAsync(Guid userId, Guid teamId);
         Task<ApiResponse<TeamResponse>> UpdateTeamAsync(Guid captainUserId, Guid teamId, UpdateTeamRequest request);

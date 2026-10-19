@@ -1,0 +1,8 @@
+**/bin/
+**/obj/
+.git/
+.vs/
+.claude/
+**/appsettings.Local.json
+*.xlsx
+*.csv

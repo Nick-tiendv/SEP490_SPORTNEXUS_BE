@@ -58,15 +58,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>
         /// Nạp tiền. Có cấu hình PayOS: tạo giao dịch "chờ thanh toán" và trả link / mã VietQR, tiền vào ví khi PayOS gọi webhook.
-        /// Chưa cấu hình PayOS hoặc gửi useMock = true (môi trường test): nạp giả lập, cộng tiền ngay.
-        /// Tắt nạp giả lập bằng Wallet:AllowMockDeposit = false
+        /// Nạp giả lập (cộng tiền ngay, khi chưa cấu hình PayOS hoặc gửi useMock = true) chỉ chạy khi bật rõ ràng
+        /// Wallet:AllowMockDeposit = true (mặc định TẮT để production không bị tạo tiền ảo)
         /// </summary>
         public async Task<ApiResponse<object?>> DepositAsync(Guid userId, DepositRequest request)
         {
             if (request == null || request.Amount < MinDeposit || request.Amount > MaxDeposit || request.Amount != Math.Floor(request.Amount))
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"Số tiền nạp phải là số nguyên từ {MinDeposit:N0}đ đến {MaxDeposit:N0}đ", Data = null };
 
-            bool allowMock = !string.Equals(_configuration["Wallet:AllowMockDeposit"], "false", StringComparison.OrdinalIgnoreCase);
+            bool allowMock = string.Equals(_configuration["Wallet:AllowMockDeposit"], "true", StringComparison.OrdinalIgnoreCase);
             if (!_payOs.IsConfigured || request.UseMock)
             {
                 if (!allowMock)

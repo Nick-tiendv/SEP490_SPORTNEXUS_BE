@@ -361,3 +361,6 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Secret cấu hình trên máy dev (chuỗi kết nối DB, JWT key)
+appsettings.Local.json

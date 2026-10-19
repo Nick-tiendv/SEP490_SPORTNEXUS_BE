@@ -113,7 +113,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 // Tài khoản không tìm thấy, bị khóa hoặc là chính đội trưởng sẽ bị bỏ qua
                 bool hasSkipped = requestedIds.Any(id => found.All(a => a.Id != id))
                     || cleanPhones.Any(ph => found.All(a => a.Phone != ph));
-                var res = await GetTeamDetailAsync(team.Id);
+                var res = await GetTeamDetailAsync(team.Id, creatorUserId);
                 res.StatusCode = 201;
                 res.Message = inviteeIds.Count == 0
                     ? (hasSkipped ? "Tạo đội thành công. Không có tài khoản hợp lệ nào để gửi lời mời." : "Tạo đội thành công.")
@@ -174,7 +174,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<TeamResponse>> GetTeamDetailAsync(Guid teamId)
+        /// <summary>Số điện thoại thành viên chỉ hiện cho người trong đội (đội trưởng / thành viên) và Admin</summary>
+        private static bool CanSeeTeamContacts(Team team, Guid? viewerId, bool isAdmin) =>
+            isAdmin || (viewerId.HasValue && (team.CreatedById == viewerId.Value || team.Members.Any(m => m.AccountId == viewerId.Value && !m.IsDeleted)));
+
+        public async Task<ApiResponse<TeamResponse>> GetTeamDetailAsync(Guid teamId, Guid? viewerId = null, bool isAdmin = false)
         {
             try
             {
@@ -185,6 +189,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (team == null)
                     return new ApiResponse<TeamResponse> { StatusCode = 404, Message = "Đội không tồn tại." };
+                bool seeContacts = CanSeeTeamContacts(team, viewerId, isAdmin);
 
                 var response = new TeamResponse
                 {
@@ -201,7 +206,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     {
                         AccountId = m.AccountId,
                         FullName = m.Account?.FullName ?? "",
-                        Phone = m.Account?.Phone,
+                        Phone = seeContacts ? m.Account?.Phone : null,
                         AvatarUrl = m.Account?.AvatarUrl,
                         JoinedAt = m.JoinedAt
                     }).ToList()
@@ -215,7 +220,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<IEnumerable<TeamMemberResponse>>> GetTeamMembersAsync(Guid teamId)
+        public async Task<ApiResponse<IEnumerable<TeamMemberResponse>>> GetTeamMembersAsync(Guid teamId, Guid? viewerId = null, bool isAdmin = false)
         {
             try
             {
@@ -225,12 +230,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (team == null)
                     return new ApiResponse<IEnumerable<TeamMemberResponse>> { StatusCode = 404, Message = "Đội không tồn tại." };
+                bool seeContacts = CanSeeTeamContacts(team, viewerId, isAdmin);
 
                 var members = team.Members.Select(m => new TeamMemberResponse
                 {
                     AccountId = m.AccountId,
                     FullName = m.Account?.FullName ?? "",
-                    Phone = m.Account?.Phone,
+                    Phone = seeContacts ? m.Account?.Phone : null,
                     AvatarUrl = m.Account?.AvatarUrl,
                     JoinedAt = m.JoinedAt
                 }).ToList();
@@ -332,7 +338,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             await _context.SaveChangesAsync();
 
-            var res = await GetTeamDetailAsync(teamId);
+            var res = await GetTeamDetailAsync(teamId, captainUserId);
             res.Message = "Cập nhật thông tin đội thành công.";
             return res;
         }
@@ -395,7 +401,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             await NotifySafelyAsync(request.NewCaptainId, "Bạn đã trở thành đội trưởng", $"Bạn đã được chuyển giao quyền đội trưởng của đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
 
-            var res = await GetTeamDetailAsync(teamId);
+            var res = await GetTeamDetailAsync(teamId, captainUserId);
             res.Message = "Chuyển quyền đội trưởng thành công.";
             return res;
         }
@@ -431,7 +437,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             team.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
-            var res = await GetTeamDetailAsync(teamId);
+            var res = await GetTeamDetailAsync(teamId, captainUserId);
             res.Message = "Cập nhật logo đội thành công.";
             return res;
         }
@@ -624,7 +630,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var inviteeName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
             await NotifySafelyAsync(team.CreatedById, "Lời mời đã được chấp nhận", $"{inviteeName} đã tham gia đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
 
-            var res = await GetTeamDetailAsync(team.Id);
+            var res = await GetTeamDetailAsync(team.Id, userId);
             res.Message = $"Bạn đã tham gia đội \"{team.Name}\".";
             return res;
         }

@@ -992,7 +992,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private (string token, int expiresInSeconds) GenerateJwtToken(Account account)
         {
-            var jwtKey = _configuration["Jwt:Key"] ?? "SportNexus_Super_Secret_Key_SEP490_FPTU_2026_Secure_JWT_Key_!@#$%";
+            var jwtKey = _configuration["Jwt:Key"] ?? throw new InvalidOperationException("Thiếu cấu hình Jwt:Key");
             var jwtIssuer = _configuration["Jwt:Issuer"] ?? "SportNexusAPI";
             var jwtAudience = _configuration["Jwt:Audience"] ?? "SportNexusClients";
             var expireDays = 7;

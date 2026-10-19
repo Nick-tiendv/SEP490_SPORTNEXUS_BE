@@ -26,12 +26,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _logger = logger;
         }
 
-        public async Task<ApiResponse<object?>> ScanQrCodeAsync(Guid facilityId, string qrCode)
+        /// <summary>Được check-in từ trước giờ chơi khoảng này cho tới khi hết ca</summary>
+        public static readonly TimeSpan CheckInOpensBefore = TimeSpan.FromHours(1);
+
+        public async Task<ApiResponse<object?>> ScanQrCodeAsync(Guid ownerId, Guid facilityId, string qrCode)
         {
             if (string.IsNullOrWhiteSpace(qrCode))
             {
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Mã QR không được để trống." };
             }
+
+            // Chỉ chủ của cơ sở mới được check-in tại cơ sở đó
+            bool ownsFacility = await _context.Facilities.AnyAsync(f => f.Id == facilityId && f.OwnerId == ownerId && !f.IsDeleted);
+            if (!ownsFacility)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không phải chủ của cơ sở này nên không thể check-in tại đây." };
 
             qrCode = qrCode.Trim();
             using var tx = await _context.Database.BeginTransactionAsync();
@@ -66,6 +74,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Vé đặt sân này không thuộc cụm sân hiện tại!" };
 
                     if (bp.IsCheckedIn) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
+                    var timeError = CheckTimeWindow(bp.Booking.CourtSlot!.StartTime, bp.Booking.CourtSlot.EndTime);
+                    if (timeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = timeError };
                     bp.IsCheckedIn = true;
                     _context.BookingParticipants.Update(bp);
 
@@ -100,6 +110,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Vé LFG này không thuộc cụm sân hiện tại!" };
 
                     if (lp.IsCheckedIn) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
+                    // Check-in kèo chuyển tiền tạm giữ cho chủ kèo nên chỉ cho phép khi đã gần giờ chơi
+                    var lfgTimeError = CheckTimeWindow(lp.LfgCard.Booking.CourtSlot.StartTime, lp.LfgCard.Booking.CourtSlot.EndTime);
+                    if (lfgTimeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = lfgTimeError };
                     lp.IsCheckedIn = true;
                     _context.LfgParticipants.Update(lp);
                     _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, LfgParticipantId = lp.Id });
@@ -117,8 +130,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 // 3. Check TournamentParticipants
-                var tp = await _context.TournamentParticipants.FirstOrDefaultAsync(x => x.QrCode == qrCode);
+                var tp = await _context.TournamentParticipants.Include(x => x.Tournament).FirstOrDefaultAsync(x => x.QrCode == qrCode && !x.IsDeleted);
                 if (tp != null) {
+                    if (tp.Tournament.FacilityId != facilityId)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = "Vé giải đấu này không thuộc cụm sân hiện tại!" };
                     if (tp.IsCheckedIn || tp.PaymentStatus == Repositories.Enums.PaymentStatus.CHECKED_IN) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
                     tp.IsCheckedIn = true;
                     tp.PaymentStatus = Repositories.Enums.PaymentStatus.CHECKED_IN;
@@ -130,8 +145,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy mã QR hợp lệ." };
             } catch (Exception ex) {
-                await tx.RollbackAsync(); return new ApiResponse<object?> { StatusCode = 500, Message = ex.Message };
+                await tx.RollbackAsync();
+                _logger.LogError(ex, "Check-in scan failed at facility {FacilityId}", facilityId);
+                return new ApiResponse<object?> { StatusCode = 500, Message = "Check-in thất bại, vui lòng thử lại sau." };
             }
+        }
+
+        private static string? CheckTimeWindow(DateTimeOffset start, DateTimeOffset end)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (now < start - CheckInOpensBefore)
+                return $"Chưa tới giờ check-in. Chỉ được check-in từ {VietnamTime.Format(start - CheckInOpensBefore)} (trước giờ chơi {CheckInOpensBefore.TotalMinutes:0} phút).";
+            if (now > end) return "Ca chơi đã kết thúc, không thể check-in.";
+            return null;
         }
 
         public async Task<ApiResponse<object?>> RateFairPlayAsync(Guid reviewerId, Guid revieweeId, Guid contextId, int score, string comment)
