@@ -15,6 +15,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? SurfaceType { get; set; }
         /// <summary>Số người chơi tối đa cùng lúc (1-100)</summary>
         public int? MaxPlayers { get; set; }
+        /// <summary>Thể thức sân: số người mỗi đội (bóng đá 5 / 7 / 11, bóng rổ 3 / 5 / 7; môn khác 1-15)</summary>
+        public int? TeamSize { get; set; }
     }
     
     public class UpdateCourtRequest
@@ -26,9 +28,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// <summary>Gửi chuỗi rỗng "" để xóa loại sân</summary>
         public string? CourtType { get; set; }
         public bool? IsIndoor { get; set; }
+        /// <summary>true = đưa trong nhà / ngoài trời về "chưa khai báo" (bỏ qua IsIndoor)</summary>
+        public bool? ClearIsIndoor { get; set; }
         /// <summary>Gửi chuỗi rỗng "" để xóa mặt sân</summary>
         public string? SurfaceType { get; set; }
         /// <summary>Gửi 0 để xóa giới hạn số người</summary>
         public int? MaxPlayers { get; set; }
+        /// <summary>Thể thức sân (số người mỗi đội). Gửi 0 để xóa</summary>
+        public int? TeamSize { get; set; }
     }
 }

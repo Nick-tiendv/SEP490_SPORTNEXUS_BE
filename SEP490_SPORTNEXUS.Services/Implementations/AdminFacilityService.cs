@@ -141,9 +141,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 OwnerId = f.OwnerId,
                 Name = f.Name,
                 Address = f.Address,
+                Province = f.Province,
+                District = f.District,
                 Latitude = f.Location?.Y,
                 Longitude = f.Location?.X,
                 Description = f.Description,
+                Rules = f.Rules,
+                AutoGenerateSlots = f.AutoGenerateSlots,
                 Phone = f.Phone,
                 OpenTime = f.OpenTime,
                 CloseTime = f.CloseTime,
@@ -162,7 +166,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     Id = c.Id, FacilityId = c.FacilityId, CategoryId = c.CategoryId, CategoryName = c.Category?.Name ?? "",
                     Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice,
-                    CourtType = c.CourtType, IsIndoor = c.IsIndoor, SurfaceType = c.SurfaceType, MaxPlayers = c.MaxPlayers
+                    CourtType = c.CourtType, IsIndoor = c.IsIndoor, SurfaceType = c.SurfaceType, MaxPlayers = c.MaxPlayers, TeamSize = c.TeamSize
                 }).ToList(),
                 OwnerName = f.Owner.FullName,
                 OwnerEmail = f.Owner.Email,

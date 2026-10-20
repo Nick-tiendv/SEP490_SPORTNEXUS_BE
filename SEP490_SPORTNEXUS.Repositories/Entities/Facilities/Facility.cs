@@ -22,6 +22,21 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
 
         public string? Address { get; set; }
 
+        /// <summary>Tỉnh / thành phố (vd "TP. Hồ Chí Minh", "Hà Nội") dùng để lọc theo khu vực</summary>
+        [MaxLength(100)]
+        public string? Province { get; set; }
+
+        /// <summary>Quận / huyện / thành phố thuộc tỉnh (vd "Quận 1", "TP. Thủ Đức")</summary>
+        [MaxLength(100)]
+        public string? District { get; set; }
+
+        /// <summary>Nội quy riêng của cơ sở (giờ giấc, trang phục, giày, đồ ăn uống...)</summary>
+        [MaxLength(4000)]
+        public string? Rules { get; set; }
+
+        /// <summary>Hệ thống tự sinh ca cho các ngày sắp tới (theo khung của tuần trước, hoặc giờ mở cửa + giá mặc định)</summary>
+        public bool AutoGenerateSlots { get; set; } = true;
+
         public Point? Location { get; set; }
 
         /// <summary>Giới thiệu cơ sở</summary>

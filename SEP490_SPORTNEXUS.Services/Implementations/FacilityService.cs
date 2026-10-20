@@ -41,9 +41,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 OwnerId = f.OwnerId,
                 Name = f.Name,
                 Address = f.Address,
+                Province = f.Province,
+                District = f.District,
                 Latitude = f.Location?.Y,
                 Longitude = f.Location?.X,
                 Description = f.Description,
+                Rules = f.Rules,
+                AutoGenerateSlots = f.AutoGenerateSlots,
                 Phone = f.Phone,
                 OpenTime = f.OpenTime,
                 CloseTime = f.CloseTime,
@@ -57,7 +61,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 ImageItems = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail)
                     .Select(i => new FacilityImageResponse { Id = i.Id, Url = i.ImageUrl, IsThumbnail = i.IsThumbnail }).ToList(),
                 Amenities = f.FacilityAmenities.Select(fa => new AmenityResponse { Id = fa.AmenityId, Name = fa.Amenity?.Name ?? "", IconCode = fa.Amenity?.IconCode }).ToList(),
-                Courts = f.Courts.Where(c => !c.IsDeleted).OrderBy(c => c.Name).Select(c => new CourtResponse { Id = c.Id, FacilityId = c.FacilityId, CategoryId = c.CategoryId, CategoryName = c.Category?.Name ?? "", Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice, CourtType = c.CourtType, IsIndoor = c.IsIndoor, SurfaceType = c.SurfaceType, MaxPlayers = c.MaxPlayers }).ToList()
+                Courts = f.Courts.Where(c => !c.IsDeleted).OrderBy(c => c.Name).Select(c => new CourtResponse { Id = c.Id, FacilityId = c.FacilityId, CategoryId = c.CategoryId, CategoryName = c.Category?.Name ?? "", Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice, CourtType = c.CourtType, IsIndoor = c.IsIndoor, SurfaceType = c.SurfaceType, MaxPlayers = c.MaxPlayers, TeamSize = c.TeamSize }).ToList()
             };
         }
 
@@ -98,6 +102,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 query = query.Where(f => EF.Functions.ILike(f.Name, pattern) || (f.Address != null && EF.Functions.ILike(f.Address, pattern)));
             }
 
+            var province = Clean(request.Province);
+            if (province != null) query = query.Where(f => f.Province != null && f.Province.ToLower() == province.ToLower());
+            var district = Clean(request.District);
+            if (district != null) query = query.Where(f => f.District != null && f.District.ToLower() == district.ToLower());
+
             if (request.AmenityIds != null)
             {
                 foreach (var amenityId in request.AmenityIds.Distinct())
@@ -133,6 +142,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
             }
 
+            // Giá hiển thị / sắp xếp chỉ tính trên các sân con đúng môn đang lọc
+            var priceCategoryId = request.CategoryId;
             var sortBy = (request.SortBy ?? (hasLocation ? "distance" : "newest")).Trim().ToLowerInvariant();
             // Cơ sở đang mua gói đẩy tin luôn lên đầu, sau đó mới tới tiêu chí sắp xếp người dùng chọn
             var promotedIds = PromotionService.ActiveTargetIds(_context, PromotionService.Facility);
@@ -140,8 +151,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             IOrderedQueryable<Facility> ordered = sortBy switch
             {
                 "distance" => promotedFirst.ThenBy(f => EF.Functions.Distance(f.Location!, userPoint!, true)),
-                "price_asc" => promotedFirst.ThenBy(f => f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Min(c => (decimal?)c.DefaultPrice)),
-                "price_desc" => promotedFirst.ThenByDescending(f => f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Max(c => (decimal?)c.DefaultPrice)),
+                "price_asc" => promotedFirst.ThenBy(f => f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active && (priceCategoryId == null || c.CategoryId == priceCategoryId)).Min(c => (decimal?)c.DefaultPrice)),
+                "price_desc" => promotedFirst.ThenByDescending(f => f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active && (priceCategoryId == null || c.CategoryId == priceCategoryId)).Max(c => (decimal?)c.DefaultPrice)),
                 "rating" => promotedFirst.ThenByDescending(f => f.Reviews.Where(r => !r.IsDeleted && !r.IsHidden).Average(r => (double?)r.Rating) ?? 0)
                                  .ThenByDescending(f => f.Reviews.Count(r => !r.IsDeleted && !r.IsHidden)),
                 _ => promotedFirst.ThenByDescending(f => f.CreateAt)
@@ -163,8 +174,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     f.OpenTime,
                     f.CloseTime,
                     Thumbnail = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault(),
-                    MinPrice = f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Min(c => (decimal?)c.DefaultPrice),
-                    MaxPrice = f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Max(c => (decimal?)c.DefaultPrice),
+                    f.Province,
+                    f.District,
+                    MinPrice = f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active && (priceCategoryId == null || c.CategoryId == priceCategoryId)).Min(c => (decimal?)c.DefaultPrice),
+                    MaxPrice = f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active && (priceCategoryId == null || c.CategoryId == priceCategoryId)).Max(c => (decimal?)c.DefaultPrice),
                     AverageRating = f.Reviews.Where(r => !r.IsDeleted && !r.IsHidden).Average(r => (double?)r.Rating),
                     ReviewCount = f.Reviews.Count(r => !r.IsDeleted && !r.IsHidden),
                     CourtCount = f.Courts.Count(c => !c.IsDeleted && c.Status == CourtStatuses.Active),
@@ -178,6 +191,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Id = r.Id,
                 Name = r.Name,
                 Address = r.Address,
+                Province = r.Province,
+                District = r.District,
                 Latitude = r.Location?.Y,
                 Longitude = r.Location?.X,
                 Status = r.Status,
@@ -203,6 +218,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Message = total == 0 ? "Không tìm thấy sân phù hợp" : "Success",
                 Data = new PagedResponse<FacilitySearchItemResponse> { Page = page, PageSize = pageSize, TotalItems = total, Items = items }
             };
+        }
+
+        public async Task<ApiResponse<List<FacilityLocationResponse>>> GetLocationsAsync()
+        {
+            var rows = await _context.Facilities.AsNoTracking().Where(FacilityRules.IsPublic)
+                .Where(f => f.Province != null)
+                .Select(f => new { f.Province, f.District })
+                .ToListAsync();
+            var data = rows
+                .GroupBy(r => r.Province!.Trim(), StringComparer.OrdinalIgnoreCase)
+                .Select(g => new FacilityLocationResponse
+                {
+                    Province = g.First().Province!.Trim(),
+                    FacilityCount = g.Count(),
+                    Districts = g.Where(x => !string.IsNullOrWhiteSpace(x.District)).Select(x => x.District!.Trim())
+                        .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(d => d).ToList()
+                })
+                .OrderByDescending(p => p.FacilityCount).ThenBy(p => p.Province)
+                .ToList();
+            return new ApiResponse<List<FacilityLocationResponse>> { StatusCode = 200, Message = "Success", Data = data };
         }
 
         public async Task<ApiResponse<FacilityReviewPageResponse?>> GetFacilityReviewsAsync(Guid facilityId, int? rating, int page, int pageSize)
@@ -335,7 +370,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var description = Clean(request.Description);
             var phone = Clean(request.Phone);
+            var rules = Clean(request.Rules);
             var error = ValidateName(name)
+                ?? ValidateArea(request.Province, request.District)
+                ?? ValidateRules(rules)
                 ?? ValidateAddress(address)
                 ?? ValidateLocation(request.Latitude, request.Longitude)
                 ?? ValidateDescription(description)
@@ -361,6 +399,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Location = request.Latitude.HasValue && request.Longitude.HasValue ? new Point(request.Longitude.Value, request.Latitude.Value) { SRID = 4326 } : null,
                     Description = description,
                     Phone = phone,
+                    Province = Clean(request.Province),
+                    District = Clean(request.District),
+                    Rules = rules,
+                    AutoGenerateSlots = request.AutoGenerateSlots ?? true,
                     OpenTime = request.OpenTime,
                     CloseTime = request.CloseTime,
                     Status = FacilityStatuses.Active,
@@ -410,6 +452,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (error == null && address != null) error = ValidateAddress(address);
             if (error == null && (request.Latitude.HasValue || request.Longitude.HasValue)) error = ValidateLocation(request.Latitude, request.Longitude);
             if (error == null && request.Description != null) error = ValidateDescription(Clean(request.Description));
+            if (error == null) error = ValidateArea(request.Province, request.District);
+            if (error == null && request.Rules != null) error = ValidateRules(Clean(request.Rules));
             if (error == null && request.Phone != null) error = ValidatePhone(Clean(request.Phone));
             if (error == null && (request.OpenTime.HasValue || request.CloseTime.HasValue)) error = ValidateOpeningHours(request.OpenTime, request.CloseTime);
             if (error == null && request.Status != null)
@@ -432,6 +476,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (address != null) facility.Address = address;
             if (request.Description != null) facility.Description = Clean(request.Description);
             if (request.Phone != null) facility.Phone = Clean(request.Phone);
+            if (request.Province != null) facility.Province = Clean(request.Province);
+            if (request.District != null) facility.District = Clean(request.District);
+            if (request.Rules != null) facility.Rules = Clean(request.Rules);
+            if (request.AutoGenerateSlots.HasValue) facility.AutoGenerateSlots = request.AutoGenerateSlots.Value;
             if (request.OpenTime.HasValue && request.CloseTime.HasValue)
             {
                 facility.OpenTime = request.OpenTime;
@@ -492,6 +540,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+        private static string? ValidateArea(string? province, string? district)
+        {
+            if (province != null && province.Trim().Length > 100) return "Tỉnh / thành phố tối đa 100 ký tự";
+            if (district != null && district.Trim().Length > 100) return "Quận / huyện tối đa 100 ký tự";
+            return null;
+        }
+
+        private static string? ValidateRules(string? rules) =>
+            rules != null && rules.Length > 4000 ? "Nội quy không được vượt quá 4000 ký tự" : null;
 
         private static string? ValidateDescription(string? description) =>
             description != null && description.Length > 2000 ? "Mô tả không được vượt quá 2000 ký tự" : null;

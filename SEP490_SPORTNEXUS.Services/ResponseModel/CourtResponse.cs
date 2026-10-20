@@ -15,5 +15,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public bool? IsIndoor { get; set; }
         public string? SurfaceType { get; set; }
         public int? MaxPlayers { get; set; }
+        /// <summary>Thể thức sân: số người mỗi đội</summary>
+        public int? TeamSize { get; set; }
     }
 }

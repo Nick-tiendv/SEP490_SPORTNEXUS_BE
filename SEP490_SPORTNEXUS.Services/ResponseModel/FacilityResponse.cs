@@ -9,9 +9,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid OwnerId { get; set; }
         public string Name { get; set; } = null!;
         public string? Address { get; set; }
+        public string? Province { get; set; }
+        public string? District { get; set; }
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
         public string? Description { get; set; }
+        /// <summary>Nội quy riêng của cơ sở</summary>
+        public string? Rules { get; set; }
+        public bool AutoGenerateSlots { get; set; }
         public string? Phone { get; set; }
         /// <summary>Giờ mở / đóng cửa (giờ Việt Nam)</summary>
         public TimeSpan? OpenTime { get; set; }
@@ -79,11 +84,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<T> Items { get; set; } = new();
     }
 
+    /// <summary>Tỉnh / thành có cơ sở đang hoạt động, kèm các quận / huyện</summary>
+    public class FacilityLocationResponse
+    {
+        public string Province { get; set; } = null!;
+        public int FacilityCount { get; set; }
+        public List<string> Districts { get; set; } = new List<string>();
+    }
+
     public class FacilitySearchItemResponse
     {
         public Guid Id { get; set; }
         public string Name { get; set; } = null!;
         public string? Address { get; set; }
+        public string? Province { get; set; }
+        public string? District { get; set; }
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
         public string Status { get; set; } = null!;

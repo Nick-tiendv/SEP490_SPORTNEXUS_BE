@@ -198,6 +198,82 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
+        /// <summary>
+        /// Tự sinh ca cho các ngày sắp tới (giờ Việt Nam, từ hôm nay tới hôm nay + days - 1) của mọi sân con đang nhận đặt
+        /// thuộc cơ sở bật AutoGenerateSlots. Chỉ sinh cho ngày sân chưa có ca nào (kể cả ca chủ sân đã xóa, để không sinh lại
+        /// ngày chủ sân cố ý đóng). Khung ca và giá lấy theo cùng thứ của tuần trước (giữ giá giờ vàng); không có thì theo
+        /// giờ mở cửa của cơ sở, thời lượng mặc định của môn và giá mặc định của sân con. Không bao giờ sửa ca có sẵn.
+        /// </summary>
+        public async Task<int> AutoGenerateUpcomingSlotsAsync(DateTimeOffset now, int days, System.Threading.CancellationToken ct = default)
+        {
+            if (days < 1) return 0;
+            var today = VietnamTime.ToVietnam(now).Date;
+            var windowStart = VietnamTime.StartOfDayUtc(today.AddDays(-7));
+            var windowEnd = VietnamTime.StartOfDayUtc(today.AddDays(days));
+
+            var courts = await _context.Courts.AsNoTracking().Where(FacilityRules.IsBookable)
+                .Where(c => c.Facility.AutoGenerateSlots)
+                .Select(c => new { c.Id, c.DefaultPrice, c.Facility.OpenTime, c.Facility.CloseTime, SlotMinutes = (int?)c.Category.DefaultSlotMinutes })
+                .ToListAsync(ct);
+
+            int total = 0;
+            foreach (var court in courts)
+            {
+                ct.ThrowIfCancellationRequested();
+                // Lấy cả ca đã xóa để biết ngày nào chủ sân đã từng có / đã đóng
+                var existing = await _context.CourtSlots.AsNoTracking()
+                    .Where(s => s.CourtId == court.Id && s.StartTime >= windowStart && s.StartTime < windowEnd)
+                    .Select(s => new { s.StartTime, s.EndTime, s.Price, s.IsDeleted })
+                    .ToListAsync(ct);
+                var byDay = existing.GroupBy(s => VietnamTime.ToVietnam(s.StartTime).Date).ToDictionary(g => g.Key, g => g.ToList());
+
+                var created = new List<CourtSlot>();
+                for (int i = 0; i < days; i++)
+                {
+                    var day = today.AddDays(i);
+                    if (byDay.ContainsKey(day)) continue;
+
+                    // Mẫu: các ca (chưa xóa) cùng thứ của tuần trước, kể cả ca vừa sinh trong lần chạy này
+                    var template = byDay.TryGetValue(day.AddDays(-7), out var prev)
+                        ? prev.Where(s => !s.IsDeleted).Select(s => (Start: s.StartTime.AddDays(7), End: s.EndTime.AddDays(7), s.Price)).ToList()
+                        : new List<(DateTimeOffset Start, DateTimeOffset End, decimal Price)>();
+                    if (template.Count == 0 && court.OpenTime.HasValue && court.CloseTime.HasValue && court.OpenTime < court.CloseTime)
+                    {
+                        int duration = court.SlotMinutes is int d && d >= MinDurationMinutes && d <= MaxDurationMinutes ? d : 60;
+                        for (var t = court.OpenTime.Value; t.Add(TimeSpan.FromMinutes(duration)) <= court.CloseTime.Value; t = t.Add(TimeSpan.FromMinutes(duration)))
+                        {
+                            var start = VietnamTime.ToUtc(day, t);
+                            template.Add((start, start.AddMinutes(duration), court.DefaultPrice));
+                        }
+                    }
+
+                    var daySlots = template.Where(s => s.Start > now && s.Price > 0)
+                        .Select(s => new CourtSlot { Id = Guid.NewGuid(), CourtId = court.Id, StartTime = s.Start, EndTime = s.End, Price = s.Price, Status = CourtSlotStatus.Available })
+                        .ToList();
+                    if (daySlots.Count == 0) continue;
+                    created.AddRange(daySlots);
+                    byDay[day] = daySlots.Select(s => new { s.StartTime, s.EndTime, s.Price, IsDeleted = false }).ToList();
+                }
+
+                if (created.Count == 0) continue;
+                try
+                {
+                    await _context.CourtSlots.AddRangeAsync(created, ct);
+                    await _context.SaveChangesAsync(ct);
+                    total += created.Count;
+                }
+                catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+                {
+                    // Chủ sân vừa sinh ca cùng lúc: bỏ qua sân này, lần chạy sau sẽ thử lại
+                }
+                finally
+                {
+                    _context.ChangeTracker.Clear();
+                }
+            }
+            return total;
+        }
+
         public async Task<ApiResponse<IEnumerable<CourtSlotResponse>>> GetTimeGridAsync(Guid courtId, DateTime date)
         {
             if (date == default) date = VietnamTime.Today;

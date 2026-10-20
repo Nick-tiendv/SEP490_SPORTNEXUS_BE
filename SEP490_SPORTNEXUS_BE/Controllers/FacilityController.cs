@@ -41,6 +41,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Các tỉnh / thành đang có cơ sở hoạt động, kèm quận / huyện (dùng cho bộ lọc khu vực)</summary>
+        [HttpGet("locations")]
+        public async Task<IActionResult> GetLocations()
+        {
+            var res = await _service.GetLocationsAsync();
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>
         /// Xem danh sách đánh giá của sân (kèm điểm trung bình và phân bố số sao). Lọc theo số sao bằng ?rating=1..5
         /// </summary>

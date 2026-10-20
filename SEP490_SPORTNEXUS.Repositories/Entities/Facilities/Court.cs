@@ -44,5 +44,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
 
         /// <summary>Số người chơi tối đa cùng lúc trên sân</summary>
         public int? MaxPlayers { get; set; }
+
+        /// <summary>Thể thức sân: số người mỗi đội (bóng đá 5 / 7 / 11, bóng rổ 3 / 5 / 7). Dùng cho kèo Team vs Team</summary>
+        public int? TeamSize { get; set; }
     }
 }
