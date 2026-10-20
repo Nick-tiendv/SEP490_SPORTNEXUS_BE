@@ -3,6 +3,35 @@ using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
+    /// <summary>Yêu cầu hủy kèo đã chốt và kết quả bỏ phiếu</summary>
+    public class LfgCancelRequestResponse
+    {
+        public Guid Id { get; set; }
+        public Guid LfgCardId { get; set; }
+        public string Reason { get; set; } = null!;
+        /// <summary>PENDING | APPROVED | REJECTED | EXPIRED</summary>
+        public string Status { get; set; } = null!;
+        public DateTimeOffset CreatedAt { get; set; }
+        public DateTimeOffset ExpiresAt { get; set; }
+        public DateTimeOffset? ResolvedAt { get; set; }
+        public int TotalVoters { get; set; }
+        public int ApprovedCount { get; set; }
+        public int RejectedCount { get; set; }
+        /// <summary>Phiếu của tôi: true đồng ý, false không đồng ý, null chưa bỏ phiếu</summary>
+        public bool? MyVote { get; set; }
+        public bool CanVote { get; set; }
+        public List<LfgCancelVoteResponse> Votes { get; set; } = new();
+    }
+
+    public class LfgCancelVoteResponse
+    {
+        public Guid UserId { get; set; }
+        public string FullName { get; set; } = null!;
+        public bool Approve { get; set; }
+        public string? Note { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+    }
+
     public class LfgCardSummaryResponse
     {
         public Guid Id { get; set; }
@@ -38,6 +67,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Status { get; set; } = null!;
         /// <summary>Đã qua giờ bắt đầu chơi</summary>
         public bool IsStarted { get; set; }
+        /// <summary>Mốc chốt kèo (48 giờ trước giờ chơi): phải đủ người trước mốc này; sau mốc này hủy theo luật kèo đã chốt</summary>
+        public DateTimeOffset LockAt { get; set; }
+        public bool IsLocked { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
     }
 

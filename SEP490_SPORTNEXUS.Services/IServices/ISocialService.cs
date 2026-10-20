@@ -21,7 +21,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> RemoveGroupMemberAsync(Guid leaderId, Guid cardId, Guid friendId);
         Task<ApiResponse<object?>> ApproveAsync(Guid hostId, Guid cardId, Guid userId);
         Task<ApiResponse<object?>> RejectAsync(Guid hostId, Guid cardId, Guid userId);
-        Task<ApiResponse<object?>> LeaveAsync(Guid userId, Guid cardId);
+        Task<ApiResponse<object?>> LeaveAsync(Guid userId, Guid cardId, string? reason = null);
+        ApiResponse<IReadOnlyList<string>> GetCancelReasons();
+        Task<ApiResponse<LfgCancelRequestResponse?>> CreateCancelRequestAsync(Guid hostId, Guid cardId, CreateLfgCancelRequest request);
+        Task<ApiResponse<LfgCancelRequestResponse?>> GetCancelRequestAsync(Guid userId, Guid cardId);
+        Task<ApiResponse<LfgCancelRequestResponse?>> VoteCancelRequestAsync(Guid userId, Guid cardId, Guid requestId, LfgCancelVoteRequest request);
+        Task<int> ExpireCancelRequestsAsync(DateTimeOffset now, System.Threading.CancellationToken ct = default);
         Task<ApiResponse<object?>> RemoveParticipantAsync(Guid hostId, Guid cardId, Guid userId);
         Task<ApiResponse<LfgQrTicketResponse?>> GetQrTicketAsync(Guid userId, Guid cardId);
     }

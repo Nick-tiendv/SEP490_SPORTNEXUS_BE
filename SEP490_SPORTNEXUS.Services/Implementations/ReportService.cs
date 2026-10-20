@@ -1328,13 +1328,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 // Optional penalty: deduct FairPlayScore from TargetUser if decision != REJECT
                 if (decision != "REJECT" && request.DeductTargetUserFairPlayPoints.HasValue && request.DeductTargetUserFairPlayPoints.Value > 0 && report.TargetUser != null)
                 {
-                    deductedFairPlay = request.DeductTargetUserFairPlayPoints.Value;
-                    _context.FairPlayAdjustments.Add(new FairPlayAdjustment
-                    {
-                        Id = Guid.NewGuid(), UserId = report.TargetUser.Id, Delta = -deductedFairPlay, Source = "REPORT", ReferenceId = report.Id,
-                        Reason = $"Phạt khi xử lý khiếu nại: {request.AdminNote?.Trim()}", CreatedById = adminId
-                    });
-                    report.TargetUser.FairPlayScore = await FairPlayRules.ComputeAsync(_context, report.TargetUser.Id, pendingDelta: -deductedFairPlay);
+                    deductedFairPlay = -await FairPlayRules.ApplyAsync(_context, report.TargetUser.Id, -request.DeductTargetUserFairPlayPoints.Value,
+                        FairPlayRules.SourceReport, $"Phạt khi xử lý khiếu nại: {request.AdminNote?.Trim()}", report.Id, adminId);
                 }
 
                 // Optional action: soft-delete CommunityPost if TargetType == COMMUNITY_POST and DeleteCommunityPost == true

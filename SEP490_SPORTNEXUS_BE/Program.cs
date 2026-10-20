@@ -183,6 +183,7 @@ builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.Bookin
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.BookingSettlementWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.DepositExpiryWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.SlotAutoGenerateWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.FairPlayWorker>();
 builder.Services.AddScoped<ICommunityService, CommunityService>();
 builder.Services.AddScoped<ITournamentRepository, TournamentRepository>();
 builder.Services.AddScoped<IBracketMatchRepository, BracketMatchRepository>();
@@ -191,6 +192,7 @@ builder.Services.AddScoped<ITournamentCourtService, TournamentCourtService>();
 builder.Services.AddScoped<ITeamService, TeamService>();
 builder.Services.AddScoped<IAdminTeamService, AdminTeamService>();
 builder.Services.AddScoped<ICheckInService, CheckInService>();
+builder.Services.AddScoped<IFairPlayService, FairPlayService>();
 builder.Services.AddScoped<IFacilityReviewService, FacilityReviewService>();
 builder.Services.AddScoped<IOwnerFacilityReviewService, OwnerFacilityReviewService>();
 builder.Services.AddScoped<IAdminFacilityReviewService, AdminFacilityReviewService>();

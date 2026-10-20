@@ -48,6 +48,10 @@ namespace SEP490_SPORTNEXUS_BE.API.BackgroundJobs
                     var settlement = scope.ServiceProvider.GetRequiredService<ILfgSettlementService>();
                     int released = await settlement.ReleaseDueAsync(DateTimeOffset.UtcNow, stoppingToken);
                     if (released > 0) _logger.LogInformation("LFG escrow release: released {Count} participants", released);
+                    // Yêu cầu hủy kèo quá hạn bỏ phiếu: kèo vẫn diễn ra
+                    var lfg = scope.ServiceProvider.GetRequiredService<ILfgService>();
+                    int expiredRequests = await lfg.ExpireCancelRequestsAsync(DateTimeOffset.UtcNow, stoppingToken);
+                    if (expiredRequests > 0) _logger.LogInformation("LFG cancel requests expired: {Count}", expiredRequests);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {

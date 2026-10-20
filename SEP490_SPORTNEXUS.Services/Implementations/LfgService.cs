@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite.Geometries;
 using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -19,17 +20,16 @@ using System.Threading.Tasks;
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     /// <summary>
-    /// LFG (Looking For Group) - Ghép kèo: chủ kèo đặt sân rồi tìm thêm người chơi.
-    /// Tiền: chủ kèo trả 100% tiền sân khi tạo kèo; mỗi người vào kèo bị tạm giữ PricePerPerson trong ví của mình (FrozenBalance).
-    /// Rời kèo / bị loại / kèo bị hủy thì mở khóa lại cho người chơi; check-in hoặc quá giờ chơi thì chuyển cho chủ kèo (xem LfgEscrowHelper).
+    /// LFG (Looking For Group) - Ghép kèo: chủ kèo đặt sân rồi tìm thêm người chơi (Flash Claim: ai nhận trước được suất).
+    /// Tiền: chủ kèo trả 100% tiền sân khi tạo kèo; mỗi người vào kèo bị tạm giữ phần chia đều tiền sân (tiền sân / tổng số người) trong ví của mình.
+    /// Kèo phải đủ người và trả đủ tiền trước giờ chơi 48 giờ, không thì hệ thống tự hủy và hoàn 100% (BookingSettlementService).
+    /// Hủy kèo / hủy suất theo mốc 48 giờ và 24 giờ: xem LfgRules. Check-in hoặc quá giờ chơi thì tiền giữ chuyển cho chủ kèo (xem LfgEscrowHelper).
     /// Nhóm bạn bè: chủ kèo / người nhận suất có thể kéo theo tài khoản bạn bè. Chế độ SELF: mỗi bạn được giữ chỗ (INVITED)
     /// và tự xác nhận, trả phần mình trong 24 giờ; chế độ PAYER: người mời trả hộ (tiền cộng vào phần của người mời).
     /// Kèo đối kháng (SideSize): chia phe A (phe chủ kèo) / B, mỗi phe tối đa SideSize người.
     /// </summary>
     public class LfgService : ILfgService
     {
-        /// <summary>Người chơi không được rời kèo trong khoảng này trước giờ chơi</summary>
-        private const int LeaveDeadlineHours = 2;
         private const int MaxSlots = 30;
         private const int MaxSideSize = 15;
         private const int MaxFriends = 20;
@@ -44,10 +44,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly IBookingService _bookingService;
         private readonly INotificationService _notificationService;
         private readonly ILogger<LfgService> _logger;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
 
         public LfgService(ApplicationDbContext context, ILfgCardRepository lfgRepo, IWalletRepository walletRepo,
-            IBookingService bookingService, INotificationService notificationService, ILogger<LfgService> logger)
+            IBookingService bookingService, INotificationService notificationService, ILogger<LfgService> logger,
+            Microsoft.Extensions.Configuration.IConfiguration configuration)
         {
+            _configuration = configuration;
             _context = context;
             _lfgRepo = lfgRepo;
             _walletRepo = walletRepo;
@@ -85,6 +88,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             RequireApproval = c.RequireApproval,
             Status = c.Status.ToString(),
             IsStarted = c.Booking.CourtSlot.StartTime <= DateTimeOffset.UtcNow,
+            LockAt = c.Booking.CourtSlot.StartTime.AddHours(-48),
+            IsLocked = c.Booking.CourtSlot.StartTime.AddHours(-48) <= DateTimeOffset.UtcNow,
             CreatedAt = c.CreatedAt
         };
 
@@ -312,22 +317,34 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (strangers < 0 || strangers + friendIds.Count > MaxSlots)
                 return Fail<LfgCardDetailResponse?>(400, $"Tổng số người tham gia (không tính chủ kèo) tối đa {MaxSlots}.");
 
+            // Điểm Fair Play dưới mức tối thiểu / bị cấm thì không được tạo kèo
+            var hostBlock = await FairPlayRules.GetClaimBlockReasonAsync(_context, hostId);
+            if (hostBlock != null) return Fail<LfgCardDetailResponse?>(403, hostBlock);
+
             var friendError = await ValidateFriendsAsync(friendIds);
             if (friendError != null) return Fail<LfgCardDetailResponse?>(400, friendError);
 
             var slot = await _context.CourtSlots.AsNoTracking().FirstOrDefaultAsync(s => s.Id == request.CourtSlotId);
             if (slot == null) return Fail<LfgCardDetailResponse?>(404, "Không tìm thấy ca sân.");
+
+            // Kèo đối kháng Team vs Team: số người mỗi đội theo môn (bóng đá 5 / 7 / 11, bóng rổ 3 / 5 / 7) và đúng thể thức sân
+            if (request.SideSize.HasValue)
+            {
+                var court = await _context.Courts.AsNoTracking().Where(c => c.Id == slot.CourtId)
+                    .Select(c => new { c.TeamSize, SportName = c.Category.Name, c.Category.ScoringRule }).FirstAsync();
+                var formatError = SportTeamFormats.Validate(request.SideSize.Value, court.ScoringRule, court.SportName);
+                if (formatError != null) return Fail<LfgCardDetailResponse?>(400, formatError);
+                if (court.TeamSize.HasValue && court.TeamSize != request.SideSize)
+                    return Fail<LfgCardDetailResponse?>(400, $"Sân này là sân {court.TeamSize} người mỗi đội, không tổ chức được kèo {request.SideSize}v{request.SideSize}.");
+            }
             // Kèo phải gom đủ người trước giờ chơi 2 ngày (quá hạn mà chưa đủ thì tự hủy kèo và đơn sân, hoàn 100%)
             if (slot.StartTime <= DateTimeOffset.UtcNow + BookingSettlementService.LfgFillDeadline)
                 return Fail<LfgCardDetailResponse?>(400, "Kèo phải được tạo trước giờ chơi ít nhất 2 ngày để kịp gom người.");
 
-            // Mặc định chia đều tiền sân cho tất cả người chơi (chủ kèo + bạn mang theo + người cần tìm), làm tròn xuống
+            // Phần mỗi người = tiền sân chia đều cho tất cả người chơi (chủ kèo + bạn mang theo + người cần tìm), làm tròn xuống.
+            // Chủ kèo không tự đặt giá (vd ghép 4 người: mỗi người 1/4, ghép 2 người: 1/2)
             int totalPlayers = 1 + friendIds.Count + strangers;
-            decimal price = request.PricePerPerson ?? Math.Floor(slot.Price / totalPlayers);
-            if (price < 0) return Fail<LfgCardDetailResponse?>(400, "Giá mỗi người không được âm.");
-            int payingSlots = strangers + (payMode == PayModeSelf ? friendIds.Count : 0);
-            if (price * payingSlots > slot.Price)
-                return Fail<LfgCardDetailResponse?>(400, $"Tổng tiền thu từ người tham gia ({price * payingSlots:N0}đ) không được vượt quá tiền sân ({slot.Price:N0}đ).");
+            decimal price = Math.Floor(slot.Price / totalPlayers);
 
             // Đặt sân (trừ 100% tiền sân từ ví chủ kèo) bằng luồng đặt sân chuẩn
             var bookingRes = await _bookingService.CreateBookingAsync(hostId, new CreateBookingRequest { CourtSlotId = request.CourtSlotId, NumberOfSlots = 1 });
@@ -348,7 +365,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 PricePerPerson = price,
                 SkillLevelTag = string.IsNullOrWhiteSpace(request.SkillLevelTag) ? null : request.SkillLevelTag.Trim(),
                 Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
-                RequireApproval = request.RequireApproval,
+                RequireApproval = false,
                 Status = strangers == 0 ? LfgCardStatus.FILLED : LfgCardStatus.PENDING,
                 CreatedAt = now
             };
@@ -370,7 +387,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var res = await GetDetailAsync(card.Id, hostId);
             res.StatusCode = 201;
-            res.Message = $"Tạo kèo thành công. Đã thanh toán tiền sân {slot.Price:N0}đ; mỗi người tham gia trả {price:N0}đ."
+            res.Message = $"Tạo kèo thành công. Đã thanh toán tiền sân {slot.Price:N0}đ; mỗi người tham gia trả {price:N0}đ. Kèo cần đủ người trước {VietnamTime.Format(slot.StartTime - LfgRules.LockBefore)}, nếu không sẽ tự hủy và hoàn tiền."
                 + (friendIds.Count == 0 ? "" : payMode == PayModePayer
                     ? $" Bạn trả hộ {friendIds.Count} người đi cùng (tự thanh toán với nhau bên ngoài)."
                     : $" Đã gửi lời mời cho {friendIds.Count} người đi cùng, mỗi người cần xác nhận và trả {price:N0}đ trước {VietnamTime.Format(expires)}.");
@@ -385,26 +402,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (card.HostId != hostId) return Fail<LfgCardDetailResponse?>(403, "Chỉ chủ kèo mới có quyền sửa kèo.");
             if (card.Status == LfgCardStatus.CANCELLED) return Fail<LfgCardDetailResponse?>(400, "Kèo đã bị hủy.");
             if (card.Booking.CourtSlot.StartTime <= DateTimeOffset.UtcNow) return Fail<LfgCardDetailResponse?>(400, "Kèo đã tới giờ chơi, không thể sửa.");
-            if (request.TotalSlots == null && request.SkillLevelTag == null && request.Description == null && request.RequireApproval == null)
+            if (request.TotalSlots == null && request.SkillLevelTag == null && request.Description == null)
                 return Fail<LfgCardDetailResponse?>(400, "Vui lòng nhập thông tin cần sửa.");
 
             if (request.TotalSlots.HasValue)
             {
                 if (card.SideSize.HasValue)
                     return Fail<LfgCardDetailResponse?>(400, $"Kèo đối kháng {card.SideSize}v{card.SideSize} có số người cố định, không thể đổi tổng số suất.");
+                if (LfgRules.IsLocked(card.Booking.CourtSlot.StartTime, DateTimeOffset.UtcNow))
+                    return Fail<LfgCardDetailResponse?>(400, "Kèo đã chốt, không thể đổi số người.");
+                // Phần tiền mỗi người phụ thuộc tổng số người nên chỉ đổi được khi chưa có ai vào kèo / được giữ chỗ
                 int reserved = await CountReservedAsync(cardId);
-                if (request.TotalSlots.Value < reserved)
-                    return Fail<LfgCardDetailResponse?>(400, $"Kèo đã có {reserved} người tham gia / được giữ chỗ, không thể giảm xuống {request.TotalSlots.Value}.");
-                if (card.PricePerPerson * request.TotalSlots.Value > card.Booking.TotalAmount)
-                    return Fail<LfgCardDetailResponse?>(400, "Tổng tiền thu từ người tham gia sẽ vượt quá tiền sân.");
+                if (reserved > 0)
+                    return Fail<LfgCardDetailResponse?>(400, $"Kèo đã có {reserved} người tham gia / được giữ chỗ, không thể đổi tổng số người.");
 
                 card.TotalSlots = request.TotalSlots.Value;
-                card.SlotsNeeded = card.TotalSlots - reserved;
-                card.Status = card.SlotsNeeded == 0 ? LfgCardStatus.FILLED : LfgCardStatus.PENDING;
+                card.SlotsNeeded = card.TotalSlots;
+                card.PricePerPerson = Math.Floor(card.Booking.TotalAmount / (1 + card.TotalSlots));
+                card.Status = LfgCardStatus.PENDING;
             }
             if (request.SkillLevelTag != null) card.SkillLevelTag = string.IsNullOrWhiteSpace(request.SkillLevelTag) ? null : request.SkillLevelTag.Trim();
             if (request.Description != null) card.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
-            if (request.RequireApproval.HasValue) card.RequireApproval = request.RequireApproval.Value;
             await _context.SaveChangesAsync();
 
             var res = await GetDetailAsync(cardId, hostId);
@@ -414,6 +432,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> CancelAsync(Guid hostId, Guid cardId, CancelLfgRequest? request)
         {
+            if (request?.Reason != null && LfgRules.ValidateReason(request.Reason) is string reasonError) return Fail<object?>(400, reasonError);
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
@@ -422,68 +441,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (card.HostId != hostId) return Fail<object?>(403, "Chỉ chủ kèo mới có quyền hủy kèo.");
                 if (card.Status == LfgCardStatus.CANCELLED) return Fail<object?>(400, "Kèo đã bị hủy trước đó.");
 
-                var booking = await _context.Bookings.Include(b => b.CourtSlot).FirstAsync(b => b.Id == card.BookingId);
-                if (booking.Status == BookingStatus.CHECKED_IN || booking.CourtSlot.StartTime <= DateTimeOffset.UtcNow)
+                var booking = await _context.Bookings.Include(b => b.CourtSlot).Include(b => b.Participants).FirstAsync(b => b.Id == card.BookingId);
+                var now = DateTimeOffset.UtcNow;
+                if (booking.Status == BookingStatus.CHECKED_IN || booking.CourtSlot.StartTime <= now)
                     return Fail<object?>(400, "Kèo đã tới giờ chơi hoặc đã check-in, không thể hủy.");
+                // Kèo đã chốt (trong 48 giờ trước giờ chơi): phải được mọi người trong kèo đồng ý
+                if (LfgRules.IsLocked(booking.CourtSlot.StartTime, now))
+                    return Fail<object?>(400, $"Kèo đã chốt từ {VietnamTime.Format(booking.CourtSlot.StartTime - LfgRules.LockBefore)}. Muốn hủy, hãy gửi yêu cầu hủy để mọi người trong kèo đồng ý (POST /api/v1/lfg/{cardId}/cancel-requests).");
 
-                var participants = await _context.LfgParticipants
-                    .Where(p => p.LfgCardId == cardId && !p.IsDeleted
-                        && (p.Status == LfgParticipantStatus.ACCEPTED || p.Status == LfgParticipantStatus.PENDING || p.Status == LfgParticipantStatus.INVITED))
-                    .ToListAsync();
-                if (participants.Any(p => p.IsCheckedIn))
-                    return Fail<object?>(400, "Đã có người chơi check-in, không thể hủy kèo.");
-
+                // Chưa chốt: hủy kèo, hoàn 100% cho người tham gia và hoàn 100% tiền sân cho chủ kèo; chủ kèo bị trừ điểm Fair Play
                 var reason = string.IsNullOrWhiteSpace(request?.Reason) ? "Chủ kèo hủy kèo" : request!.Reason!.Trim();
-                card.Status = LfgCardStatus.CANCELLED;
-                card.CancelledAt = DateTimeOffset.UtcNow;
-                card.CancelReason = reason;
-                await _context.SaveChangesAsync();
-
-                // Hủy booking theo chính sách đặt sân (dùng chung transaction hiện tại)
-                var cancelRes = await _bookingService.CancelBookingAsync(card.BookingId, hostId, new CancelBookingRequest { Reason = $"Hủy kèo LFG: {reason}" });
-                if (cancelRes.StatusCode != 200)
-                {
-                    await tx.RollbackAsync();
-                    return Fail<object?>(cancelRes.StatusCode, "Không thể hủy đặt sân của kèo: " + cancelRes.Message);
-                }
-
-                // Chủ kèo hủy -> mở khóa 100% tiền đang tạm giữ cho người tham gia (không đụng ví chủ kèo).
-                // Khóa trước tất cả ví liên quan theo cùng thứ tự để tránh deadlock.
-                await _walletRepo.GetOrCreateWalletsForUpdateAsync(participants.Where(p => p.UserId.HasValue).Select(p => p.UserId!.Value).Append(hostId));
-                int refundedCount = 0;
-                decimal totalRefund = 0m;
-                foreach (var p in participants.Where(p => p.Status == LfgParticipantStatus.ACCEPTED))
-                {
-                    var (refund, refundError) = await LfgEscrowHelper.RefundAsync(_context, _walletRepo, _logger, p, card, allowHostNegative: false);
-                    if (refundError != null)
-                    {
-                        await tx.RollbackAsync();
-                        return Fail<object?>(400, refundError);
-                    }
-                    if (refund != null && refund.Amount > 0)
-                    {
-                        refundedCount++;
-                        totalRefund += refund.Amount;
-                    }
-                }
-                foreach (var p in participants)
-                {
-                    p.Status = LfgParticipantStatus.CANCELLED;
-                    p.RespondedAt = DateTimeOffset.UtcNow;
-                    p.QrCode = null;
-                }
+                var result = await LfgCancellationHelper.CancelAsync(_context, _walletRepo, _logger, card, reason);
+                decimal hostRefund = await CancelBookingWithFullRefundAsync(booking, $"Hủy kèo LFG: {reason}", "LFG_HOST_CANCEL");
+                var penalty = await FairPlayRules.ApplyAsync(_context, hostId, FairPlayRules.HostCancelPenalty, FairPlayRules.SourceCancel, $"Chủ kèo tự hủy kèo: {reason}", cardId);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
-                foreach (var p in participants.Where(p => p.UserId.HasValue))
-                    await NotifySafelyAsync(p.UserId!.Value, "Kèo đã bị hủy",
-                        $"Kèo bạn tham gia đã bị chủ kèo hủy. Lý do: {reason}." + (p.AmountPaid > 0 && p.PaymentStatus == PaymentStatus.REFUNDED ? $" Bạn được hoàn {p.AmountPaid:N0}đ." : ""), NotificationReferenceTypes.LfgCard, cardId);
-
+                if (result != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, result, "Chủ kèo", reason, bookingCancelled: false);
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Đã hủy kèo và hoàn {totalRefund:N0}đ cho {refundedCount} người tham gia. {cancelRes.Message}",
-                    Data = new { lfgCardId = card.Id, refundedParticipants = refundedCount, totalRefundedToParticipants = totalRefund, booking = cancelRes.Data }
+                    Message = $"Đã hủy kèo. Hoàn {result?.TotalRefunded ?? 0:N0}đ cho {result?.RefundedCount ?? 0} người tham gia và hoàn {hostRefund:N0}đ tiền sân cho bạn."
+                        + (penalty != 0 ? $" Bạn bị trừ {Math.Abs(penalty):0.##} điểm Fair Play vì tự hủy kèo." : ""),
+                    Data = new { lfgCardId = card.Id, refundedParticipants = result?.RefundedCount ?? 0, totalRefundedToParticipants = result?.TotalRefunded ?? 0, hostRefund, fairPlayPenalty = penalty }
                 };
             }
             catch (Exception ex)
@@ -492,6 +472,255 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 _logger.LogError(ex, "Cancel LFG {CardId} failed", cardId);
                 return Fail<object?>(500, "Hủy kèo thất bại, vui lòng thử lại sau.");
             }
+        }
+
+        /// <summary>Hủy đơn sân của kèo và hoàn 100% tiền sân (cùng transaction của luồng gọi)</summary>
+        private async Task<decimal> CancelBookingWithFullRefundAsync(Booking booking, string reason, string refundStatus)
+        {
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {booking.Id} FOR UPDATE");
+            if (booking.Status == BookingStatus.CANCELLED) return 0;
+            var refund = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, booking.TotalAmount, refundStatus);
+            _context.BookingCancellations.Add(new BookingCancellation
+            {
+                Id = Guid.NewGuid(), BookingId = booking.Id, CancelledBy = booking.HostId, Reason = reason.Length > 500 ? reason[..500] : reason,
+                RefundAmount = refund, PenaltyAmount = 0
+            });
+            booking.Status = BookingStatus.CANCELLED;
+            if (booking.CourtSlot.Status is CourtSlotStatus.Booked or CourtSlotStatus.Locking)
+                booking.CourtSlot.Status = CourtSlotStatus.Available;
+            return refund;
+        }
+
+        // =========================================================================
+        // HỦY KÈO ĐÃ CHỐT: YÊU CẦU HỦY + BỎ PHIẾU
+        // =========================================================================
+
+        public ApiResponse<IReadOnlyList<string>> GetCancelReasons() =>
+            new() { StatusCode = 200, Message = "Success", Data = LfgRules.CancelReasons };
+
+        /// <summary>Người được bỏ phiếu: mọi người đã vào kèo (trừ chủ kèo)</summary>
+        private Task<List<Guid>> GetVotersAsync(Guid cardId, Guid hostId) =>
+            _context.LfgParticipants.Where(p => p.LfgCardId == cardId && !p.IsDeleted && p.UserId != null && p.UserId != hostId && p.Status == LfgParticipantStatus.ACCEPTED)
+                .Select(p => p.UserId!.Value).Distinct().ToListAsync();
+
+        public async Task<ApiResponse<LfgCancelRequestResponse?>> CreateCancelRequestAsync(Guid hostId, Guid cardId, CreateLfgCancelRequest request)
+        {
+            if (LfgRules.ValidateReason(request?.Reason) is string reasonError) return Fail<LfgCancelRequestResponse?>(400, reasonError);
+            List<Guid> voters;
+            string resultNote = "";
+            using (var tx = await _context.Database.BeginTransactionAsync())
+            {
+                var card = await _lfgRepo.GetLfgCardForUpdateAsync(cardId);
+                if (card == null || card.IsDeleted) return Fail<LfgCancelRequestResponse?>(404, "Không tìm thấy kèo.");
+                if (card.HostId != hostId) return Fail<LfgCancelRequestResponse?>(403, "Chỉ chủ kèo mới gửi được yêu cầu hủy kèo.");
+                if (card.Status == LfgCardStatus.CANCELLED) return Fail<LfgCancelRequestResponse?>(400, "Kèo đã bị hủy.");
+                var start = await _context.Bookings.Where(b => b.Id == card.BookingId).Select(b => b.CourtSlot.StartTime).FirstAsync();
+                var now = DateTimeOffset.UtcNow;
+                if (start <= now) return Fail<LfgCancelRequestResponse?>(400, "Kèo đã tới giờ chơi, không thể hủy.");
+                if (!LfgRules.IsLocked(start, now))
+                    return Fail<LfgCancelRequestResponse?>(400, "Kèo chưa chốt, bạn có thể tự hủy kèo (POST /api/v1/lfg/{id}/cancel).");
+                if (await _context.LfgCancelRequests.AnyAsync(r => r.LfgCardId == cardId && r.Status == "PENDING" && !r.IsDeleted))
+                    return Fail<LfgCancelRequestResponse?>(409, "Kèo đang có yêu cầu hủy chờ mọi người bỏ phiếu.");
+
+                // Hạn bỏ phiếu: 24 giờ, nhưng chậm nhất 1 giờ trước giờ chơi
+                var expires = now.AddHours(24) < start.AddHours(-1) ? now.AddHours(24) : start.AddHours(-1);
+                if (expires <= now) return Fail<LfgCancelRequestResponse?>(400, "Đã quá sát giờ chơi, không thể gửi yêu cầu hủy.");
+
+                var cancelRequest = new LfgCancelRequest
+                {
+                    Id = Guid.NewGuid(), LfgCardId = cardId, RequestedById = hostId, Reason = request!.Reason.Trim(), Status = "PENDING", CreatedAt = now, ExpiresAt = expires
+                };
+                _context.LfgCancelRequests.Add(cancelRequest);
+                await _context.SaveChangesAsync();
+
+                voters = await GetVotersAsync(cardId, hostId);
+                // Không có ai để hỏi: coi như mọi người đồng ý
+                if (voters.Count == 0) resultNote = await ResolveApprovedAsync(card, cancelRequest, now);
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+
+            await FlushPendingNotificationsAsync();
+            var hostName = await NameAsync(hostId);
+            foreach (var v in voters)
+                await NotifySafelyAsync(v, "Chủ kèo xin hủy kèo",
+                    $"{hostName} xin hủy kèo bạn tham gia. Lý do: {request!.Reason.Trim()}. Vui lòng vào kèo để đồng ý hoặc không đồng ý.", NotificationReferenceTypes.LfgCard, cardId);
+            var res = await GetCancelRequestAsync(hostId, cardId);
+            res.StatusCode = 201;
+            res.Message = voters.Count == 0 ? "Kèo không còn người tham gia khác nên đã được hủy." + resultNote : $"Đã gửi yêu cầu hủy kèo tới {voters.Count} người tham gia.";
+            return res;
+        }
+
+        public async Task<ApiResponse<LfgCancelRequestResponse?>> GetCancelRequestAsync(Guid userId, Guid cardId)
+        {
+            var card = await _context.LfgCards.AsNoTracking().Where(c => c.Id == cardId && !c.IsDeleted).Select(c => new { c.HostId }).FirstOrDefaultAsync();
+            if (card == null) return Fail<LfgCancelRequestResponse?>(404, "Không tìm thấy kèo.");
+            var voters = await GetVotersAsync(cardId, card.HostId);
+            if (userId != card.HostId && !voters.Contains(userId)
+                && !await _context.LfgParticipants.AnyAsync(p => p.LfgCardId == cardId && p.UserId == userId && !p.IsDeleted))
+                return Fail<LfgCancelRequestResponse?>(403, "Bạn không tham gia kèo này.");
+
+            var r = await _context.LfgCancelRequests.AsNoTracking().Where(x => x.LfgCardId == cardId && !x.IsDeleted)
+                .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            if (r == null) return new ApiResponse<LfgCancelRequestResponse?> { StatusCode = 200, Message = "Kèo chưa có yêu cầu hủy", Data = null };
+
+            var votes = await _context.LfgCancelVotes.AsNoTracking().Where(v => v.RequestId == r.Id && !v.IsDeleted)
+                .Select(v => new LfgCancelVoteResponse { UserId = v.UserId, FullName = v.User.FullName, Approve = v.Approve, Note = v.Note, CreatedAt = v.CreatedAt })
+                .ToListAsync();
+            var myVote = votes.FirstOrDefault(v => v.UserId == userId);
+            return new ApiResponse<LfgCancelRequestResponse?>
+            {
+                StatusCode = 200,
+                Message = "Success",
+                Data = new LfgCancelRequestResponse
+                {
+                    Id = r.Id, LfgCardId = r.LfgCardId, Reason = r.Reason, Status = r.Status, CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, ResolvedAt = r.ResolvedAt,
+                    TotalVoters = r.Status == "PENDING" ? voters.Count : votes.Count,
+                    ApprovedCount = votes.Count(v => v.Approve),
+                    RejectedCount = votes.Count(v => !v.Approve),
+                    MyVote = myVote?.Approve,
+                    CanVote = r.Status == "PENDING" && myVote == null && voters.Contains(userId),
+                    Votes = votes
+                }
+            };
+        }
+
+        public async Task<ApiResponse<LfgCancelRequestResponse?>> VoteCancelRequestAsync(Guid userId, Guid cardId, Guid requestId, LfgCancelVoteRequest request)
+        {
+            if (request?.Note != null && request.Note.Trim().Length > 500) return Fail<LfgCancelRequestResponse?>(400, "Ghi chú tối đa 500 ký tự.");
+            string? outcome = null;
+            string resultNote = "";
+            Guid hostId;
+            using (var tx = await _context.Database.BeginTransactionAsync())
+            {
+                var card = await _lfgRepo.GetLfgCardForUpdateAsync(cardId);
+                if (card == null || card.IsDeleted) return Fail<LfgCancelRequestResponse?>(404, "Không tìm thấy kèo.");
+                hostId = card.HostId;
+                var cancelRequest = await _context.LfgCancelRequests.FirstOrDefaultAsync(r => r.Id == requestId && r.LfgCardId == cardId && !r.IsDeleted);
+                if (cancelRequest == null) return Fail<LfgCancelRequestResponse?>(404, "Không tìm thấy yêu cầu hủy.");
+                var now = DateTimeOffset.UtcNow;
+                if (cancelRequest.Status != "PENDING" || cancelRequest.ExpiresAt <= now) return Fail<LfgCancelRequestResponse?>(400, "Yêu cầu hủy đã kết thúc bỏ phiếu.");
+
+                var voters = await GetVotersAsync(cardId, card.HostId);
+                if (!voters.Contains(userId)) return Fail<LfgCancelRequestResponse?>(403, "Chỉ người đã vào kèo mới được bỏ phiếu.");
+                if (await _context.LfgCancelVotes.AnyAsync(v => v.RequestId == requestId && v.UserId == userId && !v.IsDeleted))
+                    return Fail<LfgCancelRequestResponse?>(409, "Bạn đã bỏ phiếu cho yêu cầu này.");
+
+                _context.LfgCancelVotes.Add(new LfgCancelVote
+                {
+                    Id = Guid.NewGuid(), RequestId = requestId, UserId = userId, Approve = request!.Approve,
+                    Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(), CreatedAt = now
+                });
+                await _context.SaveChangesAsync();
+
+                if (!request.Approve)
+                {
+                    // Một người không đồng ý: kèo vẫn diễn ra
+                    cancelRequest.Status = "REJECTED";
+                    cancelRequest.ResolvedAt = now;
+                    outcome = "REJECTED";
+                }
+                else
+                {
+                    var approved = await _context.LfgCancelVotes.Where(v => v.RequestId == requestId && v.Approve && !v.IsDeleted).Select(v => v.UserId).ToListAsync();
+                    if (voters.All(approved.Contains))
+                    {
+                        resultNote = await ResolveApprovedAsync(card, cancelRequest, now);
+                        outcome = "APPROVED";
+                    }
+                }
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+
+            await FlushPendingNotificationsAsync();
+            var voterName = await NameAsync(userId);
+            if (outcome == "REJECTED")
+                await NotifySafelyAsync(hostId, "Yêu cầu hủy kèo không được đồng ý",
+                    $"{voterName} không đồng ý hủy kèo nên kèo vẫn diễn ra. Nếu bạn không đến check-in, bạn sẽ bị trừ điểm Fair Play như vắng mặt.", NotificationReferenceTypes.LfgCard, cardId);
+            var res = await GetCancelRequestAsync(userId, cardId);
+            res.Message = outcome switch
+            {
+                "REJECTED" => "Đã ghi nhận: bạn không đồng ý hủy. Kèo vẫn diễn ra.",
+                "APPROVED" => "Mọi người đã đồng ý, kèo đã được hủy." + resultNote,
+                _ => "Đã ghi nhận phiếu của bạn, đang chờ những người khác."
+            };
+            return res;
+        }
+
+        /// <summary>
+        /// Mọi người đồng ý hủy kèo đã chốt (đã khóa dòng kèo, chưa SaveChanges / commit).
+        /// Còn hơn 24 giờ: người tham gia được hoàn 100%, đơn sân của chủ kèo hoàn theo chính sách hủy đặt sân, không trừ điểm.
+        /// Trong 24 giờ: không ai được hoàn (tiền đang giữ chuyển cho chủ kèo, đơn sân giữ nguyên), chủ kèo bị trừ điểm Fair Play
+        /// </summary>
+        private async Task<string> ResolveApprovedAsync(LfgCard card, LfgCancelRequest cancelRequest, DateTimeOffset now)
+        {
+            cancelRequest.Status = "APPROVED";
+            cancelRequest.ResolvedAt = now;
+            var booking = await _context.Bookings.Include(b => b.CourtSlot).FirstAsync(b => b.Id == card.BookingId);
+            var reason = $"Mọi người đồng ý hủy kèo: {cancelRequest.Reason}";
+
+            if (!LfgRules.IsLateCancel(booking.CourtSlot.StartTime, now))
+            {
+                var result = await LfgCancellationHelper.CancelAsync(_context, _walletRepo, _logger, card, reason);
+                await _context.SaveChangesAsync();
+                var cancelRes = await _bookingService.CancelBookingAsync(card.BookingId, card.HostId, new CancelBookingRequest { Reason = $"Hủy kèo LFG: {cancelRequest.Reason}" });
+                if (result != null) _pendingCancelNotifications.Add(result);
+                return $" Người tham gia được hoàn {result?.TotalRefunded ?? 0:N0}đ. {cancelRes.Message}";
+            }
+
+            // Trong 24 giờ trước giờ chơi: không hoàn tiền
+            card.Status = LfgCardStatus.CANCELLED;
+            card.CancelledAt = now;
+            card.CancelReason = reason.Length > 500 ? reason[..500] : reason;
+            var participants = await _context.LfgParticipants
+                .Where(p => p.LfgCardId == card.Id && !p.IsDeleted && p.UserId != null
+                    && (p.Status == LfgParticipantStatus.ACCEPTED || p.Status == LfgParticipantStatus.INVITED || p.Status == LfgParticipantStatus.PENDING))
+                .ToListAsync();
+            await _walletRepo.GetOrCreateWalletsForUpdateAsync(participants.Select(p => p.UserId!.Value).Append(card.HostId));
+            foreach (var p in participants)
+            {
+                if (p.Status == LfgParticipantStatus.ACCEPTED) await LfgEscrowHelper.ReleaseAsync(_context, _walletRepo, _logger, p, card);
+                p.Status = LfgParticipantStatus.CANCELLED;
+                p.RespondedAt = now;
+                p.QrCode = null;
+            }
+            var penalty = await FairPlayRules.ApplyAsync(_context, card.HostId, FairPlayRules.LateCancelPenalty, FairPlayRules.SourceCancel,
+                "Hủy kèo LFG trong vòng 24 giờ trước giờ chơi", card.Id);
+            foreach (var p in participants)
+                _pendingSimpleNotifications.Add((p.UserId!.Value, "Kèo đã được hủy",
+                    $"Mọi người đã đồng ý hủy kèo. Vì hủy trong vòng 24 giờ trước giờ chơi nên tiền không được hoàn. Lý do: {cancelRequest.Reason}", card.Id));
+            return " Vì hủy trong vòng 24 giờ trước giờ chơi nên không ai được hoàn tiền"
+                + (penalty != 0 ? $" và chủ kèo bị trừ {Math.Abs(penalty):0.##} điểm Fair Play." : ".");
+        }
+
+        /// <summary>Yêu cầu hủy quá hạn bỏ phiếu mà chưa đủ người đồng ý: kèo vẫn diễn ra (job định kỳ)</summary>
+        public async Task<int> ExpireCancelRequestsAsync(DateTimeOffset now, System.Threading.CancellationToken ct = default)
+        {
+            var expired = await _context.LfgCancelRequests.Where(r => r.Status == "PENDING" && r.ExpiresAt <= now && !r.IsDeleted).Take(100).ToListAsync(ct);
+            foreach (var r in expired)
+            {
+                r.Status = "EXPIRED";
+                r.ResolvedAt = now;
+            }
+            if (expired.Count == 0) return 0;
+            await _context.SaveChangesAsync(ct);
+            foreach (var r in expired)
+                await NotifySafelyAsync(r.RequestedById, "Yêu cầu hủy kèo đã hết hạn",
+                    "Chưa đủ mọi người đồng ý trong thời hạn nên kèo vẫn diễn ra. Nếu bạn không đến check-in, bạn sẽ bị trừ điểm Fair Play như vắng mặt.", NotificationReferenceTypes.LfgCard, r.LfgCardId);
+            return expired.Count;
+        }
+
+        /// <summary>Thông báo gom lại trong transaction, gửi sau khi commit</summary>
+        private readonly List<LfgCancellationHelper.Result> _pendingCancelNotifications = new();
+        private readonly List<(Guid UserId, string Title, string Body, Guid CardId)> _pendingSimpleNotifications = new();
+
+        private async Task FlushPendingNotificationsAsync()
+        {
+            foreach (var r in _pendingCancelNotifications) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, r, "Mọi người trong kèo", "Đồng ý hủy kèo", bookingCancelled: true);
+            foreach (var n in _pendingSimpleNotifications) await NotifySafelyAsync(n.UserId, n.Title, n.Body, NotificationReferenceTypes.LfgCard, n.CardId);
+            _pendingCancelNotifications.Clear();
+            _pendingSimpleNotifications.Clear();
         }
 
         // =========================================================================
@@ -606,6 +835,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         + (friendIds.Count > 0 ? $" cùng {friendIds.Count} người" : "") + (side != null ? $" (phe {side})" : "")
                         + (card.RequireApproval ? ", vui lòng duyệt." : "."), NotificationReferenceTypes.LfgCard, cardId);
                 if (!card.RequireApproval) await NotifyFriendsAsync(friendIds, payMode, userName, card, card.PricePerPerson, expires);
+                if (card.Status == LfgCardStatus.FILLED) await NotifyFilledAsync(card, booking.CourtSlot.StartTime);
 
                 return new ApiResponse<object?>
                 {
@@ -674,6 +904,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     + $". Đã tạm giữ {participant.AmountPaid:N0}đ trong ví của bạn, vé QR đã sẵn sàng.", NotificationReferenceTypes.LfgCard, cardId);
                 var userName = await NameAsync(userId);
                 await NotifyFriendsAsync(friendRows.Select(f => f.UserId!.Value).ToList(), payMode, userName, card, card.PricePerPerson, expires);
+                if (card.Status == LfgCardStatus.FILLED) await NotifyFilledAsync(card, startTime);
                 return new ApiResponse<object?> { StatusCode = 200, Message = friendRows.Count == 0 ? "Đã duyệt người chơi vào kèo." : $"Đã duyệt nhóm {groupSize} người vào kèo.", Data = new { remainingSlots = card.SlotsNeeded } };
             }
             catch (Exception ex)
@@ -792,14 +1023,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<object?>> LeaveAsync(Guid userId, Guid cardId)
+        public async Task<ApiResponse<object?>> LeaveAsync(Guid userId, Guid cardId, string? reason = null)
         {
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
                 var card = await _lfgRepo.GetLfgCardForUpdateAsync(cardId);
                 if (card == null || card.IsDeleted) return Fail<object?>(404, "Không tìm thấy kèo.");
-                if (card.HostId == userId) return Fail<object?>(400, "Chủ kèo không thể rời kèo. Hãy hủy kèo nếu không chơi nữa.");
+                if (card.HostId == userId) return Fail<object?>(400, "Chủ kèo không thể rời kèo. Hãy hủy kèo (trước khi chốt) hoặc gửi yêu cầu hủy (sau khi chốt).");
 
                 var participant = await _context.LfgParticipants.FirstOrDefaultAsync(p => p.LfgCardId == cardId && p.UserId == userId && !p.IsDeleted);
                 if (participant == null || (participant.Status != LfgParticipantStatus.ACCEPTED && participant.Status != LfgParticipantStatus.PENDING && participant.Status != LfgParticipantStatus.INVITED))
@@ -826,12 +1057,51 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<object?> { StatusCode = 200, Message = "Đã hủy yêu cầu tham gia kèo." };
                 }
 
-                if (participant.IsCheckedIn) return Fail<object?>(400, "Bạn đã check-in, không thể rời kèo.");
+                if (participant.IsCheckedIn) return Fail<object?>(400, "Bạn đã check-in, không thể hủy suất.");
+                if (LfgRules.ValidateReason(reason) is string reasonError) return Fail<object?>(400, reasonError);
+                reason = reason!.Trim();
                 var startTime = await _context.Bookings.Where(b => b.Id == card.BookingId).Select(b => b.CourtSlot.StartTime).FirstAsync();
-                if (startTime - DateTimeOffset.UtcNow < TimeSpan.FromHours(LeaveDeadlineHours))
-                    return Fail<object?>(400, $"Không thể rời kèo trong vòng {LeaveDeadlineHours} tiếng trước giờ chơi.");
+                var now = DateTimeOffset.UtcNow;
+                if (startTime <= now) return Fail<object?>(400, "Kèo đã tới giờ chơi, không thể hủy suất.");
+                var userName = await NameAsync(userId);
 
-                // Người được trả hộ tự rời: hoàn phần tiền đó cho người đã trả hộ
+                if (LfgRules.IsLocked(startTime, now))
+                {
+                    // Kèo đã chốt: hủy suất không được hoàn tiền (tiền đang giữ chuyển cho chủ kèo), suất không mở lại.
+                    // Trong 24 giờ trước giờ chơi còn bị trừ điểm Fair Play (kèo đối kháng thì trừ người đại diện)
+                    if (participant.PaidById.HasValue)
+                    {
+                        participant.PaymentStatus = PaymentStatus.RELEASED;
+                        participant.SettledAt = now;
+                    }
+                    else
+                    {
+                        await _walletRepo.GetOrCreateWalletsForUpdateAsync(new[] { userId, card.HostId });
+                        await LfgEscrowHelper.ReleaseAsync(_context, _walletRepo, _logger, participant, card);
+                    }
+                    participant.Status = LfgParticipantStatus.LEFT;
+                    participant.RespondedAt = now;
+                    participant.QrCode = null;
+                    participant.CancelReason = reason;
+                    decimal penalty = 0;
+                    if (LfgRules.IsLateCancel(startTime, now))
+                    {
+                        var target = LfgRules.Representative(card.SideSize, userId, participant.InvitedById);
+                        penalty = await FairPlayRules.ApplyAsync(_context, target, FairPlayRules.LateCancelPenalty, FairPlayRules.SourceCancel,
+                            target == userId ? $"Hủy suất kèo LFG trong vòng 24 giờ trước giờ chơi: {reason}" : $"Người trong nhóm bạn đại diện hủy suất kèo LFG trong vòng 24 giờ: {reason}", cardId);
+                    }
+                    await _context.SaveChangesAsync();
+                    await tx.CommitAsync();
+
+                    await NotifySafelyAsync(card.HostId, "Có người hủy suất", $"{userName} đã hủy suất trong kèo đã chốt. Lý do: {reason}. Tiền của suất này được chuyển cho bạn.", NotificationReferenceTypes.LfgCard, cardId);
+                    return new ApiResponse<object?>
+                    {
+                        StatusCode = 200,
+                        Message = "Đã hủy suất. Kèo đã chốt nên tiền không được hoàn." + (penalty != 0 ? $" Bị trừ {Math.Abs(penalty):0.##} điểm Fair Play vì hủy trong vòng 24 giờ trước giờ chơi." : "")
+                    };
+                }
+
+                // Chưa chốt: hoàn 100%. Người được trả hộ tự rời thì hoàn phần tiền đó cho người đã trả hộ
                 decimal refunded;
                 if (participant.PaidById.HasValue)
                 {
@@ -852,38 +1122,39 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 foreach (var f in paidFriends)
                 {
                     f.Status = LfgParticipantStatus.LEFT;
-                    f.RespondedAt = DateTimeOffset.UtcNow;
+                    f.RespondedAt = now;
                     f.QrCode = null;
                     f.PaymentStatus = PaymentStatus.REFUNDED;
-                    f.SettledAt = DateTimeOffset.UtcNow;
+                    f.SettledAt = now;
+                    f.CancelReason = $"Người trả hộ hủy suất: {reason}";
                 }
 
                 participant.Status = LfgParticipantStatus.LEFT;
-                participant.RespondedAt = DateTimeOffset.UtcNow;
+                participant.RespondedAt = now;
                 participant.QrCode = null;
+                participant.CancelReason = reason;
                 ReopenSlots(card, 1 + paidFriends.Count);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
-                var userName = await NameAsync(userId);
-                await NotifySafelyAsync(card.HostId, "Có người rời kèo",
-                    $"{userName} đã rời kèo của bạn" + (paidFriends.Count > 0 ? $" cùng {paidFriends.Count} người được trả hộ" : "") + $". Kèo được mở lại {1 + paidFriends.Count} suất.", NotificationReferenceTypes.LfgCard, cardId);
+                await NotifySafelyAsync(card.HostId, "Có người hủy suất",
+                    $"{userName} đã hủy suất trong kèo của bạn" + (paidFriends.Count > 0 ? $" cùng {paidFriends.Count} người được trả hộ" : "") + $". Lý do: {reason}. Kèo được mở lại {1 + paidFriends.Count} suất.", NotificationReferenceTypes.LfgCard, cardId);
                 foreach (var f in paidFriends)
-                    await NotifySafelyAsync(f.UserId!.Value, "Bạn đã rời kèo", $"{userName} (người trả hộ bạn) đã rời kèo nên suất của bạn cũng bị hủy.", NotificationReferenceTypes.LfgCard, cardId);
+                    await NotifySafelyAsync(f.UserId!.Value, "Bạn đã rời kèo", $"{userName} (người trả hộ bạn) đã hủy suất nên suất của bạn cũng bị hủy.", NotificationReferenceTypes.LfgCard, cardId);
                 if (participant.PaidById.HasValue)
-                    await NotifySafelyAsync(participant.PaidById.Value, "Bạn bè đã rời kèo", $"{userName} đã rời kèo. Bạn được hoàn {card.PricePerPerson:N0}đ đã trả hộ.", NotificationReferenceTypes.LfgCard, cardId);
+                    await NotifySafelyAsync(participant.PaidById.Value, "Bạn bè đã rời kèo", $"{userName} đã hủy suất. Bạn được hoàn {card.PricePerPerson:N0}đ đã trả hộ.", NotificationReferenceTypes.LfgCard, cardId);
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = participant.PaidById.HasValue ? "Đã rời kèo. Phần tiền được trả hộ đã hoàn lại cho người trả hộ."
-                        : $"Đã rời kèo và được hoàn {refunded:N0}đ." + (paidFriends.Count > 0 ? $" {paidFriends.Count} người bạn trả hộ cũng đã rời kèo." : "")
+                    Message = participant.PaidById.HasValue ? "Đã hủy suất. Phần tiền được trả hộ đã hoàn lại cho người trả hộ."
+                        : $"Đã hủy suất và được hoàn {refunded:N0}đ." + (paidFriends.Count > 0 ? $" {paidFriends.Count} người bạn trả hộ cũng đã rời kèo." : "")
                 };
             }
             catch (Exception ex)
             {
                 await tx.RollbackAsync();
                 _logger.LogError(ex, "Leave LFG {CardId} failed", cardId);
-                return Fail<object?>(500, "Rời kèo thất bại, vui lòng thử lại sau.");
+                return Fail<object?>(500, "Hủy suất thất bại, vui lòng thử lại sau.");
             }
         }
 
@@ -913,8 +1184,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 var startTime = await _context.Bookings.Where(b => b.Id == card.BookingId).Select(b => b.CourtSlot.StartTime).FirstAsync();
                 if (startTime <= DateTimeOffset.UtcNow) return Fail<object?>(400, "Kèo đã tới giờ chơi, không thể loại người chơi.");
-                if (!asHost && participant.Status == LfgParticipantStatus.ACCEPTED && startTime - DateTimeOffset.UtcNow < TimeSpan.FromHours(LeaveDeadlineHours))
-                    return Fail<object?>(400, $"Không thể bỏ bớt người trong vòng {LeaveDeadlineHours} tiếng trước giờ chơi.");
+                if (participant.Status == LfgParticipantStatus.ACCEPTED && LfgRules.IsLocked(startTime, DateTimeOffset.UtcNow))
+                    return Fail<object?>(400, "Kèo đã chốt (trong 48 giờ trước giờ chơi), không thể loại người chơi.");
 
                 string refundNote = "";
                 if (participant.Status == LfgParticipantStatus.ACCEPTED)
@@ -1173,6 +1444,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        /// <summary>Kèo vừa đủ người: báo chủ kèo và những người đã vào (người được mời còn phải xác nhận, trả tiền trước hạn chốt)</summary>
+        private async Task NotifyFilledAsync(LfgCard card, DateTimeOffset startTime)
+        {
+            var users = await _context.LfgParticipants.AsNoTracking()
+                .Where(p => p.LfgCardId == card.Id && !p.IsDeleted && p.UserId != null && p.Status == LfgParticipantStatus.ACCEPTED)
+                .Select(p => p.UserId!.Value).Distinct().ToListAsync();
+            bool hasInvited = await _context.LfgParticipants.AnyAsync(p => p.LfgCardId == card.Id && !p.IsDeleted && p.Status == LfgParticipantStatus.INVITED);
+            var body = $"Kèo lúc {VietnamTime.Format(startTime)} đã đủ người."
+                + (hasInvited ? $" Những người được mời cần xác nhận và trả tiền trước {VietnamTime.Format(startTime - LfgRules.LockBefore)} để kèo được chốt." : " Hẹn gặp mọi người ở sân!");
+            foreach (var u in users.Append(card.HostId).Distinct())
+                await NotifySafelyAsync(u, "Kèo đã đủ người", body, NotificationReferenceTypes.LfgCard, card.Id);
+        }
+
         private static void ReopenSlots(LfgCard card, int count)
         {
             card.SlotsNeeded = Math.Min(card.TotalSlots, card.SlotsNeeded + count);
@@ -1194,7 +1478,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             CourtId = s.CourtId, CourtName = s.CourtName, SportCategoryId = s.SportCategoryId, SportName = s.SportName,
             StartTime = s.StartTime, EndTime = s.EndTime, SkillLevelTag = s.SkillLevelTag, Description = s.Description,
             TotalSlots = s.TotalSlots, RemainingSlots = s.RemainingSlots, SideSize = s.SideSize, Format = s.Format,
-            PricePerPerson = s.PricePerPerson, RequireApproval = s.RequireApproval, Status = s.Status, IsStarted = s.IsStarted, CreatedAt = s.CreatedAt
+            PricePerPerson = s.PricePerPerson, RequireApproval = s.RequireApproval, Status = s.Status, IsStarted = s.IsStarted, CreatedAt = s.CreatedAt,
+            LockAt = s.LockAt, IsLocked = s.IsLocked
         };
 
         private static (LfgCardStatus? Status, string? Error) ParseCardStatus(string? status)

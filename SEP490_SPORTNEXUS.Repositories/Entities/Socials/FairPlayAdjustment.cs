@@ -19,14 +19,18 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         [Column(TypeName = "decimal(6,2)")]
         public decimal Delta { get; set; }
 
+        /// <summary>Điểm sau lần cộng / trừ này (null với dữ liệu cũ)</summary>
+        [Column(TypeName = "decimal(6,2)")]
+        public decimal? ScoreAfter { get; set; }
+
         [MaxLength(500)]
         public string Reason { get; set; } = null!;
 
-        /// <summary>ADMIN | REPORT</summary>
+        /// <summary>ADMIN | REPORT | RATING | NO_SHOW | LATE | CANCEL | RECOVERY</summary>
         [MaxLength(20)]
         public string Source { get; set; } = "ADMIN";
 
-        /// <summary>Id khiếu nại khi Source = REPORT</summary>
+        /// <summary>Id khiếu nại (REPORT) / kèo hoặc đơn đặt sân (RATING, NO_SHOW, LATE, CANCEL)</summary>
         public Guid? ReferenceId { get; set; }
 
         public Guid? CreatedById { get; set; }

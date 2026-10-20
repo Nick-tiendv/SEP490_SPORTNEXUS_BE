@@ -26,8 +26,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// <summary>SELF (mặc định): mỗi bạn tự xác nhận và trả phần mình trong 24 giờ. PAYER: chủ kèo trả hộ (bạn bè tự thanh toán với chủ kèo ngoài hệ thống)</summary>
         public string? FriendPayMode { get; set; }
 
-        /// <summary>Tiền mỗi người tham gia trả cho chủ kèo. Bỏ trống = chia đều tiền sân cho (số người cần + chủ kèo)</summary>
-        [Range(0, double.MaxValue, ErrorMessage = "Giá mỗi người không được âm.")]
+        /// <summary>[Bỏ qua] Phần mỗi người luôn = tiền sân / tổng số người. Giữ trường để tương thích FE cũ</summary>
         public decimal? PricePerPerson { get; set; }
 
         [MaxLength(100, ErrorMessage = "Trình độ tối đa 100 ký tự.")]
@@ -36,7 +35,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         [MaxLength(1000, ErrorMessage = "Mô tả tối đa 1000 ký tự.")]
         public string? Description { get; set; }
 
-        /// <summary>true = người tham gia phải chờ chủ kèo duyệt</summary>
+        /// <summary>[Bỏ qua] Kèo luôn là Flash Claim (ai nhận trước được suất). Giữ trường để tương thích FE cũ</summary>
         public bool RequireApproval { get; set; } = false;
     }
 
@@ -52,6 +51,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         [MaxLength(1000, ErrorMessage = "Mô tả tối đa 1000 ký tự.")]
         public string? Description { get; set; }
 
+        /// <summary>[Bỏ qua] Kèo luôn là Flash Claim</summary>
         public bool? RequireApproval { get; set; }
     }
 
@@ -59,6 +59,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     {
         [MaxLength(500, ErrorMessage = "Lý do tối đa 500 ký tự.")]
         public string? Reason { get; set; }
+    }
+
+    /// <summary>Người chơi hủy suất: chọn lý do có sẵn (GET /api/v1/lfg/cancel-reasons) hoặc tự nhập</summary>
+    public class LeaveLfgRequest
+    {
+        [MaxLength(500, ErrorMessage = "Lý do tối đa 500 ký tự.")]
+        public string? Reason { get; set; }
+    }
+
+    /// <summary>Chủ kèo xin hủy kèo đã chốt</summary>
+    public class CreateLfgCancelRequest
+    {
+        [Required(ErrorMessage = "Vui lòng chọn hoặc nhập lý do hủy.")]
+        [MaxLength(500, ErrorMessage = "Lý do tối đa 500 ký tự.")]
+        public string Reason { get; set; } = null!;
+    }
+
+    public class LfgCancelVoteRequest
+    {
+        /// <summary>true = đồng ý hủy kèo, false = không đồng ý (kèo vẫn diễn ra)</summary>
+        public bool Approve { get; set; }
+        [MaxLength(500, ErrorMessage = "Ghi chú tối đa 500 ký tự.")]
+        public string? Note { get; set; }
     }
 
     public class AdminLfgFilterRequest

@@ -152,11 +152,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (account.RoleId == RoleIds.Admin) return Fail<FairPlayUserDetailResponse?>(400, "Không áp dụng điểm Fair Play cho Quản trị viên");
 
             var old = account.FairPlayScore;
-            _context.FairPlayAdjustments.Add(new FairPlayAdjustment
-            {
-                Id = Guid.NewGuid(), UserId = userId, Delta = request.Delta, Reason = reason, Source = "ADMIN", CreatedById = adminId
-            });
-            account.FairPlayScore = await FairPlayRules.ComputeAsync(_context, userId, pendingDelta: request.Delta);
+            var applied = await FairPlayRules.ApplyAsync(_context, userId, request.Delta, FairPlayRules.SourceAdmin, reason, createdById: adminId);
+            if (applied == 0) return Fail<FairPlayUserDetailResponse?>(400, $"Điểm đã ở mức {(request.Delta > 0 ? "tối đa" : "tối thiểu")}, không thể điều chỉnh thêm");
             await _context.SaveChangesAsync();
 
             await NotifyAsync(userId, "Điểm Fair Play được điều chỉnh",
@@ -172,15 +169,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (hidden && string.IsNullOrEmpty(reason)) return Fail<FairPlayRatingItemResponse?>(400, "Vui lòng nhập lý do ẩn đánh giá");
             if (rating.IsHidden == hidden) return Fail<FairPlayRatingItemResponse?>(400, hidden ? "Đánh giá đã bị ẩn" : "Đánh giá đang hiển thị");
 
+            // Đánh giá bị ẩn không được tính khi chốt điểm của trận (hết hạn đánh giá). Trận đã chốt điểm thì dùng chức năng điều chỉnh điểm nếu cần
             rating.IsHidden = hidden;
             rating.HiddenReason = hidden ? reason : null;
             await _context.SaveChangesAsync();
-            // Tính lại sau khi đã lưu trạng thái ẩn
-            await FairPlayRules.RecomputeAsync(_context, rating.RevieweeId);
-            await _context.SaveChangesAsync();
 
+            bool settled = await _context.FairPlayContextSettlements.AnyAsync(s => s.ContextId == rating.ContextId && s.RatingsSettledAt != null);
             var item = await RatingQuery().FirstAsync(r => r.Id == ratingId);
-            return Ok(item, hidden ? "Đã ẩn đánh giá và tính lại điểm Fair Play" : "Đã hiện lại đánh giá và tính lại điểm Fair Play");
+            return Ok(item, (hidden ? "Đã ẩn đánh giá." : "Đã hiện lại đánh giá.")
+                + (settled ? " Trận này đã chốt điểm Fair Play, hãy điều chỉnh điểm thủ công nếu cần." : " Thay đổi sẽ được tính khi chốt điểm của trận."));
         }
 
         public async Task<ApiResponse<FairPlayUserDetailResponse?>> SetClaimBanAsync(Guid adminId, Guid userId, bool ban, ClaimBanRequest? request)

@@ -88,8 +88,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
 
                     _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, BookingParticipantId = bp.Id });
+                    var hostCard = await _context.LfgCards.AsNoTracking().Where(c => c.BookingId == bp.BookingId && c.HostId == bp.UserId && c.Status != Repositories.Enums.LfgCardStatus.CANCELLED && !c.IsDeleted)
+                        .Select(c => new { c.Id, c.SideSize }).FirstOrDefaultAsync();
+                    var hostLateNote = hostCard == null ? "" : await PenalizeLateAsync(bp.UserId, hostCard.Id, hostCard.SideSize, null, bp.Booking.CourtSlot.StartTime);
                     await _context.SaveChangesAsync(); await tx.CommitAsync();
-                    return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in Booking thành công!" };
+                    return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in Booking thành công!" + hostLateNote };
                 }
 
                 // 2. Check LfgParticipants
@@ -118,6 +121,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     lp.IsCheckedIn = true;
                     _context.LfgParticipants.Update(lp);
                     _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, LfgParticipantId = lp.Id });
+                    var lateNote = await PenalizeLateAsync(lp.UserId!.Value, lp.LfgCardId, lp.LfgCard.SideSize, lp.InvitedById, lp.LfgCard.Booking.CourtSlot.StartTime);
 
                     // Người chơi đã có mặt -> chuyển tiền đang tạm giữ cho chủ kèo
                     bool released = await LfgEscrowHelper.ReleaseAsync(_context, _walletRepo, _logger, lp, lp.LfgCard);
@@ -125,9 +129,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<object?>
                     {
                         StatusCode = 200,
-                        Message = released && lp.AmountPaid > 0
+                        Message = (released && lp.AmountPaid > 0
                             ? $"Check-in LFG thành công! Đã chuyển {lp.AmountPaid:N0}đ tạm giữ cho chủ kèo."
-                            : "Check-in LFG thành công!"
+                            : "Check-in LFG thành công!") + lateNote
                     };
                 }
 
@@ -169,25 +173,39 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (await _context.FairPlayRatings.AnyAsync(r => r.ReviewerId == reviewerId && r.RevieweeId == revieweeId && r.ContextId == contextId && !r.IsDeleted))
                 return new ApiResponse<object?> { StatusCode = 409, Message = "Bạn đã đánh giá người chơi này trong trận này rồi." };
 
-            // Bảo vệ "Tấm khiên": Bắt buộc cả 2 phải có IsCheckedIn == true ở LFG hoặc Booking đó
-            bool hasValidInteraction = await _context.LfgParticipants.AnyAsync(p => p.LfgCardId == contextId && p.UserId == reviewerId && p.IsCheckedIn) 
-                                    && await _context.LfgParticipants.AnyAsync(p => p.LfgCardId == contextId && p.UserId == revieweeId && p.IsCheckedIn);
-            
-            if (!hasValidInteraction) {
-                hasValidInteraction = await _context.BookingParticipants.AnyAsync(p => p.BookingId == contextId && p.UserId == reviewerId && p.IsCheckedIn) 
-                                   && await _context.BookingParticipants.AnyAsync(p => p.BookingId == contextId && p.UserId == revieweeId && p.IsCheckedIn);
-            }
+            // Bảo vệ "Tấm khiên": cả 2 phải cùng check-in trong trận (kèo LFG tính cả chủ kèo check-in bằng vé đơn đặt sân)
+            var ctx = await FairPlayService.GetContextAsync(_context, contextId);
+            if (ctx == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy trận đấu." };
+            if (!ctx.Value.CheckedIn.Contains(reviewerId) || !ctx.Value.CheckedIn.Contains(revieweeId))
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ những người cùng Check-in tại sân mới được đánh giá thái độ nhau!" };
 
-            if (!hasValidInteraction) return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ những người cùng Check-in tại sân mới được đánh giá thái độ nhau!" };
+            // Chỉ đánh giá trong hạn: từ giờ bắt đầu trận tới khi hết hạn đánh giá; sau đó điểm của trận đã được chốt
+            var now = DateTimeOffset.UtcNow;
+            if (now < ctx.Value.Start) return new ApiResponse<object?> { StatusCode = 400, Message = "Trận chưa bắt đầu, chưa thể đánh giá." };
+            if (now > ctx.Value.End + FairPlayService.RatingWindow(_configuration)
+                || await _context.FairPlayContextSettlements.AnyAsync(s => s.ContextId == contextId && s.RatingsSettledAt != null))
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Đã hết hạn đánh giá cho trận này." };
 
-            var rating = new FairPlayRating { Id = Guid.NewGuid(), ReviewerId = reviewerId, RevieweeId = revieweeId, ContextId = contextId, Score = score, Comment = comment };
-            _context.FairPlayRatings.Add(rating);
-            
-            // Tính lại điểm
-            await FairPlayRules.RecomputeAsync(_context, revieweeId, newRatingScore: score);
-
+            comment = comment?.Trim() ?? "";
+            if (comment.Length > 500) return new ApiResponse<object?> { StatusCode = 400, Message = "Nhận xét tối đa 500 ký tự." };
+            _context.FairPlayRatings.Add(new FairPlayRating
+            {
+                Id = Guid.NewGuid(), ReviewerId = reviewerId, RevieweeId = revieweeId, ContextId = contextId, Score = score,
+                Comment = comment.Length == 0 ? null : comment
+            });
             await _context.SaveChangesAsync();
-            return new ApiResponse<object?> { StatusCode = 201, Message = "Đánh giá thành công!" };
+            // Điểm Fair Play được cộng / trừ một lần cho cả trận khi hết hạn đánh giá (theo trung bình số sao nhận được)
+            return new ApiResponse<object?> { StatusCode = 201, Message = "Đánh giá thành công! Điểm Fair Play của người chơi sẽ được cập nhật khi hết hạn đánh giá của trận." };
+        }
+
+        /// <summary>Check-in kèo LFG sau giờ bắt đầu quá 15 phút: trừ điểm Fair Play (kèo đối kháng thì trừ người đại diện)</summary>
+        private async Task<string> PenalizeLateAsync(Guid userId, Guid cardId, int? sideSize, Guid? invitedById, DateTimeOffset startTime)
+        {
+            if (DateTimeOffset.UtcNow <= startTime + FairPlayRules.LateAfter) return "";
+            var target = LfgRules.Representative(sideSize, userId, invitedById);
+            var applied = await FairPlayRules.ApplyAsync(_context, target, FairPlayRules.LatePenalty, FairPlayRules.SourceLate,
+                target == userId ? "Check-in kèo LFG trễ quá 15 phút" : "Người trong nhóm bạn đại diện check-in kèo LFG trễ quá 15 phút", cardId);
+            return applied == 0 ? "" : $" Người chơi đến trễ quá {FairPlayRules.LateAfter.TotalMinutes:0} phút nên bị trừ {Math.Abs(applied):0.##} điểm Fair Play.";
         }
     }
 }

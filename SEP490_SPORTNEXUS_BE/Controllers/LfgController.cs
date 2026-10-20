@@ -107,8 +107,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Chủ kèo hủy kèo: hoàn 100% tiền cho người tham gia, hủy đặt sân theo chính sách đặt sân
-        /// (hủy trước 24h hoàn tiền sân cho chủ kèo), gửi thông báo
+        /// Chủ kèo tự hủy kèo khi kèo chưa chốt (trước 48 giờ so với giờ chơi): hoàn 100% cho người tham gia và 100% tiền sân,
+        /// chủ kèo bị trừ 10 điểm Fair Play. Kèo đã chốt thì dùng POST /{cardId}/cancel-requests
         /// </summary>
         [HttpPost("{cardId:guid}/cancel")]
         [Authorize]
@@ -218,17 +218,63 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Rời kèo (hoàn 100% tiền) hoặc rút yêu cầu đang chờ duyệt / từ chối lời mời. Không được rời trong vòng 2 tiếng trước giờ chơi.
-        /// Người trả hộ rời thì những người được trả hộ cũng rời theo; người được trả hộ rời thì phần tiền hoàn cho người trả hộ
+        /// Hủy suất (bắt buộc lý do: chọn từ GET /cancel-reasons hoặc tự nhập), hoặc rút yêu cầu đang chờ duyệt / từ chối lời mời.
+        /// Kèo chưa chốt (trước 48 giờ): hoàn 100%, suất được mở lại. Kèo đã chốt: không hoàn tiền (tiền chuyển cho chủ kèo);
+        /// trong 24 giờ trước giờ chơi còn bị trừ 10 điểm Fair Play
         /// </summary>
         [HttpPost("{cardId:guid}/leave")]
         [Authorize]
-        public async Task<IActionResult> Leave(Guid cardId)
+        public async Task<IActionResult> Leave(Guid cardId, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] LeaveLfgRequest? request)
         {
             var userId = GetCurrentUserId();
             if (!userId.HasValue) return Unauthorized();
 
-            var res = await _service.LeaveAsync(userId.Value, cardId);
+            var res = await _service.LeaveAsync(userId.Value, cardId, request?.Reason);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Lý do hủy có sẵn (hủy suất, xin hủy kèo)</summary>
+        [HttpGet("cancel-reasons")]
+        public IActionResult GetCancelReasons()
+        {
+            var res = _service.GetCancelReasons();
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Chủ kèo xin hủy kèo đã chốt (trong 48 giờ trước giờ chơi) kèm lý do. Mọi người đã vào kèo bỏ phiếu trong tối đa 24 giờ
+        /// (chậm nhất 1 giờ trước giờ chơi). Tất cả đồng ý: hủy kèo (còn hơn 24 giờ thì hoàn tiền, trong 24 giờ thì không hoàn và chủ kèo bị trừ điểm).
+        /// Có người không đồng ý / hết hạn: kèo vẫn diễn ra
+        /// </summary>
+        [HttpPost("{cardId:guid}/cancel-requests")]
+        [Authorize]
+        public async Task<IActionResult> CreateCancelRequest(Guid cardId, [FromBody] CreateLfgCancelRequest request)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var res = await _service.CreateCancelRequestAsync(userId.Value, cardId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Yêu cầu hủy gần nhất của kèo và kết quả bỏ phiếu (chủ kèo / người trong kèo)</summary>
+        [HttpGet("{cardId:guid}/cancel-requests/latest")]
+        [Authorize]
+        public async Task<IActionResult> GetCancelRequest(Guid cardId)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var res = await _service.GetCancelRequestAsync(userId.Value, cardId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Người trong kèo bỏ phiếu đồng ý / không đồng ý hủy kèo</summary>
+        [HttpPost("{cardId:guid}/cancel-requests/{requestId:guid}/vote")]
+        [Authorize]
+        public async Task<IActionResult> VoteCancelRequest(Guid cardId, Guid requestId, [FromBody] LfgCancelVoteRequest request)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var res = await _service.VoteCancelRequestAsync(userId.Value, cardId, requestId, request);
             return StatusCode(res.StatusCode, res);
         }
 

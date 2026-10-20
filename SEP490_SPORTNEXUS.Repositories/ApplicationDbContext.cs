@@ -41,6 +41,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<CheckInLog> CheckInLogs { get; set; }
         public DbSet<FairPlayRating> FairPlayRatings { get; set; }
         public DbSet<FairPlayAdjustment> FairPlayAdjustments { get; set; }
+        public DbSet<FairPlayContextSettlement> FairPlayContextSettlements { get; set; }
+        public DbSet<LfgCancelRequest> LfgCancelRequests { get; set; }
+        public DbSet<LfgCancelVote> LfgCancelVotes { get; set; }
         public DbSet<AiChatSession> AiChatSessions { get; set; }
         public DbSet<AiPromptLog> AiPromptLogs { get; set; }
         public DbSet<PaymentGatewayLog> PaymentGatewayLogs { get; set; }
@@ -95,6 +98,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasIndex(a => a.Username)
                 .IsUnique();
             modelBuilder.Entity<RefreshToken>().HasIndex(r => new { r.AccountId, r.SessionId });
+            modelBuilder.Entity<FairPlayContextSettlement>().HasIndex(s => s.ContextId).IsUnique();
+            modelBuilder.Entity<FairPlayAdjustment>().HasIndex(a => new { a.UserId, a.CreatedAt });
+            modelBuilder.Entity<LfgCancelRequest>().HasIndex(r => new { r.LfgCardId, r.Status });
+            modelBuilder.Entity<LfgCancelVote>().HasIndex(v => new { v.RequestId, v.UserId }).IsUnique();
+            modelBuilder.Entity<LfgCancelVote>().HasOne(v => v.User).WithMany().HasForeignKey(v => v.UserId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<LfgCancelRequest>().HasOne(r => r.RequestedBy).WithMany().HasForeignKey(r => r.RequestedById).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<Account>().HasIndex(a => a.GoogleId).IsUnique().HasFilter("\"GoogleId\" IS NOT NULL");
             modelBuilder.Entity<Account>().HasIndex(a => a.FacebookId).IsUnique().HasFilter("\"FacebookId\" IS NOT NULL");
             modelBuilder.Entity<Account>()

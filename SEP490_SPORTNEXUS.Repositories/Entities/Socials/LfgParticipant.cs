@@ -52,6 +52,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         /// <summary>Hạn tự xác nhận và trả tiền khi đang INVITED</summary>
         public DateTimeOffset? InviteExpiresAt { get; set; }
 
+        /// <summary>Lý do người chơi tự hủy suất</summary>
+        [MaxLength(500)]
+        public string? CancelReason { get; set; }
+
         public DateTimeOffset JoinedAt { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? RespondedAt { get; set; }
     }
