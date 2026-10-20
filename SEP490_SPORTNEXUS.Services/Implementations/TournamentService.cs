@@ -2636,9 +2636,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
             }
 
+            bool rescheduled = match.CourtSlotId.HasValue;
             match.CourtSlotId = courtSlotId;
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
+
+            // Báo lịch thi đấu cho 2 bên (đội: mọi thành viên đã đăng ký)
+            var sideIds = new[] { match.Participant1Id, match.Participant2Id }.Where(x => x.HasValue).Select(x => x!.Value).ToList();
+            if (sideIds.Count > 0)
+            {
+                var sides = await _context.TournamentParticipants.AsNoTracking().Where(p => sideIds.Contains(p.Id))
+                    .Select(p => new { p.UserId, p.TeamId }).ToListAsync();
+                var teamIds = sides.Where(s => s.TeamId.HasValue).Select(s => s.TeamId!.Value).ToList();
+                var userIds = sides.Where(s => s.UserId.HasValue).Select(s => s.UserId!.Value)
+                    .Concat(await _context.TournamentParticipants.AsNoTracking()
+                        .Where(p => p.TournamentId == match.TournamentId && !p.IsDeleted && p.TeamId != null && teamIds.Contains(p.TeamId.Value) && p.UserId != null)
+                        .Select(p => p.UserId!.Value).ToListAsync())
+                    .Distinct().ToList();
+                await NotifyTournamentAsync(userIds, rescheduled ? "Trận đấu đổi lịch" : "Có lịch thi đấu",
+                    $"{match.Tournament.Name} - {match.RoundName}: thi đấu lúc {VietnamTime.Format(courtSlot.StartTime)} tại {courtSlot.Court.Name}.", match.TournamentId);
+            }
 
             return new ApiResponse<object?>
             {
