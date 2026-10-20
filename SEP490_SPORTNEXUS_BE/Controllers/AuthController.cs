@@ -15,10 +15,12 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
     public class AuthController : ControllerBase
     {
         private readonly IAuthService _authService;
+        private readonly IDeviceTokenService _deviceTokens;
 
-        public AuthController(IAuthService authService)
+        public AuthController(IAuthService authService, IDeviceTokenService deviceTokens)
         {
             _authService = authService;
+            _deviceTokens = deviceTokens;
         }
 
         /// <summary>
@@ -221,6 +223,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
             Guid? sessionId = Guid.TryParse(User.FindFirst(SEP490_SPORTNEXUS_BE.Services.Implementations.AuthService.SessionClaim)?.Value, out var sid) ? sid : null;
             var result = await _authService.LogoutAsync(userId.Value, sessionId, request?.RefreshToken);
+            if (result.StatusCode == 200 && !string.IsNullOrWhiteSpace(request?.DeviceToken))
+                await _deviceTokens.UnregisterAsync(userId.Value, request.DeviceToken);
             return StatusCode(result.StatusCode, result);
         }
 

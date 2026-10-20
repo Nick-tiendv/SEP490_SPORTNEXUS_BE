@@ -260,7 +260,11 @@ builder.Services.AddCors(options =>
 
 // Thông báo realtime
 builder.Services.AddSignalR();
-builder.Services.AddSingleton<INotificationPusher, SEP490_SPORTNEXUS_BE.API.Hubs.SignalRNotificationPusher>();
+// Thông báo tới app: SignalR (đang mở app) + push FCM (app chạy nền / đã tắt, cấu hình Firebase__ServiceAccountJson)
+builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.API.Hubs.SignalRNotificationPusher>();
+builder.Services.AddSingleton<INotificationPusher, SEP490_SPORTNEXUS_BE.API.Hubs.PushNotificationPusher>();
+builder.Services.AddHttpClient<IFcmClient, FcmClient>(c => c.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddScoped<IDeviceTokenService, DeviceTokenService>();
 
 var app = builder.Build();
 

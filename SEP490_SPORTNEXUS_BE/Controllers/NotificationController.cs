@@ -17,10 +17,12 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
     public class NotificationController : ControllerBase
     {
         private readonly INotificationService _service;
+        private readonly IDeviceTokenService _deviceTokens;
 
-        public NotificationController(INotificationService service)
+        public NotificationController(INotificationService service, IDeviceTokenService deviceTokens)
         {
             _service = service;
+            _deviceTokens = deviceTokens;
         }
 
         /// <summary>
@@ -40,6 +42,26 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// <summary>
         /// Số thông báo chưa đọc (tổng và theo từng nhóm) - dùng cho chấm đỏ trên chuông
         /// </summary>
+        /// <summary>
+        /// Đăng ký token FCM của thiết bị để nhận push khi app chạy nền / đã tắt. Gọi sau khi đăng nhập và mỗi khi FCM cấp token mới
+        /// </summary>
+        [HttpPost("devices")]
+        public async Task<IActionResult> RegisterDevice([FromBody] RegisterDeviceTokenRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _deviceTokens.RegisterAsync(userId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Hủy nhận push trên thiết bị (hoặc gửi deviceToken khi gọi POST /api/auth/logout)</summary>
+        [HttpDelete("devices")]
+        public async Task<IActionResult> UnregisterDevice([FromBody] UnregisterDeviceTokenRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _deviceTokens.UnregisterAsync(userId, request?.Token);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpGet("unread-count")]
         public async Task<IActionResult> GetUnreadCount()
         {

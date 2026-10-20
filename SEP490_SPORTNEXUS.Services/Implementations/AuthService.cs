@@ -530,6 +530,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             account.TokenRevokedAt = DateTimeOffset.UtcNow; // Thu hồi toàn bộ token cũ
             account.ModifiedAt = DateTimeOffset.UtcNow;
 
+            await _context.DeviceTokens.Where(t => t.AccountId == account.Id).ExecuteDeleteAsync();
+
             // Thu hồi toàn bộ Refresh Tokens
             var refreshTokens = await _context.RefreshTokens.Where(r => r.AccountId == account.Id && !r.IsRevoked).ToListAsync();
             foreach (var rt in refreshTokens)
@@ -706,6 +708,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 account.TokenRevokedAt = DateTimeOffset.UtcNow;
             }
+            // Ngừng gửi push tới mọi thiết bị
+            await _context.DeviceTokens.Where(t => t.AccountId == userId).ExecuteDeleteAsync();
 
             // Thu hồi toàn bộ Refresh Tokens
             var tokens = await _context.RefreshTokens.Where(r => r.AccountId == userId && !r.IsRevoked).ToListAsync();

@@ -65,6 +65,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     {
         /// <summary>Không bắt buộc: chỉ cần khi access token chưa có claim "sid" (cấp trước bản cập nhật)</summary>
         public string? RefreshToken { get; set; }
+        /// <summary>Token FCM của máy đang đăng xuất: ngừng gửi push tới máy này</summary>
+        public string? DeviceToken { get; set; }
+    }
+
+    public class RegisterDeviceTokenRequest
+    {
+        /// <summary>Token Firebase Cloud Messaging của thiết bị</summary>
+        public string Token { get; set; } = null!;
+        /// <summary>ANDROID | IOS | WEB</summary>
+        public string? Platform { get; set; }
+    }
+
+    public class UnregisterDeviceTokenRequest
+    {
+        public string Token { get; set; } = null!;
     }
 
     public class RefreshTokenRequest

@@ -22,6 +22,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<Role> Roles { get; set; }
         public DbSet<OtpVerification> OtpVerifications { get; set; }
         public DbSet<RefreshToken> RefreshTokens { get; set; }
+        public DbSet<DeviceToken> DeviceTokens { get; set; }
         public DbSet<Court> Courts { get; set; }
         public DbSet<CourtSlot> CourtSlots { get; set; }
         public DbSet<Booking> Bookings { get; set; }
@@ -98,6 +99,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasIndex(a => a.Username)
                 .IsUnique();
             modelBuilder.Entity<RefreshToken>().HasIndex(r => new { r.AccountId, r.SessionId });
+            modelBuilder.Entity<DeviceToken>().HasIndex(t => t.Token).IsUnique();
             modelBuilder.Entity<FairPlayContextSettlement>().HasIndex(s => s.ContextId).IsUnique();
             modelBuilder.Entity<FairPlayAdjustment>().HasIndex(a => new { a.UserId, a.CreatedAt });
             modelBuilder.Entity<LfgCancelRequest>().HasIndex(r => new { r.LfgCardId, r.Status });
