@@ -736,7 +736,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 participant.Status = LfgParticipantStatus.ACCEPTED;
                 participant.RespondedAt = DateTimeOffset.UtcNow;
                 participant.InviteExpiresAt = null;
-                participant.QrCode = $"LFG_{card.Id}_{userId}";
+                participant.QrCode = QrTokens.New(QrTokens.LfgPrefix);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
@@ -1035,7 +1035,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var now = DateTimeOffset.UtcNow;
             leader.Status = LfgParticipantStatus.ACCEPTED;
             leader.RespondedAt = now;
-            leader.QrCode = $"LFG_{card.Id}_{leaderId}";
+            leader.QrCode = QrTokens.New(QrTokens.LfgPrefix);
             foreach (var f in friends)
             {
                 if (payMode == PayModePayer) MarkPaidBy(f, card, f.UserId!.Value, leaderId);
@@ -1066,7 +1066,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             p.PaymentStatus = PaymentStatus.HELD;
             p.AmountPaid = 0;
             p.RespondedAt = DateTimeOffset.UtcNow;
-            p.QrCode = $"LFG_{card.Id}_{userId}";
+            p.QrCode = QrTokens.New(QrTokens.LfgPrefix);
             p.InviteExpiresAt = null;
         }
 

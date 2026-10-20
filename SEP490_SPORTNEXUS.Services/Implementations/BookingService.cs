@@ -329,7 +329,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         BookingId = booking.Id,
                         UserId = hostId,
                         AmountContributed = share.Host,
-                        QrCode = $"BOOKING_{booking.Id}_{hostId}"
+                        QrCode = QrTokens.New(QrTokens.BookingPrefix)
                     };
                     _context.BookingParticipants.Add(hostPart);
                     var holdError = await BookingPayoutHelper.HoldAsync(_context, _walletRepo, hostPart);
@@ -348,7 +348,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             UserId = friendId,
                             AmountContributed = share.PerFriend,
                             PaymentStatus = PaymentStatus.PENDING,
-                            QrCode = $"BOOKING_{booking.Id}_{friendId}"
+                            QrCode = QrTokens.New(QrTokens.BookingPrefix)
                         });
                     }
                 }
@@ -473,7 +473,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     await transaction.RollbackAsync();
                     return new ApiResponse<object?> { StatusCode = 400, Message = holdError, Data = null };
                 }
-                participant.QrCode ??= $"BOOKING_{booking.Id}_{userId}";
+                participant.QrCode ??= QrTokens.New(QrTokens.BookingPrefix);
                 bool confirmed = ConfirmIfFullyPaid(booking);
 
                 await _context.SaveChangesAsync();
@@ -639,7 +639,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     var p = new BookingParticipant
                     {
                         Id = Guid.NewGuid(), BookingId = booking.Id, UserId = friendId, PaymentStatus = PaymentStatus.PENDING,
-                        QrCode = $"BOOKING_{booking.Id}_{friendId}"
+                        QrCode = QrTokens.New(QrTokens.BookingPrefix)
                     };
                     booking.Participants.Add(p);
                     _context.BookingParticipants.Add(p);
@@ -1069,6 +1069,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
+        /// <summary>Khóa ký mã QR động: Qr:SigningKey, không có thì dùng Jwt:Key</summary>
+        internal static string QrSigningKey(IConfiguration configuration) =>
+            configuration["Qr:SigningKey"] ?? configuration["Jwt:Key"] ?? throw new InvalidOperationException("Thiếu cấu hình Jwt:Key");
+
         public async Task<ApiResponse<string?>> GetDynamicQrTicketAsync(Guid userId, Guid bookingId)
         {
             var booking = await _context.Bookings
@@ -1089,13 +1093,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (string.IsNullOrWhiteSpace(participant.QrCode))
             {
-                participant.QrCode = $"BOOKING_{bookingId}_{userId}";
+                participant.QrCode = QrTokens.New(QrTokens.BookingPrefix);
                 _context.BookingParticipants.Update(participant);
                 await _context.SaveChangesAsync();
             }
 
-            long unixTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30; // 30 sec window
-            string dynamicQr = $"TICKET_{bookingId}_{userId}_{unixTime}";
+            // Mã động đổi mỗi 30 giây, ký bằng khóa máy chủ nên không tự tạo được từ id đơn / id người chơi
+            string dynamicQr = QrTokens.Dynamic(participant.Id, participant.QrCode!, QrSigningKey(_configuration));
             return new ApiResponse<string?> { StatusCode = 200, Message = "Success", Data = dynamicQr };
         }
 
@@ -1372,7 +1376,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         UserId = effectiveHostId,
                         AmountContributed = slot.Price,
                         PaymentStatus = PaymentStatus.PAID,
-                        QrCode = $"BOOKING_{booking.Id}_{effectiveHostId}",
+                        QrCode = QrTokens.New(QrTokens.BookingPrefix),
                         IsCheckedIn = request.AutoCheckIn
                     };
                     _context.BookingParticipants.Add(participant);

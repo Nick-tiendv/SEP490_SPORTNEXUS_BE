@@ -588,7 +588,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         UserId = mId,
                         TeamId = team.Id,
                         PaymentStatus = PaymentStatus.PAID,
-                        QrCode = $"TOURNAMENT:{tournamentId}:{pId}:{mId}",
+                        QrCode = QrTokens.New(QrTokens.TournamentPrefix),
                         IsCheckedIn = false,
                         IsDeleted = false
                     };
@@ -639,7 +639,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     UserId = user.Id,
                     TeamId = null,
                     PaymentStatus = PaymentStatus.PAID,
-                    QrCode = $"TOURNAMENT:{tournamentId}:{pId}:{user.Id}",
+                    QrCode = QrTokens.New(QrTokens.TournamentPrefix),
                     IsCheckedIn = false,
                     IsDeleted = false
                 };
@@ -1049,7 +1049,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     TeamId = p.TeamId,
                     TeamName = p.Team?.Name,
                     PaymentStatus = p.PaymentStatus.ToString(),
-                    QrCode = organizer || (currentUserId.HasValue && p.UserId == currentUserId.Value) ? p.QrCode ?? $"TOURNAMENT:{p.TournamentId}:{p.Id}:{p.UserId}" : null,
+                    QrCode = organizer || (currentUserId.HasValue && p.UserId == currentUserId.Value) ? p.QrCode : null,
                     IsCheckedIn = (p.PaymentStatus == PaymentStatus.CHECKED_IN),
                     TeamMembers = p.Team?.Members?.Where(m => !m.IsDeleted).Select(m => new TeamMemberResponse
                     {
@@ -1277,7 +1277,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         var pId = Guid.NewGuid();
                         if (memberId == userId) callerParticipantId = pId;
 
-                        var mQr = $"TOURNAMENT:{tournamentId}:{pId}:{memberId}";
+                        var mQr = QrTokens.New(QrTokens.TournamentPrefix);
                         _context.TournamentParticipants.Add(new TournamentParticipant
                         {
                             Id = pId,
@@ -1297,7 +1297,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 else
                 {
                     callerParticipantId = Guid.NewGuid();
-                    var soloQr = $"TOURNAMENT:{tour.Id}:{callerParticipantId}:{userId}";
+                    var soloQr = QrTokens.New(QrTokens.TournamentPrefix);
                     var participant = new TournamentParticipant
                     {
                         Id = callerParticipantId,
@@ -1328,7 +1328,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         $"{registrantName} vừa đăng ký {tourDisplayName}" + (teamId.HasValue ? " theo đội." : "."), tour.Id);
                 }
 
-                var qrCode = $"TOURNAMENT:{tour.Id}:{callerParticipantId}:{userId}";
+                var qrCode = await _context.TournamentParticipants.Where(p => p.Id == callerParticipantId).Select(p => p.QrCode).FirstOrDefaultAsync();
 
                 return new ApiResponse<object?>
                 {
@@ -1366,7 +1366,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (participant == null)
                     return new ApiResponse<object?> { StatusCode = 404, Message = "Bạn chưa đăng ký tham gia giải đấu này hoặc vé đã bị hủy." };
 
-                var qrCode = $"TOURNAMENT:{participant.TournamentId}:{participant.Id}:{userId}";
+                if (string.IsNullOrEmpty(participant.QrCode))
+                {
+                    participant.QrCode = QrTokens.New(QrTokens.TournamentPrefix);
+                    await _context.SaveChangesAsync();
+                }
+                var qrCode = participant.QrCode;
 
                 var ticket = new TournamentQrTicketResponse
                 {
@@ -1495,7 +1500,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     EntryFee = p.Tournament.EntryFee,
                     PaymentStatus = p.PaymentStatus.ToString(),
                     TournamentStatus = p.Tournament.Status.ToString(),
-                    QrCode = $"TOURNAMENT:{p.TournamentId}:{p.Id}:{userId}",
+                    QrCode = p.QrCode,
                     TeamId = p.TeamId,
                     TeamName = p.Team?.Name
                 }).ToList();

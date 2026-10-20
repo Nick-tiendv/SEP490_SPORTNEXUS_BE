@@ -1,8 +1,10 @@
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
@@ -18,12 +20,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
         private readonly ILogger<CheckInService> _logger;
+        private readonly IConfiguration _configuration;
 
-        public CheckInService(ApplicationDbContext context, IWalletRepository walletRepo, ILogger<CheckInService> logger)
+        public CheckInService(ApplicationDbContext context, IWalletRepository walletRepo, ILogger<CheckInService> logger, IConfiguration configuration)
         {
             _context = context;
             _walletRepo = walletRepo;
             _logger = logger;
+            _configuration = configuration;
         }
 
         /// <summary>Được check-in từ trước giờ chơi khoảng này cho tới khi hết ca</summary>
@@ -44,24 +48,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             qrCode = qrCode.Trim();
             using var tx = await _context.Database.BeginTransactionAsync();
             try {
-                // 1. Check BookingParticipants (hỗ trợ cả mã QR lưu trong DB và mã Dynamic QR TICKET_{bookingId}_{userId}_{unixTime})
-                var bp = await _context.BookingParticipants
+                // 1. Check BookingParticipants: mã QR tĩnh lưu trong DB, hoặc mã động TICKET_{participantId}_{khung 30s}_{chữ ký}
+                var bookingQuery = _context.BookingParticipants
                     .Include(x => x.Booking)
                         .ThenInclude(b => b.CourtSlot)
-                            .ThenInclude(s => s.Court)
-                    .FirstOrDefaultAsync(x => x.QrCode == qrCode);
-
-                if (bp == null && (qrCode.StartsWith("TICKET_", StringComparison.OrdinalIgnoreCase) || qrCode.StartsWith("BOOKING_", StringComparison.OrdinalIgnoreCase)))
+                            .ThenInclude(s => s.Court);
+                BookingParticipant? bp;
+                if (QrTokens.TryParseDynamic(qrCode, out var participantId, out var window, out var signature))
                 {
-                    var parts = qrCode.Split('_');
-                    if (parts.Length >= 3 && Guid.TryParse(parts[1], out Guid parsedBookingId) && Guid.TryParse(parts[2], out Guid parsedUserId))
-                    {
-                        bp = await _context.BookingParticipants
-                            .Include(x => x.Booking)
-                                .ThenInclude(b => b.CourtSlot)
-                                    .ThenInclude(s => s.Court)
-                            .FirstOrDefaultAsync(x => x.BookingId == parsedBookingId && x.UserId == parsedUserId);
-                    }
+                    bp = await bookingQuery.FirstOrDefaultAsync(x => x.Id == participantId);
+                    if (bp == null || string.IsNullOrEmpty(bp.QrCode)
+                        || !QrTokens.VerifyDynamic(bp.Id, bp.QrCode, window, signature, BookingService.QrSigningKey(_configuration)))
+                        return new ApiResponse<object?> { StatusCode = 400, Message = "Mã QR không hợp lệ hoặc đã hết hạn, vui lòng mở lại vé trên ứng dụng." };
+                }
+                else
+                {
+                    bp = await bookingQuery.FirstOrDefaultAsync(x => x.QrCode == qrCode);
                 }
 
                 if (bp != null) {
