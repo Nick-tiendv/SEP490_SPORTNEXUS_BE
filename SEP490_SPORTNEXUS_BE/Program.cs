@@ -45,6 +45,9 @@ builder.Services.AddRateLimiter(options =>
     // Gửi OTP / quên mật khẩu (tốn SMS, email): 5 lần / 10 phút / IP
     options.AddPolicy(RateLimitPolicies.Otp, ctx => RateLimitPartition.GetFixedWindowLimiter(RateLimitPolicies.ClientIp(ctx),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(10), QueueLimit = 0 }));
+    // Tra cứu người dùng theo SĐT: 20 lần / phút / tài khoản (chống dò SĐT ra họ tên)
+    options.AddPolicy(RateLimitPolicies.Lookup, ctx => RateLimitPartition.GetFixedWindowLimiter(RateLimitPolicies.UserOrIp(ctx),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 // Configure JWT Authentication
@@ -72,7 +75,8 @@ builder.Services.AddAuthentication(options =>
         ValidIssuer = jwtIssuer,
         ValidAudience = jwtAudience,
         IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
-        ClockSkew = TimeSpan.Zero
+        // Cho lệch 1 phút: đồng hồ điện thoại thường không khớp tuyệt đối với máy chủ
+        ClockSkew = TimeSpan.FromMinutes(1)
     };
     options.Events = new JwtBearerEvents
     {
@@ -94,6 +98,15 @@ builder.Services.AddAuthentication(options =>
                 if (account == null || !account.IsActive)
                 {
                     context.Fail("Tài khoản của bạn đã bị vô hiệu hóa hoặc không tồn tại.");
+                    return;
+                }
+
+                // Đăng xuất riêng từng máy: phiên (claim sid) phải còn ít nhất một refresh token chưa bị thu hồi
+                var sidClaim = context.Principal?.FindFirst(SEP490_SPORTNEXUS_BE.Services.Implementations.AuthService.SessionClaim)?.Value;
+                if (Guid.TryParse(sidClaim, out var sessionId)
+                    && !await dbContext.RefreshTokens.AsNoTracking().AnyAsync(r => r.AccountId == userId && r.SessionId == sessionId && !r.IsRevoked))
+                {
+                    context.Fail("Phiên đăng nhập đã hết hạn hoặc đã bị đăng xuất.");
                     return;
                 }
 
@@ -258,9 +271,9 @@ app.UseHttpsRedirection();
 app.UseCors("AllowAll");
 
 // Khai báo xác thực (Authentication) trước phân quyền (Authorization)
-app.UseRateLimiter();
-
 app.UseAuthentication();
+// Đặt sau Authentication để các chính sách giới hạn theo tài khoản đọc được người dùng đang đăng nhập
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();

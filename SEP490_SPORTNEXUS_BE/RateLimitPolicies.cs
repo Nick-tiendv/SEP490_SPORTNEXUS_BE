@@ -8,6 +8,14 @@ namespace SEP490_SPORTNEXUS_BE.API
     {
         public const string Auth = "auth";
         public const string Otp = "otp";
+        public const string Lookup = "lookup";
+
+        /// <summary>Khóa giới hạn theo tài khoản đã đăng nhập (không có thì theo IP)</summary>
+        public static string UserOrIp(HttpContext context)
+        {
+            var userId = context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            return string.IsNullOrEmpty(userId) ? ClientIp(context) : "u:" + userId;
+        }
 
         /// <summary>
         /// IP của người gọi. Trên Render, request đi qua proxy nên lấy IP cuối trong X-Forwarded-For (do proxy của Render thêm vào,

@@ -37,6 +37,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Tạo tài khoản Quản trị viên (Chỉ Admin mới có quyền thực hiện)
         /// </summary>
         [HttpPost("register-admin")]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> RegisterAdmin([FromBody] RegisterRequest request)
         {
             var result = await _authService.RegisterAdminAsync(request, User);
@@ -208,16 +209,32 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Đăng xuất: Vô hiệu hóa phiên làm việc và thu hồi Refresh Token trên máy chủ
+        /// Đăng xuất máy hiện tại: thu hồi phiên đăng nhập của access token đang dùng (các máy khác vẫn đăng nhập).
+        /// Body không bắt buộc; token cấp trước bản cập nhật (chưa có claim sid) thì gửi kèm refreshToken
         /// </summary>
         [HttpPost("logout")]
         [Authorize]
-        public async Task<IActionResult> Logout()
+        public async Task<IActionResult> Logout([FromBody] LogoutRequest? request)
         {
             var userId = GetCurrentUserId();
             if (!userId.HasValue) return Unauthorized();
 
-            var result = await _authService.LogoutAsync(userId.Value);
+            Guid? sessionId = Guid.TryParse(User.FindFirst(SEP490_SPORTNEXUS_BE.Services.Implementations.AuthService.SessionClaim)?.Value, out var sid) ? sid : null;
+            var result = await _authService.LogoutAsync(userId.Value, sessionId, request?.RefreshToken);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
+        /// Đăng xuất khỏi tất cả thiết bị: thu hồi mọi phiên đăng nhập của tài khoản
+        /// </summary>
+        [HttpPost("logout-all")]
+        [Authorize]
+        public async Task<IActionResult> LogoutAll()
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+
+            var result = await _authService.LogoutAsync(userId.Value, null, null, allDevices: true);
             return StatusCode(result.StatusCode, result);
         }
 

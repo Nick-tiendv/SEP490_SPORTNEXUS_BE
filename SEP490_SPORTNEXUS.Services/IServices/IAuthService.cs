@@ -17,7 +17,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> ResetPasswordAsync(ResetPasswordRequest request);
         Task<ApiResponse<object?>> ChangePasswordAsync(Guid userId, ChangePasswordRequest request);
         Task<ApiResponse<LoginResponse?>> RefreshTokenAsync(RefreshTokenRequest request);
-        Task<ApiResponse<object?>> LogoutAsync(Guid userId);
+        Task<ApiResponse<object?>> LogoutAsync(Guid userId, Guid? sessionId, string? refreshToken, bool allDevices = false);
         Task<ApiResponse<UserProfileResponse?>> GetProfileAsync(Guid userId);
         Task<ApiResponse<UserProfileResponse?>> UpdateProfileAsync(Guid userId, UpdateProfileRequest request);
         Task<ApiResponse<UserProfileResponse?>> UploadAvatarAsync(Guid userId, System.IO.Stream fileStream, string fileName, string contentType, long length);

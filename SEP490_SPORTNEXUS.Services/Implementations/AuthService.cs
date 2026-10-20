@@ -162,23 +162,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> RegisterAdminAsync(RegisterRequest request, ClaimsPrincipal currentUser)
         {
-            // BẢO MẬT: Kiểm tra xem hệ thống đã có Admin nào chưa
-            var hasAdmin = await _context.Accounts.AnyAsync(a => a.RoleId == RoleIds.Admin);
-            if (hasAdmin)
+            // BẢO MẬT: chỉ Admin đã đăng nhập mới tạo được Admin (controller cũng chặn bằng [Authorize(Roles = "Admin")]).
+            // Admin đầu tiên được tạo bằng dữ liệu seed, không còn mở endpoint khi hệ thống chưa có Admin
+            var isCallerAdmin = currentUser?.Identity?.IsAuthenticated == true &&
+                                (currentUser.IsInRole("Admin") || currentUser.HasClaim(ClaimTypes.Role, "Admin"));
+            if (!isCallerAdmin)
             {
-                // Nếu hệ thống ĐÃ CÓ Admin, bắt buộc người gọi phải là Admin đã đăng nhập
-                var isCallerAdmin = currentUser?.Identity?.IsAuthenticated == true &&
-                                    (currentUser.IsInRole("Admin") || currentUser.HasClaim(ClaimTypes.Role, "Admin"));
-
-                if (!isCallerAdmin)
+                return new ApiResponse<object?>
                 {
-                    return new ApiResponse<object?>
-                    {
-                        StatusCode = 403,
-                        Message = "Bạn không có quyền tạo tài khoản Quản trị viên (Chỉ Admin mới có thể thực hiện thao tác này).",
-                        Data = null
-                    };
-                }
+                    StatusCode = 403,
+                    Message = "Bạn không có quyền tạo tài khoản Quản trị viên (Chỉ Admin mới có thể thực hiện thao tác này).",
+                    Data = null
+                };
             }
 
             // Cùng luật định dạng và kiểm tra trùng như đăng ký thường
@@ -247,9 +242,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Hỗ trợ đăng nhập linh hoạt bằng Username, Email hoặc Số điện thoại
             var account = await _context.Accounts
                 .Include(a => a.Role)
-                .FirstOrDefaultAsync(a => a.Username == identifier ||
+                .FirstOrDefaultAsync(a => !a.IsDeleted && (a.Username == identifier ||
                                          a.Email.ToLower() == identifier.ToLower() ||
-                                         a.Phone == cleanPhone);
+                                         a.Phone == cleanPhone));
 
             if (account == null || account.IsDeleted || account.PasswordHash != HashPassword(request.Password))
             {
@@ -272,20 +267,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
-            var (token, expiresInSeconds) = GenerateJwtToken(account);
-
-            // Sinh Refresh Token ngẫu nhiên và lưu vào DB
-            var refreshTokenString = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
-            var refreshToken = new RefreshToken
-            {
-                Id = Guid.NewGuid(),
-                AccountId = account.Id,
-                Token = refreshTokenString,
-                ExpiresAt = DateTimeOffset.UtcNow.AddDays(7),
-                IsRevoked = false,
-                CreatedAt = DateTimeOffset.UtcNow
-            };
-            _context.RefreshTokens.Add(refreshToken);
+            // Mỗi lần đăng nhập là một phiên mới (một máy)
+            var (token, expiresInSeconds, refreshTokenString) = IssueTokens(account, Guid.NewGuid());
             await _context.SaveChangesAsync();
 
             return new ApiResponse<LoginResponse?>
@@ -311,6 +294,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
+        /// <summary>Các loại OTP gửi qua SĐT mà hệ thống đang dùng</summary>
+        private static readonly HashSet<string> AllowedPhoneOtpTypes = new() { "REGISTER", "FORGOT_PASSWORD" };
+
         public async Task<ApiResponse<object?>> SendOtpAsync(SendOtpRequest request)
         {
             var cleanPhone = StandardizePhone(request.Phone);
@@ -325,10 +311,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             var type = (request.Type ?? "REGISTER").Trim().ToUpperInvariant();
+            if (!AllowedPhoneOtpTypes.Contains(type))
+                return new ApiResponse<object?> { StatusCode = 400, Message = "type chỉ nhận: REGISTER, FORGOT_PASSWORD.", Data = null };
 
             if (type == "REGISTER")
             {
-                if (await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone))
+                if (await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone && !a.IsDeleted))
                 {
                     return new ApiResponse<object?>
                     {
@@ -417,6 +405,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<VerifyOtpResponse?>> VerifyOtpAsync(VerifyOtpRequest request)
         {
             var type = (request.Type ?? "REGISTER").Trim().ToUpperInvariant();
+            if (!AllowedPhoneOtpTypes.Contains(type))
+                return new ApiResponse<VerifyOtpResponse?> { StatusCode = 400, Message = "type chỉ nhận: REGISTER, FORGOT_PASSWORD.", Data = null };
             // Quên mật khẩu: trường phone nhận số điện thoại hoặc email đã nhập ở bước quên mật khẩu
             var cleanPhone = type == "FORGOT_PASSWORD"
                 ? (await FindByPhoneOrEmailAsync(request.Phone))?.Phone ?? StandardizePhone(request.Phone)
@@ -441,7 +431,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (type != "FORGOT_PASSWORD") otp.IsUsed = true;
 
             // Nếu tài khoản đã tồn tại, đánh dấu đã xác thực SĐT
-            var existingAccount = await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == cleanPhone);
+            var existingAccount = await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == cleanPhone && !a.IsDeleted);
             if (existingAccount != null)
             {
                 existingAccount.IsPhoneVerified = true;
@@ -666,19 +656,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Thu hồi token cũ (Token Rotation)
             storedToken.IsRevoked = true;
 
-            // Cấp Access Token mới và Refresh Token mới
-            var (newToken, expiresInSeconds) = GenerateJwtToken(account);
-            var newRefreshTokenString = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
-
-            _context.RefreshTokens.Add(new RefreshToken
-            {
-                Id = Guid.NewGuid(),
-                AccountId = account.Id,
-                Token = newRefreshTokenString,
-                ExpiresAt = DateTimeOffset.UtcNow.AddDays(7),
-                IsRevoked = false,
-                CreatedAt = DateTimeOffset.UtcNow
-            });
+            // Cấp Access Token mới và Refresh Token mới, vẫn thuộc phiên (máy) cũ
+            var (newToken, expiresInSeconds, newRefreshTokenString) = IssueTokens(account, storedToken.SessionId);
 
             await _context.SaveChangesAsync();
 
@@ -705,8 +684,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        public async Task<ApiResponse<object?>> LogoutAsync(Guid userId)
+        public async Task<ApiResponse<object?>> LogoutAsync(Guid userId, Guid? sessionId, string? refreshToken, bool allDevices = false)
         {
+            if (!allDevices)
+            {
+                // Chỉ đăng xuất máy hiện tại: phiên lấy từ claim "sid" của access token; token cũ (chưa có sid) thì lấy theo refresh token gửi lên
+                if (sessionId == null && !string.IsNullOrWhiteSpace(refreshToken))
+                    sessionId = await _context.RefreshTokens.Where(r => r.AccountId == userId && r.Token == refreshToken)
+                        .Select(r => (Guid?)r.SessionId).FirstOrDefaultAsync();
+                if (sessionId == null)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Không xác định được phiên đăng nhập. Vui lòng gửi refreshToken hoặc dùng đăng xuất khỏi mọi thiết bị (logout-all).", Data = null };
+
+                foreach (var rt in await _context.RefreshTokens.Where(r => r.AccountId == userId && r.SessionId == sessionId && !r.IsRevoked).ToListAsync())
+                    rt.IsRevoked = true;
+                await _context.SaveChangesAsync();
+                return new ApiResponse<object?> { StatusCode = 200, Message = "Đăng xuất thành công.", Data = null };
+            }
+
             var account = await _context.Accounts.FindAsync(userId);
             if (account != null)
             {
@@ -725,7 +719,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = "Đăng xuất thành công. Phiên làm việc đã được hủy.",
+                Message = "Đã đăng xuất khỏi tất cả thiết bị.",
                 Data = null
             };
         }
@@ -932,10 +926,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             // Xóa mềm: giữ lại lịch sử booking/giao dịch, vô hiệu hóa đăng nhập và thu hồi mọi phiên
-            account.IsDeleted = true;
-            account.IsActive = false;
-            account.TokenRevokedAt = now;
-            account.ModifiedAt = now;
+            AccountRules.MarkDeleted(account, now);
 
             var tokens = await _context.RefreshTokens.Where(r => r.AccountId == userId && !r.IsRevoked).ToListAsync();
             foreach (var rt in tokens)
@@ -949,7 +940,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<object?> { StatusCode = 200, Message = "Tài khoản của bạn đã được xóa thành công.", Data = null };
         }
 
-        private (string token, int expiresInSeconds) GenerateJwtToken(Account account)
+        /// <summary>Claim chứa id phiên đăng nhập (dùng để đăng xuất riêng từng máy)</summary>
+        public const string SessionClaim = "sid";
+
+        /// <summary>Cấp access token + refresh token mới cho một phiên (chưa SaveChanges)</summary>
+        private (string token, int expiresInSeconds, string refreshToken) IssueTokens(Account account, Guid sessionId)
+        {
+            var refreshDays = int.TryParse(_configuration["Jwt:RefreshTokenDays"], out var rd) && rd > 0 ? rd : 30;
+            var refreshTokenString = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
+            _context.RefreshTokens.Add(new RefreshToken
+            {
+                Id = Guid.NewGuid(),
+                AccountId = account.Id,
+                Token = refreshTokenString,
+                SessionId = sessionId,
+                ExpiresAt = DateTimeOffset.UtcNow.AddDays(refreshDays),
+                IsRevoked = false,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            var (token, expiresInSeconds) = GenerateJwtToken(account, sessionId);
+            return (token, expiresInSeconds, refreshTokenString);
+        }
+
+        private (string token, int expiresInSeconds) GenerateJwtToken(Account account, Guid sessionId)
         {
             var jwtKey = _configuration["Jwt:Key"] ?? throw new InvalidOperationException("Thiếu cấu hình Jwt:Key");
             var jwtIssuer = _configuration["Jwt:Issuer"] ?? "SportNexusAPI";
@@ -965,7 +978,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var roleName = account.Role?.Name ?? "Player";
             var now = DateTime.UtcNow;
-            var expires = now.AddDays(expireDays);
+            // Jwt:AccessTokenMinutes (khuyên dùng 15-60 phút, client tự gọi refresh-token khi gặp 401); không cấu hình thì dùng Jwt:ExpireDays như cũ
+            var expires = int.TryParse(_configuration["Jwt:AccessTokenMinutes"], out var minutes) && minutes > 0
+                ? now.AddMinutes(minutes)
+                : now.AddDays(expireDays);
             var expiresInSeconds = (int)(expires - now).TotalSeconds;
 
             var claims = new List<Claim>
@@ -977,6 +993,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 new Claim("fullName", account.FullName ?? ""),
                 new Claim("phone", account.Phone ?? ""),
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+                new Claim(SessionClaim, sessionId.ToString()),
                 new Claim(JwtRegisteredClaimNames.Iat, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64)
             };
 

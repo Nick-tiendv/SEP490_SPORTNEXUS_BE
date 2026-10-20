@@ -407,10 +407,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return Fail(400, "Tài khoản đang sở hữu cơ sở thể thao, hãy đóng hoặc chuyển cơ sở trước khi xóa tài khoản");
 
             var now = DateTimeOffset.UtcNow;
-            account.IsDeleted = true;
-            account.IsActive = false;
-            account.TokenRevokedAt = now;
-            account.ModifiedAt = now;
+            AccountRules.MarkDeleted(account, now);
             foreach (var t in await _context.RefreshTokens.Where(r => r.AccountId == id && !r.IsRevoked).ToListAsync()) t.IsRevoked = true;
             await _context.SaveChangesAsync();
 

@@ -94,6 +94,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
             modelBuilder.Entity<Account>()
                 .HasIndex(a => a.Username)
                 .IsUnique();
+            modelBuilder.Entity<RefreshToken>().HasIndex(r => new { r.AccountId, r.SessionId });
             modelBuilder.Entity<Account>().HasIndex(a => a.GoogleId).IsUnique().HasFilter("\"GoogleId\" IS NOT NULL");
             modelBuilder.Entity<Account>().HasIndex(a => a.FacebookId).IsUnique().HasFilter("\"FacebookId\" IS NOT NULL");
             modelBuilder.Entity<Account>()

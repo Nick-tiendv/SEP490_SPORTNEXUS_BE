@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -55,20 +56,17 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Người dùng / Khách: Tra cứu người dùng bằng SĐT để mời vào đội, chia tiền đặt sân (SĐT đã được che PhoneMasked để bảo mật)
+        /// Người dùng đã đăng nhập: Tra cứu người dùng bằng SĐT để mời vào đội, chia tiền đặt sân (SĐT đã được che PhoneMasked để bảo mật).
+        /// Bắt buộc đăng nhập và giới hạn số lần gọi để không bị dò hàng loạt SĐT ra họ tên
         /// </summary>
         [HttpGet("lookup")]
-        [AllowAnonymous]
+        [Authorize]
+        [EnableRateLimiting(RateLimitPolicies.Lookup)]
         public async Task<IActionResult> LookupByPhone([FromQuery] string phone)
         {
-            Guid? requesterId = null;
-            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (Guid.TryParse(userIdStr, out Guid userId))
-            {
-                requesterId = userId;
-            }
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
 
-            var result = await _svc.LookupByPhoneAsync(phone, requesterId);
+            var result = await _svc.LookupByPhoneAsync(phone, userId);
             return StatusCode(result.StatusCode, result);
         }
 

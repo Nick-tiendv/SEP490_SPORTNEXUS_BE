@@ -102,15 +102,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var isGoogle = p.Provider == "GOOGLE";
             var email = p.Email?.Trim().ToLowerInvariant();
             var account = await _context.Accounts.Include(a => a.Role)
-                .FirstOrDefaultAsync(a => isGoogle ? a.GoogleId == p.ProviderId : a.FacebookId == p.ProviderId);
+                .FirstOrDefaultAsync(a => !a.IsDeleted && (isGoogle ? a.GoogleId == p.ProviderId : a.FacebookId == p.ProviderId));
 
             bool isNew = false;
             if (account == null && email != null)
             {
                 // Email đã đăng ký thường: chỉ liên kết khi chủ tài khoản đã xác thực email. Nếu không, người khác có thể
                 // đăng ký trước bằng email của nạn nhân rồi chờ nạn nhân đăng nhập Google / Facebook để chiếm tài khoản
-                account = await _context.Accounts.Include(a => a.Role).FirstOrDefaultAsync(a => a.Email.ToLower() == email);
-                if (account != null && !account.IsEmailVerified && !account.IsDeleted)
+                account = await _context.Accounts.Include(a => a.Role).FirstOrDefaultAsync(a => a.Email.ToLower() == email && !a.IsDeleted);
+                if (account != null && !account.IsEmailVerified)
                     return SocialFail(409, "Email này đã được dùng để đăng ký tài khoản nhưng chưa được xác thực. Vui lòng đăng nhập bằng mật khẩu và xác thực email (POST /api/auth/me/email/send-otp) trước khi liên kết với Google / Facebook.");
                 if (account != null)
                 {
@@ -162,21 +162,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Sinh JWT + refresh token cho tài khoản (dùng chung cho đăng nhập mạng xã hội)</summary>
         private async Task<ApiResponse<LoginResponse?>> IssueLoginAsync(Account account, string message)
         {
-            var refreshTokenString = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
-            _context.RefreshTokens.Add(new RefreshToken
-            {
-                Id = Guid.NewGuid(),
-                AccountId = account.Id,
-                Token = refreshTokenString,
-                ExpiresAt = DateTimeOffset.UtcNow.AddDays(7),
-                IsRevoked = false,
-                CreatedAt = DateTimeOffset.UtcNow
-            });
-            await _context.SaveChangesAsync();
-
             var roleName = account.Role?.Name ?? await _context.Roles.Where(r => r.Id == account.RoleId).Select(r => r.Name).FirstOrDefaultAsync() ?? "Player";
             if (account.Role == null) account.Role = await _context.Roles.FirstAsync(r => r.Id == account.RoleId);
-            var (token, expiresInSeconds) = GenerateJwtToken(account);
+            var (token, expiresInSeconds, refreshTokenString) = IssueTokens(account, Guid.NewGuid());
+            await _context.SaveChangesAsync();
             return new ApiResponse<LoginResponse?>
             {
                 StatusCode = 200,
@@ -213,7 +202,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (account == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin tài khoản." };
             if (!string.IsNullOrEmpty(account.Phone) && account.IsPhoneVerified)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Tài khoản đã có số điện thoại đã xác thực." };
-            if (await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone && a.Id != userId))
+            if (await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone && a.Id != userId && !a.IsDeleted))
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Số điện thoại này đã được sử dụng." };
 
             var otp = await _context.OtpVerifications

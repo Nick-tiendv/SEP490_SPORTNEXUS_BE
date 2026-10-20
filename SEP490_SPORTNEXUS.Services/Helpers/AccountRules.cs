@@ -63,13 +63,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         {
             var accounts = context.Accounts.Where(a => exceptId == null || a.Id != exceptId);
             if (username != null && await accounts.AnyAsync(a => a.Username == username)) return "Tên đăng nhập đã tồn tại.";
-            if (!string.IsNullOrEmpty(cleanPhone) && await accounts.AnyAsync(a => a.Phone == cleanPhone)) return "Số điện thoại này đã được sử dụng.";
+            if (!string.IsNullOrEmpty(cleanPhone) && await accounts.AnyAsync(a => a.Phone == cleanPhone && !a.IsDeleted)) return "Số điện thoại này đã được sử dụng.";
             if (email != null)
             {
                 var normalized = NormalizeEmail(email);
-                if (await accounts.AnyAsync(a => a.Email.ToLower() == normalized)) return "Email này đã được sử dụng.";
+                if (await accounts.AnyAsync(a => a.Email.ToLower() == normalized && !a.IsDeleted)) return "Email này đã được sử dụng.";
             }
             return null;
+        }
+
+        /// <summary>
+        /// Xóa mềm tài khoản: giữ lịch sử, khóa đăng nhập. SĐT / email được nhả ra (các kiểm tra trùng bỏ qua tài khoản đã xóa)
+        /// để đăng ký lại được; bỏ liên kết Google / Facebook vì 2 cột này có ràng buộc duy nhất
+        /// </summary>
+        public static void MarkDeleted(SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account account, DateTimeOffset now)
+        {
+            account.IsDeleted = true;
+            account.IsActive = false;
+            account.TokenRevokedAt = now;
+            account.ModifiedAt = now;
+            account.GoogleId = null;
+            account.FacebookId = null;
         }
 
         /// <summary>Link ảnh đại diện: bỏ trống hoặc link http/https tối đa 1000 ký tự</summary>

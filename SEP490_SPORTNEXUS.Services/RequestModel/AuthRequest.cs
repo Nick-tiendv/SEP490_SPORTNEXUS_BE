@@ -61,6 +61,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string ConfirmPassword { get; set; } = null!;
     }
 
+    public class LogoutRequest
+    {
+        /// <summary>Không bắt buộc: chỉ cần khi access token chưa có claim "sid" (cấp trước bản cập nhật)</summary>
+        public string? RefreshToken { get; set; }
+    }
+
     public class RefreshTokenRequest
     {
         [Required(ErrorMessage = "Refresh Token là bắt buộc.")]
