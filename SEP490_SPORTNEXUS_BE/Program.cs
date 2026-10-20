@@ -181,6 +181,7 @@ builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.LfgEsc
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.NotificationBroadcastWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.BookingReminderWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.BookingSettlementWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.DepositExpiryWorker>();
 builder.Services.AddScoped<ICommunityService, CommunityService>();
 builder.Services.AddScoped<ITournamentRepository, TournamentRepository>();
 builder.Services.AddScoped<IBracketMatchRepository, BracketMatchRepository>();

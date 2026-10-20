@@ -34,20 +34,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public bool IsConfigured => !string.IsNullOrWhiteSpace(ClientId) && !string.IsNullOrWhiteSpace(ApiKey) && !string.IsNullOrWhiteSpace(ChecksumKey);
 
-        public async Task<PayOsPaymentLink> CreatePaymentLinkAsync(long orderCode, int amount, string description)
+        public string DefaultReturnUrl => _configuration["PayOS:ReturnUrl"] ?? "https://sportnexus.vn/wallet/deposit-success";
+        public string DefaultCancelUrl => _configuration["PayOS:CancelUrl"] ?? "https://sportnexus.vn/wallet/deposit-cancel";
+        private string BaseUrl => (_configuration["PayOS:BaseUrl"] ?? "https://api-merchant.payos.vn").TrimEnd('/');
+
+        public async Task<PayOsPaymentLink> CreatePaymentLinkAsync(long orderCode, int amount, string description, DateTimeOffset expiredAt, string? returnUrl = null, string? cancelUrl = null)
         {
             if (!IsConfigured) throw new InvalidOperationException("Chưa cấu hình PayOS (PayOS:ClientId, ApiKey, ChecksumKey)");
 
-            var returnUrl = _configuration["PayOS:ReturnUrl"] ?? "https://sportnexus.vn/wallet/deposit-success";
-            var cancelUrl = _configuration["PayOS:CancelUrl"] ?? "https://sportnexus.vn/wallet/deposit-cancel";
-            var baseUrl = (_configuration["PayOS:BaseUrl"] ?? "https://api-merchant.payos.vn").TrimEnd('/');
+            returnUrl ??= DefaultReturnUrl;
+            cancelUrl ??= DefaultCancelUrl;
+            var baseUrl = BaseUrl;
+            long expiredAtUnix = expiredAt.ToUnixTimeSeconds();
 
             // Chữ ký tạo link: các trường theo thứ tự chữ cái
             var signature = Sign($"amount={amount}&cancelUrl={cancelUrl}&description={description}&orderCode={orderCode}&returnUrl={returnUrl}");
 
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v2/payment-requests")
             {
-                Content = new StringContent(JsonSerializer.Serialize(new { orderCode, amount, description, returnUrl, cancelUrl, signature }), Encoding.UTF8, "application/json")
+                Content = new StringContent(JsonSerializer.Serialize(new { orderCode, amount, description, returnUrl, cancelUrl, expiredAt = expiredAtUnix, signature }), Encoding.UTF8, "application/json")
             };
             req.Headers.Add("x-client-id", ClientId);
             req.Headers.Add("x-api-key", ApiKey);
@@ -62,6 +67,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 data.GetProperty("checkoutUrl").GetString()!,
                 data.TryGetProperty("qrCode", out var qr) ? qr.GetString() : null,
                 data.TryGetProperty("paymentLinkId", out var id) ? id.GetString() : null);
+        }
+
+        public async Task<bool> CancelPaymentLinkAsync(long orderCode, string reason)
+        {
+            if (!IsConfigured) return false;
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/v2/payment-requests/{orderCode}/cancel")
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new { cancellationReason = reason }), Encoding.UTF8, "application/json")
+                };
+                req.Headers.Add("x-client-id", ClientId);
+                req.Headers.Add("x-api-key", ApiKey);
+                using var res = await _http.SendAsync(req);
+                if (!res.IsSuccessStatusCode) return false;
+                var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+                return body.TryGetProperty("code", out var c) && c.GetString() == "00";
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         /// <summary>

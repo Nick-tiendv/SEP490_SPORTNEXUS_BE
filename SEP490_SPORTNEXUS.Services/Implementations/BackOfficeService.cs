@@ -17,6 +17,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         public const string Gateway = "PAYOS";
         public const string PendingStatus = "PENDING_PAYMENT";
+        /// <summary>Lệnh nạp quá hạn chưa thanh toán (job DepositExpiryWorker)</summary>
+        public const string ExpiredStatus = "EXPIRED";
 
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
@@ -65,9 +67,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             decimal newBalance;
             using (var dbTx = await _context.Database.BeginTransactionAsync())
             {
-                // Chỉ cộng tiền 1 lần: chuyển trạng thái có điều kiện PENDING_PAYMENT -> SUCCESS
+                // Chỉ cộng tiền 1 lần: chuyển trạng thái có điều kiện sang SUCCESS. Lệnh đã hủy / hết hạn ở phía hệ thống
+                // nhưng ngân hàng vẫn báo đã nhận tiền thì vẫn phải cộng tiền cho người dùng
                 int claimed = await _context.Transactions
-                    .Where(t => t.Id == tx.Id && t.Status == PendingStatus)
+                    .Where(t => t.Id == tx.Id && (t.Status == PendingStatus || t.Status == "CANCELLED" || t.Status == ExpiredStatus))
                     .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, "SUCCESS").SetProperty(t => t.CreatedAt, DateTimeOffset.UtcNow));
                 if (claimed == 0)
                 {

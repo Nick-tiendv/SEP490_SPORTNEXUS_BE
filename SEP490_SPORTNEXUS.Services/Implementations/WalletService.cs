@@ -67,6 +67,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (!_payOs.IsConfigured)
                 return new ApiResponse<object?> { StatusCode = 503, Message = "Chức năng nạp tiền tạm thời chưa sẵn sàng", Data = null };
+            var urlError = ValidateRedirectUrl(request.ReturnUrl, "returnUrl") ?? ValidateRedirectUrl(request.CancelUrl, "cancelUrl");
+            if (urlError != null) return new ApiResponse<object?> { StatusCode = 400, Message = urlError, Data = null };
 
             var wallet = await _walletRepo.GetOrCreateWalletAsync(userId);
             // orderCode của PayOS là số nguyên dương, duy nhất
@@ -85,12 +87,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             try
             {
-                var link = await _payOs.CreatePaymentLinkAsync(orderCode, (int)request.Amount, $"NAP VI {orderCode % 1_000_000:D6}");
+                var expiresAt = DateTimeOffset.UtcNow.Add(DepositLifetime(_configuration));
+                var link = await _payOs.CreatePaymentLinkAsync(orderCode, (int)request.Amount, $"NAP VI {orderCode % 1_000_000:D6}", expiresAt,
+                    NullIfEmpty(request.ReturnUrl), NullIfEmpty(request.CancelUrl));
                 return new ApiResponse<object?>
                 {
                     StatusCode = 201,
-                    Message = "Đã tạo yêu cầu nạp tiền, vui lòng chuyển khoản theo mã QR",
-                    Data = new { orderCode, amount = request.Amount, status = tx.Status, checkoutUrl = link.CheckoutUrl, qrCode = link.QrCode }
+                    Message = $"Đã tạo yêu cầu nạp tiền, vui lòng chuyển khoản theo mã QR trước {VietnamTime.Format(expiresAt)}",
+                    Data = new { orderCode, amount = request.Amount, status = tx.Status, checkoutUrl = link.CheckoutUrl, qrCode = link.QrCode, expiresAt }
                 };
             }
             catch (Exception ex)
@@ -102,24 +106,89 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        /// <summary>Xem trạng thái 1 lần nạp tiền qua PayOS (PENDING_PAYMENT | SUCCESS | CANCELLED | FAILED)</summary>
+        /// <summary>Thời gian giữ link nạp tiền PayOS: PayOS:DepositExpireMinutes (mặc định 15 phút)</summary>
+        internal static TimeSpan DepositLifetime(IConfiguration configuration) =>
+            TimeSpan.FromMinutes(int.TryParse(configuration["PayOS:DepositExpireMinutes"], out var m) && m >= 1 && m <= 1440 ? m : 15);
+
+        /// <summary>Chờ thêm sau khi link hết hạn rồi mới đánh dấu EXPIRED (phòng webhook đến trễ)</summary>
+        private static readonly TimeSpan ExpireGrace = TimeSpan.FromMinutes(10);
+
+        private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+        /// <summary>Link quay về sau thanh toán chỉ được trỏ tới web / app của hệ thống (chống lợi dụng làm link chuyển hướng lừa đảo)</summary>
+        private string? ValidateRedirectUrl(string? url, string field)
+        {
+            url = NullIfEmpty(url);
+            if (url == null) return null;
+            if (url.Length > 500 || !Uri.TryCreate(url, UriKind.Absolute, out _)) return $"{field} không hợp lệ.";
+            var prefixes = (_configuration["PayOS:AllowedReturnUrlPrefixes"] ?? "sportnexus://")
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Append(_configuration["PayOS:ReturnUrl"]).Append(_configuration["PayOS:CancelUrl"])
+                .Where(p => !string.IsNullOrEmpty(p));
+            return prefixes.Any(p => url.StartsWith(p!, StringComparison.OrdinalIgnoreCase))
+                ? null
+                : $"{field} không nằm trong danh sách link được phép (PayOS:AllowedReturnUrlPrefixes).";
+        }
+
+        /// <summary>Xem trạng thái 1 lần nạp tiền qua PayOS (PENDING_PAYMENT | SUCCESS | CANCELLED | EXPIRED | FAILED)</summary>
         public async Task<ApiResponse<object?>> GetDepositAsync(Guid userId, string orderCode)
         {
             var tx = await _context.Transactions.AsNoTracking()
                 .FirstOrDefaultAsync(t => t.ExternalRef == orderCode && t.Type == TransactionType.DEPOSIT && t.Wallet.UserId == userId);
             if (tx == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy yêu cầu nạp tiền", Data = null };
-            return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = new { orderCode, amount = tx.Amount, status = tx.Status, createdAt = tx.CreatedAt } };
+            DateTimeOffset? expiresAt = tx.Status == PaymentService.PendingStatus ? tx.CreatedAt.Add(DepositLifetime(_configuration)) : null;
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = new { orderCode, amount = tx.Amount, status = tx.Status, createdAt = tx.CreatedAt, expiresAt } };
         }
 
-        /// <summary>Hủy yêu cầu nạp tiền chưa thanh toán</summary>
+        /// <summary>Hủy yêu cầu nạp tiền chưa thanh toán (hủy cả link trên PayOS)</summary>
         public async Task<ApiResponse<object?>> CancelDepositAsync(Guid userId, string orderCode)
         {
             int updated = await _context.Transactions
                 .Where(t => t.ExternalRef == orderCode && t.Type == TransactionType.DEPOSIT && t.Wallet.UserId == userId && t.Status == PaymentService.PendingStatus)
                 .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, "CANCELLED"));
-            return updated == 0
-                ? new ApiResponse<object?> { StatusCode = 400, Message = "Không có yêu cầu nạp tiền đang chờ thanh toán", Data = null }
-                : new ApiResponse<object?> { StatusCode = 200, Message = "Đã hủy yêu cầu nạp tiền", Data = null };
+            if (updated == 0)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Không có yêu cầu nạp tiền đang chờ thanh toán", Data = null };
+            if (long.TryParse(orderCode, out var code)) await _payOs.CancelPaymentLinkAsync(code, "Người dùng hủy");
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Đã hủy yêu cầu nạp tiền", Data = null };
+        }
+
+        /// <summary>Đánh dấu EXPIRED các lệnh nạp quá hạn chưa thanh toán và báo cho người dùng; trả về số lệnh đã xử lý</summary>
+        public async Task<int> ExpirePendingDepositsAsync(DateTimeOffset now, System.Threading.CancellationToken ct = default)
+        {
+            var cutoff = now - DepositLifetime(_configuration) - ExpireGrace;
+            var expired = await _context.Transactions.AsNoTracking()
+                .Where(t => t.Type == TransactionType.DEPOSIT && t.Status == PaymentService.PendingStatus && t.CreatedAt < cutoff)
+                .Select(t => new { t.Id, t.Amount, t.ExternalRef, t.Wallet.UserId, WalletId = t.WalletId })
+                .Take(200).ToListAsync(ct);
+            int count = 0;
+            foreach (var t in expired)
+            {
+                // Đổi trạng thái có điều kiện: webhook có thể vừa cộng tiền
+                int updated = await _context.Transactions.Where(x => x.Id == t.Id && x.Status == PaymentService.PendingStatus)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, PaymentService.ExpiredStatus), ct);
+                if (updated == 0) continue;
+                count++;
+                try
+                {
+                    await _notificationService.SendAndLogNotificationAsync(t.UserId, "Nạp tiền không thành công",
+                        $"Yêu cầu nạp {t.Amount:N0}đ (mã {t.ExternalRef}) đã hết hạn do chưa thanh toán. Nếu bạn đã chuyển khoản, tiền vẫn sẽ được cộng vào ví khi ngân hàng xác nhận.",
+                        NotificationTypes.Wallet, NotificationReferenceTypes.Wallet, t.WalletId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Notify expired deposit {OrderCode} failed", t.ExternalRef);
+                }
+            }
+            return count;
+        }
+
+        /// <summary>Chi tiết 1 giao dịch trong ví của tôi</summary>
+        public async Task<ApiResponse<WalletTransactionResponse?>> GetMyTransactionAsync(Guid userId, Guid transactionId)
+        {
+            var tx = await _context.Transactions.AsNoTracking()
+                .FirstOrDefaultAsync(t => t.Id == transactionId && t.Wallet.UserId == userId);
+            if (tx == null) return new ApiResponse<WalletTransactionResponse?> { StatusCode = 404, Message = "Không tìm thấy giao dịch", Data = null };
+            return new ApiResponse<WalletTransactionResponse?> { StatusCode = 200, Message = "Success", Data = MapTransaction(tx) };
         }
 
         public async Task<ApiResponse<WalletTransactionPageResponse?>> GetMyTransactionsAsync(Guid userId, WalletTransactionFilterRequest filter)
@@ -156,6 +225,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             BalanceChange = WalletTransactionDisplay.BalanceChange(t.Type, t.Status, t.Amount),
             Note = t.Note,
             ReferenceId = t.ReferenceId,
+            OrderCode = t.Type == TransactionType.DEPOSIT ? t.ExternalRef : null,
             CreatedAt = t.CreatedAt
         };
 

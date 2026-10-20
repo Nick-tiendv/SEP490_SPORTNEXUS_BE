@@ -6,6 +6,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     {
         /// <summary>Số tiền nạp (số nguyên, 10.000đ - 50.000.000đ), thanh toán thật qua PayOS</summary>
         public decimal Amount { get; set; }
+
+        /// <summary>
+        /// Không bắt buộc: link mở lại sau khi thanh toán xong / hủy (App truyền deep link, vd sportnexus://wallet/deposit-success).
+        /// Chỉ nhận link bắt đầu bằng các tiền tố trong PayOS:AllowedReturnUrlPrefixes; bỏ trống thì dùng PayOS:ReturnUrl / PayOS:CancelUrl.
+        /// Mở lại app chưa có nghĩa là đã nạp xong: luôn gọi GET /api/v1/wallet/deposits/{orderCode} để xem trạng thái
+        /// </summary>
+        public string? ReturnUrl { get; set; }
+        public string? CancelUrl { get; set; }
     }
 
     public class WalletTransactionFilterRequest

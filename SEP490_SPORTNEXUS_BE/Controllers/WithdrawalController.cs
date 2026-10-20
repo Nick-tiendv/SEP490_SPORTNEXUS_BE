@@ -8,10 +8,10 @@ using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.API.Controllers
 {
-    /// <summary>Chủ sân lưu tài khoản ngân hàng và rút tiền từ ví (Admin duyệt thủ công)</summary>
+    /// <summary>Chủ sân và người chơi lưu tài khoản ngân hàng, rút tiền từ ví (Admin duyệt thủ công). Người chơi có tiền trong ví từ hoàn tiền, tiền chủ kèo LFG nhận về...</summary>
     [Route("api/v1/wallet")]
     [ApiController]
-    [Authorize(Roles = "Owner")]
+    [Authorize(Roles = "Owner,Player")]
     public class WithdrawalController : ControllerBase
     {
         private readonly IWithdrawalService _service;

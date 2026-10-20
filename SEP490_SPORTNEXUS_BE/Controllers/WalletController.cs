@@ -29,7 +29,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Trạng thái 1 lần nạp tiền qua PayOS (PENDING_PAYMENT | SUCCESS | CANCELLED | FAILED)</summary>
+        /// <summary>Trạng thái 1 lần nạp tiền qua PayOS (PENDING_PAYMENT | SUCCESS | CANCELLED | EXPIRED | FAILED)</summary>
         [HttpGet("deposits/{orderCode}")]
         public async Task<IActionResult> GetDeposit(string orderCode)
         {
@@ -72,6 +72,15 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
 
             var res = await _service.GetMyTransactionsAsync(userId, filter);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Chi tiết 1 giao dịch trong ví của tôi</summary>
+        [HttpGet("transactions/{transactionId:guid}")]
+        public async Task<IActionResult> GetMyTransaction(Guid transactionId)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
+            var res = await _service.GetMyTransactionAsync(userId, transactionId);
             return StatusCode(res.StatusCode, res);
         }
 

@@ -28,6 +28,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal BalanceChange { get; set; }
         public string? Note { get; set; }
         public Guid? ReferenceId { get; set; }
+        /// <summary>Mã đơn PayOS (chỉ có ở giao dịch nạp tiền)</summary>
+        public string? OrderCode { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
     }
 
