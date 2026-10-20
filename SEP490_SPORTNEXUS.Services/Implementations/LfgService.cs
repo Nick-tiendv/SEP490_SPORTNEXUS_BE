@@ -447,7 +447,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return Fail<object?>(400, "Kèo đã tới giờ chơi hoặc đã check-in, không thể hủy.");
                 // Kèo đã chốt (trong 48 giờ trước giờ chơi): phải được mọi người trong kèo đồng ý
                 if (LfgRules.IsLocked(booking.CourtSlot.StartTime, now))
-                    return Fail<object?>(400, $"Kèo đã chốt từ {VietnamTime.Format(booking.CourtSlot.StartTime - LfgRules.LockBefore)}. Muốn hủy, hãy gửi yêu cầu hủy để mọi người trong kèo đồng ý (POST /api/v1/lfg/{cardId}/cancel-requests).");
+                    return Fail<object?>(400, $"Kèo đã chốt từ {VietnamTime.Format(booking.CourtSlot.StartTime - LfgRules.LockBefore)}. Muốn hủy, hãy gửi yêu cầu hủy để mọi người trong kèo đồng ý (POST /api/v1/lfgs/{cardId}/cancel-requests).");
 
                 // Chưa chốt: hủy kèo, hoàn 100% cho người tham gia và hoàn 100% tiền sân cho chủ kèo; chủ kèo bị trừ điểm Fair Play
                 var reason = string.IsNullOrWhiteSpace(request?.Reason) ? "Chủ kèo hủy kèo" : request!.Reason!.Trim();
@@ -518,7 +518,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var now = DateTimeOffset.UtcNow;
                 if (start <= now) return Fail<LfgCancelRequestResponse?>(400, "Kèo đã tới giờ chơi, không thể hủy.");
                 if (!LfgRules.IsLocked(start, now))
-                    return Fail<LfgCancelRequestResponse?>(400, "Kèo chưa chốt, bạn có thể tự hủy kèo (POST /api/v1/lfg/{id}/cancel).");
+                    return Fail<LfgCancelRequestResponse?>(400, "Kèo chưa chốt, bạn có thể tự hủy kèo (POST /api/v1/lfgs/{id}/cancel).");
                 if (await _context.LfgCancelRequests.AnyAsync(r => r.LfgCardId == cardId && r.Status == "PENDING" && !r.IsDeleted))
                     return Fail<LfgCancelRequestResponse?>(409, "Kèo đang có yêu cầu hủy chờ mọi người bỏ phiếu.");
 

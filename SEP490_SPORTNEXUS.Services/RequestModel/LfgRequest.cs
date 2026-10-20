@@ -61,7 +61,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? Reason { get; set; }
     }
 
-    /// <summary>Người chơi hủy suất: chọn lý do có sẵn (GET /api/v1/lfg/cancel-reasons) hoặc tự nhập</summary>
+    /// <summary>Người chơi hủy suất: chọn lý do có sẵn (GET /api/v1/lfgs/cancel-reasons) hoặc tự nhập</summary>
     public class LeaveLfgRequest
     {
         [MaxLength(500, ErrorMessage = "Lý do tối đa 500 ký tự.")]

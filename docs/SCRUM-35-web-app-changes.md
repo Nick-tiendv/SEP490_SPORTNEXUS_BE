@@ -68,10 +68,10 @@ Cần chạy migration (`dotnet ef database update`) trước khi deploy. Migrat
 
 **LFG**
 - Kèo có `lockAt` (48 giờ trước giờ chơi) và `isLocked`
-- `GET /api/v1/lfg/cancel-reasons` – lý do có sẵn
-- `POST /api/v1/lfg/{id}/cancel-requests` `{ reason }` – chủ kèo xin hủy kèo đã chốt
-- `GET /api/v1/lfg/{id}/cancel-requests/latest` – kết quả bỏ phiếu (`canVote`, `myVote`, `votes`)
-- `POST /api/v1/lfg/{id}/cancel-requests/{requestId}/vote` `{ approve, note }`
+- `GET /api/v1/lfgs/cancel-reasons` – lý do có sẵn
+- `POST /api/v1/lfgs/{id}/cancel-requests` `{ reason }` – chủ kèo xin hủy kèo đã chốt
+- `GET /api/v1/lfgs/{id}/cancel-requests/latest` – kết quả bỏ phiếu (`canVote`, `myVote`, `votes`)
+- `POST /api/v1/lfgs/{id}/cancel-requests/{requestId}/vote` `{ approve, note }`
 - Thông báo "Kèo đã đủ người"
 
 **Fair Play / đánh giá**
