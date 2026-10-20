@@ -190,6 +190,41 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Tìm giải đấu công khai: keyword (tên giải / tên bảng), facilityId, categoryId, status, registrationOpen=true,
+        /// sortBy = upcoming (sắp diễn ra) | deadline (sắp hết hạn đăng ký) | newest. Có phân trang (page, pageSize)
+        /// </summary>
+        [HttpGet("search")]
+        public async Task<IActionResult> SearchTournaments([FromQuery] TournamentSearchRequest request)
+        {
+            var res = await _service.SearchTournamentsAsync(request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Lịch thi đấu của tôi (cá nhân / đội), sắp theo giờ thi đấu; lọc from / to theo ngày (giờ Việt Nam)
+        /// </summary>
+        [HttpGet("my-matches")]
+        [Authorize]
+        public async Task<IActionResult> GetMyMatches([FromQuery] DateTime? from, [FromQuery] DateTime? to)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
+            var res = await _service.GetMyMatchesAsync(userId, from, to);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Chủ sân / Admin sửa thông tin chung của giải (tên, ngày thi đấu, hạn đăng ký, ảnh, điều lệ). Truyền id giải mẹ hoặc bảng con đều được
+        /// </summary>
+        [HttpPut("{id:guid}")]
+        [Authorize(Roles = "Owner,Admin")]
+        public async Task<IActionResult> UpdateTournamentInfo(Guid id, [FromBody] UpdateTournamentInfoRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
+            var res = await _service.UpdateTournamentInfoAsync(userId, id, request, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
         /// Lấy danh sách các giải đấu mà Player đang đăng nhập đã đăng ký tham gia
         /// </summary>
         [HttpGet("my-registrations")]

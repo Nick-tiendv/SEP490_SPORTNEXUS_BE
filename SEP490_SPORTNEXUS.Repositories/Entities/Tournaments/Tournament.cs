@@ -31,6 +31,23 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [MaxLength(50)]
         public string Format { get; set; } = "Knockout";
 
+        /// <summary>Ngày giờ bắt đầu / kết thúc thi đấu. Giải mẹ và các bảng con dùng chung</summary>
+        public DateTimeOffset? StartDate { get; set; }
+        public DateTimeOffset? EndDate { get; set; }
+
+        /// <summary>Hạn chót đăng ký: sau hạn không nhận đăng ký mới, rút đăng ký không được hoàn lệ phí</summary>
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+
+        public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+        /// <summary>Ảnh bìa của giải</summary>
+        [MaxLength(1000)]
+        public string? ImageUrl { get; set; }
+
+        /// <summary>Điều lệ riêng của giải (ngoài luật chung của môn)</summary>
+        [MaxLength(8000)]
+        public string? Rules { get; set; }
+
         public int MaxParticipants { get; set; }
 
         [Column(TypeName = "decimal(18,2)")]

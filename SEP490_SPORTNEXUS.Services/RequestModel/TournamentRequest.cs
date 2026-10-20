@@ -9,7 +9,47 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid FacilityId { get; set; }
         public Guid CategoryId { get; set; }
         public string Name { get; set; } = null!;
+        /// <summary>Ngày giờ bắt đầu thi đấu (nên truyền; bắt buộc nếu truyền endDate / registrationDeadline)</summary>
+        public DateTimeOffset? StartDate { get; set; }
+        /// <summary>Ngày giờ kết thúc (không trước startDate). Bỏ trống = bằng startDate</summary>
+        public DateTimeOffset? EndDate { get; set; }
+        /// <summary>Hạn chót đăng ký (không sau startDate). Bỏ trống = 24 giờ trước startDate</summary>
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+        /// <summary>Ảnh bìa (link http/https)</summary>
+        public string? ImageUrl { get; set; }
+        /// <summary>Điều lệ riêng của giải (tối đa 8000 ký tự)</summary>
+        public string? Rules { get; set; }
         public List<TournamentChildDto> Children { get; set; } = new List<TournamentChildDto>();
+    }
+
+    /// <summary>Chủ sân sửa thông tin chung của giải (áp dụng cho giải mẹ và mọi bảng con). Trường bỏ trống = giữ nguyên</summary>
+    public class UpdateTournamentInfoRequest
+    {
+        public string? Name { get; set; }
+        /// <summary>Chỉ sửa được ngày khi mọi bảng đấu còn đang mở đăng ký</summary>
+        public DateTimeOffset? StartDate { get; set; }
+        public DateTimeOffset? EndDate { get; set; }
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+        /// <summary>Chuỗi rỗng = xóa ảnh</summary>
+        public string? ImageUrl { get; set; }
+        /// <summary>Chuỗi rỗng = xóa điều lệ riêng</summary>
+        public string? Rules { get; set; }
+    }
+
+    public class TournamentSearchRequest
+    {
+        /// <summary>Tìm theo tên giải</summary>
+        public string? Keyword { get; set; }
+        public Guid? FacilityId { get; set; }
+        public Guid? CategoryId { get; set; }
+        /// <summary>OPEN | IN_PROGRESS | FINISHED | CANCELLED ...</summary>
+        public string? Status { get; set; }
+        /// <summary>true = chỉ giải còn hạn đăng ký</summary>
+        public bool? RegistrationOpen { get; set; }
+        /// <summary>upcoming (sắp diễn ra trước) | deadline (sắp hết hạn đăng ký) | newest (mặc định)</summary>
+        public string? SortBy { get; set; }
+        public int Page { get; set; } = 1;
+        public int PageSize { get; set; } = 10;
     }
 
     public class TournamentChildDto

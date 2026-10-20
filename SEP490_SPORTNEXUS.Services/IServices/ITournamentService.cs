@@ -24,6 +24,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> GetQrTicketAsync(Guid userId, Guid tournamentId);
         Task<ApiResponse<object?>> CancelRegistrationAsync(Guid userId, Guid tournamentId);
         Task<ApiResponse<object?>> GetMyRegistrationsAsync(Guid userId);
+        Task<ApiResponse<object?>> GetMyMatchesAsync(Guid userId, DateTime? from, DateTime? to);
+        Task<ApiResponse<object?>> SearchTournamentsAsync(TournamentSearchRequest request);
+        Task<ApiResponse<object?>> UpdateTournamentInfoAsync(Guid actorId, Guid tournamentId, UpdateTournamentInfoRequest request, bool isAdmin = false);
 
         // Match & Bracket
         Task<ApiResponse<object?>> GetBracketAsync(Guid tournamentId);
