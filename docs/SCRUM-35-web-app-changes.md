@@ -124,3 +124,9 @@ Firebase gửi SMS và kiểm tra mã. BE chỉ kiểm tra Firebase ID token r�
 4. Sau khi BE trả về, gọi `FirebaseAuth.signOut()`. Firebase chỉ dùng để xác thực SĐT; tài khoản vẫn đăng nhập bằng token của BE.
 
 Token phải được cấp trong vòng **10 phút** sau khi nhập mã SMS, và số điện thoại trong token phải trùng với `phone` gửi lên.
+
+**Công tắc `Auth__AllowLegacyOtp`** (mặc định `true`):
+- `true`: nhận cả luồng OTP cũ (`send-otp` + `otpCode`) lẫn `firebaseIdToken`. Luồng cũ không gửi SMS, chỉ dùng được khi bật `Auth__ExposeDevOtp=true`, nên chỉ dùng để test.
+- `false`: chỉ nhận `firebaseIdToken`. `send-otp` và `forgot-password` trả lỗi 400 yêu cầu xác thực qua Firebase, `otpCode` bị từ chối.
+
+Khi App Android và Web đã dùng Firebase Phone Auth, đặt trên Render `Auth__AllowLegacyOtp=false` và tắt `Auth__ExposeDevOtp`.

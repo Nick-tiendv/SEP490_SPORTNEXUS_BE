@@ -212,6 +212,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             else
             {
+                if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage };
                 var otp = await _context.OtpVerifications
                     .Where(o => o.PhoneNumber == cleanPhone && o.Type == "REGISTER" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
                     .OrderByDescending(o => o.CreatedAt).FirstOrDefaultAsync();

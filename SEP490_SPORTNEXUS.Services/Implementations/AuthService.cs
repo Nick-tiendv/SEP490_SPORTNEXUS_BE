@@ -43,6 +43,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// (appsettings.Development.json đã bật). Không bật trên môi trường thật: ai cũng đọc được OTP của người khác.
         /// </summary>
         private bool ExposeDevOtp => string.Equals(_configuration["Auth:ExposeDevOtp"], "true", StringComparison.OrdinalIgnoreCase);
+        /// <summary>
+        /// Auth:AllowLegacyOtp (mặc định true): còn nhận luồng OTP cũ (send-otp + otpCode). Luồng này không gửi SMS, chỉ dùng được khi bật
+        /// Auth:ExposeDevOtp để test. Khi app đã dùng Firebase Phone Auth thì đặt false: chỉ nhận firebaseIdToken
+        /// </summary>
+        private bool AllowLegacyOtp => !string.Equals(_configuration["Auth:AllowLegacyOtp"], "false", StringComparison.OrdinalIgnoreCase);
+        private const string LegacyOtpDisabledMessage = "Hệ thống đã chuyển sang xác thực số điện thoại qua Firebase. Vui lòng cập nhật ứng dụng và xác thực lại (gửi firebaseIdToken).";
+
         private static readonly string[] AllowedAvatarTypes = { "image/jpeg", "image/png", "image/webp" };
 
         public AuthService(ApplicationDbContext context, IConfiguration configuration, ILogger<AuthService> logger, IFileStorageService fileStorage, IUserProfileService userProfileService, System.Net.Http.IHttpClientFactory httpClientFactory, IEmailSender emailSender,
@@ -85,6 +92,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             else if (!string.IsNullOrWhiteSpace(request.OtpCode))
             {
+                if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
                 var otp = await _context.OtpVerifications
                     .Where(o => o.PhoneNumber == cleanPhone && o.Type == "REGISTER" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
                     .OrderByDescending(o => o.CreatedAt)
@@ -308,6 +316,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> SendOtpAsync(SendOtpRequest request)
         {
+            if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
             var cleanPhone = StandardizePhone(request.Phone);
             if (string.IsNullOrWhiteSpace(cleanPhone) || !Regex.IsMatch(cleanPhone, @"^0(3|5|7|8|9)[0-9]{8}$"))
             {
@@ -428,6 +437,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             else
             {
+                if (!AllowLegacyOtp) return new ApiResponse<VerifyOtpResponse?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
                 var otp = await _context.OtpVerifications
                     .Where(o => o.PhoneNumber == cleanPhone && o.Type == type && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
                     .OrderByDescending(o => o.CreatedAt)
@@ -476,6 +486,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> ForgotPasswordAsync(ForgotPasswordRequest request)
         {
+            if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
             var identifier = request.Identifier.Trim();
             var cleanPhone = StandardizePhone(identifier);
 
@@ -523,6 +534,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             else
             {
+                if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
                 otp = await _context.OtpVerifications
                     .Where(o => o.PhoneNumber == cleanPhone && o.Type == "FORGOT_PASSWORD" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
                     .OrderByDescending(o => o.CreatedAt)

@@ -85,7 +85,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (string.IsNullOrEmpty(phone)) return FirebasePhoneResult.Fail("Firebase ID token không chứa số điện thoại đã xác thực.");
                 return FirebasePhoneResult.Ok(AccountRules.NormalizePhone(phone));
             }
-            catch (SecurityTokenException ex)
+            catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
             {
                 _logger.LogInformation("Invalid Firebase ID token: {Message}", ex.Message);
                 return FirebasePhoneResult.Fail("Firebase ID token không hợp lệ hoặc đã hết hạn.");
