@@ -19,8 +19,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         [Required(ErrorMessage = "Số điện thoại là bắt buộc.")]
         public string Phone { get; set; } = null!;
 
-        [Required(ErrorMessage = "Mã OTP là bắt buộc.")]
-        public string OtpCode { get; set; } = null!;
+        /// <summary>Mã OTP (bỏ trống khi dùng firebaseIdToken)</summary>
+        public string? OtpCode { get; set; }
+
+        /// <summary>Thay cho otpCode: Firebase ID token sau khi app xác thực SĐT bằng Firebase Phone Auth (SĐT trong token phải trùng phone)</summary>
+        public string? FirebaseIdToken { get; set; }
 
         [Required(ErrorMessage = "Loại OTP là bắt buộc.")]
         public string Type { get; set; } = "REGISTER";
@@ -37,8 +40,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         [Required(ErrorMessage = "Số điện thoại là bắt buộc.")]
         public string Phone { get; set; } = null!;
 
-        [Required(ErrorMessage = "Mã OTP là bắt buộc.")]
-        public string OtpCode { get; set; } = null!;
+        /// <summary>Mã OTP (bỏ trống khi dùng firebaseIdToken)</summary>
+        public string? OtpCode { get; set; }
+
+        /// <summary>Thay cho otpCode: Firebase ID token sau khi app xác thực SĐT bằng Firebase Phone Auth (SĐT trong token phải trùng phone)</summary>
+        public string? FirebaseIdToken { get; set; }
 
         [Required(ErrorMessage = "Mật khẩu mới là bắt buộc.")]
         [MinLength(6, ErrorMessage = "Mật khẩu mới phải có ít nhất 6 ký tự.")]
@@ -113,7 +119,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     public class AddPhoneRequest
     {
         public string Phone { get; set; } = null!;
-        public string OtpCode { get; set; } = null!;
+        /// <summary>Mã OTP (bỏ trống khi dùng firebaseIdToken)</summary>
+        public string? OtpCode { get; set; }
+
+        /// <summary>Thay cho otpCode: Firebase ID token sau khi app xác thực SĐT bằng Firebase Phone Auth (SĐT trong token phải trùng phone)</summary>
+        public string? FirebaseIdToken { get; set; }
     }
 
     public class SetPasswordRequest

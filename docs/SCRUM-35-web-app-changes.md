@@ -100,3 +100,33 @@ Cần chạy migration (`dotnet ef database update`) trước khi deploy. Migrat
 - Kèo đối kháng: người đi cùng nhóm do người đại diện mời thì điểm cộng / trừ tính cho người đại diện.
 
 **Chia tiền đặt sân thường:** giữ như cũ. Người tạo đơn trả phần mình ngay, người được mời có 30 phút để trả; quá hạn thì đơn tự hủy và hoàn tiền.
+
+## 5. Xác thực số điện thoại bằng Firebase Phone Auth (SCRUM-36)
+
+Firebase gửi SMS và kiểm tra mã. BE chỉ kiểm tra Firebase ID token rồi lấy số điện thoại đã xác thực trong token. OTP cũ (`send-otp` + `otpCode`) vẫn dùng được song song.
+
+**Cấu hình server:** `Firebase__ProjectId` (bỏ trống nếu đã có `Firebase__ServiceAccountJson`, BE tự lấy `project_id` trong đó).
+
+**Bật trên Firebase Console:**
+1. Vào **Authentication → Sign-in method** và bật **Phone**.
+2. Android: thêm SHA-1 và SHA-256 của app (dùng cho Play Integrity và reCAPTCHA).
+3. iOS: bật Push Notifications và tải APNs key lên. Web: thêm domain vào *Authorized domains*.
+4. Khi demo không muốn tốn SMS: thêm số test ở **Phone numbers for testing**, mỗi số đi kèm một mã cố định.
+
+**Luồng phía App / Web:**
+1. Gọi `FirebaseAuth.verifyPhoneNumber("+84...")` (Web dùng `signInWithPhoneNumber` kèm reCAPTCHA). Người dùng nhập mã SMS để hoàn tất đăng nhập Firebase.
+2. Lấy token bằng `await FirebaseAuth.instance.currentUser.getIdToken()`.
+3. Gửi token đó vào trường `firebaseIdToken`, thay cho `otpCode`:
+   - Đăng ký: `POST /api/auth/register` gửi `{ ..., phone, firebaseIdToken }`.
+   - Xác thực SĐT: `POST /api/auth/verify-otp` gửi `{ phone, type, firebaseIdToken }`.
+   - Quên mật khẩu: `POST /api/auth/reset-password` gửi `{ phone, firebaseIdToken, newPassword, confirmPassword }`. Không cần gọi `forgot-password` / `send-otp`.
+   - Tài khoản Google / Facebook thêm SĐT: `POST /api/auth/me/phone` gửi `{ phone, firebaseIdToken }`.
+4. Sau khi BE trả về, gọi `FirebaseAuth.signOut()`. Firebase chỉ dùng để xác thực SĐT; tài khoản vẫn đăng nhập bằng token của BE.
+
+Token phải được cấp trong vòng **10 phút** sau khi nhập mã SMS, và số điện thoại trong token phải trùng với `phone` gửi lên.
+
+**Công tắc `Auth__AllowLegacyOtp`** (mặc định `true`):
+- `true`: nhận cả luồng OTP cũ (`send-otp` + `otpCode`) lẫn `firebaseIdToken`. Luồng cũ không gửi SMS, chỉ dùng được khi bật `Auth__ExposeDevOtp=true`, nên chỉ dùng để test.
+- `false`: chỉ nhận `firebaseIdToken`. `send-otp` và `forgot-password` trả lỗi 400 yêu cầu xác thực qua Firebase, `otpCode` bị từ chối.
+
+Khi App Android và Web đã dùng Firebase Phone Auth, đặt trên Render `Auth__AllowLegacyOtp=false` và tắt `Auth__ExposeDevOtp`.

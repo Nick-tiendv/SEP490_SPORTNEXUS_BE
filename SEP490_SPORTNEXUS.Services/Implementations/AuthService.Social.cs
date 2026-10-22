@@ -195,8 +195,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var cleanPhone = StandardizePhone(request?.Phone);
             if (string.IsNullOrWhiteSpace(cleanPhone) || !Regex.IsMatch(cleanPhone, @"^0(3|5|7|8|9)[0-9]{8}$"))
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Số điện thoại không đúng định dạng Việt Nam." };
-            if (string.IsNullOrWhiteSpace(request!.OtpCode))
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng nhập mã OTP." };
+            if (string.IsNullOrWhiteSpace(request!.OtpCode) && string.IsNullOrWhiteSpace(request.FirebaseIdToken))
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng nhập mã OTP hoặc xác thực số điện thoại qua Firebase." };
 
             var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == userId && !a.IsDeleted);
             if (account == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin tài khoản." };
@@ -205,13 +205,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone && a.Id != userId && !a.IsDeleted))
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Số điện thoại này đã được sử dụng." };
 
-            var otp = await _context.OtpVerifications
-                .Where(o => o.PhoneNumber == cleanPhone && o.Type == "REGISTER" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
-                .OrderByDescending(o => o.CreatedAt).FirstOrDefaultAsync();
-            if (otp == null || otp.OtpCode != request.OtpCode.Trim())
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Mã OTP không chính xác hoặc đã hết hạn." };
-
-            otp.IsUsed = true;
+            if (!string.IsNullOrWhiteSpace(request.FirebaseIdToken))
+            {
+                var phoneError = await VerifyFirebasePhoneAsync(request.FirebaseIdToken, cleanPhone);
+                if (phoneError != null) return new ApiResponse<object?> { StatusCode = 400, Message = phoneError };
+            }
+            else
+            {
+                if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage };
+                var otp = await _context.OtpVerifications
+                    .Where(o => o.PhoneNumber == cleanPhone && o.Type == "REGISTER" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
+                    .OrderByDescending(o => o.CreatedAt).FirstOrDefaultAsync();
+                if (otp == null || otp.OtpCode != request.OtpCode!.Trim())
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Mã OTP không chính xác hoặc đã hết hạn." };
+                otp.IsUsed = true;
+            }
             account.Phone = cleanPhone;
             account.IsPhoneVerified = true;
             account.ModifiedAt = DateTimeOffset.UtcNow;

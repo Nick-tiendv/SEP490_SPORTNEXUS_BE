@@ -264,6 +264,8 @@ builder.Services.AddSignalR();
 builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.API.Hubs.SignalRNotificationPusher>();
 builder.Services.AddSingleton<INotificationPusher, SEP490_SPORTNEXUS_BE.API.Hubs.PushNotificationPusher>();
 builder.Services.AddHttpClient<IFcmClient, FcmClient>(c => c.Timeout = TimeSpan.FromSeconds(15));
+// Xác thực SĐT bằng Firebase Phone Auth (Firebase__ProjectId hoặc project_id trong Firebase__ServiceAccountJson)
+builder.Services.AddHttpClient<IFirebasePhoneVerifier, FirebasePhoneVerifier>(c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddScoped<IDeviceTokenService, DeviceTokenService>();
 
 var app = builder.Build();

@@ -32,6 +32,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly IFileStorageService _fileStorage;
         private readonly System.Net.Http.IHttpClientFactory _httpClientFactory;
         private readonly IEmailSender _emailSender;
+        private readonly IFirebasePhoneVerifier _firebasePhone;
 
         private const long MaxAvatarBytes = 5 * 1024 * 1024;
 
@@ -42,10 +43,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// (appsettings.Development.json đã bật). Không bật trên môi trường thật: ai cũng đọc được OTP của người khác.
         /// </summary>
         private bool ExposeDevOtp => string.Equals(_configuration["Auth:ExposeDevOtp"], "true", StringComparison.OrdinalIgnoreCase);
+        /// <summary>
+        /// Auth:AllowLegacyOtp (mặc định true): còn nhận luồng OTP cũ (send-otp + otpCode). Luồng này không gửi SMS, chỉ dùng được khi bật
+        /// Auth:ExposeDevOtp để test. Khi app đã dùng Firebase Phone Auth thì đặt false: chỉ nhận firebaseIdToken
+        /// </summary>
+        private bool AllowLegacyOtp => !string.Equals(_configuration["Auth:AllowLegacyOtp"], "false", StringComparison.OrdinalIgnoreCase);
+        private const string LegacyOtpDisabledMessage = "Hệ thống đã chuyển sang xác thực số điện thoại qua Firebase. Vui lòng cập nhật ứng dụng và xác thực lại (gửi firebaseIdToken).";
+
         private static readonly string[] AllowedAvatarTypes = { "image/jpeg", "image/png", "image/webp" };
 
-        public AuthService(ApplicationDbContext context, IConfiguration configuration, ILogger<AuthService> logger, IFileStorageService fileStorage, IUserProfileService userProfileService, System.Net.Http.IHttpClientFactory httpClientFactory, IEmailSender emailSender)
+        public AuthService(ApplicationDbContext context, IConfiguration configuration, ILogger<AuthService> logger, IFileStorageService fileStorage, IUserProfileService userProfileService, System.Net.Http.IHttpClientFactory httpClientFactory, IEmailSender emailSender,
+            IFirebasePhoneVerifier firebasePhone)
         {
+            _firebasePhone = firebasePhone;
             _emailSender = emailSender;
             _httpClientFactory = httpClientFactory;
             _userProfileService = userProfileService;
@@ -72,10 +82,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = duplicateError, Data = null };
             }
 
-            // 6. Check Phone OTP if provided
+            // 6. Xác thực SĐT (không bắt buộc): Firebase Phone Auth hoặc mã OTP
             bool isPhoneVerified = false;
-            if (!string.IsNullOrWhiteSpace(request.OtpCode))
+            if (!string.IsNullOrWhiteSpace(request.FirebaseIdToken))
             {
+                var phoneError = await VerifyFirebasePhoneAsync(request.FirebaseIdToken, cleanPhone);
+                if (phoneError != null) return new ApiResponse<object?> { StatusCode = 400, Message = phoneError, Data = null };
+                isPhoneVerified = true;
+            }
+            else if (!string.IsNullOrWhiteSpace(request.OtpCode))
+            {
+                if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
                 var otp = await _context.OtpVerifications
                     .Where(o => o.PhoneNumber == cleanPhone && o.Type == "REGISTER" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
                     .OrderByDescending(o => o.CreatedAt)
@@ -299,6 +316,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> SendOtpAsync(SendOtpRequest request)
         {
+            if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
             var cleanPhone = StandardizePhone(request.Phone);
             if (string.IsNullOrWhiteSpace(cleanPhone) || !Regex.IsMatch(cleanPhone, @"^0(3|5|7|8|9)[0-9]{8}$"))
             {
@@ -412,23 +430,32 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 ? (await FindByPhoneOrEmailAsync(request.Phone))?.Phone ?? StandardizePhone(request.Phone)
                 : StandardizePhone(request.Phone);
 
-            var otp = await _context.OtpVerifications
-                .Where(o => o.PhoneNumber == cleanPhone && o.Type == type && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
-                .OrderByDescending(o => o.CreatedAt)
-                .FirstOrDefaultAsync();
-
-            if (otp == null || otp.OtpCode != request.OtpCode.Trim())
+            if (!string.IsNullOrWhiteSpace(request.FirebaseIdToken))
             {
-                return new ApiResponse<VerifyOtpResponse?>
-                {
-                    StatusCode = 400,
-                    Message = "Mã OTP không chính xác hoặc đã hết hạn.",
-                    Data = null
-                };
+                var phoneError = await VerifyFirebasePhoneAsync(request.FirebaseIdToken, cleanPhone);
+                if (phoneError != null) return new ApiResponse<VerifyOtpResponse?> { StatusCode = 400, Message = phoneError, Data = null };
             }
+            else
+            {
+                if (!AllowLegacyOtp) return new ApiResponse<VerifyOtpResponse?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
+                var otp = await _context.OtpVerifications
+                    .Where(o => o.PhoneNumber == cleanPhone && o.Type == type && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
+                    .OrderByDescending(o => o.CreatedAt)
+                    .FirstOrDefaultAsync();
 
-            // Mã quên mật khẩu chỉ được kiểm tra ở đây, còn dùng tiếp ở bước reset-password
-            if (type != "FORGOT_PASSWORD") otp.IsUsed = true;
+                if (otp == null || string.IsNullOrWhiteSpace(request.OtpCode) || otp.OtpCode != request.OtpCode.Trim())
+                {
+                    return new ApiResponse<VerifyOtpResponse?>
+                    {
+                        StatusCode = 400,
+                        Message = "Mã OTP không chính xác hoặc đã hết hạn.",
+                        Data = null
+                    };
+                }
+
+                // Mã quên mật khẩu chỉ được kiểm tra ở đây, còn dùng tiếp ở bước reset-password
+                if (type != "FORGOT_PASSWORD") otp.IsUsed = true;
+            }
 
             // Nếu tài khoản đã tồn tại, đánh dấu đã xác thực SĐT
             var existingAccount = await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == cleanPhone && !a.IsDeleted);
@@ -459,6 +486,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> ForgotPasswordAsync(ForgotPasswordRequest request)
         {
+            if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
             var identifier = request.Identifier.Trim();
             var cleanPhone = StandardizePhone(identifier);
 
@@ -498,12 +526,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Trường phone nhận số điện thoại hoặc email đã dùng ở bước quên mật khẩu
             var target = await FindByPhoneOrEmailAsync(request.Phone);
             var cleanPhone = target?.Phone ?? StandardizePhone(request.Phone);
-            var otp = await _context.OtpVerifications
-                .Where(o => o.PhoneNumber == cleanPhone && o.Type == "FORGOT_PASSWORD" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
-                .OrderByDescending(o => o.CreatedAt)
-                .FirstOrDefaultAsync();
+            OtpVerification? otp = null;
+            if (!string.IsNullOrWhiteSpace(request.FirebaseIdToken))
+            {
+                var phoneError = await VerifyFirebasePhoneAsync(request.FirebaseIdToken, cleanPhone);
+                if (phoneError != null) return new ApiResponse<object?> { StatusCode = 400, Message = phoneError, Data = null };
+            }
+            else
+            {
+                if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
+                otp = await _context.OtpVerifications
+                    .Where(o => o.PhoneNumber == cleanPhone && o.Type == "FORGOT_PASSWORD" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
+                    .OrderByDescending(o => o.CreatedAt)
+                    .FirstOrDefaultAsync();
+            }
 
-            if (otp == null || otp.OtpCode != request.OtpCode.Trim())
+            if (string.IsNullOrWhiteSpace(request.FirebaseIdToken) && (otp == null || string.IsNullOrWhiteSpace(request.OtpCode) || otp.OtpCode != request.OtpCode.Trim()))
             {
                 return new ApiResponse<object?>
                 {
@@ -524,7 +562,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
-            otp.IsUsed = true;
+            if (otp != null) otp.IsUsed = true;
             account.PasswordHash = HashPassword(request.NewPassword);
             account.HasPassword = true;
             account.TokenRevokedAt = DateTimeOffset.UtcNow; // Thu hồi toàn bộ token cũ
@@ -1010,6 +1048,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             );
 
             return (new JwtSecurityTokenHandler().WriteToken(token), expiresInSeconds);
+        }
+
+        /// <summary>Kiểm tra Firebase ID token và SĐT trong token trùng SĐT cần xác thực; trả về lỗi hoặc null</summary>
+        private async Task<string?> VerifyFirebasePhoneAsync(string idToken, string cleanPhone)
+        {
+            var result = await _firebasePhone.VerifyAsync(idToken);
+            if (!result.Success) return result.Error;
+            return result.Phone == cleanPhone ? null : "Số điện thoại đã xác thực qua Firebase không khớp với số điện thoại đã nhập.";
         }
 
         private string HashPassword(string password)
