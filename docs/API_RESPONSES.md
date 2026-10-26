@@ -3132,7 +3132,7 @@ _Trợ lý AI (Google Gemini): hỏi bằng tiếng Việt tự nhiên để tì
 ### POST `/api/auth/register`
 
 - Quyền: Công khai
-- Mô tả: Đăng ký tài khoản mới (Player / CourtOwner)
+- Mô tả: Đăng ký tài khoản mới (Player / CourtOwner). **Bắt buộc xác thực SĐT**: gửi `firebaseIdToken` (Firebase Phone Auth) hoặc `otpCode` (luồng cũ: `send-otp` type REGISTER). Thiếu cả hai trả 400 "Vui lòng xác thực số điện thoại trước khi đăng ký."
 - Body (`RegisterRequest`):
 
 ```json

@@ -48,6 +48,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// Auth:ExposeDevOtp để test. Khi app đã dùng Firebase Phone Auth thì đặt false: chỉ nhận firebaseIdToken
         /// </summary>
         private bool AllowLegacyOtp => !string.Equals(_configuration["Auth:AllowLegacyOtp"], "false", StringComparison.OrdinalIgnoreCase);
+        /// <summary>Auth:RequirePhoneVerification (mặc định true): đăng ký phải kèm firebaseIdToken hoặc otpCode</summary>
+        private bool RequirePhoneVerification => !string.Equals(_configuration["Auth:RequirePhoneVerification"], "false", StringComparison.OrdinalIgnoreCase);
         private const string LegacyOtpDisabledMessage = "Hệ thống đã chuyển sang xác thực số điện thoại qua Firebase. Vui lòng cập nhật ứng dụng và xác thực lại (gửi firebaseIdToken).";
 
         private static readonly string[] AllowedAvatarTypes = { "image/jpeg", "image/png", "image/webp" };
@@ -82,8 +84,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = duplicateError, Data = null };
             }
 
-            // 6. Xác thực SĐT (không bắt buộc): Firebase Phone Auth hoặc mã OTP
+            // 6. Xác thực SĐT (bắt buộc, tắt bằng Auth:RequirePhoneVerification = false): Firebase Phone Auth hoặc mã OTP
             bool isPhoneVerified = false;
+            if (RequirePhoneVerification && string.IsNullOrWhiteSpace(request.FirebaseIdToken) && string.IsNullOrWhiteSpace(request.OtpCode))
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng xác thực số điện thoại trước khi đăng ký.", Data = null };
+            }
             if (!string.IsNullOrWhiteSpace(request.FirebaseIdToken))
             {
                 var phoneError = await VerifyFirebasePhoneAsync(request.FirebaseIdToken, cleanPhone);

@@ -7,7 +7,7 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 ## 1. Authentication & Quản lý Tài khoản (Auth & Accounts)
 
 ### A. Xác thực người dùng (`/api/auth`)
-- `POST /api/auth/register`: Đăng ký tài khoản (Hỗ trợ xác thực SĐT qua OTP, mặc định Role: Player hoặc CourtOwner, tự động khởi tạo Ví).
+- `POST /api/auth/register`: Đăng ký tài khoản (**Bắt buộc** xác thực SĐT: gửi `firebaseIdToken` hoặc `otpCode`, thiếu trả 400; tắt bằng `Auth:RequirePhoneVerification = false`; mặc định Role: Player hoặc CourtOwner, tự động khởi tạo Ví).
 - `POST /api/auth/register-admin`: Tạo tài khoản Quản trị viên (Chỉ Admin mới có quyền gọi; kiểm tra định dạng và trùng lặp giống hệt `register`).
 - `POST /api/auth/login`: Đăng nhập hệ thống (Hỗ trợ Username / Số điện thoại / Email + Mật khẩu, chặn tài khoản bị khóa `isActive == false`, cấp Access Token + Refresh Token).
 - `POST /api/auth/send-otp`: Gửi mã OTP xác thực SĐT (Hỗ trợ loại `REGISTER` và `FORGOT_PASSWORD`, tự động chặn spam gửi liên tục < 60s, OTP hiệu lực 5 phút). Chưa có cổng SMS: mã chỉ trả trong `data.devOtp` khi server bật `Auth:ExposeDevOtp` (Development đã bật), còn lại `devOtp = null`.
