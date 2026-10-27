@@ -3330,12 +3330,14 @@ new {
 
 - Quyền: Công khai
 - Mô tả: Đăng nhập / đăng ký bằng Google: gửi idToken lấy từ Google Sign-In. NeedsPhone = true thì cần bổ sung SĐT
+- Lần đầu (chưa có tài khoản liên kết): BE **không tạo tài khoản**, trả `needsConfirmation = true` (`token` = null, kèm `fullName`, `email`, `avatarUrl`). FE hiện hộp xác nhận; người dùng đồng ý thì gọi lại cùng token với `confirmCreate = true`. Huỷ thì không gọi gì.
 - Body (`SocialLoginRequest`):
 
 ```json
 {
   "token": "string",
-  "role": "string"
+  "role": "string",
+  "confirmCreate": false
 }
 ```
 - Response `data` (`LoginResponse`):
@@ -3355,7 +3357,9 @@ new {
   "isEmailVerified": false,
   "isNewUser": false,
   "needsPhone": false,
-  "hasPassword": false
+  "hasPassword": false,
+  "needsConfirmation": false,
+  "avatarUrl": "string"
 }
 ```
 
@@ -3363,12 +3367,14 @@ new {
 
 - Quyền: Công khai
 - Mô tả: Đăng nhập / đăng ký bằng Facebook: gửi accessToken lấy từ Facebook Login
+- Lần đầu (chưa có tài khoản liên kết): BE **không tạo tài khoản**, trả `needsConfirmation = true` (`token` = null, kèm `fullName`, `email`, `avatarUrl`). FE hiện hộp xác nhận; người dùng đồng ý thì gọi lại cùng token với `confirmCreate = true`. Huỷ thì không gọi gì.
 - Body (`SocialLoginRequest`):
 
 ```json
 {
   "token": "string",
-  "role": "string"
+  "role": "string",
+  "confirmCreate": false
 }
 ```
 - Response `data` (`LoginResponse`):
@@ -3388,7 +3394,9 @@ new {
   "isEmailVerified": false,
   "isNewUser": false,
   "needsPhone": false,
-  "hasPassword": false
+  "hasPassword": false,
+  "needsConfirmation": false,
+  "avatarUrl": "string"
 }
 ```
 

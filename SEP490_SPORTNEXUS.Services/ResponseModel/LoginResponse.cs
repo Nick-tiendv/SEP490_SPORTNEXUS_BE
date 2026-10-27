@@ -6,7 +6,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
     public class LoginResponse
     {
-        public string Token { get; set; } = null!;
+        /// <summary>null khi NeedsConfirmation = true (chưa đăng nhập)</summary>
+        public string? Token { get; set; }
         public string? RefreshToken { get; set; }
         public int ExpiresIn { get; set; } // seconds
         public Guid UserId { get; set; }
@@ -22,5 +23,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Chưa có số điện thoại (tài khoản mạng xã hội): cần gọi POST /api/auth/me/phone trước khi đặt sân</summary>
         public bool NeedsPhone { get; set; }
         public bool HasPassword { get; set; } = true;
+        /// <summary>Đăng nhập mạng xã hội lần đầu, chưa có tài khoản: chưa tạo gì, FE hỏi người dùng rồi gọi lại với confirmCreate = true</summary>
+        public bool NeedsConfirmation { get; set; }
+        public string? AvatarUrl { get; set; }
     }
 }

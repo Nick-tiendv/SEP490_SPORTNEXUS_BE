@@ -56,7 +56,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return SocialFail(401, "Token Google đã hết hạn.");
             var emailVerified = Str(info, "email_verified") == "true";
 
-            return await SignInSocialAsync(new SocialProfile("GOOGLE", sub, emailVerified ? Str(info, "email") : null, Str(info, "name"), Str(info, "picture")), request.Role);
+            return await SignInSocialAsync(new SocialProfile("GOOGLE", sub, emailVerified ? Str(info, "email") : null, Str(info, "name"), Str(info, "picture")), request.Role, request.ConfirmCreate);
         }
 
         public async Task<ApiResponse<LoginResponse?>> LoginWithFacebookAsync(SocialLoginRequest request)
@@ -88,7 +88,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var id = Str(me, "id");
                 if (id == null || (Str(data, "user_id") is string uid && uid != id)) return SocialFail(401, "Token Facebook không hợp lệ.");
                 string? picture = me.TryGetProperty("picture", out var pic) && pic.TryGetProperty("data", out var pd) ? Str(pd, "url") : null;
-                return await SignInSocialAsync(new SocialProfile("FACEBOOK", id, Str(me, "email"), Str(me, "name"), picture), request.Role);
+                return await SignInSocialAsync(new SocialProfile("FACEBOOK", id, Str(me, "email"), Str(me, "name"), picture), request.Role, request.ConfirmCreate);
             }
             catch (Exception ex)
             {
@@ -97,7 +97,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        private async Task<ApiResponse<LoginResponse?>> SignInSocialAsync(SocialProfile p, string? role)
+        private async Task<ApiResponse<LoginResponse?>> SignInSocialAsync(SocialProfile p, string? role, bool confirmCreate)
         {
             var isGoogle = p.Provider == "GOOGLE";
             var email = p.Email?.Trim().ToLowerInvariant();
@@ -123,6 +123,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (account != null && account.IsDeleted) return SocialFail(403, "Tài khoản liên kết đã bị xóa.");
             if (account != null && !account.IsActive)
                 return SocialFail(403, "Tài khoản của bạn đã bị vô hiệu hóa hoặc tạm khóa. Vui lòng liên hệ Quản trị viên để được hỗ trợ.");
+
+            if (account == null && !confirmCreate)
+            {
+                // Chưa tạo tài khoản: trả thông tin hồ sơ để FE hỏi người dùng, đồng ý thì gọi lại với confirmCreate = true
+                return new ApiResponse<LoginResponse?>
+                {
+                    StatusCode = 200,
+                    Message = "Chưa có tài khoản liên kết. Vui lòng xác nhận để tạo tài khoản mới.",
+                    Data = new LoginResponse
+                    {
+                        NeedsConfirmation = true,
+                        Username = string.Empty,
+                        FullName = string.IsNullOrWhiteSpace(p.Name) ? "Người dùng SportNexus" : p.Name.Trim(),
+                        Role = string.Empty,
+                        Email = email,
+                        AvatarUrl = p.AvatarUrl,
+                        HasPassword = false
+                    }
+                };
+            }
 
             if (account == null)
             {
