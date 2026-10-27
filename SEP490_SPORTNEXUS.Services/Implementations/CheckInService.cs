@@ -166,6 +166,87 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return null;
         }
 
+        private static readonly string[] HistoryTypes = { "BOOKING", "LFG", "TOURNAMENT" };
+
+        /// <summary>
+        /// Lịch sử check-in của chính người chơi (mới nhất trước): vé đặt sân, vé kèo LFG và vé giải đấu
+        /// (giải đấu đội: lượt check-in của đội mà người chơi đang là thành viên). type lọc theo một loại vé
+        /// </summary>
+        public async Task<ApiResponse<PagedResponse<CheckInHistoryItemResponse>?>> GetMyHistoryAsync(Guid userId, string? type, int page, int pageSize)
+        {
+            page = page < 1 ? 1 : page;
+            pageSize = pageSize < 1 ? 20 : Math.Min(pageSize, 100);
+            var kind = string.IsNullOrWhiteSpace(type) ? null : type.Trim().ToUpperInvariant();
+            if (kind != null && !HistoryTypes.Contains(kind))
+                return new ApiResponse<PagedResponse<CheckInHistoryItemResponse>?> { StatusCode = 400, Message = "type chỉ nhận: BOOKING, LFG, TOURNAMENT.", Data = null };
+
+            var query = _context.CheckInLogs.AsNoTracking().Where(c => !c.IsDeleted && (
+                (c.BookingParticipantId != null && c.BookingParticipant!.UserId == userId)
+                || (c.LfgParticipantId != null && c.LfgParticipant!.UserId == userId)
+                || (c.TournamentParticipantId != null && (c.TournamentParticipant!.UserId == userId
+                    || (c.TournamentParticipant.TeamId != null && c.TournamentParticipant.Team!.Members.Any(m => m.AccountId == userId && !m.IsDeleted))))));
+            if (kind == "BOOKING") query = query.Where(c => c.BookingParticipantId != null);
+            else if (kind == "LFG") query = query.Where(c => c.LfgParticipantId != null);
+            else if (kind == "TOURNAMENT") query = query.Where(c => c.TournamentParticipantId != null);
+
+            int total = await query.CountAsync();
+            var rows = await query.OrderByDescending(c => c.CheckedInAt).Skip((page - 1) * pageSize).Take(pageSize)
+                .Select(c => new
+                {
+                    c.Id,
+                    c.CheckedInAt,
+                    c.FacilityId,
+                    FacilityName = c.Facility.Name,
+                    IsBooking = c.BookingParticipantId != null,
+                    IsLfg = c.LfgParticipantId != null,
+                    BookingId = c.BookingParticipantId != null ? (Guid?)c.BookingParticipant!.BookingId : null,
+                    LfgCardId = c.LfgParticipantId != null ? (Guid?)c.LfgParticipant!.LfgCardId : null,
+                    TournamentId = c.TournamentParticipantId != null ? (Guid?)c.TournamentParticipant!.TournamentId : null,
+                    TournamentName = c.TournamentParticipantId != null ? c.TournamentParticipant!.Tournament.Name : null,
+                    TournamentCategoryId = c.TournamentParticipantId != null ? (Guid?)c.TournamentParticipant!.Tournament.CategoryId : null,
+                    BookingCourt = c.BookingParticipantId != null ? c.BookingParticipant!.Booking.CourtSlot.Court.Name : null,
+                    BookingSport = c.BookingParticipantId != null ? c.BookingParticipant!.Booking.CourtSlot.Court.Category.Name : null,
+                    BookingStart = c.BookingParticipantId != null ? (DateTimeOffset?)c.BookingParticipant!.Booking.CourtSlot.StartTime : null,
+                    BookingEnd = c.BookingParticipantId != null ? (DateTimeOffset?)c.BookingParticipant!.Booking.CourtSlot.EndTime : null,
+                    LfgCourt = c.LfgParticipantId != null ? c.LfgParticipant!.LfgCard.Booking.CourtSlot.Court.Name : null,
+                    LfgSport = c.LfgParticipantId != null ? c.LfgParticipant!.LfgCard.Booking.CourtSlot.Court.Category.Name : null,
+                    LfgStart = c.LfgParticipantId != null ? (DateTimeOffset?)c.LfgParticipant!.LfgCard.Booking.CourtSlot.StartTime : null,
+                    LfgEnd = c.LfgParticipantId != null ? (DateTimeOffset?)c.LfgParticipant!.LfgCard.Booking.CourtSlot.EndTime : null,
+                }).ToListAsync();
+
+            var categoryIds = rows.Where(r => r.TournamentCategoryId.HasValue).Select(r => r.TournamentCategoryId!.Value).Distinct().ToList();
+            var sportNames = await _context.SportCategories.AsNoTracking().Where(s => categoryIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Name);
+
+            var items = rows.Select(r =>
+            {
+                var start = r.IsBooking ? r.BookingStart : r.IsLfg ? r.LfgStart : null;
+                var end = r.IsBooking ? r.BookingEnd : r.IsLfg ? r.LfgEnd : null;
+                return new CheckInHistoryItemResponse
+                {
+                    Id = r.Id,
+                    Type = r.IsBooking ? "BOOKING" : r.IsLfg ? "LFG" : "TOURNAMENT",
+                    ReferenceId = r.IsBooking ? r.BookingId : r.IsLfg ? r.LfgCardId : r.TournamentId,
+                    FacilityId = r.FacilityId,
+                    FacilityName = r.FacilityName,
+                    CourtName = r.IsBooking ? r.BookingCourt : r.IsLfg ? r.LfgCourt : null,
+                    SportName = r.IsBooking ? r.BookingSport : r.IsLfg ? r.LfgSport
+                        : r.TournamentCategoryId.HasValue && sportNames.TryGetValue(r.TournamentCategoryId.Value, out var sport) ? sport : null,
+                    TournamentName = r.TournamentName,
+                    StartTime = start.HasValue ? VietnamTime.ToVietnam(start.Value) : null,
+                    EndTime = end.HasValue ? VietnamTime.ToVietnam(end.Value) : null,
+                    CheckedInAt = VietnamTime.ToVietnam(r.CheckedInAt),
+                    IsLate = start.HasValue && r.CheckedInAt > start.Value + FairPlayRules.LateAfter
+                };
+            }).ToList();
+
+            return new ApiResponse<PagedResponse<CheckInHistoryItemResponse>?>
+            {
+                StatusCode = 200,
+                Message = total == 0 ? "Bạn chưa có lượt check-in nào" : "Success",
+                Data = new PagedResponse<CheckInHistoryItemResponse> { Page = page, PageSize = pageSize, TotalItems = total, Items = items }
+            };
+        }
+
         public async Task<ApiResponse<object?>> RateFairPlayAsync(Guid reviewerId, Guid revieweeId, Guid contextId, int score, string comment)
         {
             if (score < 1 || score > 5) return new ApiResponse<object?> { StatusCode = 400, Message = "Điểm đánh giá phải từ 1 đến 5." };

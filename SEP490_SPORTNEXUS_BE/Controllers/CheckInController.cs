@@ -24,6 +24,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var res = await _service.ScanQrCodeAsync(ownerId, facilityId, qrCode);
             return StatusCode(res.StatusCode, res);
         }
+
+        /// <summary>Lịch sử check-in của tôi (vé đặt sân, kèo LFG, giải đấu), mới nhất trước. type: BOOKING | LFG | TOURNAMENT (bỏ trống = tất cả)</summary>
+        [HttpGet("history")]
+        [Authorize]
+        public async Task<IActionResult> GetMyHistory([FromQuery] string? type, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.GetMyHistoryAsync(userId, type, page, pageSize);
+            return StatusCode(res.StatusCode, res);
+        }
     }
 
     [Route("api/v1/reviews")]
