@@ -18,10 +18,23 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
     public class AdminWalletController : ControllerBase
     {
         private readonly IAdminWalletService _service;
+        private readonly IWalletReconciliationService _reconciliation;
 
-        public AdminWalletController(IAdminWalletService service)
+        public AdminWalletController(IAdminWalletService service, IWalletReconciliationService reconciliation)
         {
             _service = service;
+            _reconciliation = reconciliation;
+        }
+
+        /// <summary>
+        /// Đối soát ví (chỉ đọc): Balance so với tổng giao dịch, FrozenBalance so với tiền đang giữ thật, ví âm.
+        /// Mặc định chỉ trả ví có vấn đề; includeAll = true trả mọi ví; userId để xem 1 ví
+        /// </summary>
+        [HttpGet("reconciliation")]
+        public async Task<IActionResult> GetReconciliation([FromQuery] Guid? userId, [FromQuery] bool includeAll = false)
+        {
+            var res = await _reconciliation.ReconcileAsync(userId, includeAll);
+            return StatusCode(res.StatusCode, res);
         }
 
         /// <summary>Danh sách ví. Lọc: keyword (tên / email / SĐT), role (Player | Owner | Admin), negative (ví âm). sortBy: balance_desc | balance_asc | frozen_desc | recent</summary>

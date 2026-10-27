@@ -25,7 +25,7 @@
 - [AdminPromotionController](#adminpromotioncontroller) – `/api/v1/admin/promotions` (5)
 - [AdminTeamController](#adminteamcontroller) – `/api/v1/admin/teams` (6)
 - [AdminTournamentController](#admintournamentcontroller) – `/api/v1/admin/tournaments` (5)
-- [AdminWalletController](#adminwalletcontroller) – `/api/v1/admin/wallets` (8)
+- [AdminWalletController](#adminwalletcontroller) – `/api/v1/admin/wallets` (9)
 - [AdminWithdrawalController](#adminwithdrawalcontroller) – `/api/v1/admin/withdrawals` (3)
 - [AiAssistantController](#aiassistantcontroller) – `/api/v1/ai` (6)
 - [AuthController](#authcontroller) – `/api/auth` (21)
@@ -2603,6 +2603,61 @@ Object ẩn danh (tên field viết camelCase):
 
 ```csharp
 new { SettledBookings = settled, ExpiredSplitBookings = expiredSplit, ExpiredLfgCards = expiredLfg, HoldHours = _settlementService.HoldTime.TotalHours }
+```
+
+### GET `/api/v1/admin/wallets/reconciliation`
+
+- Quyền: Đăng nhập, role `Admin`
+- Mô tả: Đối soát ví, **chỉ đọc, không sửa dữ liệu**. Query: `userId` (không bắt buộc, chỉ kiểm 1 ví), `includeAll` (mặc định `false`: chỉ trả ví có vấn đề; `true`: trả mọi ví). Các bất biến:
+  1. `BALANCE_LEDGER_MISMATCH` (ERROR): `balance` ≠ `ledgerBalance` = tổng ảnh hưởng số dư của mọi giao dịch (DEPOSIT +, trừ nạp PENDING_PAYMENT / CANCELLED / FAILED / EXPIRED; REFUND +; FREEZE −; PAYOUT − trừ PAYOUT `PRIZE_*` là tiền thưởng nhận +; RELEASE 0), trừ thêm phần tiền thưởng giải vượt quỹ đã giữ (trả thẳng từ Balance chủ sân).
+  2. `FROZEN_HOLDINGS_MISMATCH` (ERROR): `frozenBalance` ≠ `expectedFrozenBalance` = tổng `holdings`: phần góp đặt sân HELD của đơn chưa chốt + suất kèo LFG HELD + lệ phí giải (FREEZE − REFUND trạng thái SUCCESS) của bảng chưa quyết toán + quỹ thưởng còn lại của bảng chưa quyết toán + yêu cầu rút tiền PENDING.
+  3. `NEGATIVE_BALANCE` (ERROR) / `NEGATIVE_BALANCE_ALLOWED` (WARNING, ví từng bị trừ lại do hoàn tiền: PAYOUT `BOOKING_CLAWBACK` / `LFG_REFUND`); `NEGATIVE_FROZEN` (ERROR).
+  4. `STUCK_HOLD` (WARNING): suất HELD đã bị xóa mềm, luồng chốt / hoàn bỏ qua nên tiền nằm lại trong FrozenBalance.
+- `difference` = thực tế − kỳ vọng. Danh sách sắp xếp ví có ERROR trước, rồi theo độ lệch.
+- Response `data` (`WalletReconciliationResponse`):
+
+```json
+{
+  "checkedAt": "2026-10-27T08:00:00Z",
+  "totalWallets": 38,
+  "mismatchedWallets": 0,
+  "warningWallets": 0,
+  "totalBalanceDifference": 0,
+  "totalFrozenDifference": 0,
+  "wallets": [
+    {
+      "walletId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "userId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "fullName": "string",
+      "email": "string",
+      "roleName": "string",
+      "balance": 0,
+      "ledgerBalance": 0,
+      "balanceDifference": 0,
+      "frozenBalance": 0,
+      "expectedFrozenBalance": 0,
+      "frozenDifference": 0,
+      "holdings": {
+        "bookingHeld": 0,
+        "lfgHeld": 0,
+        "tournamentFeesHeld": 0,
+        "prizeFundHeld": 0,
+        "pendingWithdrawals": 0
+      },
+      "transactionCount": 0,
+      "issues": [
+        {
+          "code": "FROZEN_HOLDINGS_MISMATCH",
+          "severity": "ERROR",
+          "message": "string",
+          "expected": 0,
+          "actual": 0,
+          "difference": 0
+        }
+      ]
+    }
+  ]
+}
 ```
 
 ### GET `/api/v1/admin/wallets/{userId:guid}`

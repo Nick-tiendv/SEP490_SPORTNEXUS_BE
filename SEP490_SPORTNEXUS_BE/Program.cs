@@ -206,6 +206,7 @@ builder.Services.AddScoped<IAdminNotificationService, AdminNotificationService>(
 builder.Services.AddScoped<IBookingReminderService, BookingReminderService>();
 builder.Services.AddScoped<IBookingSettlementService, BookingSettlementService>();
 builder.Services.AddScoped<IAdminWalletService, AdminWalletService>();
+builder.Services.AddScoped<IWalletReconciliationService, WalletReconciliationService>();
 builder.Services.AddScoped<IWithdrawalService, WithdrawalService>();
 builder.Services.AddScoped<IPromotionService, PromotionService>();
 builder.Services.AddScoped<IReportService, ReportService>();

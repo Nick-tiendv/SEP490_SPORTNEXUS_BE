@@ -55,7 +55,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         /// </summary>
         public static decimal BalanceChange(TransactionType type, string status, decimal amount) => type switch
         {
-            TransactionType.DEPOSIT when status is "PENDING_PAYMENT" or "CANCELLED" or "FAILED" => 0,
+            TransactionType.DEPOSIT when status is "PENDING_PAYMENT" or "CANCELLED" or "FAILED" or "EXPIRED" => 0,
             TransactionType.DEPOSIT => amount,
             TransactionType.REFUND => amount,
             TransactionType.PAYOUT when status.StartsWith("PRIZE_", StringComparison.Ordinal) => amount,
