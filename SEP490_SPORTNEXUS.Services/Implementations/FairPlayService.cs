@@ -150,14 +150,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (targets.Count == 0) continue;
 
                 var info = ctx.Value.Type == ContextLfg
-                    ? await _context.LfgCards.AsNoTracking().Where(c => c.Id == contextId).Select(c => new { Facility = c.Booking.CourtSlot.Court.Facility.Name, Court = c.Booking.CourtSlot.Court.Name, Sport = c.Booking.CourtSlot.Court.Category.Name }).FirstAsync()
-                    : await _context.Bookings.AsNoTracking().Where(b => b.Id == contextId).Select(b => new { Facility = b.CourtSlot.Court.Facility.Name, Court = b.CourtSlot.Court.Name, Sport = b.CourtSlot.Court.Category.Name }).FirstAsync();
+                    ? await _context.LfgCards.AsNoTracking().Where(c => c.Id == contextId).Select(c => new { FacilityId = c.Booking.CourtSlot.Court.FacilityId, Facility = c.Booking.CourtSlot.Court.Facility.Name, Court = c.Booking.CourtSlot.Court.Name, Sport = c.Booking.CourtSlot.Court.Category.Name }).FirstAsync()
+                    : await _context.Bookings.AsNoTracking().Where(b => b.Id == contextId).Select(b => new { FacilityId = b.CourtSlot.Court.FacilityId, Facility = b.CourtSlot.Court.Facility.Name, Court = b.CourtSlot.Court.Name, Sport = b.CourtSlot.Court.Category.Name }).FirstAsync();
                 var people = await _context.Accounts.AsNoTracking().Where(a => targets.Contains(a.Id))
                     .Select(a => new PendingRatingUserResponse { UserId = a.Id, FullName = a.FullName, AvatarUrl = a.AvatarUrl }).ToListAsync();
                 result.Add(new PendingRatingResponse
                 {
                     ContextId = contextId,
                     ContextType = ctx.Value.Type,
+                    FacilityId = info.FacilityId,
                     FacilityName = info.Facility,
                     CourtName = info.Court,
                     SportName = info.Sport,

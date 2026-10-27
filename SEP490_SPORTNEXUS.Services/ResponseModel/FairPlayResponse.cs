@@ -41,6 +41,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid ContextId { get; set; }
         /// <summary>LFG | BOOKING</summary>
         public string ContextType { get; set; } = null!;
+        /// <summary>Cơ sở diễn ra trận, dùng để đánh giá cơ sở sau trận</summary>
+        public Guid FacilityId { get; set; }
         public string? FacilityName { get; set; }
         public string? CourtName { get; set; }
         public string? SportName { get; set; }
