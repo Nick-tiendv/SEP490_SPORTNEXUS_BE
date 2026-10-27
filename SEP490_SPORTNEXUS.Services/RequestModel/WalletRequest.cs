@@ -8,8 +8,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public decimal Amount { get; set; }
 
         /// <summary>
+        /// Không bắt buộc: "web" (mặc định) | "mobile". Chọn trang quay về sau thanh toán từ cấu hình máy chủ:
+        /// web dùng PayOS:ReturnUrl / PayOS:CancelUrl, mobile dùng PayOS:MobileReturnUrl / PayOS:MobileCancelUrl (thiếu thì dùng của web)
+        /// </summary>
+        public string? Platform { get; set; }
+
+        /// <summary>
         /// Không bắt buộc: link mở lại sau khi thanh toán xong / hủy (App truyền deep link, vd sportnexus://wallet/deposit-success).
-        /// Chỉ nhận link bắt đầu bằng các tiền tố trong PayOS:AllowedReturnUrlPrefixes; bỏ trống thì dùng PayOS:ReturnUrl / PayOS:CancelUrl.
+        /// Chỉ nhận link bắt đầu bằng các tiền tố trong PayOS:AllowedReturnUrlPrefixes; bỏ trống thì dùng link theo platform. Có returnUrl / cancelUrl thì ưu tiên hơn platform.
         /// Mở lại app chưa có nghĩa là đã nạp xong: luôn gọi GET /api/v1/wallet/deposits/{orderCode} để xem trạng thái
         /// </summary>
         public string? ReturnUrl { get; set; }

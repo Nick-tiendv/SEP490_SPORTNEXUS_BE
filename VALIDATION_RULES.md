@@ -1042,6 +1042,7 @@ Luật chung: điểm không âm; mỗi hiệp / ván phải có bên thắng (v
 | API | Điều kiện | Mã | Thông báo |
 |---|---|---|---|
 | `POST /wallet/deposit` | `amount` không phải số nguyên, < 10.000đ hoặc > 50.000.000đ | 400 | Số tiền nạp phải là số nguyên từ 10,000đ đến 50,000,000đ |
+| | `platform` khác `web` / `mobile` (không phân biệt hoa thường; bỏ trống = `web`) | 400 | platform không hợp lệ, chỉ nhận "web" hoặc "mobile". |
 | | Server chưa cấu hình PayOS | 503 | Chức năng nạp tiền tạm thời chưa sẵn sàng |
 | | PayOS không tạo được link | 502 | Không tạo được link thanh toán, vui lòng thử lại sau |
 | `GET /wallet/deposits/{orderCode}` | Không phải lệnh nạp của mình | 404 | Không tìm thấy yêu cầu nạp tiền |
@@ -1050,7 +1051,7 @@ Luật chung: điểm không âm; mỗi hiệp / ván phải có bên thắng (v
 | `GET /wallet/owner/earnings` (Owner) | `from` > `to` / quá 366 ngày | 400 | Ngày bắt đầu không được sau ngày kết thúc / Chỉ xem được tối đa 366 ngày mỗi lần |
 
 - Webhook PayOS (`POST /api/v1/payments/payos/webhook`): sai cấu trúc 400 `Dữ liệu webhook không hợp lệ`; sai chữ ký 400 `Sai chữ ký webhook`; số tiền không khớp lệnh 400 `Số tiền không khớp với giao dịch nạp`. Webhook gửi lại nhiều lần chỉ cộng tiền 1 lần.
-- **Chỉ nạp tiền thật qua PayOS**, không có nạp giả lập. Thành công trả **201** kèm `orderCode`, `checkoutUrl`, `qrCode`; tiền chỉ vào ví khi PayOS gọi webhook xác nhận đã chuyển khoản. Body chỉ cần `{ "amount": ... }` (trường cũ `useMock` nếu còn gửi sẽ bị bỏ qua).
+- **Chỉ nạp tiền thật qua PayOS**, không có nạp giả lập. Thành công trả **201** kèm `orderCode`, `checkoutUrl`, `qrCode`; tiền chỉ vào ví khi PayOS gọi webhook xác nhận đã chuyển khoản. Body chỉ cần `{ "amount": ... }` (trường cũ `useMock` nếu còn gửi sẽ bị bỏ qua); app mobile gửi thêm `"platform": "mobile"` để PayOS quay về deep link `PayOS:MobileReturnUrl` / `PayOS:MobileCancelUrl` do server cấu hình (thiếu thì dùng link web). Client không tự gửi URL tùy ý; `returnUrl` / `cancelUrl` (nếu gửi) vẫn phải nằm trong `PayOS:AllowedReturnUrlPrefixes` và được ưu tiên hơn `platform`.
 - Số dư khả dụng = `balance`; tiền đang giữ (đặt sân, kèo, lệ phí giải, quỹ thưởng) nằm ở `frozenBalance`.
 
 ### Rút tiền (Owner)

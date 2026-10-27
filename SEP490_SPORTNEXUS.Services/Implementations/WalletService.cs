@@ -69,6 +69,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 503, Message = "Chức năng nạp tiền tạm thời chưa sẵn sàng", Data = null };
             var urlError = ValidateRedirectUrl(request.ReturnUrl, "returnUrl") ?? ValidateRedirectUrl(request.CancelUrl, "cancelUrl");
             if (urlError != null) return new ApiResponse<object?> { StatusCode = 400, Message = urlError, Data = null };
+            var platform = NullIfEmpty(request.Platform)?.ToLowerInvariant() ?? "web";
+            if (platform != "web" && platform != "mobile")
+                return new ApiResponse<object?> { StatusCode = 400, Message = "platform không hợp lệ, chỉ nhận \"web\" hoặc \"mobile\".", Data = null };
+            // Mobile: lấy deep link từ cấu hình (thiếu thì null = dùng link web mặc định của PayOsClient)
+            var returnUrl = NullIfEmpty(request.ReturnUrl) ?? (platform == "mobile" ? NullIfEmpty(_configuration["PayOS:MobileReturnUrl"]) : null);
+            var cancelUrl = NullIfEmpty(request.CancelUrl) ?? (platform == "mobile" ? NullIfEmpty(_configuration["PayOS:MobileCancelUrl"]) : null);
 
             var wallet = await _walletRepo.GetOrCreateWalletAsync(userId);
             // orderCode của PayOS là số nguyên dương, duy nhất
@@ -89,7 +95,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var expiresAt = DateTimeOffset.UtcNow.Add(DepositLifetime(_configuration));
                 var link = await _payOs.CreatePaymentLinkAsync(orderCode, (int)request.Amount, $"NAP VI {orderCode % 1_000_000:D6}", expiresAt,
-                    NullIfEmpty(request.ReturnUrl), NullIfEmpty(request.CancelUrl));
+                    returnUrl, cancelUrl);
                 return new ApiResponse<object?>
                 {
                     StatusCode = 201,

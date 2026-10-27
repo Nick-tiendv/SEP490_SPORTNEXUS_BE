@@ -15,7 +15,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// <summary>
     /// Gọi PayOS (https://payos.vn) tạo link thanh toán chuyển khoản VietQR và kiểm tra chữ ký webhook.
     /// Cấu hình (User Secrets / biến môi trường, KHÔNG để trong appsettings.json):
-    /// PayOS:ClientId, PayOS:ApiKey, PayOS:ChecksumKey, PayOS:ReturnUrl, PayOS:CancelUrl, PayOS:BaseUrl (mặc định https://api-merchant.payos.vn)
+    /// PayOS:ClientId, PayOS:ApiKey, PayOS:ChecksumKey, PayOS:ReturnUrl, PayOS:CancelUrl (web), PayOS:MobileReturnUrl, PayOS:MobileCancelUrl (app, thiếu thì dùng của web), PayOS:BaseUrl (mặc định https://api-merchant.payos.vn)
     /// </summary>
     public class PayOsClient : IPayOsClient
     {

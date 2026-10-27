@@ -164,7 +164,7 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
     "Jwt": { "Key": "chuỗi ngẫu nhiên tối thiểu 32 ký tự" }
   }
   ```
-- **Render / server:** biến môi trường `ConnectionStrings__DefaultConnection`, `Jwt__Key` và PayOS: `PayOS__ClientId`, `PayOS__ApiKey`, `PayOS__ChecksumKey`, `PayOS__ReturnUrl`, `PayOS__CancelUrl` (trang FE sau khi thanh toán / hủy). Webhook PayOS trỏ về `/api/v1/payments/payos/webhook`. Hệ thống chỉ nạp tiền thật, không có nạp giả lập.
+- **Render / server:** biến môi trường `ConnectionStrings__DefaultConnection`, `Jwt__Key` và PayOS: `PayOS__ClientId`, `PayOS__ApiKey`, `PayOS__ChecksumKey`, `PayOS__ReturnUrl`, `PayOS__CancelUrl` (trang FE sau khi thanh toán / hủy), `PayOS__MobileReturnUrl`, `PayOS__MobileCancelUrl` (deep link app, vd `sportnexus://wallet/deposit-success` / `sportnexus://wallet/deposit-cancel`; thiếu thì dùng link web). Webhook PayOS trỏ về `/api/v1/payments/payos/webhook`. Hệ thống chỉ nạp tiền thật, không có nạp giả lập.
 - Thiếu một trong hai giá trị trên thì server dừng ngay khi khởi động kèm thông báo thiếu cấu hình nào.
 
 ---
@@ -212,7 +212,8 @@ Dưới đây là danh sách toàn bộ các API đã được code trong Backen
 
 ### 💰 WalletController (Ví tiền)
 - **GET** `/api/v1/wallet` : Xem số dư ví của tôi (`balance`, `frozenBalance`, `availableBalance`)
-- **POST** `/api/v1/wallet/deposit` : Nạp tiền thật vào ví qua PayOS (từ 10.000đ đến 50.000.000đ, số nguyên). Body: `{ "amount": 200000 }`. Trả 201 kèm `orderCode`, `checkoutUrl`, `qrCode`; tiền vào ví khi PayOS gọi webhook, FE hỏi lại `GET /api/v1/wallet/deposits/{orderCode}`. Chưa cấu hình PayOS trả 503 `"Chức năng nạp tiền tạm thời chưa sẵn sàng"`
+- **POST** `/api/v1/wallet/deposit` : Nạp tiền thật vào ví qua PayOS (từ 10.000đ đến 50.000.000đ, số nguyên). Body: `{ "amount": 200000, "platform": "web" }` (`platform` không bắt buộc: `web` mặc định | `mobile` → PayOS quay về deep link app; giá trị khác trả 400). Trả 201 kèm `orderCode`, `checkoutUrl`, `qrCode`; tiền vào ví khi PayOS gọi webhook, FE hỏi lại `GET /api/v1/wallet/deposits/{orderCode}`. Chưa cấu hình PayOS trả 503 `"Chức năng nạp tiền tạm thời chưa sẵn sàng"`
+  - **Ghi chú FE / mobile:** Web không cần đổi gì (không gửi `platform` vẫn như cũ). App mobile gửi `"platform": "mobile"` và đăng ký deep link `sportnexus://wallet/deposit-success`, `sportnexus://wallet/deposit-cancel`. Mở lại app chưa có nghĩa là đã nạp xong: luôn gọi `GET /api/v1/wallet/deposits/{orderCode}` để lấy trạng thái.
 - **GET** `/api/v1/wallet/transactions?page=1&pageSize=20` : Lịch sử giao dịch ví (DEPOSIT / PAYOUT / REFUND...)
 
 ### 📸 CheckInController
