@@ -114,6 +114,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     {
         public string Token { get; set; } = null!;
         public string? Role { get; set; }
+        /// <summary>true = người dùng đã đồng ý tạo tài khoản mới (gọi lại sau khi nhận NeedsConfirmation = true)</summary>
+        public bool ConfirmCreate { get; set; }
     }
 
     public class AddPhoneRequest
