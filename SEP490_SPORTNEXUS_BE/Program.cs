@@ -23,7 +23,9 @@ if (string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("Default
     throw new InvalidOperationException("Thiếu cấu hình ConnectionStrings:DefaultConnection (đặt biến môi trường ConnectionStrings__DefaultConnection hoặc file appsettings.Local.json).");
 
 // Add services to the container.
-builder.Services.AddControllers();
+// Thời gian client gửi lên (body và query) luôn được đổi sang UTC trước khi tới service / DB
+builder.Services.AddControllers(options => options.ModelBinderProviders.Insert(0, new UtcDateTimeOffsetModelBinderProvider()))
+    .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new UtcDateTimeOffsetJsonConverter()));
 
 // Giới hạn số lần gọi các API đăng nhập / OTP theo IP (chống dò mật khẩu, spam OTP)
 builder.Services.AddRateLimiter(options =>
