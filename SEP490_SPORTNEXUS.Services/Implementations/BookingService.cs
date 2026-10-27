@@ -776,6 +776,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (booking.Status == BookingStatus.CHECKED_IN)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân đã check-in, không thể hủy", Data = null };
 
+                // Ca đã bắt đầu / đã chơi xong thì người đặt không tự hủy được nữa (khiếu nại qua chức năng báo cáo)
+                if (booking.CourtSlot!.StartTime <= DateTimeOffset.UtcNow)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã bắt đầu hoặc đã kết thúc, không thể hủy đơn đặt sân", Data = null };
+
                 // Booking đang gắn với kèo LFG còn hoạt động: phải hủy qua kèo để hoàn tiền cho người tham gia
                 var activeLfgId = await _context.LfgCards
                     .Where(c => c.BookingId == bookingId && !c.IsDeleted && c.Status != LfgCardStatus.CANCELLED)

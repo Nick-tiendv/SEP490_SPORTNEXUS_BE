@@ -163,7 +163,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
                 var lfgPs = new List<LfgParticipant>();
                 for (int i = 0; i < 10; i++)
                 {
-                    var lfg = new LfgCard { Id = Guid.NewGuid(), BookingId = bookings[i].Id, SlotsNeeded = 1, SkillLevelTag = "PRO", Status = LfgCardStatus.PENDING };
+                    // Chủ kèo là người đặt đơn sân của kèo (HostId bắt buộc, FK tới Accounts)
+                    var lfg = new LfgCard { Id = Guid.NewGuid(), BookingId = bookings[i].Id, HostId = bookings[i].HostId, SlotsNeeded = 1, TotalSlots = 1, SkillLevelTag = "PRO", Status = LfgCardStatus.PENDING };
                     lfgs.Add(lfg);
                     lfgPs.Add(new LfgParticipant { Id = Guid.NewGuid(), LfgCardId = lfg.Id, UserId = players[i % players.Count].Id, Status = LfgParticipantStatus.ACCEPTED, QrCode = "qr" });
                 }
