@@ -1,0 +1,14 @@
+{
+  "SportNexus.ServiceTests.AccountServiceTests.GetAllAsync_02": {
+    "title": "Danh sách tài khoản của Admin vẫn trả về tài khoản đã xóa",
+    "detail": "AccountService.GetAllAsync không lọc IsDeleted. Sau khi DeleteAsync xóa mềm tài khoản, tài khoản vẫn xuất hiện trong danh sách như tài khoản bình thường (response không có cờ IsDeleted nên Admin không phân biệt được).",
+    "severity": "Medium",
+    "file": "SEP490_SPORTNEXUS.Services/Implementations/AccountService.cs (GetAllAsync)"
+  },
+  "SportNexus.ServiceTests.TeamServiceTests.GetTeamTournamentsAsync_01": {
+    "title": "Lịch sử giải đấu của đội bị lặp theo số thành viên",
+    "detail": "TeamService.GetTeamTournamentsAsync lấy từng dòng TournamentParticipant của đội (mỗi thành viên 1 dòng) mà không gom theo TournamentId. Đội 2 người đăng ký 1 bảng đấu thì lịch sử hiện 2 dòng giống nhau cho cùng 1 giải.",
+    "severity": "Low",
+    "file": "SEP490_SPORTNEXUS.Services/Implementations/TeamService.cs (GetTeamTournamentsAsync)"
+  }
+}

@@ -1,0 +1,387 @@
+using Microsoft.EntityFrameworkCore;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
+using SEP490_SPORTNEXUS_BE.Services.Implementations;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using Xunit;
+using static SEP490_SPORTNEXUS_BE.Services.RequestModel.AccountRequest;
+
+namespace SportNexus.ServiceTests;
+
+public class UserProfileServiceTests(DbFixture fx) : TestBase(fx)
+{
+    IUserProfileService S => Svc<IUserProfileService>();
+    static SportProfileItem Item(Guid id, string lvl = "BEGINNER") => new() { SportCategoryId = id, SkillLevel = lvl };
+
+    // ---------------- ValidateSportsAsync
+    [Fact, UT("ValidateSportsAsync", 'N', "Môn thể thao tồn tại", "1 môn, trình độ BEGINNER", "null (hợp lệ)")]
+    public async Task ValidateSportsAsync_01() { var s = await Sport(); Assert.Null(await S.ValidateSportsAsync(new() { Item(s.Id) })); }
+
+    [Fact, UT("ValidateSportsAsync", 'N', "", "Danh sách rỗng / null", "null (không chọn môn nào)")]
+    public async Task ValidateSportsAsync_02() { Assert.Null(await S.ValidateSportsAsync(null)); Assert.Null(await S.ValidateSportsAsync(new())); }
+
+    [Fact, UT("ValidateSportsAsync", 'B', "", "11 môn", "Chuỗi lỗi", "Chỉ chọn tối đa 10 môn")]
+    public async Task ValidateSportsAsync_03() => Assert.Equal("Chỉ chọn tối đa 10 môn", await S.ValidateSportsAsync(Enumerable.Range(0, 11).Select(_ => Item(Guid.NewGuid())).ToList()));
+
+    [Fact, UT("ValidateSportsAsync", 'A', "Môn thể thao tồn tại", "Cùng 1 môn chọn 2 lần", "Chuỗi lỗi", "Mỗi môn chỉ chọn 1 lần")]
+    public async Task ValidateSportsAsync_04() { var s = await Sport(); Assert.Equal("Mỗi môn chỉ chọn 1 lần", await S.ValidateSportsAsync(new() { Item(s.Id), Item(s.Id) })); }
+
+    [Fact, UT("ValidateSportsAsync", 'A', "Môn thể thao tồn tại", "SkillLevel = \"MASTER\"", "Chuỗi lỗi", "Trình độ chỉ nhận: BEGINNER, INTERMEDIATE, ADVANCED, PROFESSIONAL")]
+    public async Task ValidateSportsAsync_05() { var s = await Sport(); Assert.StartsWith("Trình độ chỉ nhận", await S.ValidateSportsAsync(new() { Item(s.Id, "MASTER") })); }
+
+    [Fact, UT("ValidateSportsAsync", 'A', "", "SportCategoryId không tồn tại", "Chuỗi lỗi", "Có môn thể thao không tồn tại hoặc đã ngừng sử dụng")]
+    public async Task ValidateSportsAsync_06() => Assert.Equal("Có môn thể thao không tồn tại hoặc đã ngừng sử dụng", await S.ValidateSportsAsync(new() { Item(Guid.NewGuid()) }));
+
+    // ---------------- ReplaceSportsAsync / GetSportsListAsync / GetSportsAsync / UpdateSportsAsync
+    [Fact, UT("ReplaceSportsAsync", 'N', "Người dùng đang có 2 môn A, B", "Danh sách mới: B (ADVANCED), C", "Còn đúng B (ADVANCED) và C; A bị xóa")]
+    public async Task ReplaceSportsAsync_01()
+    {
+        var u = await User(); var a = await Sport(); var b = await Sport(); var c = await Sport();
+        await S.ReplaceSportsAsync(u.Id, new() { Item(a.Id), Item(b.Id) });
+        await Svc<SEP490_SPORTNEXUS_BE.Repositories.ApplicationDbContext>().SaveChangesAsync();
+        var svc = Fx.Provider.CreateScopeService<IUserProfileService>(out var db);
+        await svc.ReplaceSportsAsync(u.Id, new() { Item(b.Id, "ADVANCED"), Item(c.Id) });
+        await db.SaveChangesAsync();
+        var list = await S.GetSportsListAsync(u.Id);
+        Assert.Equal(2, list.Count);
+        Assert.Contains(list, x => x.SportCategoryId == b.Id && x.SkillLevel == "ADVANCED");
+    }
+
+    [Fact, UT("ReplaceSportsAsync", 'B', "Người dùng đang có 1 môn", "Danh sách rỗng", "Xóa hết môn yêu thích")]
+    public async Task ReplaceSportsAsync_02()
+    {
+        var u = await User(); var a = await Sport();
+        Is(await S.UpdateSportsAsync(u.Id, new() { Sports = new() { Item(a.Id) } }), 200);
+        var svc = Fx.Provider.CreateScopeService<IUserProfileService>(out var db);
+        await svc.ReplaceSportsAsync(u.Id, new());
+        await db.SaveChangesAsync();
+        Assert.Empty(await S.GetSportsListAsync(u.Id));
+    }
+
+    [Fact, UT("GetSportsListAsync", 'N', "Người dùng có 1 môn yêu thích", "userId", "Danh sách 1 phần tử kèm tên môn")]
+    public async Task GetSportsListAsync_01() { var u = await User(); var a = await Sport(); Is(await S.UpdateSportsAsync(u.Id, new() { Sports = new() { Item(a.Id) } }), 200); var l = await S.GetSportsListAsync(u.Id); Assert.Single(l); Assert.Equal(a.Name, l[0].SportName); }
+
+    [Fact, UT("GetSportsListAsync", 'B', "Người dùng chưa chọn môn nào", "userId", "Danh sách rỗng")]
+    public async Task GetSportsListAsync_02() { var u = await User(); Assert.Empty(await S.GetSportsListAsync(u.Id)); }
+
+    [Fact, UT("GetSportsAsync", 'N', "Người dùng có 1 môn yêu thích", "userId", "200 + danh sách môn")]
+    public async Task GetSportsAsync_01() { var u = await User(); var a = await Sport(); await S.UpdateSportsAsync(u.Id, new() { Sports = new() { Item(a.Id) } }); var r = await S.GetSportsAsync(u.Id); Is(r, 200); Assert.Single(r.Data!); }
+
+    [Fact, UT("GetSportsAsync", 'B', "Người dùng chưa chọn môn nào", "userId", "200 + danh sách rỗng")]
+    public async Task GetSportsAsync_02() { var u = await User(); var r = await S.GetSportsAsync(u.Id); Is(r, 200); Assert.Empty(r.Data!); }
+
+    [Fact, UT("UpdateSportsAsync", 'N', "Tài khoản tồn tại", "2 môn hợp lệ", "200", "Đã cập nhật môn yêu thích")]
+    public async Task UpdateSportsAsync_01() { var u = await User(); var a = await Sport(); var b = await Sport(); var r = await S.UpdateSportsAsync(u.Id, new() { Sports = new() { Item(a.Id), Item(b.Id, "PROFESSIONAL") } }); Is(r, 200); Assert.Equal(2, r.Data!.Count); }
+
+    [Fact, UT("UpdateSportsAsync", 'A', "Tài khoản tồn tại", "Trình độ không hợp lệ", "400", "Trình độ chỉ nhận: ...")]
+    public async Task UpdateSportsAsync_02() { var u = await User(); var a = await Sport(); Is(await S.UpdateSportsAsync(u.Id, new() { Sports = new() { Item(a.Id, "x") } }), 400, "Trình độ"); }
+
+    [Fact, UT("UpdateSportsAsync", 'A', "", "userId không tồn tại", "404", "Không tìm thấy tài khoản")]
+    public async Task UpdateSportsAsync_03() { var a = await Sport(); Is(await S.UpdateSportsAsync(Guid.NewGuid(), new() { Sports = new() { Item(a.Id) } }), 404); }
+
+    [Fact, UT("UpdateSportsAsync", 'A', "Tài khoản tồn tại", "Môn không tồn tại", "400", "Có môn thể thao không tồn tại hoặc đã ngừng sử dụng")]
+    public async Task UpdateSportsAsync_04() { var u = await User(); Is(await S.UpdateSportsAsync(u.Id, new() { Sports = new() { Item(Guid.NewGuid()) } }), 400, "không tồn tại"); }
+
+    // ---------------- GetVerificationStatusAsync
+    [Fact, UT("GetVerificationStatusAsync", 'N', "Chủ sân có hồ sơ đã duyệt", "userId", "\"APPROVED\"")]
+    public async Task GetVerificationStatusAsync_01() { var o = await Owner(); Assert.Equal("APPROVED", await S.GetVerificationStatusAsync(o.Id)); }
+
+    [Fact, UT("GetVerificationStatusAsync", 'N', "Chủ sân có hồ sơ đang chờ duyệt", "userId", "\"PENDING\"")]
+    public async Task GetVerificationStatusAsync_02() { var o = await Owner(verified: false); await Verify(o, "PENDING"); Assert.Equal("PENDING", await S.GetVerificationStatusAsync(o.Id)); }
+
+    [Fact, UT("GetVerificationStatusAsync", 'B', "Chủ sân chưa nộp hồ sơ", "userId", "null")]
+    public async Task GetVerificationStatusAsync_03() { var o = await Owner(verified: false); Assert.Null(await S.GetVerificationStatusAsync(o.Id)); }
+
+    // ---------------- UploadVerificationImageAsync
+    [Fact, UT("UploadVerificationImageAsync", 'N', "Chủ sân", "Ảnh JPEG 2KB", "201 + URL ảnh", "Tải ảnh lên thành công")]
+    public async Task UploadVerificationImageAsync_01() { var o = await Owner(verified: false); var r = await S.UploadVerificationImageAsync(o.Id, new MemoryStream(new byte[2048]), "id.jpg", "image/jpeg", 2048); Is(r, 201); Assert.NotNull(r.Data!.Url); }
+
+    [Fact, UT("UploadVerificationImageAsync", 'B', "Chủ sân", "length = 0", "400", "Vui lòng chọn ảnh")]
+    public async Task UploadVerificationImageAsync_02() { var o = await Owner(verified: false); Is(await S.UploadVerificationImageAsync(o.Id, new MemoryStream(), "id.jpg", "image/jpeg", 0), 400); }
+
+    [Fact, UT("UploadVerificationImageAsync", 'B', "Chủ sân", "length = 5MB + 1", "400", "Ảnh không được vượt quá 5MB")]
+    public async Task UploadVerificationImageAsync_03() { var o = await Owner(verified: false); Is(await S.UploadVerificationImageAsync(o.Id, new MemoryStream(new byte[10]), "id.jpg", "image/jpeg", 5 * 1024 * 1024 + 1), 400, "5MB"); }
+
+    [Fact, UT("UploadVerificationImageAsync", 'A', "Chủ sân", "contentType = image/gif", "400", "Chỉ hỗ trợ ảnh JPG, PNG hoặc WEBP")]
+    public async Task UploadVerificationImageAsync_04() { var o = await Owner(verified: false); Is(await S.UploadVerificationImageAsync(o.Id, new MemoryStream(new byte[10]), "id.gif", "image/gif", 10), 400); }
+
+    [Fact, UT("UploadVerificationImageAsync", 'A', "Dịch vụ lưu ảnh lỗi", "Ảnh hợp lệ", "500", "Tải ảnh lên thất bại, vui lòng thử lại sau")]
+    public async Task UploadVerificationImageAsync_05()
+    {
+        var o = await Owner(verified: false);
+        Fakes.Storage.Fail = true;
+        try { Is(await S.UploadVerificationImageAsync(o.Id, new MemoryStream(new byte[10]), "id.jpg", "image/jpeg", 10), 500); }
+        finally { Fakes.Storage.Fail = false; }
+    }
+
+    // ---------------- SubmitVerificationAsync
+    static SubmitOwnerVerificationRequest Kyc(string? id = null) => new()
+    {
+        FullName = "Nguyễn Văn Chủ", IdNumber = id ?? ("0" + Random.Shared.NextInt64(10_000_000_000, 99_999_999_999)), DateOfBirth = new DateTime(1990, 5, 5),
+        IdFrontImageUrl = "https://img/f.jpg", IdBackImageUrl = "https://img/b.jpg", SelfieImageUrl = "https://img/s.jpg",
+    };
+
+    [Fact, UT("SubmitVerificationAsync", 'N', "Chủ sân chưa nộp hồ sơ", "Họ tên, CCCD 12 số, ngày sinh đủ 18 tuổi, 3 ảnh", "201, trạng thái PENDING", "Đã gửi hồ sơ xác minh, vui lòng chờ Quản trị viên duyệt")]
+    public async Task SubmitVerificationAsync_01() { var o = await Owner(verified: false); var r = await S.SubmitVerificationAsync(o.Id, Kyc()); Is(r, 201); Assert.Equal("PENDING", r.Data!.Status); }
+
+    [Fact, UT("SubmitVerificationAsync", 'N', "Hồ sơ trước bị từ chối", "Nộp lại hồ sơ hợp lệ", "201", "Đã gửi hồ sơ xác minh, vui lòng chờ Quản trị viên duyệt")]
+    public async Task SubmitVerificationAsync_02() { var o = await Owner(verified: false); await Verify(o, "REJECTED"); Is(await S.SubmitVerificationAsync(o.Id, Kyc()), 201); }
+
+    [Fact, UT("SubmitVerificationAsync", 'A', "Chủ sân", "IdNumber 11 chữ số", "400", "Số CCCD phải gồm đúng 12 chữ số")]
+    public async Task SubmitVerificationAsync_03() { var o = await Owner(verified: false); Is(await S.SubmitVerificationAsync(o.Id, Kyc("01234567890")), 400, "12 chữ số"); }
+
+    [Fact, UT("SubmitVerificationAsync", 'B', "Chủ sân", "Ngày sinh: 17 tuổi", "400", "Chủ sân phải từ 18 tuổi trở lên")]
+    public async Task SubmitVerificationAsync_04() { var o = await Owner(verified: false); var k = Kyc(); k.DateOfBirth = DateTime.Today.AddYears(-17); Is(await S.SubmitVerificationAsync(o.Id, k), 400, "18 tuổi"); }
+
+    [Fact, UT("SubmitVerificationAsync", 'A', "Chủ sân", "Họ tên rỗng", "400", "Vui lòng nhập họ tên đúng như trên CCCD (tối đa 100 ký tự)")]
+    public async Task SubmitVerificationAsync_05() { var o = await Owner(verified: false); var k = Kyc(); k.FullName = " "; Is(await S.SubmitVerificationAsync(o.Id, k), 400, "họ tên"); }
+
+    [Fact, UT("SubmitVerificationAsync", 'A', "Chủ sân", "Thiếu ảnh chân dung", "400", "Vui lòng tải lên ảnh chân dung cầm CCCD")]
+    public async Task SubmitVerificationAsync_06() { var o = await Owner(verified: false); var k = Kyc(); k.SelfieImageUrl = ""; Is(await S.SubmitVerificationAsync(o.Id, k), 400, "chân dung"); }
+
+    [Fact, UT("SubmitVerificationAsync", 'A', "Chủ sân", "BusinessLicenseUrl = \"abc\"", "400", "Link giấy phép kinh doanh không hợp lệ")]
+    public async Task SubmitVerificationAsync_07() { var o = await Owner(verified: false); var k = Kyc(); k.BusinessLicenseUrl = "abc"; Is(await S.SubmitVerificationAsync(o.Id, k), 400, "giấy phép"); }
+
+    [Fact, UT("SubmitVerificationAsync", 'A', "Hồ sơ đang chờ duyệt", "Nộp thêm hồ sơ", "400", "Hồ sơ của bạn đang chờ Quản trị viên duyệt")]
+    public async Task SubmitVerificationAsync_08() { var o = await Owner(verified: false); await Verify(o, "PENDING"); Is(await S.SubmitVerificationAsync(o.Id, Kyc()), 400, "đang chờ"); }
+
+    [Fact, UT("SubmitVerificationAsync", 'A', "Hồ sơ đã được duyệt", "Nộp thêm hồ sơ", "400", "Tài khoản đã được xác minh")]
+    public async Task SubmitVerificationAsync_09() { var o = await Owner(); Is(await S.SubmitVerificationAsync(o.Id, Kyc()), 400, "đã được xác minh"); }
+
+    [Fact, UT("SubmitVerificationAsync", 'A', "Số CCCD đã được duyệt cho tài khoản khác", "IdNumber trùng", "409", "Số CCCD này đã được dùng để xác minh tài khoản khác")]
+    public async Task SubmitVerificationAsync_10()
+    {
+        var other = await Owner(verified: false); var used = await Verify(other, "APPROVED");
+        var o = await Owner(verified: false);
+        Is(await S.SubmitVerificationAsync(o.Id, Kyc(used.IdNumber)), 409);
+    }
+
+    [Fact, UT("SubmitVerificationAsync", 'B', "Chủ sân", "Address 301 ký tự", "400", "Địa chỉ tối đa 300 ký tự")]
+    public async Task SubmitVerificationAsync_11() { var o = await Owner(verified: false); var k = Kyc(); k.Address = new string('a', 301); Is(await S.SubmitVerificationAsync(o.Id, k), 400, "300"); }
+
+    // ---------------- GetMyVerificationAsync / GetVerificationsAsync / GetVerificationDetailAsync
+    [Fact, UT("GetMyVerificationAsync", 'N', "Chủ sân đã nộp hồ sơ", "userId", "200 + hồ sơ mới nhất")]
+    public async Task GetMyVerificationAsync_01() { var o = await Owner(); var r = await S.GetMyVerificationAsync(o.Id); Is(r, 200); Assert.Equal("APPROVED", r.Data!.Status); }
+
+    [Fact, UT("GetMyVerificationAsync", 'B', "Chủ sân chưa nộp hồ sơ", "userId", "200, Data = null")]
+    public async Task GetMyVerificationAsync_02() { var o = await Owner(verified: false); var r = await S.GetMyVerificationAsync(o.Id); Is(r, 200); Assert.Null(r.Data); }
+
+    [Fact, UT("GetVerificationsAsync", 'N', "Có hồ sơ PENDING", "status = PENDING, page 1", "200 + danh sách hồ sơ chờ duyệt (số CCCD được che)")]
+    public async Task GetVerificationsAsync_01() { var o = await Owner(verified: false); await Verify(o, "PENDING"); var r = await S.GetVerificationsAsync("PENDING", null, 1, 50); Is(r, 200); Assert.Contains(r.Data!.Items, x => x.UserId == o.Id); }
+
+    [Fact, UT("GetVerificationsAsync", 'N', "Có hồ sơ của chủ sân X", "keyword = họ tên chủ sân X", "200 + hồ sơ của X")]
+    public async Task GetVerificationsAsync_02() { var o = await Owner(); var r = await S.GetVerificationsAsync(null, o.FullName, 1, 50); Is(r, 200); Assert.Contains(r.Data!.Items, x => x.UserId == o.Id); }
+
+    [Fact, UT("GetVerificationsAsync", 'A', "", "status = \"DONE\"", "400", "status chỉ nhận: PENDING, APPROVED, REJECTED")]
+    public async Task GetVerificationsAsync_03() => Is(await S.GetVerificationsAsync("DONE", null, 1, 20), 400);
+
+    [Fact, UT("GetVerificationDetailAsync", 'N', "Hồ sơ tồn tại", "id hồ sơ", "200 + chi tiết hồ sơ")]
+    public async Task GetVerificationDetailAsync_01() { var o = await Owner(verified: false); var v = await Verify(o, "PENDING"); Is(await S.GetVerificationDetailAsync(v.Id), 200); }
+
+    [Fact, UT("GetVerificationDetailAsync", 'A', "", "id không tồn tại", "404", "Không tìm thấy hồ sơ xác minh")]
+    public async Task GetVerificationDetailAsync_02() => Is(await S.GetVerificationDetailAsync(Guid.NewGuid()), 404);
+
+    // ---------------- ReviewVerificationAsync
+    [Fact, UT("ReviewVerificationAsync", 'N', "Hồ sơ PENDING", "approve = true", "200, trạng thái APPROVED, gửi thông báo cho chủ sân", "Đã duyệt hồ sơ")]
+    public async Task ReviewVerificationAsync_01() { var a = await User("Admin"); var o = await Owner(verified: false); var v = await Verify(o, "PENDING"); var r = await S.ReviewVerificationAsync(a.Id, v.Id, true, null); Is(r, 200, "Đã duyệt"); Assert.Equal("APPROVED", r.Data!.Status); }
+
+    [Fact, UT("ReviewVerificationAsync", 'N', "Hồ sơ PENDING", "approve = false, reason = \"Ảnh mờ\"", "200, trạng thái REJECTED", "Đã từ chối hồ sơ")]
+    public async Task ReviewVerificationAsync_02() { var a = await User("Admin"); var o = await Owner(verified: false); var v = await Verify(o, "PENDING"); Is(await S.ReviewVerificationAsync(a.Id, v.Id, false, "Ảnh mờ"), 200, "Đã từ chối"); }
+
+    [Fact, UT("ReviewVerificationAsync", 'A', "Hồ sơ PENDING", "approve = false, reason rỗng", "400", "Vui lòng nhập lý do từ chối (tối đa 500 ký tự)")]
+    public async Task ReviewVerificationAsync_03() { var a = await User("Admin"); var o = await Owner(verified: false); var v = await Verify(o, "PENDING"); Is(await S.ReviewVerificationAsync(a.Id, v.Id, false, " "), 400); }
+
+    [Fact, UT("ReviewVerificationAsync", 'B', "Hồ sơ PENDING", "approve = false, reason 501 ký tự", "400", "Vui lòng nhập lý do từ chối (tối đa 500 ký tự)")]
+    public async Task ReviewVerificationAsync_04() { var a = await User("Admin"); var o = await Owner(verified: false); var v = await Verify(o, "PENDING"); Is(await S.ReviewVerificationAsync(a.Id, v.Id, false, new string('x', 501)), 400); }
+
+    [Fact, UT("ReviewVerificationAsync", 'A', "Hồ sơ đã APPROVED", "approve = true", "400", "Hồ sơ đã được xử lý trước đó")]
+    public async Task ReviewVerificationAsync_05() { var a = await User("Admin"); var o = await Owner(verified: false); var v = await Verify(o, "APPROVED"); Is(await S.ReviewVerificationAsync(a.Id, v.Id, true, null), 400, "đã được xử lý"); }
+
+    [Fact, UT("ReviewVerificationAsync", 'A', "", "id không tồn tại", "404", "Không tìm thấy hồ sơ xác minh")]
+    public async Task ReviewVerificationAsync_06() { var a = await User("Admin"); Is(await S.ReviewVerificationAsync(a.Id, Guid.NewGuid(), true, null), 404); }
+
+    [Fact, UT("ReviewVerificationAsync", 'A', "Số CCCD đã được duyệt cho tài khoản khác", "approve = true", "409", "Số CCCD này đã được dùng để xác minh tài khoản khác")]
+    public async Task ReviewVerificationAsync_07()
+    {
+        var a = await User("Admin");
+        var o1 = await Owner(verified: false); var v1 = await Verify(o1, "APPROVED");
+        var o2 = await Owner(verified: false);
+        var v2 = await Add(new OwnerVerification { Id = Guid.NewGuid(), UserId = o2.Id, FullName = "B", IdNumber = v1.IdNumber, DateOfBirth = new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc), IdFrontImageUrl = "https://x", IdBackImageUrl = "https://x", SelfieImageUrl = "https://x", Status = "PENDING" });
+        Is(await S.ReviewVerificationAsync(a.Id, v2.Id, true, null), 409);
+    }
+}
+
+public class AccountServiceTests(DbFixture fx) : TestBase(fx)
+{
+    IAccountService S => Svc<IAccountService>();
+
+    [Fact, UT("GetAllAsync", 'N', "Có tài khoản trong hệ thống", "", "200 + danh sách tài khoản (có tài khoản vừa tạo)", "Success")]
+    public async Task GetAllAsync_01() { var u = await User(); var r = await S.GetAllAsync(); Is(r, 200); Assert.Contains(r.Data!, a => a.Id == u.Id); }
+
+    [Fact, UT("GetAllAsync", 'N', "Có tài khoản đã bị xóa", "", "200, không chứa tài khoản đã xóa", "Success")]
+    public async Task GetAllAsync_02() { var u = await User(); Is(await S.DeleteAsync(u.Id), 200); Assert.DoesNotContain((await S.GetAllAsync()).Data!, a => a.Id == u.Id); }
+
+    [Fact, UT("GetByIdAsync", 'N', "Tài khoản tồn tại", "id", "200 + thông tin tài khoản", "Success")]
+    public async Task GetByIdAsync_01() { var u = await User(); var r = await S.GetByIdAsync(u.Id); Is(r, 200); Assert.Equal(u.Username, r.Data!.Username); }
+
+    [Fact, UT("GetByIdAsync", 'A', "", "id không tồn tại", "404", "Không tìm thấy tài khoản")]
+    public async Task GetByIdAsync_02() => Is(await S.GetByIdAsync(Guid.NewGuid()), 404);
+
+    [Fact, UT("GetByPhoneAsync", 'N', "Tài khoản có SĐT X", "phone = X", "200 + 1 tài khoản", "Success")]
+    public async Task GetByPhoneAsync_01() { var u = await User(); var r = await S.GetByPhoneAsync(u.Phone); Is(r, 200); Assert.Contains(r.Data!, a => a.Id == u.Id); }
+
+    [Fact, UT("GetByPhoneAsync", 'A', "", "phone rỗng", "400", "Số điện thoại không được để trống")]
+    public async Task GetByPhoneAsync_02() => Is(await S.GetByPhoneAsync(" "), 400);
+
+    [Fact, UT("GetByPhoneAsync", 'B', "", "phone không thuộc tài khoản nào", "200 + danh sách rỗng", "Không tìm thấy tài khoản nào")]
+    public async Task GetByPhoneAsync_03() { var r = await S.GetByPhoneAsync("0388888888"); Is(r, 200, "Không tìm thấy"); Assert.Empty(r.Data!); }
+
+    [Fact, UT("LookupByPhoneAsync", 'N', "Người dùng khác có SĐT X đang hoạt động", "phone = X", "200 + tên, avatar (không lộ thông tin riêng)", "Success")]
+    public async Task LookupByPhoneAsync_01() { var u = await User(); var r = await S.LookupByPhoneAsync(u.Phone); Is(r, 200); Assert.Equal(u.Id, r.Data!.Id); }
+
+    [Fact, UT("LookupByPhoneAsync", 'A', "", "phone rỗng", "400", "Số điện thoại không được để trống")]
+    public async Task LookupByPhoneAsync_02() => Is(await S.LookupByPhoneAsync(""), 400);
+
+    [Fact, UT("LookupByPhoneAsync", 'A', "Người tra cứu nhập chính SĐT của mình", "phone = SĐT của requester", "404", "Không tìm thấy người dùng phù hợp với số điện thoại này")]
+    public async Task LookupByPhoneAsync_03() { var u = await User(); Is(await S.LookupByPhoneAsync(u.Phone, u.Id), 404); }
+
+    [Fact, UT("LookupByPhoneAsync", 'A', "Tài khoản có SĐT X đã bị khóa", "phone = X", "404", "Không tìm thấy người dùng phù hợp với số điện thoại này")]
+    public async Task LookupByPhoneAsync_04() { var u = await User(active: false); Is(await S.LookupByPhoneAsync(u.Phone), 404); }
+
+    [Fact, UT("LookupByPhoneAsync", 'N', "Tài khoản có SĐT 09xxxxxxxx", "phone dạng +84 9xxxxxxxx", "200 (chuẩn hóa đầu số)", "Success")]
+    public async Task LookupByPhoneAsync_05() { var u = await User(); Is(await S.LookupByPhoneAsync("+84" + u.Phone[1..]), 200); }
+
+    static CreateAccountRequest New(Guid role) => new() { Username = "acc" + Guid.NewGuid().ToString("N")[..8], FullName = "Tài Khoản Mới", Phone = Phone(), Email = Uniq("n") + "@ut.vn", RoleId = role, Password = "Abc123!" };
+
+    [Fact, UT("CreateAsync", 'N', "Admin tạo tài khoản", "Thông tin hợp lệ, RoleId = Player", "201", "Tạo tài khoản thành công")]
+    public async Task CreateAsync_01() => Is(await S.CreateAsync(New(PlayerRole)), 201);
+
+    [Fact, UT("CreateAsync", 'N', "Admin tạo tài khoản", "Không truyền mật khẩu", "201 (hệ thống tự sinh mật khẩu)", "Tạo tài khoản thành công")]
+    public async Task CreateAsync_02() { var r = New(OwnerRole); r.Password = null; Is(await S.CreateAsync(r), 201); }
+
+    [Fact, UT("CreateAsync", 'A', "", "request = null", "400", "Dữ liệu tài khoản không hợp lệ")]
+    public async Task CreateAsync_03() => Is(await S.CreateAsync(null!), 400);
+
+    [Fact, UT("CreateAsync", 'A', "", "Phone sai định dạng", "400", "Số điện thoại không hợp lệ")]
+    public async Task CreateAsync_04() { var r = New(PlayerRole); r.Phone = "123"; Is(await S.CreateAsync(r), 400); }
+
+    [Fact, UT("CreateAsync", 'B', "", "FairPlayScore = 101", "400", "Điểm Fair Play phải từ 0 đến 100")]
+    public async Task CreateAsync_05() { var r = New(PlayerRole); r.FairPlayScore = 101; Is(await S.CreateAsync(r), 400, "Fair Play"); }
+
+    [Fact, UT("CreateAsync", 'B', "", "FairPlayScore = -1", "400", "Điểm Fair Play phải từ 0 đến 100")]
+    public async Task CreateAsync_06() { var r = New(PlayerRole); r.FairPlayScore = -1; Is(await S.CreateAsync(r), 400, "Fair Play"); }
+
+    [Fact, UT("CreateAsync", 'A', "Username đã tồn tại", "Username trùng", "400", "Tên đăng nhập đã tồn tại.")]
+    public async Task CreateAsync_07() { var u = await User(); var r = New(PlayerRole); r.Username = u.Username; Is(await S.CreateAsync(r), 400, "đã tồn tại"); }
+
+    [Fact, UT("CreateAsync", 'A', "", "RoleId không tồn tại", "400", "Vai trò không hợp lệ")]
+    public async Task CreateAsync_08() => Is(await S.CreateAsync(New(Guid.NewGuid())), 400, "Vai trò");
+
+    [Fact, UT("CreateAsync", 'A', "", "AvatarUrl = \"abc\"", "400", "Link ảnh đại diện không hợp lệ")]
+    public async Task CreateAsync_09() { var r = New(PlayerRole); r.AvatarUrl = "abc"; Is(await S.CreateAsync(r), 400); }
+
+    [Fact, UT("UpdateAsync", 'N', "Tài khoản tồn tại", "FairPlayScore = 80, RoleId = Owner", "200", "Cập nhật tài khoản thành công")]
+    public async Task UpdateAsync_01() { var u = await User(); var r = await S.UpdateAsync(u.Id, new() { FairPlayScore = 80, RoleId = OwnerRole }); Is(r, 200); Assert.Equal(80, r.Data!.FairPlayScore); }
+
+    [Fact, UT("UpdateAsync", 'N', "Tài khoản đang hoạt động, đã đăng nhập", "IsActive = false", "200; refresh token bị thu hồi", "Cập nhật tài khoản thành công")]
+    public async Task UpdateAsync_02() { var u = await User(); Is(await S.UpdateAsync(u.Id, new() { IsActive = false }), 200); Assert.False((await S.GetByIdAsync(u.Id)).Data!.IsActive); }
+
+    [Fact, UT("UpdateAsync", 'A', "Tài khoản tồn tại", "Đổi FullName của người dùng", "403", "Admin không có quyền thay đổi thông tin cá nhân của người dùng")]
+    public async Task UpdateAsync_03() { var u = await User(); Is(await S.UpdateAsync(u.Id, new() { FullName = "Tên Khác" }), 403); }
+
+    [Fact, UT("UpdateAsync", 'A', "Tài khoản tồn tại", "Đặt mật khẩu mới", "403", "Admin không có quyền thay đổi thông tin cá nhân của người dùng")]
+    public async Task UpdateAsync_04() { var u = await User(); Is(await S.UpdateAsync(u.Id, new() { Password = "NewPass1" }), 403); }
+
+    [Fact, UT("UpdateAsync", 'B', "Tài khoản tồn tại", "FairPlayScore = 100.5", "400", "Điểm Fair Play phải từ 0 đến 100")]
+    public async Task UpdateAsync_05() { var u = await User(); Is(await S.UpdateAsync(u.Id, new() { FairPlayScore = 100.5m }), 400); }
+
+    [Fact, UT("UpdateAsync", 'A', "Tài khoản tồn tại", "RoleId không tồn tại", "400", "Vai trò không hợp lệ")]
+    public async Task UpdateAsync_06() { var u = await User(); Is(await S.UpdateAsync(u.Id, new() { RoleId = Guid.NewGuid() }), 400, "Vai trò"); }
+
+    [Fact, UT("UpdateAsync", 'A', "", "id không tồn tại", "404", "Không tìm thấy tài khoản")]
+    public async Task UpdateAsync_07() => Is(await S.UpdateAsync(Guid.NewGuid(), new() { IsActive = true }), 404);
+
+    [Fact, UT("DeleteAsync", 'N', "Tài khoản ví = 0, không sở hữu cơ sở", "id", "200; tài khoản bị xóa mềm", "Đã xóa tài khoản")]
+    public async Task DeleteAsync_01() { var u = await User(); Is(await S.DeleteAsync(u.Id), 200); }
+
+    [Fact, UT("DeleteAsync", 'A', "Tài khoản đã bị xóa", "id", "400", "Tài khoản đã bị xóa trước đó")]
+    public async Task DeleteAsync_02() { var u = await User(); await S.DeleteAsync(u.Id); Is(await S.DeleteAsync(u.Id), 400, "đã bị xóa"); }
+
+    [Fact, UT("DeleteAsync", 'A', "Ví còn tiền đang giữ (Frozen = 10.000)", "id", "400", "Ví của tài khoản vẫn còn số dư hoặc tiền đang giữ")]
+    public async Task DeleteAsync_03() { var u = await User(frozen: 10_000); Is(await S.DeleteAsync(u.Id), 400, "tiền đang giữ"); }
+
+    [Fact, UT("DeleteAsync", 'A', "Owner đang sở hữu cơ sở", "id", "400", "Tài khoản đang sở hữu cơ sở thể thao")]
+    public async Task DeleteAsync_04() { var o = await Owner(); await Facility(o); Is(await S.DeleteAsync(o.Id), 400, "sở hữu cơ sở"); }
+
+    [Fact, UT("DeleteAsync", 'A', "", "id không tồn tại", "404", "Không tìm thấy tài khoản")]
+    public async Task DeleteAsync_05() => Is(await S.DeleteAsync(Guid.NewGuid()), 404);
+
+    [Fact, UT("ToggleStatusAsync", 'N', "Tài khoản đang hoạt động", "id", "200, IsActive = false, thu hồi phiên", "Đã khóa tài khoản thành công và thu hồi phiên đăng nhập.")]
+    public async Task ToggleStatusAsync_01() { var u = await User(); var r = await S.ToggleStatusAsync(u.Id); Is(r, 200, "Đã khóa"); Assert.False(r.Data!.IsActive); }
+
+    [Fact, UT("ToggleStatusAsync", 'N', "Tài khoản đang bị khóa", "id", "200, IsActive = true", "Đã kích hoạt tài khoản.")]
+    public async Task ToggleStatusAsync_02() { var u = await User(active: false); Is(await S.ToggleStatusAsync(u.Id), 200, "kích hoạt"); }
+
+    [Fact, UT("ToggleStatusAsync", 'A', "", "id không tồn tại", "404", "Không tìm thấy tài khoản")]
+    public async Task ToggleStatusAsync_03() => Is(await S.ToggleStatusAsync(Guid.NewGuid()), 404);
+}
+
+public class DeviceTokenServiceTests(DbFixture fx) : TestBase(fx)
+{
+    IDeviceTokenService S => Svc<IDeviceTokenService>();
+
+    [Fact, UT("RegisterAsync", 'N', "Người dùng đã đăng nhập", "token mới, platform = ANDROID", "200", "Đã đăng ký nhận thông báo đẩy cho thiết bị")]
+    public async Task RegisterAsync_01() { var u = await User(); Is(await S.RegisterAsync(u.Id, new() { Token = Uniq("fcm"), Platform = "ANDROID" }), 200); }
+
+    [Fact, UT("RegisterAsync", 'N', "Token đã đăng ký cho người dùng khác (đổi tài khoản trên cùng máy)", "token cũ", "200; token chuyển sang người dùng hiện tại", "Đã đăng ký nhận thông báo đẩy cho thiết bị")]
+    public async Task RegisterAsync_02()
+    {
+        var a = await User(); var b = await User(); var tok = Uniq("fcm");
+        Is(await S.RegisterAsync(a.Id, new() { Token = tok, Platform = "IOS" }), 200);
+        Is(await S.RegisterAsync(b.Id, new() { Token = tok, Platform = "IOS" }), 200);
+        await using var db = Db();
+        Assert.Equal(b.Id, (await db.DeviceTokens.SingleAsync(t => t.Token == tok)).AccountId);
+    }
+
+    [Fact, UT("RegisterAsync", 'A', "", "token rỗng", "400", "Token thiết bị không hợp lệ.")]
+    public async Task RegisterAsync_03() { var u = await User(); Is(await S.RegisterAsync(u.Id, new() { Token = "" }), 400); }
+
+    [Fact, UT("RegisterAsync", 'B', "", "token 513 ký tự", "400", "Token thiết bị không hợp lệ.")]
+    public async Task RegisterAsync_04() { var u = await User(); Is(await S.RegisterAsync(u.Id, new() { Token = new string('t', 513) }), 400); }
+
+    [Fact, UT("RegisterAsync", 'A', "", "platform = \"WINDOWS\"", "400", "platform chỉ nhận: ANDROID, IOS, WEB.")]
+    public async Task RegisterAsync_05() { var u = await User(); Is(await S.RegisterAsync(u.Id, new() { Token = "abc", Platform = "WINDOWS" }), 400, "platform"); }
+
+    [Fact, UT("UnregisterAsync", 'N', "Token đã đăng ký", "token", "200; token bị xóa", "Đã hủy nhận thông báo đẩy trên thiết bị")]
+    public async Task UnregisterAsync_01() { var u = await User(); var t = Uniq("fcm"); await S.RegisterAsync(u.Id, new() { Token = t, Platform = "WEB" }); Is(await S.UnregisterAsync(u.Id, t), 200); }
+
+    [Fact, UT("UnregisterAsync", 'A', "", "token rỗng", "400", "Vui lòng truyền token thiết bị.")]
+    public async Task UnregisterAsync_02() { var u = await User(); Is(await S.UnregisterAsync(u.Id, null), 400); }
+
+    [Fact, UT("UnregisterAsync", 'B', "Token chưa từng đăng ký", "token lạ", "200 (không có gì để xóa)", "Đã hủy nhận thông báo đẩy trên thiết bị")]
+    public async Task UnregisterAsync_03() { var u = await User(); Is(await S.UnregisterAsync(u.Id, "unknown"), 200); }
+
+    [Fact, UT("RemoveAllAsync", 'N', "Người dùng có 2 thiết bị đã đăng ký", "userId", "Xóa toàn bộ token của người dùng")]
+    public async Task RemoveAllAsync_01()
+    {
+        var u = await User();
+        await S.RegisterAsync(u.Id, new() { Token = Uniq("a"), Platform = "ANDROID" });
+        await S.RegisterAsync(u.Id, new() { Token = Uniq("b"), Platform = "IOS" });
+        await S.RemoveAllAsync(u.Id);
+        await using var db = Db();
+        Assert.False(await db.DeviceTokens.AnyAsync(t => t.AccountId == u.Id));
+    }
+
+    [Fact, UT("RemoveAllAsync", 'B', "Người dùng chưa có thiết bị nào", "userId", "Không lỗi, không xóa gì")]
+    public async Task RemoveAllAsync_02() { var u = await User(); await S.RemoveAllAsync(u.Id); }
+}
+
+public static class ScopeExt
+{
+    public static T CreateScopeService<T>(this IServiceProvider p, out SEP490_SPORTNEXUS_BE.Repositories.ApplicationDbContext db) where T : notnull
+    {
+        var sp = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.CreateScope(p).ServiceProvider;
+        db = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<SEP490_SPORTNEXUS_BE.Repositories.ApplicationDbContext>(sp);
+        return Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<T>(sp);
+    }
+}
