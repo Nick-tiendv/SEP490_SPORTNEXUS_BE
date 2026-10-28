@@ -28,6 +28,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> CreateWalkInBookingAsync(Guid ownerId, CreateWalkInBookingRequest request);
         Task<ApiResponse<object?>> OwnerCancelBookingAsync(Guid ownerId, Guid bookingId, OwnerCancelBookingRequest? request);
         Task<ApiResponse<object?>> OwnerManualCheckInAsync(Guid ownerId, Guid bookingId, OwnerManualCheckInRequest? request);
+        Task<ApiResponse<object?>> OwnerEndSessionAsync(Guid ownerId, Guid bookingId);
 
         // Role Admin
         Task<ApiResponse<AdminBookingListResponse>> GetAdminBookingsAsync(AdminBookingFilterRequest filter);

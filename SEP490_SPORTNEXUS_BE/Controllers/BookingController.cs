@@ -197,6 +197,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Kết thúc ca sớm: check-out mọi người chơi đang check-in của đơn (kể cả vé kèo LFG). Không hoàn tiền</summary>
+        [HttpPost("owner/{bookingId:guid}/end")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> OwnerEndSession(Guid bookingId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.OwnerEndSessionAsync(ownerId, bookingId);
+            return StatusCode(res.StatusCode, res);
+        }
+
         // =========================================================================
         // PHẦN 3: ROLE ADMIN (QUẢN LÝ TOÀN SÀN, THỐNG KÊ & XỬ LÝ KHIẾU NẠI)
         // =========================================================================

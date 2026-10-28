@@ -1566,6 +1566,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var timeError = CheckInService.CheckTimeWindow(booking.CourtSlot.StartTime, booking.CourtSlot.EndTime);
                 if (timeError != null)
                     return new ApiResponse<object?> { StatusCode = 400, Message = timeError, Data = null };
+                if (await CheckInService.IsSessionEndedAsync(_context, booking.Id))
+                    return new ApiResponse<object?> { StatusCode = 400, Message = CheckInService.SessionEndedMessage, Data = null };
 
                 Guid facilityId = booking.CourtSlot.Court.FacilityId;
                 var targetParticipants = new List<BookingParticipant>();
@@ -1635,6 +1637,52 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 _logger.LogError(ex, "OwnerManualCheckInAsync failed");
                 return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau.", Data = null };
             }
+        }
+
+        /// <summary>
+        /// Chủ sân kết thúc ca sớm (khách về sớm): check-out mọi lượt check-in còn mở của đơn, gồm cả vé kèo LFG gắn với đơn.
+        /// Không hoàn tiền, không đổi trạng thái đơn / ca sân; sau đó không check-in thêm được vào ca này
+        /// </summary>
+        public async Task<ApiResponse<object?>> OwnerEndSessionAsync(Guid ownerId, Guid bookingId)
+        {
+            var booking = await _context.Bookings.AsNoTracking()
+                .Where(b => b.Id == bookingId && !b.IsDeleted)
+                .Select(b => new { b.Id, b.Status, b.CourtSlot.StartTime, b.CourtSlot.EndTime, OwnerId = b.CourtSlot.Court.Facility.OwnerId })
+                .FirstOrDefaultAsync();
+            if (booking == null)
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+            if (booking.OwnerId != ownerId)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền kết thúc ca của cơ sở khác", Data = null };
+            if (booking.Status == BookingStatus.CANCELLED)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân đã bị hủy", Data = null };
+
+            var now = DateTimeOffset.UtcNow;
+            if (now < booking.StartTime)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Ca chơi chưa bắt đầu, chưa thể kết thúc", Data = null };
+            if (now >= booking.EndTime)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Ca chơi đã hết giờ, hệ thống sẽ tự check-out", Data = null };
+
+            var openLogs = await _context.CheckInLogs
+                .Where(c => !c.IsDeleted && c.CheckedOutAt == null
+                    && ((c.BookingParticipantId != null && c.BookingParticipant!.BookingId == bookingId)
+                        || (c.LfgParticipantId != null && c.LfgParticipant!.LfgCard.BookingId == bookingId)))
+                .ToListAsync();
+            if (openLogs.Count == 0)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Chưa có người chơi nào đang check-in trong ca này", Data = null };
+
+            foreach (var log in openLogs)
+            {
+                log.CheckedOutAt = now;
+                log.CheckOutType = CheckOutType.OWNER;
+            }
+            await _context.SaveChangesAsync();
+
+            return new ApiResponse<object?>
+            {
+                StatusCode = 200,
+                Message = $"Đã kết thúc ca chơi, check-out {openLogs.Count} người chơi.",
+                Data = new { bookingId, checkedOutCount = openLogs.Count, checkedOutAt = VietnamTime.ToVietnam(now) }
+            };
         }
 
         // =========================================================================

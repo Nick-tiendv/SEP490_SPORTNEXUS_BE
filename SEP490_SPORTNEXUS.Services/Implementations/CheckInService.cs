@@ -7,10 +7,12 @@ using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
@@ -78,6 +80,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     if (bp.IsCheckedIn) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
                     var timeError = CheckTimeWindow(bp.Booking.CourtSlot!.StartTime, bp.Booking.CourtSlot.EndTime);
                     if (timeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = timeError };
+                    if (await IsSessionEndedAsync(_context, bp.BookingId)) return new ApiResponse<object?> { StatusCode = 400, Message = SessionEndedMessage };
                     bp.IsCheckedIn = true;
                     _context.BookingParticipants.Update(bp);
 
@@ -118,6 +121,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     // Check-in kèo chuyển tiền tạm giữ cho chủ kèo nên chỉ cho phép khi đã gần giờ chơi
                     var lfgTimeError = CheckTimeWindow(lp.LfgCard.Booking.CourtSlot.StartTime, lp.LfgCard.Booking.CourtSlot.EndTime);
                     if (lfgTimeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = lfgTimeError };
+                    if (await IsSessionEndedAsync(_context, lp.LfgCard.BookingId)) return new ApiResponse<object?> { StatusCode = 400, Message = SessionEndedMessage };
                     lp.IsCheckedIn = true;
                     _context.LfgParticipants.Update(lp);
                     _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, LfgParticipantId = lp.Id });
@@ -166,6 +170,66 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return null;
         }
 
+        /// <summary>Ca sân đã được chủ sân kết thúc sớm thì không cho check-in thêm</summary>
+        internal static Task<bool> IsSessionEndedAsync(ApplicationDbContext context, Guid bookingId) =>
+            context.CheckInLogs.AnyAsync(c => !c.IsDeleted && c.CheckOutType == CheckOutType.OWNER
+                && ((c.BookingParticipantId != null && c.BookingParticipant!.BookingId == bookingId)
+                    || (c.LfgParticipantId != null && c.LfgParticipant!.LfgCard.BookingId == bookingId)));
+
+        internal const string SessionEndedMessage = "Chủ sân đã kết thúc ca chơi này, không thể check-in thêm.";
+
+        /// <summary>
+        /// Hết giờ ca: tự check-out các lượt vé đặt sân / vé kèo LFG còn mở, giờ check-out = giờ kết thúc ca.
+        /// Vé giải đấu được check-out theo kết quả trận (CheckOutTournamentAsync)
+        /// </summary>
+        public async Task<int> AutoCheckOutAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
+        {
+            var due = await _context.CheckInLogs
+                .Where(c => !c.IsDeleted && c.CheckedOutAt == null && (
+                    (c.BookingParticipantId != null && c.BookingParticipant!.Booking.CourtSlot.EndTime <= now)
+                    || (c.LfgParticipantId != null && c.LfgParticipant!.LfgCard.Booking.CourtSlot.EndTime <= now)))
+                .Select(c => new
+                {
+                    Log = c,
+                    End = c.BookingParticipantId != null ? c.BookingParticipant!.Booking.CourtSlot.EndTime : c.LfgParticipant!.LfgCard.Booking.CourtSlot.EndTime
+                })
+                .Take(500)
+                .ToListAsync(cancellationToken);
+            if (due.Count == 0) return 0;
+
+            foreach (var row in due)
+            {
+                row.Log.CheckedOutAt = row.End;
+                row.Log.CheckOutType = CheckOutType.AUTO;
+            }
+            await _context.SaveChangesAsync(cancellationToken);
+            _context.ChangeTracker.Clear();
+            return due.Count;
+        }
+
+        /// <summary>
+        /// Check-out vé giải đấu sau khi có kết quả trận (gọi trong transaction của luồng giải, trước SaveChanges):
+        /// eliminatedId = đấu thủ bị loại ở trận này (null = giải kết thúc / bị hủy: check-out mọi lượt còn mở).
+        /// Khi sửa tỉ số làm đổi đội thắng, lượt của đội nay thắng (đã bị check-out ở lần nhập trước) được mở lại
+        /// </summary>
+        internal static async Task CheckOutTournamentAsync(ApplicationDbContext context, Guid tournamentId, Guid? eliminatedId, Guid? winnerId, DateTimeOffset now)
+        {
+            var logs = await context.CheckInLogs
+                .Where(c => !c.IsDeleted && c.TournamentParticipantId != null && c.TournamentParticipant!.TournamentId == tournamentId && (
+                    eliminatedId == null
+                        ? c.CheckedOutAt == null
+                        : (c.TournamentParticipantId == eliminatedId && c.CheckedOutAt == null)
+                            || (c.TournamentParticipantId == winnerId && c.CheckOutType == CheckOutType.MATCH_END)))
+                .ToListAsync();
+
+            foreach (var log in logs)
+            {
+                bool reopen = eliminatedId != null && log.TournamentParticipantId == winnerId;
+                log.CheckedOutAt = reopen ? null : now;
+                log.CheckOutType = reopen ? null : CheckOutType.MATCH_END;
+            }
+        }
+
         private static readonly string[] HistoryTypes = { "BOOKING", "LFG", "TOURNAMENT" };
 
         /// <summary>
@@ -195,6 +259,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     c.Id,
                     c.CheckedInAt,
+                    c.CheckedOutAt,
+                    c.CheckOutType,
                     c.FacilityId,
                     FacilityName = c.Facility.Name,
                     IsBooking = c.BookingParticipantId != null,
@@ -235,7 +301,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     StartTime = start.HasValue ? VietnamTime.ToVietnam(start.Value) : null,
                     EndTime = end.HasValue ? VietnamTime.ToVietnam(end.Value) : null,
                     CheckedInAt = VietnamTime.ToVietnam(r.CheckedInAt),
-                    IsLate = start.HasValue && r.CheckedInAt > start.Value + FairPlayRules.LateAfter
+                    IsLate = start.HasValue && r.CheckedInAt > start.Value + FairPlayRules.LateAfter,
+                    CheckedOutAt = r.CheckedOutAt.HasValue ? VietnamTime.ToVietnam(r.CheckedOutAt.Value) : null,
+                    CheckOutType = r.CheckOutType?.ToString(),
+                    // Check-in sớm trước giờ chơi rồi check-out: tính từ lúc check-in, không âm
+                    DurationMinutes = r.CheckedOutAt.HasValue ? (int)Math.Max(0, (r.CheckedOutAt.Value - r.CheckedInAt).TotalMinutes) : null
                 };
             }).ToList();
 
