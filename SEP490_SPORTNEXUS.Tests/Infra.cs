@@ -1,0 +1,427 @@
+using System.Net;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using NetTopologySuite.Geometries;
+using Npgsql;
+using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Repositories.Interceptors;
+using SEP490_SPORTNEXUS_BE.Repositories.Repository;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.Implementations;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
+using Xunit;
+
+[assembly: CollectionBehavior(MaxParallelThreads = 6)]
+
+namespace SportNexus.ServiceTests;
+
+/// <summary>
+/// Mô tả một test case để sinh file Unit Test theo template FPT.
+/// Mỗi phương thức test = một UTCID. pre / input: nhiều mục ngăn bằng '|'.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class UTAttribute(string function, char type, string pre = "", string input = "", string ret = "", string msg = "", string exc = "") : Attribute
+{
+    public string Function { get; } = function;
+    public char Type { get; } = type;
+    public string Pre { get; } = pre;
+    public string Input { get; } = input;
+    public string Ret { get; } = ret;
+    public string Msg { get; } = msg;
+    public string Exc { get; } = exc;
+}
+
+/// <summary>Mỗi lớp test có một database riêng, sao chép từ ut_template (đã chạy đủ migration).</summary>
+public sealed class DbFixture : IDisposable
+{
+    /// <summary>Máy chủ PostgreSQL riêng để test (không dùng DB dùng chung); đổi bằng biến môi trường UT_PG</summary>
+    public static readonly string Server = Environment.GetEnvironmentVariable("UT_PG") ?? "Host=localhost;Port=5440;Username=postgres";
+    /// <summary>DB mẫu đã chạy đủ migration, mỗi lớp test sao chép từ đây; đổi bằng biến môi trường UT_TEMPLATE</summary>
+    public static readonly string Template = Environment.GetEnvironmentVariable("UT_TEMPLATE") ?? "ut_template";
+    public string Name { get; } = "ut_" + Guid.NewGuid().ToString("N")[..12];
+    public string Conn => $"{Server};Database={Name};Pooling=true;Maximum Pool Size=20";
+    public Fakes Fakes { get; } = new();
+    public ServiceProvider Provider { get; }
+
+    public DbFixture()
+    {
+        Exec($"CREATE DATABASE \"{Name}\" TEMPLATE {Template}");
+        Provider = TestHost.Build(Conn, Fakes);
+    }
+
+    static void Exec(string sql)
+    {
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                using var c = new NpgsqlConnection($"{Server};Database=postgres;Pooling=false");
+                c.Open();
+                using var cmd = new NpgsqlCommand(sql, c);
+                cmd.ExecuteNonQuery();
+                return;
+            }
+            // nhiều lớp cùng sao chép template một lúc: chờ rồi thử lại
+            catch (PostgresException ex) when (ex.SqlState == "55006" && i < 30) { Thread.Sleep(300); }
+        }
+    }
+
+    public void Dispose()
+    {
+        Provider.Dispose();
+        NpgsqlConnection.ClearAllPools();
+        try { Exec($"DROP DATABASE IF EXISTS \"{Name}\" WITH (FORCE)"); } catch { }
+    }
+}
+
+public static class TestHost
+{
+    public static readonly Dictionary<string, string?> Config = new()
+    {
+        ["Jwt:Key"] = "sportnexus-unit-test-signing-key-0123456789-abcdef",
+        ["Jwt:Issuer"] = "SportNexus",
+        ["Jwt:Audience"] = "SportNexusClient",
+        ["Jwt:AccessTokenMinutes"] = "60",
+        ["Jwt:RefreshTokenDays"] = "30",
+        ["Qr:SigningKey"] = "sportnexus-unit-test-qr-key",
+        ["PayOS:ClientId"] = "ut-client",
+        ["PayOS:ApiKey"] = "ut-api",
+        ["PayOS:ChecksumKey"] = "ut-checksum",
+        ["PayOS:ReturnUrl"] = "http://localhost:5173/wallet/return",
+        ["PayOS:CancelUrl"] = "http://localhost:5173/wallet/cancel",
+        ["Gemini:ApiKey"] = "ut-gemini",
+        ["Auth:Google:ClientId"] = "ut-google-client",
+        ["Auth:Facebook:AppId"] = "ut-fb-app",
+        ["Auth:Facebook:AppSecret"] = "ut-fb-secret",
+    };
+
+    public static ServiceProvider Build(string conn, Fakes fakes)
+    {
+        var s = new ServiceCollection();
+        s.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(Config).Build());
+        s.AddLogging(b => b.Services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(new ErrorFileLogger()));
+        s.AddSingleton<IHttpClientFactory>(fakes.Http);
+        s.AddSingleton<AuditInterceptor>();
+        s.AddDbContext<ApplicationDbContext>((sp, o) =>
+        {
+            o.UseNpgsql(conn, x => x.UseNetTopologySuite());
+            o.AddInterceptors(sp.GetRequiredService<AuditInterceptor>());
+        });
+        // dịch vụ ngoài: bản giả
+        s.AddSingleton<IFileStorageService>(fakes.Storage);
+        s.AddSingleton<IEmailSender>(fakes.Email);
+        s.AddSingleton<IPayOsClient>(fakes.PayOs);
+        s.AddSingleton<IGeminiClient>(fakes.Gemini);
+        s.AddSingleton<INotificationPusher>(fakes.Pusher);
+        s.AddSingleton<IFcmClient>(fakes.Fcm);
+        s.AddSingleton<IFirebasePhoneVerifier>(fakes.Phone);
+        // đăng ký giống Program.cs
+        s.AddScoped<IAuthService, AuthService>();
+        s.AddScoped<IUserProfileService, UserProfileService>();
+        s.AddScoped<IAccountService, AccountService>();
+        s.AddScoped<IMasterDataRepository, MasterDataRepository>();
+        s.AddScoped<IFacilityRepository, FacilityRepository>();
+        s.AddScoped<ICourtRepository, CourtRepository>();
+        s.AddScoped<ICourtSlotRepository, CourtSlotRepository>();
+        s.AddScoped<IMasterDataService, MasterDataService>();
+        s.AddScoped<IFacilityService, FacilityService>();
+        s.AddScoped<ICourtService, CourtService>();
+        s.AddScoped<ICourtSlotService, CourtSlotService>();
+        s.AddScoped<IAdminFacilityService, AdminFacilityService>();
+        s.AddScoped<IAdminMasterDataService, AdminMasterDataService>();
+        s.AddScoped<IOwnerDashboardService, OwnerDashboardService>();
+        s.AddScoped<IBookingRepository, BookingRepository>();
+        s.AddScoped<IWalletRepository, WalletRepository>();
+        s.AddScoped<IBookingService, BookingService>();
+        s.AddScoped<IWalletService, WalletService>();
+        s.AddScoped<ILfgCardRepository, LfgCardRepository>();
+        s.AddScoped<ICommunityPostRepository, CommunityPostRepository>();
+        s.AddScoped<ILfgService, LfgService>();
+        s.AddScoped<IAdminLfgService, AdminLfgService>();
+        s.AddScoped<ILfgSettlementService, LfgSettlementService>();
+        s.AddScoped<ICommunityService, CommunityService>();
+        s.AddScoped<ITournamentRepository, TournamentRepository>();
+        s.AddScoped<IBracketMatchRepository, BracketMatchRepository>();
+        s.AddScoped<ITournamentService, TournamentService>();
+        s.AddScoped<ITournamentCourtService, TournamentCourtService>();
+        s.AddScoped<ITeamService, TeamService>();
+        s.AddScoped<IAdminTeamService, AdminTeamService>();
+        s.AddScoped<ICheckInService, CheckInService>();
+        s.AddScoped<IFairPlayService, FairPlayService>();
+        s.AddScoped<IFacilityReviewService, FacilityReviewService>();
+        s.AddScoped<IOwnerFacilityReviewService, OwnerFacilityReviewService>();
+        s.AddScoped<IAdminFacilityReviewService, AdminFacilityReviewService>();
+        s.AddScoped<IAiAssistantService, AiAssistantService>();
+        s.AddScoped<IPaymentService, PaymentService>();
+        s.AddScoped<INotificationService, NotificationService>();
+        s.AddScoped<IAdminNotificationService, AdminNotificationService>();
+        s.AddScoped<IBookingReminderService, BookingReminderService>();
+        s.AddScoped<IBookingSettlementService, BookingSettlementService>();
+        s.AddScoped<IAdminWalletService, AdminWalletService>();
+        s.AddScoped<IWalletReconciliationService, WalletReconciliationService>();
+        s.AddScoped<IWithdrawalService, WithdrawalService>();
+        s.AddScoped<IPromotionService, PromotionService>();
+        s.AddScoped<IReportService, ReportService>();
+        s.AddScoped<IAdminFairPlayService, AdminFairPlayService>();
+        s.AddScoped<IAdminTournamentService, AdminTournamentService>();
+        s.AddScoped<IAdminDashboardService, AdminDashboardService>();
+        s.AddScoped<IDeviceTokenService, DeviceTokenService>();
+        return s.BuildServiceProvider();
+    }
+}
+
+/// <summary>Ghi log mức Error (kèm exception) của service ra file để tra nguyên nhân khi service trả 500.</summary>
+public sealed class ErrorFileLogger : Microsoft.Extensions.Logging.ILoggerProvider, Microsoft.Extensions.Logging.ILogger
+{
+    static readonly string Path = System.IO.Path.Combine(AppContext.BaseDirectory, "service-errors.log");
+    public Microsoft.Extensions.Logging.ILogger CreateLogger(string categoryName) => this;
+    public void Dispose() { }
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => logLevel >= Microsoft.Extensions.Logging.LogLevel.Error;
+    public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+    {
+        if (!IsEnabled(logLevel)) return;
+        lock (Path) File.AppendAllText(Path, $"[{DateTime.Now:HH:mm:ss}] {formatter(state, exception)}{Environment.NewLine}{exception}{Environment.NewLine}{Environment.NewLine}");
+    }
+}
+
+// ------------------------------------------------------------------ bản giả của dịch vụ ngoài
+public sealed class Fakes
+{
+    public FakeStorage Storage { get; } = new();
+    public FakeEmail Email { get; } = new();
+    public FakePayOs PayOs { get; } = new();
+    public FakeGemini Gemini { get; } = new();
+    public FakePusher Pusher { get; } = new();
+    public FakeFcm Fcm { get; } = new();
+    public FakePhone Phone { get; } = new();
+    public FakeHttpFactory Http { get; } = new();
+}
+
+public sealed class FakeStorage : IFileStorageService
+{
+    public bool Fail { get; set; }
+    public int Uploads;
+    public Task<string> UploadImageAsync(Stream stream, string fileName, string folder, string? publicId = null, bool squareCrop = true)
+    {
+        if (Fail) throw new InvalidOperationException("Cloudinary unavailable");
+        Interlocked.Increment(ref Uploads);
+        return Task.FromResult($"https://res.cloudinary.com/ut/{folder}/{Guid.NewGuid():N}.jpg");
+    }
+}
+
+public sealed class FakeEmail : IEmailSender
+{
+    public bool IsConfigured { get; set; } = true;
+    public List<(string To, string Subject, string Body)> Sent { get; } = new();
+    public Task SendAsync(string toAddress, string subject, string htmlBody) { lock (Sent) Sent.Add((toAddress, subject, htmlBody)); return Task.CompletedTask; }
+}
+
+public sealed class FakePayOs : IPayOsClient
+{
+    public bool IsConfigured { get; set; } = true;
+    public bool Fail { get; set; }
+    public bool ValidSignature { get; set; } = true;
+    public Task<PayOsPaymentLink> CreatePaymentLinkAsync(long orderCode, int amount, string description, DateTimeOffset expiredAt, string? returnUrl = null, string? cancelUrl = null)
+    {
+        if (Fail) throw new HttpRequestException("PayOS unavailable");
+        return Task.FromResult(new PayOsPaymentLink($"https://pay.payos.vn/web/{orderCode}", "000201010212", $"plink-{orderCode}"));
+    }
+    public Task<bool> CancelPaymentLinkAsync(long orderCode, string reason) => Task.FromResult(true);
+    public bool VerifyWebhook(JsonElement data, string? signature) => ValidSignature;
+    public string Sign(string data) => "ut-signature";
+}
+
+public sealed class FakeGemini : IGeminiClient
+{
+    public bool IsConfigured { get; set; } = true;
+    public Func<string>? Reply { get; set; }
+    public Exception? Error { get; set; }
+    public Task<string> GenerateJsonAsync(string systemInstruction, IEnumerable<(string Role, string Text)> history, object responseSchema)
+    {
+        if (Error != null) throw Error;
+        return Task.FromResult(Reply?.Invoke() ?? "{\"intent\":\"chitchat\",\"reply\":\"Xin chào!\"}");
+    }
+}
+
+public sealed class FakePusher : INotificationPusher
+{
+    public int Pushed;
+    public Task NotificationCreatedAsync(Guid userId, NotificationResponse notification, int unreadCount) { Interlocked.Increment(ref Pushed); return Task.CompletedTask; }
+    public Task NotificationsBroadcastAsync(IReadOnlyCollection<Guid> userIds, NotificationResponse notification) { Interlocked.Add(ref Pushed, userIds.Count); return Task.CompletedTask; }
+    public Task UnreadCountChangedAsync(Guid userId, int unreadCount) => Task.CompletedTask;
+}
+
+public sealed class FakeFcm : IFcmClient
+{
+    public bool IsConfigured { get; set; } = true;
+    public System.Collections.Concurrent.ConcurrentBag<string> Sent { get; } = new();
+    /// <summary>Token trả về InvalidToken (giả lập máy đã gỡ app)</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, bool> Invalid { get; } = new();
+    public Task<FcmSendResult> SendAsync(string deviceToken, string title, string body, IReadOnlyDictionary<string, string>? data = null)
+    {
+        Sent.Add(deviceToken);
+        return Task.FromResult(Invalid.ContainsKey(deviceToken) ? FcmSendResult.InvalidToken : FcmSendResult.Sent);
+    }
+}
+
+public sealed class FakePhone : IFirebasePhoneVerifier
+{
+    public bool IsConfigured { get; set; } = true;
+    /// <summary>idToken dạng "phone:0912345678" → hợp lệ với số đó; "bad" → lỗi</summary>
+    public Task<FirebasePhoneResult> VerifyAsync(string? idToken)
+    {
+        if (idToken != null && idToken.StartsWith("phone:")) return Task.FromResult(new FirebasePhoneResult(true, idToken[6..], null));
+        return Task.FromResult(new FirebasePhoneResult(false, null, "Mã xác thực số điện thoại không hợp lệ hoặc đã hết hạn"));
+    }
+}
+
+/// <summary>HttpClient giả cho đăng nhập Google / Facebook: trả JSON theo token gửi lên.</summary>
+public sealed class FakeHttpFactory : IHttpClientFactory
+{
+    public Func<HttpRequestMessage, HttpResponseMessage> Handler { get; set; } = _ => new HttpResponseMessage(HttpStatusCode.BadRequest);
+    public HttpClient CreateClient(string name) => new(new Stub(this)) { Timeout = TimeSpan.FromSeconds(5) };
+    sealed class Stub(FakeHttpFactory f) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(f.Handler(request));
+    }
+    public static HttpResponseMessage Json(object o) => new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(o), Encoding.UTF8, "application/json") };
+}
+
+// ------------------------------------------------------------------ lớp cơ sở cho test
+public abstract class TestBase(DbFixture fx) : IClassFixture<DbFixture>
+{
+    protected readonly DbFixture Fx = fx;
+    protected Fakes Fakes => Fx.Fakes;
+    public static readonly Guid PlayerRole = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    public static readonly Guid OwnerRole = Guid.Parse("22222222-2222-2222-2222-222222222222");
+    public static readonly Guid AdminRole = Guid.Parse("33333333-3333-3333-3333-333333333333");
+    public const string Password = "Passw0rd!";
+    static readonly Random Rnd = new();
+
+    /// <summary>Service mới trong scope mới (DbContext mới), giống một request.</summary>
+    protected T Svc<T>() where T : notnull => Fx.Provider.CreateScope().ServiceProvider.GetRequiredService<T>();
+    protected ApplicationDbContext Db() => Fx.Provider.CreateScope().ServiceProvider.GetRequiredService<ApplicationDbContext>();
+
+    protected static string Sha(string s) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
+    protected static string Uniq(string p = "u") => p + Guid.NewGuid().ToString("N")[..10];
+    protected static string Phone() { lock (Rnd) return "09" + Rnd.Next(10000000, 99999999); }
+    protected static DateTimeOffset Now => DateTimeOffset.UtcNow;
+    /// <summary>Đầu giờ (UTC) cách hiện tại n giờ, để ca sân không trùng phút lẻ.</summary>
+    /// <summary>Thời điểm cách hiện tại n phút (làm tròn tới phút).</summary>
+    protected static DateTimeOffset Min(double minutes) { var t = DateTimeOffset.UtcNow.AddMinutes(minutes); return new DateTimeOffset(t.Year, t.Month, t.Day, t.Hour, t.Minute, 0, TimeSpan.Zero); }
+    /// <summary>Ca bắt đầu sau n giờ: dưới 2 giờ thì tính chính xác theo phút, từ 2 giờ trở lên làm tròn về đầu giờ.</summary>
+    protected static DateTimeOffset At(double hours) => Math.Abs(hours) < 2 ? Min(hours * 60) : Hour(hours);
+    protected static DateTimeOffset Hour(double hours) { var t = DateTimeOffset.UtcNow.AddHours(hours); return new DateTimeOffset(t.Year, t.Month, t.Day, t.Hour, 0, 0, TimeSpan.Zero); }
+
+    protected async Task<T> Add<T>(T e) where T : class
+    {
+        await using var db = Db();
+        db.Add(e);
+        await db.SaveChangesAsync();
+        return e;
+    }
+
+    protected async Task<Account> User(string role = "Player", decimal balance = 0, decimal frozen = 0, bool active = true, decimal fairPlay = 100m, string? password = Password)
+    {
+        var acc = new Account
+        {
+            Id = Guid.NewGuid(), Username = Uniq(), Phone = Phone(), Email = Uniq("m") + "@ut.vn", FullName = "Người Test " + Rnd.Next(1000),
+            PasswordHash = password == null ? "" : Sha(password), HasPassword = password != null,
+            RoleId = role == "Owner" ? OwnerRole : role == "Admin" ? AdminRole : PlayerRole,
+            IsActive = active, FairPlayScore = fairPlay, IsPhoneVerified = true,
+        };
+        await using var db = Db();
+        db.Add(acc);
+        db.Add(new Wallet { Id = Guid.NewGuid(), UserId = acc.Id, Balance = balance, FrozenBalance = frozen });
+        await db.SaveChangesAsync();
+        return acc;
+    }
+
+    protected async Task<Account> Owner(decimal balance = 0, bool verified = true)
+    {
+        var o = await User("Owner", balance);
+        if (verified) await Verify(o, UserProfileService.Approved);
+        return o;
+    }
+
+    protected Task<OwnerVerification> Verify(Account owner, string status) => Add(new OwnerVerification
+    {
+        Id = Guid.NewGuid(), UserId = owner.Id, FullName = owner.FullName, IdNumber = "0" + Rnd.Next(10000000, 99999999) + "123",
+        DateOfBirth = new DateTime(1995, 1, 1, 0, 0, 0, DateTimeKind.Utc), IdFrontImageUrl = "https://img/front.jpg", IdBackImageUrl = "https://img/back.jpg",
+        SelfieImageUrl = "https://img/selfie.jpg", Status = status, CreatedAt = DateTimeOffset.UtcNow,
+    });
+
+    protected Task<SportCategory> Sport(string? name = null, int slotMinutes = 60, string? scoring = null) =>
+        Add(new SportCategory { Id = Guid.NewGuid(), Name = name ?? Uniq("Môn "), DefaultSlotMinutes = slotMinutes, ScoringRule = scoring, MinTeamSize = 1, MaxTeamSize = 11 });
+
+    protected Task<Facility> Facility(Account owner, bool approved = true, bool locked = false, double lng = 105.85, double lat = 21.03) => Add(new Facility
+    {
+        Id = Guid.NewGuid(), OwnerId = owner.Id, Name = Uniq("Sân "), Address = "1 Đường Test", Province = "Hà Nội", District = "Cầu Giấy",
+        Location = new Point(lng, lat) { SRID = 4326 }, OpenTime = TimeSpan.FromHours(5), CloseTime = TimeSpan.FromHours(23),
+        ApprovalStatus = approved ? FacilityApprovalStatuses.Approved : FacilityApprovalStatuses.Pending, IsLocked = locked, Phone = "0901234567",
+    });
+
+    protected Task<Court> Court(Facility f, SportCategory s, decimal price = 100_000m, string status = CourtStatuses.Active) => Add(new Court
+    {
+        Id = Guid.NewGuid(), FacilityId = f.Id, CategoryId = s.Id, Name = Uniq("Sân con "), DefaultPrice = price, Status = status,
+    });
+
+    protected Task<CourtSlot> Slot(Court c, DateTimeOffset start, int minutes = 60, decimal price = 100_000m, CourtSlotStatus status = CourtSlotStatus.Available) => Add(new CourtSlot
+    {
+        Id = Guid.NewGuid(), CourtId = c.Id, StartTime = start.ToUniversalTime(), EndTime = start.ToUniversalTime().AddMinutes(minutes), Price = price, Status = status,
+    });
+
+    /// <summary>Chủ sân đã xác minh + cơ sở đã duyệt + 1 sân con + môn.</summary>
+    protected async Task<(Account owner, Facility fac, Court court, SportCategory sport)> Venue(decimal price = 100_000m)
+    {
+        var o = await Owner();
+        var s = await Sport();
+        var f = await Facility(o);
+        var c = await Court(f, s, price);
+        return (o, f, c, s);
+    }
+
+    protected async Task<decimal[]> WalletOf(Guid userId)
+    {
+        await using var db = Db();
+        var w = await db.Wallets.AsNoTracking().FirstAsync(x => x.UserId == userId);
+        return new[] { w.Balance, w.FrozenBalance };
+    }
+
+    protected static void Is<T>(ApiResponse<T> r, int code, string? msgPart = null)
+    {
+        Assert.True(r.StatusCode == code, $"Mong đợi {code}, thực tế {r.StatusCode}: {r.Message}");
+        if (msgPart != null) Assert.Contains(msgPart, r.Message, StringComparison.OrdinalIgnoreCase);
+    }
+}
+
+/// <summary>Ghi metadata của mọi test case ra JSON (đường dẫn trong biến môi trường UT_META) để sinh file Excel.</summary>
+public class ZzMetadataDump
+{
+    [Fact]
+    public void Dump()
+    {
+        var path = Environment.GetEnvironmentVariable("UT_META");
+        if (string.IsNullOrEmpty(path)) return;
+        var rows = typeof(ZzMetadataDump).Assembly.GetTypes()
+            .SelectMany(t => t.GetMethods().Select(m => (t, m, a: m.GetCustomAttribute<UTAttribute>())))
+            .Where(x => x.a != null)
+            .Select(x => new
+            {
+                Test = $"{x.t.FullName}.{x.m.Name}", Class = x.t.Name.Replace("Tests", ""), x.a!.Function, Type = x.a.Type.ToString(),
+                x.a.Pre, x.a.Input, x.a.Ret, x.a.Msg, x.a.Exc,
+            })
+            .OrderBy(x => x.Class).ThenBy(x => x.Function).ThenBy(x => x.Test).ToList();
+        File.WriteAllText(path, JsonSerializer.Serialize(rows, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+    }
+}

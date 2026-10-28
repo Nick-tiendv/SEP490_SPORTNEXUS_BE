@@ -1,0 +1,589 @@
+using Microsoft.EntityFrameworkCore;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using Xunit;
+
+namespace SportNexus.ServiceTests;
+
+public abstract class LfgBase(DbFixture fx) : TestBase(fx)
+{
+    protected ILfgService Lfg => Svc<ILfgService>();
+
+    /// <summary>Kèo của host trên ca sau 'hours' giờ (mặc định 72h, chưa chốt), cần 'slots' người.
+    /// Tiền sân = 50.000đ x (slots + 1) nên mỗi người trả 50.000đ. approval = true: bật duyệt thành viên.</summary>
+    protected async Task<(Account host, Guid card, CourtSlot slot)> Card(bool approval = false, int slots = 2, double hours = 72)
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(hours), price: 50_000 * (slots + 1));
+        var r = await Lfg.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = slots, Description = $"Giao lưu {sl.Id:N}" });
+        Is(r, 201);
+        if (approval) { await using var db = Db(); (await db.LfgCards.FindAsync(r.Data!.Id))!.RequireApproval = true; await db.SaveChangesAsync(); }
+        return (h, r.Data!.Id, sl);
+    }
+
+    protected async Task<Account> Joined(Guid card, decimal balance = 500_000)
+    {
+        var p = await User(balance: balance);
+        Is(await Lfg.ClaimSlotAsync(p.Id, card), 200);
+        return p;
+    }
+
+    protected async Task Move(Guid slotId, double startH, double endH)
+    {
+        await using var db = Db(); var s = await db.CourtSlots.FindAsync(slotId);
+        s!.StartTime = DateTimeOffset.UtcNow.AddHours(startH); s.EndTime = DateTimeOffset.UtcNow.AddHours(endH); await db.SaveChangesAsync();
+    }
+
+    protected async Task<LfgCardStatus> CardStatus(Guid id) { await using var db = Db(); return (await db.LfgCards.FindAsync(id))!.Status; }
+}
+
+public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
+{
+    ILfgService S => Lfg;
+
+    // ---------------- CreateAsync
+    [Fact, UT("CreateAsync", 'N', "Host ví 1.000.000đ, ca trống sau 72 giờ (giá 150.000đ)", "SlotsNeeded = 2", "201; host trả tiền sân 150.000đ, kèo PENDING, mỗi người 50.000đ (150.000 / 3)", "Tạo kèo thành công")]
+    public async Task CreateAsync_01() { var (h, card, _) = await Card(); Assert.Equal(LfgCardStatus.PENDING, await CardStatus(card)); Assert.Equal(850_000, (await WalletOf(h.Id))[0]); await using var db = Db(); Assert.Equal(50_000, (await db.LfgCards.FindAsync(card))!.PricePerPerson); }
+
+    [Fact, UT("CreateAsync", 'N', "Ca trống sau 72 giờ", "SideSize = 2 (kèo 2v2), SlotsNeeded = 3", "201", "Tạo kèo thành công")]
+    public async Task CreateAsync_02() { var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 3, SideSize = 2 }), 201); }
+
+    [Fact, UT("CreateAsync", 'B', "Ca trống sau 30 giờ (< 2 ngày)", "SlotsNeeded = 2", "400", "Kèo phải được tạo trước giờ chơi ít nhất 2 ngày để kịp gom người.")]
+    public async Task CreateAsync_03() { var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(30)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2 }), 400, "ít nhất 2 ngày"); }
+
+    [Fact, UT("CreateAsync", 'B', "", "SlotsNeeded = 0", "400", "Số người cần tìm phải từ 1 đến 30.")]
+    public async Task CreateAsync_04() { var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 0 }), 400, "1 đến 30"); }
+
+    [Fact, UT("CreateAsync", 'B', "", "SlotsNeeded = 31", "400", "Số người cần tìm phải từ 1 đến 30.")]
+    public async Task CreateAsync_05() { var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 31 }), 400); }
+
+    [Fact, UT("CreateAsync", 'A', "Host có điểm Fair Play 20 (< 30)", "Kèo hợp lệ", "403", "Điểm Fair Play của bạn ... thấp hơn mức tối thiểu")]
+    public async Task CreateAsync_06() { var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000, fairPlay: 20); var sl = await Slot(c, Hour(72)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2 }), 403); }
+
+    [Fact, UT("CreateAsync", 'A', "", "FriendIds chứa chính host", "400", "Không thể tự thêm chính mình vào danh sách bạn bè đi cùng.")]
+    public async Task CreateAsync_07() { var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, FriendIds = new() { h.Id } }), 400, "chính mình"); }
+
+    [Fact, UT("CreateAsync", 'A', "", "FriendPayMode = \"HALF\"", "400", "friendPayMode chỉ nhận: SELF (mỗi người tự trả) hoặc PAYER (chủ kèo trả hộ).")]
+    public async Task CreateAsync_08() { var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var f = await User(); var sl = await Slot(c, Hour(72)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, FriendIds = new() { f.Id }, FriendPayMode = "HALF" }), 400, "friendPayMode"); }
+
+    [Fact, UT("CreateAsync", 'A', "", "CourtSlotId không tồn tại", "404", "Không tìm thấy ca sân.")]
+    public async Task CreateAsync_09() { var h = await User(balance: 1_000_000); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = Guid.NewGuid(), SlotsNeeded = 2 }), 404); }
+
+    [Fact, UT("CreateAsync", 'B', "", "SideSize = 16", "400", "Số người mỗi bên phải từ 1 đến 15.")]
+    public async Task CreateAsync_10() { var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, SideSize = 16 }), 400, "1 đến 15"); }
+
+    [Fact, UT("CreateAsync", 'A', "Host ví 0đ", "Kèo hợp lệ (phải trả tiền sân)", "400", "Số dư không đủ ...")]
+    public async Task CreateAsync_11() { var (_, _, c, _) = await Venue(); var h = await User(balance: 0); var sl = await Slot(c, Hour(72)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2 }), 400, "Số dư"); }
+
+    // ---------------- SearchAsync / GetDetailAsync / GetMyCardsAsync / GetJoinedCardsAsync
+    [Fact, UT("SearchAsync", 'N', "Có kèo đang mở của người khác", "Không lọc, viewer khác host", "200 + có kèo đó", "Success")]
+    public async Task SearchAsync_01() { var (_, card, sl) = await Card(); var v = await User(); var r = await S.SearchAsync(new() { Keyword = sl.Id.ToString("N") }, v.Id); Is(r, 200); Assert.Contains(r.Data!.Items, x => x.Id == card); }
+
+    [Fact, UT("SearchAsync", 'N', "Host xem danh sách kèo", "viewerId = host", "200, không hiện kèo của chính mình")]
+    public async Task SearchAsync_02() { var (h, card, sl) = await Card(); var r = await S.SearchAsync(new() { Keyword = sl.Id.ToString("N") }, h.Id); Assert.DoesNotContain(r.Data!.Items, x => x.Id == card); }
+
+    [Fact, UT("SearchAsync", 'N', "Có kèo 50.000đ / người", "MaxPricePerPerson = 40.000", "200, không có kèo 50.000đ")]
+    public async Task SearchAsync_03() { var (_, card, sl) = await Card(); var r = await S.SearchAsync(new() { Keyword = sl.Id.ToString("N"), MaxPricePerPerson = 40_000 }); Assert.DoesNotContain(r.Data!.Items, x => x.Id == card); }
+
+    [Fact, UT("SearchAsync", 'A', "", "RadiusKm = 5, không có lat/lng", "400", "Lọc theo bán kính cần truyền vị trí lat/lng")]
+    public async Task SearchAsync_04() => Is(await S.SearchAsync(new() { RadiusKm = 5 }), 400);
+
+    [Fact, UT("SearchAsync", 'A', "", "SortBy = \"x\"", "400", "sortBy chỉ nhận: ...")]
+    public async Task SearchAsync_05() => Is(await S.SearchAsync(new() { SortBy = "x" }), 400);
+
+    [Fact, UT("GetDetailAsync", 'N', "Kèo tồn tại", "cardId", "200 + chi tiết kèo, người tham gia, phe")]
+    public async Task GetDetailAsync_01() { var (_, card, _) = await Card(); Is(await S.GetDetailAsync(card, null), 200); }
+
+    [Fact, UT("GetDetailAsync", 'A', "", "cardId không tồn tại", "404", "Không tìm thấy kèo.")]
+    public async Task GetDetailAsync_02() => Is(await S.GetDetailAsync(Guid.NewGuid(), null), 404);
+
+    [Fact, UT("GetMyCardsAsync", 'N', "Host có 1 kèo", "status = null", "200 + 1 kèo", "Success")]
+    public async Task GetMyCardsAsync_01() { var (h, _, _) = await Card(); Assert.Single((await S.GetMyCardsAsync(h.Id, null)).Data!); }
+
+    [Fact, UT("GetMyCardsAsync", 'B', "Người chơi chưa tạo kèo", "status = null", "200 + rỗng", "Bạn chưa tạo kèo nào")]
+    public async Task GetMyCardsAsync_02() { var u = await User(); Is(await S.GetMyCardsAsync(u.Id, null), 200, "chưa tạo kèo"); }
+
+    [Fact, UT("GetMyCardsAsync", 'A', "", "status = \"X\"", "400", "status chỉ nhận: ...")]
+    public async Task GetMyCardsAsync_03() { var u = await User(); Is(await S.GetMyCardsAsync(u.Id, "X"), 400); }
+
+    [Fact, UT("GetJoinedCardsAsync", 'N', "Người chơi đã vào 1 kèo", "status = ACCEPTED", "200 + 1 kèo", "Success")]
+    public async Task GetJoinedCardsAsync_01() { var (_, card, _) = await Card(); var p = await Joined(card); Assert.Single((await S.GetJoinedCardsAsync(p.Id, "ACCEPTED")).Data!); }
+
+    [Fact, UT("GetJoinedCardsAsync", 'A', "", "status = \"JOINED\"", "400", "status chỉ nhận: PENDING, ACCEPTED, INVITED, DECLINED, REJECTED, LEFT, REMOVED, CANCELLED.")]
+    public async Task GetJoinedCardsAsync_02() { var u = await User(); Is(await S.GetJoinedCardsAsync(u.Id, "JOINED"), 400); }
+
+    [Fact, UT("GetJoinedCardsAsync", 'B', "Người chơi chưa vào kèo nào", "status = null", "200 + rỗng", "Bạn chưa tham gia kèo nào")]
+    public async Task GetJoinedCardsAsync_03() { var u = await User(); Is(await S.GetJoinedCardsAsync(u.Id, null), 200, "chưa tham gia"); }
+
+    // ---------------- UpdateAsync
+    [Fact, UT("UpdateAsync", 'N', "Kèo chưa có ai tham gia", "Description, SkillLevelTag", "200", "Cập nhật kèo thành công.")]
+    public async Task UpdateAsync_01() { var (h, card, _) = await Card(); Is(await S.UpdateAsync(h.Id, card, new() { Description = "Mới", SkillLevelTag = "INTERMEDIATE" }), 200); }
+
+    [Fact, UT("UpdateAsync", 'A', "Kèo của người khác", "Description", "403", "Chỉ chủ kèo mới có quyền sửa kèo.")]
+    public async Task UpdateAsync_02() { var (_, card, _) = await Card(); var x = await User(); Is(await S.UpdateAsync(x.Id, card, new() { Description = "x" }), 403); }
+
+    [Fact, UT("UpdateAsync", 'A', "Kèo tồn tại", "Không truyền trường nào", "400", "Vui lòng nhập thông tin cần sửa.")]
+    public async Task UpdateAsync_03() { var (h, card, _) = await Card(); Is(await S.UpdateAsync(h.Id, card, new()), 400, "thông tin cần sửa"); }
+
+    [Fact, UT("UpdateAsync", 'A', "Kèo đã chốt (trong 48 giờ trước giờ chơi)", "TotalSlots = 5", "400", "Kèo đã chốt, không thể đổi số người.")]
+    public async Task UpdateAsync_04() { var (h, card, sl) = await Card(); await Move(sl.Id, 30, 31); Is(await S.UpdateAsync(h.Id, card, new() { TotalSlots = 5 }), 400, "đã chốt"); }
+
+    [Fact, UT("UpdateAsync", 'A', "Kèo đã bị hủy", "Description", "400", "Kèo đã bị hủy.")]
+    public async Task UpdateAsync_05() { var (h, card, _) = await Card(); await S.CancelAsync(h.Id, card, null); Is(await S.UpdateAsync(h.Id, card, new() { Description = "x" }), 400, "đã bị hủy"); }
+
+    [Fact, UT("UpdateAsync", 'A', "", "cardId không tồn tại", "404", "Không tìm thấy kèo.")]
+    public async Task UpdateAsync_06() { var h = await User(); Is(await S.UpdateAsync(h.Id, Guid.NewGuid(), new() { Description = "x" }), 404); }
+
+    // ---------------- CancelAsync
+    [Fact, UT("CancelAsync", 'N', "Kèo chưa chốt, 1 người đã vào (đã trả 50.000đ)", "Host hủy kèo", "200; hoàn 50.000đ cho người chơi, hoàn tiền sân cho host", "Đã hủy kèo")]
+    public async Task CancelAsync_01() { var (h, card, _) = await Card(); var p = await Joined(card); Is(await S.CancelAsync(h.Id, card, new() { Reason = "Thời tiết xấu" }), 200, "Đã hủy kèo"); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id)); Assert.Equal(1_000_000m, (await WalletOf(h.Id))[0]); }
+
+    [Fact, UT("CancelAsync", 'A', "Kèo đã chốt (trong 48 giờ)", "Host hủy trực tiếp", "400", "Kèo đã chốt từ ... Muốn hủy, hãy gửi yêu cầu hủy để mọi người bỏ phiếu")]
+    public async Task CancelAsync_02() { var (h, card, sl) = await Card(); await Move(sl.Id, 30, 31); Is(await S.CancelAsync(h.Id, card, null), 400, "đã chốt"); }
+
+    [Fact, UT("CancelAsync", 'A', "Kèo của người khác", "Hủy kèo", "403", "Chỉ chủ kèo mới có quyền hủy kèo.")]
+    public async Task CancelAsync_03() { var (_, card, _) = await Card(); var x = await User(); Is(await S.CancelAsync(x.Id, card, null), 403); }
+
+    [Fact, UT("CancelAsync", 'A', "Kèo đã hủy", "Hủy lần 2", "400", "Kèo đã bị hủy trước đó.")]
+    public async Task CancelAsync_04() { var (h, card, _) = await Card(); await S.CancelAsync(h.Id, card, null); Is(await S.CancelAsync(h.Id, card, null), 400, "trước đó"); }
+
+    [Fact, UT("CancelAsync", 'A', "", "cardId không tồn tại", "404", "Không tìm thấy kèo.")]
+    public async Task CancelAsync_05() { var h = await User(); Is(await S.CancelAsync(h.Id, Guid.NewGuid(), null), 404); }
+
+    // ---------------- ClaimSlotAsync
+    [Fact, UT("ClaimSlotAsync", 'N', "Kèo mở, không cần duyệt, người chơi ví 500.000đ", "Nhận 1 suất", "200; người chơi ACCEPTED, giữ 50.000đ (escrow)", "Tham gia kèo thành công")]
+    public async Task ClaimSlotAsync_01() { var (_, card, _) = await Card(); var p = await Joined(card); Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(p.Id)); }
+
+    [Fact, UT("ClaimSlotAsync", 'N', "Kèo bật duyệt thành viên", "Nhận 1 suất", "200; yêu cầu PENDING chờ duyệt, chưa tạm giữ tiền", "Đã gửi yêu cầu tham gia, vui lòng chờ chủ kèo duyệt. Tiền chỉ bị tạm giữ khi được duyệt.")]
+    public async Task ClaimSlotAsync_02() { var (_, card, _) = await Card(approval: true); var p = await Joined(card); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id)); }
+
+    [Fact, UT("ClaimSlotAsync", 'N', "Kèo cần 2 người, đã có 1", "Người thứ 2 nhận suất", "200; kèo FILLED (đủ người)", "Tham gia kèo thành công")]
+    public async Task ClaimSlotAsync_03() { var (_, card, _) = await Card(); await Joined(card); await Joined(card); Assert.Equal(LfgCardStatus.FILLED, await CardStatus(card)); }
+
+    [Fact, UT("ClaimSlotAsync", 'A', "Kèo đã đủ người", "Người thứ 3 nhận suất", "400", "Kèo đã đủ người.")]
+    public async Task ClaimSlotAsync_04() { var (_, card, _) = await Card(slots: 1); await Joined(card); var x = await User(balance: 500_000); Is(await S.ClaimSlotAsync(x.Id, card), 400, "đủ người"); }
+
+    [Fact, UT("ClaimSlotAsync", 'A', "Kèo mở", "Host tự nhận suất", "400", "Bạn là chủ kèo, không thể tự nhận suất.")]
+    public async Task ClaimSlotAsync_05() { var (h, card, _) = await Card(); Is(await S.ClaimSlotAsync(h.Id, card), 400, "chủ kèo"); }
+
+    [Fact, UT("ClaimSlotAsync", 'A', "Người chơi đã tham gia kèo", "Nhận suất lần 2", "409", "Bạn đã tham gia kèo này.")]
+    public async Task ClaimSlotAsync_06() { var (_, card, _) = await Card(slots: 3); var p = await Joined(card); Is(await S.ClaimSlotAsync(p.Id, card), 409); }
+
+    [Fact, UT("ClaimSlotAsync", 'B', "Người chơi ví 49.999đ, giá suất 50.000đ", "Nhận suất", "400", "Số dư không đủ ...")]
+    public async Task ClaimSlotAsync_07() { var (_, card, _) = await Card(); var p = await User(balance: 49_999); Is(await S.ClaimSlotAsync(p.Id, card), 400, "Số dư"); }
+
+    [Fact, UT("ClaimSlotAsync", 'A', "Người chơi bị cấm nhận suất (claim ban)", "Nhận suất", "403", "Bạn đang bị cấm nhận suất ...")]
+    public async Task ClaimSlotAsync_08()
+    {
+        var (_, card, _) = await Card(); var p = await User(balance: 500_000);
+        await using (var db = Db()) { var a = await db.Accounts.FindAsync(p.Id); a!.IsClaimBanned = true; a.ClaimBanReason = "Bùng kèo"; await db.SaveChangesAsync(); }
+        Is(await S.ClaimSlotAsync(p.Id, card), 403);
+    }
+
+    [Fact, UT("ClaimSlotAsync", 'A', "Kèo mở", "Side = \"C\"", "400", "side chỉ nhận A (cùng phe chủ kèo) hoặc B (đối thủ).")]
+    public async Task ClaimSlotAsync_09() { var (_, card, _) = await Card(); var p = await User(balance: 500_000); Is(await S.ClaimSlotAsync(p.Id, card, new() { Side = "C" }), 400, "side"); }
+
+    [Fact, UT("ClaimSlotAsync", 'A', "Kèo đã bị hủy", "Nhận suất", "400", "Kèo đã bị hủy.")]
+    public async Task ClaimSlotAsync_10() { var (h, card, _) = await Card(); await S.CancelAsync(h.Id, card, null); var p = await User(balance: 500_000); Is(await S.ClaimSlotAsync(p.Id, card), 400, "đã bị hủy"); }
+
+    [Fact, UT("ClaimSlotAsync", 'A', "", "cardId không tồn tại", "404", "Không tìm thấy kèo.")]
+    public async Task ClaimSlotAsync_11() { var p = await User(balance: 500_000); Is(await S.ClaimSlotAsync(p.Id, Guid.NewGuid()), 404); }
+
+    [Fact, UT("ClaimSlotAsync", 'N', "Kèo cần 3 người", "Kéo theo 1 bạn, FriendPayMode = PAYER (trả hộ)", "200; người nhận suất giữ 100.000đ cho 2 người, bạn được mời (INVITED)", "Tham gia kèo thành công")]
+    public async Task ClaimSlotAsync_12() { var (_, card, _) = await Card(slots: 3); var p = await User(balance: 500_000); var f = await User(); Is(await S.ClaimSlotAsync(p.Id, card, new() { FriendIds = new() { f.Id }, FriendPayMode = "PAYER" }), 200); }
+
+    // ---------------- ApproveAsync / RejectAsync
+    [Fact, UT("ApproveAsync", 'N', "Kèo cần duyệt, có 1 yêu cầu PENDING", "Host duyệt", "200; người chơi ACCEPTED, giữ 50.000đ", "Đã duyệt người chơi vào kèo.")]
+    public async Task ApproveAsync_01() { var (h, card, _) = await Card(approval: true); var p = await Joined(card); Is(await S.ApproveAsync(h.Id, card, p.Id), 200, "Đã duyệt"); Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(p.Id)); }
+
+    [Fact, UT("ApproveAsync", 'A', "Có yêu cầu PENDING", "Người duyệt không phải host", "403", "Chỉ chủ kèo mới có quyền duyệt.")]
+    public async Task ApproveAsync_02() { var (_, card, _) = await Card(approval: true); var p = await Joined(card); var x = await User(); Is(await S.ApproveAsync(x.Id, card, p.Id), 403); }
+
+    [Fact, UT("ApproveAsync", 'A', "Không có yêu cầu của người này", "userId lạ", "404", "Không có yêu cầu tham gia đang chờ duyệt của người này.")]
+    public async Task ApproveAsync_03() { var (h, card, _) = await Card(approval: true); Is(await S.ApproveAsync(h.Id, card, Guid.NewGuid()), 404); }
+
+    [Fact, UT("ApproveAsync", 'A', "Người xin vào đã tiêu hết tiền sau khi gửi yêu cầu", "Host duyệt", "400", "Không thể duyệt vì người chơi không đủ tiền.")]
+    public async Task ApproveAsync_04()
+    {
+        var (h, card, _) = await Card(approval: true); var p = await Joined(card);
+        await using (var db = Db()) { var w = await db.Wallets.FirstAsync(x => x.UserId == p.Id); w.Balance = 0; await db.SaveChangesAsync(); }
+        Is(await S.ApproveAsync(h.Id, card, p.Id), 400, "không đủ tiền");
+    }
+
+    [Fact, UT("ApproveAsync", 'A', "Kèo đã hủy", "Host duyệt", "400", "Kèo đã bị hủy.")]
+    public async Task ApproveAsync_05() { var (h, card, _) = await Card(approval: true); var p = await Joined(card); await S.CancelAsync(h.Id, card, null); Is(await S.ApproveAsync(h.Id, card, p.Id), 400); }
+
+    [Fact, UT("RejectAsync", 'N', "Có yêu cầu PENDING", "Host từ chối", "200; yêu cầu REJECTED", "Đã từ chối")]
+    public async Task RejectAsync_01() { var (h, card, _) = await Card(approval: true); var p = await Joined(card); Is(await S.RejectAsync(h.Id, card, p.Id), 200); }
+
+    [Fact, UT("RejectAsync", 'A', "Có yêu cầu PENDING", "Người từ chối không phải host", "403", "Chỉ chủ kèo mới có quyền từ chối.")]
+    public async Task RejectAsync_02() { var (_, card, _) = await Card(approval: true); var p = await Joined(card); var x = await User(); Is(await S.RejectAsync(x.Id, card, p.Id), 403); }
+
+    [Fact, UT("RejectAsync", 'A', "Không có yêu cầu của người này", "userId lạ", "404", "Không có yêu cầu tham gia đang chờ duyệt của người này.")]
+    public async Task RejectAsync_03() { var (h, card, _) = await Card(approval: true); Is(await S.RejectAsync(h.Id, card, Guid.NewGuid()), 404); }
+
+    [Fact, UT("RejectAsync", 'A', "", "cardId không tồn tại", "404", "Không tìm thấy kèo.")]
+    public async Task RejectAsync_04() { var h = await User(); Is(await S.RejectAsync(h.Id, Guid.NewGuid(), Guid.NewGuid()), 404); }
+
+    // ---------------- AcceptInvitationAsync / DeclineInvitationAsync (bạn được kéo theo)
+    async Task<(Guid card, Account leader, Account friend)> Invited()
+    {
+        var (_, card, _) = await Card(slots: 3); var p = await User(balance: 500_000); var f = await User(balance: 500_000);
+        Is(await S.ClaimSlotAsync(p.Id, card, new() { FriendIds = new() { f.Id }, FriendPayMode = "SELF" }), 200);
+        return (card, p, f);
+    }
+
+    [Fact, UT("AcceptInvitationAsync", 'N', "Được bạn kéo vào kèo (tự trả)", "Xác nhận lời mời", "200; ACCEPTED, giữ 50.000đ", "Đã xác nhận tham gia kèo")]
+    public async Task AcceptInvitationAsync_01() { var (card, _, f) = await Invited(); Is(await S.AcceptInvitationAsync(f.Id, card), 200); Assert.Equal(50_000, (await WalletOf(f.Id))[1]); }
+
+    [Fact, UT("AcceptInvitationAsync", 'A', "Không có lời mời", "Xác nhận", "404", "Bạn không có lời mời đang chờ xác nhận trong kèo này.")]
+    public async Task AcceptInvitationAsync_02() { var (_, card, _) = await Card(); var x = await User(); Is(await S.AcceptInvitationAsync(x.Id, card), 404); }
+
+    [Fact, UT("AcceptInvitationAsync", 'B', "Được mời nhưng ví 0đ", "Xác nhận", "400", "Số dư không đủ ...")]
+    public async Task AcceptInvitationAsync_03()
+    {
+        var (card, _, f) = await Invited();
+        await using (var db = Db()) { var w = await db.Wallets.FirstAsync(x => x.UserId == f.Id); w.Balance = 0; await db.SaveChangesAsync(); }
+        Is(await S.AcceptInvitationAsync(f.Id, card), 400);
+    }
+
+    [Fact, UT("AcceptInvitationAsync", 'A', "Kèo đã bị hủy", "Xác nhận", "400", "Kèo đã bị hủy.")]
+    public async Task AcceptInvitationAsync_04() { var (card, _, f) = await Invited(); var h = (await Db().LfgCards.FindAsync(card))!.HostId; await S.CancelAsync(h, card, null); Is(await S.AcceptInvitationAsync(f.Id, card), 400); }
+
+    [Fact, UT("DeclineInvitationAsync", 'N', "Có lời mời đang chờ", "Từ chối", "200", "Đã từ chối lời mời vào kèo.")]
+    public async Task DeclineInvitationAsync_01() { var (card, _, f) = await Invited(); Is(await S.DeclineInvitationAsync(f.Id, card), 200, "Đã từ chối"); }
+
+    [Fact, UT("DeclineInvitationAsync", 'A', "Không có lời mời", "Từ chối", "404", "Bạn không có lời mời đang chờ xác nhận trong kèo này.")]
+    public async Task DeclineInvitationAsync_02() { var (_, card, _) = await Card(); var x = await User(); Is(await S.DeclineInvitationAsync(x.Id, card), 404); }
+
+    [Fact, UT("DeclineInvitationAsync", 'A', "", "cardId không tồn tại", "404", "Không tìm thấy kèo.")]
+    public async Task DeclineInvitationAsync_03() { var x = await User(); Is(await S.DeclineInvitationAsync(x.Id, Guid.NewGuid()), 404); }
+
+    // ---------------- RemoveGroupMemberAsync / RemoveParticipantAsync
+    [Fact, UT("RemoveGroupMemberAsync", 'N', "Người dẫn nhóm kéo theo 1 bạn (đang được mời)", "Người dẫn bỏ bạn khỏi nhóm", "200", "Đã bỏ")]
+    public async Task RemoveGroupMemberAsync_01() { var (card, leader, f) = await Invited(); Is(await S.RemoveGroupMemberAsync(leader.Id, card, f.Id), 200); }
+
+    [Fact, UT("RemoveGroupMemberAsync", 'A', "Bạn không do mình mời", "Người chơi khác bỏ người đó", "403", "Bạn chỉ được bỏ những người do chính bạn mời đi cùng.")]
+    public async Task RemoveGroupMemberAsync_02() { var (card, _, f) = await Invited(); var x = await Joined(card); Is(await S.RemoveGroupMemberAsync(x.Id, card, f.Id), 403); }
+
+    [Fact, UT("RemoveGroupMemberAsync", 'A', "", "cardId không tồn tại", "404", "Không tìm thấy kèo.")]
+    public async Task RemoveGroupMemberAsync_03() { var x = await User(); Is(await S.RemoveGroupMemberAsync(x.Id, Guid.NewGuid(), Guid.NewGuid()), 404); }
+
+    [Fact, UT("RemoveParticipantAsync", 'N', "Kèo chưa chốt, 1 người đã vào", "Host loại người chơi", "200; hoàn 50.000đ cho người bị loại", "Đã loại người chơi")]
+    public async Task RemoveParticipantAsync_01() { var (h, card, _) = await Card(); var p = await Joined(card); Is(await S.RemoveParticipantAsync(h.Id, card, p.Id), 200); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id)); }
+
+    [Fact, UT("RemoveParticipantAsync", 'A', "Kèo đã chốt (trong 48 giờ)", "Host loại người chơi", "400", "Kèo đã chốt (trong 48 giờ trước giờ chơi), không thể loại người chơi.")]
+    public async Task RemoveParticipantAsync_02() { var (h, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, 30, 31); Is(await S.RemoveParticipantAsync(h.Id, card, p.Id), 400, "đã chốt"); }
+
+    [Fact, UT("RemoveParticipantAsync", 'A', "1 người đã vào", "Người loại không phải host", "403", "Chỉ chủ kèo mới có quyền loại người chơi.")]
+    public async Task RemoveParticipantAsync_03() { var (_, card, _) = await Card(); var p = await Joined(card); var x = await User(); Is(await S.RemoveParticipantAsync(x.Id, card, p.Id), 403); }
+
+    [Fact, UT("RemoveParticipantAsync", 'A', "Người này không có trong kèo", "userId lạ", "404", "Người này không có trong kèo.")]
+    public async Task RemoveParticipantAsync_04() { var (h, card, _) = await Card(); Is(await S.RemoveParticipantAsync(h.Id, card, Guid.NewGuid()), 404); }
+
+    // ---------------- LeaveAsync
+    [Fact, UT("LeaveAsync", 'N', "Kèo chưa chốt, người chơi đã vào", "Rời kèo", "200; hoàn 50.000đ", "Đã hủy suất")]
+    public async Task LeaveAsync_01() { var (_, card, _) = await Card(); var p = await Joined(card); Is(await S.LeaveAsync(p.Id, card, "Bận"), 200); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id)); }
+
+    [Fact, UT("LeaveAsync", 'N', "Kèo cần duyệt, yêu cầu đang PENDING", "Rút yêu cầu", "200", "Đã hủy yêu cầu tham gia kèo.")]
+    public async Task LeaveAsync_02() { var (_, card, _) = await Card(approval: true); var p = await Joined(card); Is(await S.LeaveAsync(p.Id, card), 200, "Đã hủy yêu cầu"); }
+
+    [Fact, UT("LeaveAsync", 'N', "Kèo đã chốt (còn 30 giờ)", "Rời kèo, reason hợp lệ", "200; không hoàn tiền, tiền chuyển cho host", "Đã hủy suất. Kèo đã chốt nên tiền không được hoàn.")]
+    public async Task LeaveAsync_03() { var (_, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, 30, 31); Is(await S.LeaveAsync(p.Id, card, "Ốm"), 200, "không được hoàn"); Assert.Equal(new[] { 450_000m, 0m }, await WalletOf(p.Id)); }
+
+    [Fact, UT("LeaveAsync", 'B', "Kèo đã chốt, còn 10 giờ (< 24 giờ)", "Rời kèo", "200; không hoàn tiền, trừ điểm Fair Play (hủy muộn)", "Bị trừ ... điểm Fair Play vì hủy trong vòng 24 giờ trước giờ chơi.")]
+    public async Task LeaveAsync_04() { var (_, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, 10, 11); Is(await S.LeaveAsync(p.Id, card, "Ốm"), 200, "Fair Play"); }
+
+    [Fact, UT("LeaveAsync", 'A', "Host của kèo", "Rời kèo", "400", "Chủ kèo không thể rời kèo.")]
+    public async Task LeaveAsync_05() { var (h, card, _) = await Card(); Is(await S.LeaveAsync(h.Id, card, "x"), 400, "Chủ kèo"); }
+
+    [Fact, UT("LeaveAsync", 'A', "Người không tham gia kèo", "Rời kèo", "404", "Bạn không tham gia kèo này.")]
+    public async Task LeaveAsync_06() { var (_, card, _) = await Card(); var x = await User(); Is(await S.LeaveAsync(x.Id, card, "x"), 404); }
+
+    [Fact, UT("LeaveAsync", 'A', "Kèo đã chốt", "Không nhập lý do", "400", "Vui lòng nhập lý do ...")]
+    public async Task LeaveAsync_07() { var (_, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, 30, 31); Is(await S.LeaveAsync(p.Id, card, null), 400); }
+
+    // ---------------- GetCancelReasons / CreateCancelRequestAsync / GetCancelRequestAsync / VoteCancelRequestAsync / ExpireCancelRequestsAsync
+    [Fact, UT("GetCancelReasons", 'N', "", "", "200 + danh sách lý do hủy kèo mẫu", "Success")]
+    public void GetCancelReasons_01() { var r = S.GetCancelReasons(); Assert.Equal(200, r.StatusCode); Assert.NotEmpty(r.Data!); }
+
+    async Task<(Account host, Guid card, Account member, Guid slot)> Locked()
+    {
+        var (h, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, 30, 31);
+        return (h, card, p, sl.Id);
+    }
+
+    [Fact, UT("CreateCancelRequestAsync", 'N', "Kèo đã chốt, có 1 thành viên", "Reason = \"Sân hỏng đèn\"", "201; yêu cầu PENDING, thông báo thành viên", "Đã gửi yêu cầu hủy")]
+    public async Task CreateCancelRequestAsync_01() { var (h, card, _, _) = await Locked(); var r = await S.CreateCancelRequestAsync(h.Id, card, new() { Reason = "Sân hỏng đèn" }); Assert.True(r.StatusCode is 200 or 201, r.Message); }
+
+    [Fact, UT("CreateCancelRequestAsync", 'A', "Kèo chưa chốt", "Gửi yêu cầu hủy", "400", "Kèo chưa chốt, bạn có thể tự hủy kèo")]
+    public async Task CreateCancelRequestAsync_02() { var (h, card, _) = await Card(); Is(await S.CreateCancelRequestAsync(h.Id, card, new() { Reason = "Bận" }), 400, "chưa chốt"); }
+
+    [Fact, UT("CreateCancelRequestAsync", 'A', "Đã có yêu cầu hủy đang bỏ phiếu", "Gửi thêm", "409", "Kèo đang có yêu cầu hủy chờ mọi người bỏ phiếu.")]
+    public async Task CreateCancelRequestAsync_03() { var (h, card, _, _) = await Locked(); await S.CreateCancelRequestAsync(h.Id, card, new() { Reason = "Bận" }); Is(await S.CreateCancelRequestAsync(h.Id, card, new() { Reason = "Bận" }), 409); }
+
+    [Fact, UT("CreateCancelRequestAsync", 'A', "Kèo đã chốt", "Người gửi không phải host", "403", "Chỉ chủ kèo mới gửi được yêu cầu hủy kèo.")]
+    public async Task CreateCancelRequestAsync_04() { var (_, card, p, _) = await Locked(); Is(await S.CreateCancelRequestAsync(p.Id, card, new() { Reason = "Bận" }), 403); }
+
+    [Fact, UT("CreateCancelRequestAsync", 'A', "Kèo đã chốt", "Reason rỗng", "400", "Vui lòng nhập lý do ...")]
+    public async Task CreateCancelRequestAsync_05() { var (h, card, _, _) = await Locked(); Is(await S.CreateCancelRequestAsync(h.Id, card, new() { Reason = "" }), 400); }
+
+    [Fact, UT("GetCancelRequestAsync", 'N', "Có yêu cầu hủy đang bỏ phiếu", "Thành viên xem", "200 + yêu cầu, số phiếu", "Success")]
+    public async Task GetCancelRequestAsync_01() { var (h, card, p, _) = await Locked(); await S.CreateCancelRequestAsync(h.Id, card, new() { Reason = "Bận" }); Is(await S.GetCancelRequestAsync(p.Id, card), 200, "Success"); }
+
+    [Fact, UT("GetCancelRequestAsync", 'B', "Kèo chưa có yêu cầu hủy", "Thành viên xem", "200, Data = null", "Kèo chưa có yêu cầu hủy")]
+    public async Task GetCancelRequestAsync_02() { var (_, card, p, _) = await Locked(); Is(await S.GetCancelRequestAsync(p.Id, card), 200, "chưa có yêu cầu"); }
+
+    [Fact, UT("GetCancelRequestAsync", 'A', "Người ngoài kèo", "Xem yêu cầu hủy", "403", "Bạn không tham gia kèo này.")]
+    public async Task GetCancelRequestAsync_03() { var (_, card, _, _) = await Locked(); var x = await User(); Is(await S.GetCancelRequestAsync(x.Id, card), 403); }
+
+    async Task<(Account host, Guid card, Account member, Guid req)> Voting()
+    {
+        var (h, card, p, _) = await Locked();
+        var r = await S.CreateCancelRequestAsync(h.Id, card, new() { Reason = "Sân hỏng đèn" });
+        return (h, card, p, r.Data!.Id);
+    }
+
+    [Fact, UT("VoteCancelRequestAsync", 'N', "Yêu cầu hủy, 1 thành viên (còn > 24 giờ)", "Thành viên đồng ý", "200; mọi người đồng ý → kèo CANCELLED, hoàn tiền thành viên")]
+    public async Task VoteCancelRequestAsync_01() { var (_, card, p, req) = await Voting(); Is(await S.VoteCancelRequestAsync(p.Id, card, req, new() { Approve = true }), 200); Assert.Equal(LfgCardStatus.CANCELLED, await CardStatus(card)); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id)); }
+
+    [Fact, UT("VoteCancelRequestAsync", 'N', "Yêu cầu hủy đang bỏ phiếu", "Thành viên không đồng ý", "200; yêu cầu REJECTED, kèo vẫn diễn ra")]
+    public async Task VoteCancelRequestAsync_02() { var (_, card, p, req) = await Voting(); Is(await S.VoteCancelRequestAsync(p.Id, card, req, new() { Approve = false, Note = "Vẫn đá" }), 200); Assert.NotEqual(LfgCardStatus.CANCELLED, await CardStatus(card)); }
+
+    [Fact, UT("VoteCancelRequestAsync", 'A', "Đã bỏ phiếu", "Bỏ phiếu lần 2", "400 / 409", "Yêu cầu hủy đã kết thúc bỏ phiếu / Bạn đã bỏ phiếu cho yêu cầu này.")]
+    public async Task VoteCancelRequestAsync_03() { var (_, card, p, req) = await Voting(); await S.VoteCancelRequestAsync(p.Id, card, req, new() { Approve = false }); var r = await S.VoteCancelRequestAsync(p.Id, card, req, new() { Approve = false }); Assert.True(r.StatusCode is 400 or 409, r.Message); }
+
+    [Fact, UT("VoteCancelRequestAsync", 'A', "Yêu cầu hủy đang bỏ phiếu", "Người ngoài kèo bỏ phiếu", "403", "Chỉ người đã vào kèo mới được bỏ phiếu.")]
+    public async Task VoteCancelRequestAsync_04() { var (_, card, _, req) = await Voting(); var x = await User(); Is(await S.VoteCancelRequestAsync(x.Id, card, req, new() { Approve = true }), 403); }
+
+    [Fact, UT("VoteCancelRequestAsync", 'B', "Yêu cầu hủy đang bỏ phiếu", "Note 501 ký tự", "400", "Ghi chú tối đa 500 ký tự.")]
+    public async Task VoteCancelRequestAsync_05() { var (_, card, p, req) = await Voting(); Is(await S.VoteCancelRequestAsync(p.Id, card, req, new() { Approve = true, Note = new string('n', 501) }), 400, "500"); }
+
+    [Fact, UT("VoteCancelRequestAsync", 'A', "", "requestId không tồn tại", "404", "Không tìm thấy yêu cầu hủy.")]
+    public async Task VoteCancelRequestAsync_06() { var (_, card, p, _) = await Locked(); Is(await S.VoteCancelRequestAsync(p.Id, card, Guid.NewGuid(), new() { Approve = true }), 404); }
+
+    [Fact, UT("ExpireCancelRequestsAsync", 'N', "Yêu cầu hủy đã quá hạn bỏ phiếu", "now = 2 ngày sau", "Số yêu cầu hết hạn >= 1")]
+    public async Task ExpireCancelRequestsAsync_01() { await Voting(); Assert.True(await S.ExpireCancelRequestsAsync(Now.AddDays(2)) >= 1); }
+
+    [Fact, UT("ExpireCancelRequestsAsync", 'B', "Yêu cầu hủy còn hạn", "now", "Yêu cầu vẫn PENDING")]
+    public async Task ExpireCancelRequestsAsync_02() { var (_, card, p, _) = await Voting(); await S.ExpireCancelRequestsAsync(Now); Is(await S.GetCancelRequestAsync(p.Id, card), 200); }
+
+    // ---------------- GetQrTicketAsync
+    [Fact, UT("GetQrTicketAsync", 'N', "Người chơi đã ACCEPTED", "cardId", "200 + vé QR của người chơi")]
+    public async Task GetQrTicketAsync_01() { var (_, card, _) = await Card(); var p = await Joined(card); Is(await S.GetQrTicketAsync(p.Id, card), 200); }
+
+    [Fact, UT("GetQrTicketAsync", 'A', "Host của kèo", "cardId", "400", "Chủ kèo dùng vé của đơn đặt sân")]
+    public async Task GetQrTicketAsync_02() { var (h, card, _) = await Card(); Is(await S.GetQrTicketAsync(h.Id, card), 400, "Chủ kèo"); }
+
+    [Fact, UT("GetQrTicketAsync", 'A', "Kèo đã bị hủy", "cardId", "400", "Kèo đã bị hủy.")]
+    public async Task GetQrTicketAsync_03() { var (h, card, _) = await Card(); var p = await Joined(card); await S.CancelAsync(h.Id, card, null); Is(await S.GetQrTicketAsync(p.Id, card), 400); }
+
+    [Fact, UT("GetQrTicketAsync", 'A', "", "cardId không tồn tại", "404", "Không tìm thấy kèo.")]
+    public async Task GetQrTicketAsync_04() { var x = await User(); Is(await S.GetQrTicketAsync(x.Id, Guid.NewGuid()), 404); }
+}
+
+public class LfgSettlementServiceTests(DbFixture fx) : LfgBase(fx)
+{
+    [Fact, UT("ReleaseDueAsync", 'N', "Kèo đã chơi xong, 1 người ACCEPTED giữ 50.000đ", "now", "Giải ngân >= 1; tiền giữ của người chơi chuyển cho host")]
+    public async Task ReleaseDueAsync_01()
+    {
+        var (h, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, -3, -2);
+        var before = (await WalletOf(h.Id))[0];
+        Assert.True(await Svc<ILfgSettlementService>().ReleaseDueAsync(Now) >= 1);
+        Assert.Equal(0, (await WalletOf(p.Id))[1]);
+        Assert.True((await WalletOf(h.Id))[0] > before);
+    }
+
+    [Fact, UT("ReleaseDueAsync", 'B', "Kèo chưa diễn ra", "now", "Không giải ngân; tiền vẫn giữ")]
+    public async Task ReleaseDueAsync_02() { var (_, card, _) = await Card(); var p = await Joined(card); await Svc<ILfgSettlementService>().ReleaseDueAsync(Now); Assert.Equal(50_000, (await WalletOf(p.Id))[1]); }
+}
+
+public partial class BookingSettlementServiceTests
+{
+    [Fact, UT("ExpireUnfilledLfgAsync", 'N', "Kèo còn thiếu người khi đã tới mốc chốt (48 giờ trước giờ chơi)", "now", "Kèo tự hủy, hoàn 100% cho người tham gia và host")]
+    public async Task ExpireUnfilledLfgAsync_01()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72));
+        var card = (await Svc<ILfgService>().CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 3 })).Data!.Id;
+        var p = await User(balance: 500_000); Is(await Svc<ILfgService>().ClaimSlotAsync(p.Id, card), 200);
+        await using (var db = Db()) { var s = await db.CourtSlots.FindAsync(sl.Id); s!.StartTime = Now.AddHours(40); s.EndTime = Now.AddHours(41); await db.SaveChangesAsync(); }
+        Assert.True(await S.ExpireUnfilledLfgAsync(Now) >= 1);
+        await using var db2 = Db();
+        Assert.Equal(LfgCardStatus.CANCELLED, (await db2.LfgCards.FindAsync(card))!.Status);
+        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
+    }
+
+    [Fact, UT("ExpireUnfilledLfgAsync", 'B', "Kèo thiếu người nhưng còn > 48 giờ", "now", "Kèo vẫn mở")]
+    public async Task ExpireUnfilledLfgAsync_02()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72));
+        var card = (await Svc<ILfgService>().CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 3 })).Data!.Id;
+        await S.ExpireUnfilledLfgAsync(Now);
+        await using var db = Db();
+        Assert.Equal(LfgCardStatus.PENDING, (await db.LfgCards.FindAsync(card))!.Status);
+    }
+}
+
+public class AdminLfgServiceTests(DbFixture fx) : LfgBase(fx)
+{
+    IAdminLfgService S => Svc<IAdminLfgService>();
+
+    [Fact, UT("GetCardsAsync", 'N', "Có kèo của host X", "HostId = X, Status = open", "200 + kèo của X", "Success")]
+    public async Task GetCardsAsync_01() { var (h, _, _) = await Card(); var r = await S.GetCardsAsync(new() { HostId = h.Id, Status = "open" }); Is(r, 200); Assert.Single(r.Data!.Items); }
+
+    [Fact, UT("GetCardsAsync", 'A', "", "Status = \"done\"", "400", "status chỉ nhận: all, open, filled, cancelled, expired.")]
+    public async Task GetCardsAsync_02() => Is(await S.GetCardsAsync(new() { Status = "done" }), 400);
+
+    [Fact, UT("GetCardsAsync", 'A', "", "FromDate sau ToDate", "400", "Ngày bắt đầu không được lớn hơn ngày kết thúc.")]
+    public async Task GetCardsAsync_03() => Is(await S.GetCardsAsync(new() { FromDate = Now, ToDate = Now.AddDays(-1) }), 400);
+
+    [Fact, UT("GetCardsAsync", 'B', "Người chơi chưa tạo kèo", "HostId = người đó", "200 + rỗng", "Không có kèo nào phù hợp")]
+    public async Task GetCardsAsync_04() { var u = await User(); Is(await S.GetCardsAsync(new() { HostId = u.Id }), 200, "Không có kèo"); }
+
+    [Fact, UT("GetCardDetailAsync", 'N', "Kèo tồn tại", "cardId", "200 + chi tiết, người tham gia, giao dịch")]
+    public async Task GetCardDetailAsync_01() { var (_, card, _) = await Card(); Is(await S.GetCardDetailAsync(card), 200); }
+
+    [Fact, UT("GetCardDetailAsync", 'A', "", "cardId không tồn tại", "404", "Không tìm thấy kèo.")]
+    public async Task GetCardDetailAsync_02() => Is(await S.GetCardDetailAsync(Guid.NewGuid()), 404);
+
+    [Fact, UT("GetStatisticsAsync", 'N', "Có kèo trong hệ thống", "", "200 + số kèo theo trạng thái")]
+    public async Task GetStatisticsAsync_01() { await Card(); Is(await S.GetStatisticsAsync(), 200); }
+
+    [Fact, UT("CancelCardAsync", 'N', "Kèo mở, 1 người đã vào", "Reason, CancelBooking = false", "200; hoàn tiền người tham gia, giữ đơn đặt sân của host", "Đã hủy kèo, hoàn 50,000đ cho 1 người tham gia. Đơn đặt sân của chủ kèo được giữ nguyên.")]
+    public async Task CancelCardAsync_01() { var a = await User("Admin"); var (_, card, _) = await Card(); var p = await Joined(card); Is(await S.CancelCardAsync(a.Id, card, new() { Reason = "Vi phạm" }), 200, "giữ nguyên"); Assert.Equal(500_000, (await WalletOf(p.Id))[0]); }
+
+    [Fact, UT("CancelCardAsync", 'N', "Kèo mở", "CancelBooking = true, hoàn 100%", "200; hủy cả kèo và đơn đặt sân", "Đã hủy kèo và đơn đặt sân.")]
+    public async Task CancelCardAsync_02() { var a = await User("Admin"); var (_, card, _) = await Card(); Is(await S.CancelCardAsync(a.Id, card, new() { Reason = "Vi phạm", CancelBooking = true }), 200, "đơn đặt sân"); }
+
+    [Fact, UT("CancelCardAsync", 'A', "Kèo mở", "Reason rỗng", "400", "Vui lòng nhập lý do hủy kèo.")]
+    public async Task CancelCardAsync_03() { var a = await User("Admin"); var (_, card, _) = await Card(); Is(await S.CancelCardAsync(a.Id, card, new() { Reason = "" }), 400); }
+
+    [Fact, UT("CancelCardAsync", 'B', "Kèo mở", "CancelBooking = true, BookingRefundPercentage = 101", "400", "Tỷ lệ hoàn tiền phải từ 0 đến 100.")]
+    public async Task CancelCardAsync_04() { var a = await User("Admin"); var (_, card, _) = await Card(); Is(await S.CancelCardAsync(a.Id, card, new() { Reason = "x", CancelBooking = true, BookingRefundPercentage = 101 }), 400); }
+
+    [Fact, UT("CancelCardAsync", 'A', "Kèo đã hủy", "Hủy lần 2", "400", "Kèo đã bị hủy trước đó.")]
+    public async Task CancelCardAsync_05() { var a = await User("Admin"); var (h, card, _) = await Card(); await Lfg.CancelAsync(h.Id, card, null); Is(await S.CancelCardAsync(a.Id, card, new() { Reason = "x" }), 400); }
+
+    [Fact, UT("CancelCardAsync", 'A', "", "cardId không tồn tại", "404", "Không tìm thấy kèo.")]
+    public async Task CancelCardAsync_06() { var a = await User("Admin"); Is(await S.CancelCardAsync(a.Id, Guid.NewGuid(), new() { Reason = "x" }), 404); }
+}
+
+public class FairPlayServiceTests(DbFixture fx) : LfgBase(fx)
+{
+    IFairPlayService S => Svc<IFairPlayService>();
+
+    [Fact, UT("GetMyHistoryAsync", 'N', "Người chơi có lịch sử điểm (đã bị Admin điều chỉnh)", "page 1", "200 + điểm hiện tại, lịch sử thay đổi")]
+    public async Task GetMyHistoryAsync_01() { var a = await User("Admin"); var u = await User(fairPlay: 80); await Svc<IAdminFairPlayService>().AdjustAsync(a.Id, u.Id, new() { Delta = 5, Reason = "Thưởng" }); var r = await S.GetMyHistoryAsync(u.Id, 1, 20); Is(r, 200); }
+
+    [Fact, UT("GetMyHistoryAsync", 'A', "", "userId không tồn tại", "404", "Không tìm thấy tài khoản")]
+    public async Task GetMyHistoryAsync_02() => Is(await S.GetMyHistoryAsync(Guid.NewGuid(), 1, 20), 404);
+
+    [Fact, UT("GetPendingRatingsAsync", 'B', "Người chơi chưa chơi trận nào", "userId", "200 + rỗng", "Không có trận nào đang chờ bạn đánh giá")]
+    public async Task GetPendingRatingsAsync_01() { var u = await User(); Is(await S.GetPendingRatingsAsync(u.Id), 200, "Không có trận nào"); }
+
+    [Fact, UT("GetPendingRatingsAsync", 'N', "Hai người cùng check-in một trận vừa kết thúc", "userId host", "200 + 1 trận chờ đánh giá (kèm FacilityId)")]
+    public async Task GetPendingRatingsAsync_02()
+    {
+        var (o, _, c, _) = await Venue(); var h = await User(balance: 500_000); var fr = await User(balance: 500_000); var sl = await Slot(c, Min(20));
+        var bs = Svc<IBookingService>();
+        Is(await bs.CreateBookingAsync(h.Id, new() { CourtSlotId = sl.Id, IsSplitPayment = true, ParticipantIds = new() { fr.Id } }), 201);
+        Guid b; await using (var db = Db()) b = await db.Bookings.Where(x => x.CourtSlotId == sl.Id).Select(x => x.Id).FirstAsync();
+        await bs.JoinBookingAsync(fr.Id, b); Is(await bs.OwnerManualCheckInAsync(o.Id, b, new()), 200);
+        await Move(sl.Id, -2, -1);
+        var r = await S.GetPendingRatingsAsync(h.Id); Is(r, 200); Assert.NotEmpty(r.Data!);
+    }
+
+    [Fact, UT("ProcessDueAsync", 'N', "Có trận đã hết hạn đánh giá", "now", "Số trận được tổng kết điểm >= 0, không lỗi")]
+    public async Task ProcessDueAsync_01() => Assert.True(await S.ProcessDueAsync(Now) >= 0);
+}
+
+public class AdminFairPlayServiceTests(DbFixture fx) : TestBase(fx)
+{
+    IAdminFairPlayService S => Svc<IAdminFairPlayService>();
+
+    [Fact, UT("GetUsersAsync", 'N', "Có người chơi điểm 40", "maxScore = 50, keyword = email", "200 + người chơi đó")]
+    public async Task GetUsersAsync_01() { var u = await User(fairPlay: 40); var r = await S.GetUsersAsync(u.Email, 50, null, null, 1, 20); Is(r, 200); Assert.Single(r.Data!.Items); }
+
+    [Fact, UT("GetUsersAsync", 'N', "Có người bị cấm nhận suất", "claimBlocked = true", "200")]
+    public async Task GetUsersAsync_02() => Is(await S.GetUsersAsync(null, null, true, "score_asc", 1, 20), 200);
+
+    [Fact, UT("GetUserDetailAsync", 'N', "Người chơi tồn tại", "userId", "200 + điểm, lịch sử, đánh giá nhận được")]
+    public async Task GetUserDetailAsync_01() { var u = await User(); Is(await S.GetUserDetailAsync(u.Id), 200); }
+
+    [Fact, UT("GetUserDetailAsync", 'A', "", "userId không tồn tại", "404", "Không tìm thấy tài khoản")]
+    public async Task GetUserDetailAsync_02() => Is(await S.GetUserDetailAsync(Guid.NewGuid()), 404);
+
+    [Fact, UT("GetRatingsAsync", 'N', "", "maxStars = 2, hidden = false", "200 + danh sách đánh giá thấp")]
+    public async Task GetRatingsAsync_01() => Is(await S.GetRatingsAsync(null, 2, false, 1, 20), 200);
+
+    [Fact, UT("AdjustAsync", 'N', "Người chơi điểm 80", "Delta = +10, Reason", "200; điểm 90, ghi lịch sử", "Đã điều chỉnh điểm")]
+    public async Task AdjustAsync_01() { var a = await User("Admin"); var u = await User(fairPlay: 80); var r = await S.AdjustAsync(a.Id, u.Id, new() { Delta = 10, Reason = "Thưởng" }); Is(r, 200); Assert.Equal(90, r.Data!.FairPlayScore); }
+
+    [Fact, UT("AdjustAsync", 'B', "Người chơi điểm 100 (tối đa)", "Delta = +5", "400", "Điểm đã ở mức tối đa, không thể điều chỉnh thêm")]
+    public async Task AdjustAsync_02() { var a = await User("Admin"); var u = await User(fairPlay: 100); Is(await S.AdjustAsync(a.Id, u.Id, new() { Delta = 5, Reason = "x" }), 400, "tối đa"); }
+
+    [Fact, UT("AdjustAsync", 'B', "", "Delta = 0", "400", "Số điểm điều chỉnh phải khác 0")]
+    public async Task AdjustAsync_03() { var a = await User("Admin"); var u = await User(); Is(await S.AdjustAsync(a.Id, u.Id, new() { Delta = 0, Reason = "x" }), 400, "khác 0"); }
+
+    [Fact, UT("AdjustAsync", 'B', "", "Delta = 101", "400", "Mỗi lần chỉ điều chỉnh tối đa 100 điểm")]
+    public async Task AdjustAsync_04() { var a = await User("Admin"); var u = await User(); Is(await S.AdjustAsync(a.Id, u.Id, new() { Delta = 101, Reason = "x" }), 400, "tối đa 100"); }
+
+    [Fact, UT("AdjustAsync", 'A', "", "Reason rỗng", "400", "Vui lòng nhập lý do điều chỉnh")]
+    public async Task AdjustAsync_05() { var a = await User("Admin"); var u = await User(); Is(await S.AdjustAsync(a.Id, u.Id, new() { Delta = -5 }), 400, "lý do"); }
+
+    [Fact, UT("AdjustAsync", 'A', "Tài khoản Admin", "Delta = -5", "400", "Không áp dụng điểm Fair Play cho Quản trị viên")]
+    public async Task AdjustAsync_06() { var a = await User("Admin"); var b = await User("Admin"); Is(await S.AdjustAsync(a.Id, b.Id, new() { Delta = -5, Reason = "x" }), 400, "Quản trị viên"); }
+
+    [Fact, UT("AdjustAsync", 'A', "", "userId không tồn tại", "404", "Không tìm thấy tài khoản")]
+    public async Task AdjustAsync_07() { var a = await User("Admin"); Is(await S.AdjustAsync(a.Id, Guid.NewGuid(), new() { Delta = 5, Reason = "x" }), 404); }
+
+    [Fact, UT("SetClaimBanAsync", 'N', "Người chơi chưa bị cấm", "ban = true, Days = 7, Reason", "200; cấm nhận suất 7 ngày", "Đã cấm")]
+    public async Task SetClaimBanAsync_01() { var a = await User("Admin"); var u = await User(); Is(await S.SetClaimBanAsync(a.Id, u.Id, true, new() { Reason = "Bùng kèo", Days = 7 }), 200); }
+
+    [Fact, UT("SetClaimBanAsync", 'N', "Người chơi đang bị cấm", "ban = false", "200; gỡ cấm", "Đã gỡ")]
+    public async Task SetClaimBanAsync_02() { var a = await User("Admin"); var u = await User(); await S.SetClaimBanAsync(a.Id, u.Id, true, new() { Reason = "x" }); Is(await S.SetClaimBanAsync(a.Id, u.Id, false, null), 200); }
+
+    [Fact, UT("SetClaimBanAsync", 'A', "Người chơi chưa bị cấm", "ban = false", "400", "Tài khoản không bị cấm nhận suất")]
+    public async Task SetClaimBanAsync_03() { var a = await User("Admin"); var u = await User(); Is(await S.SetClaimBanAsync(a.Id, u.Id, false, null), 400, "không bị cấm"); }
+
+    [Fact, UT("SetClaimBanAsync", 'B', "", "ban = true, Days = 366", "400", "Số ngày cấm từ 1 đến 365 (bỏ trống = vô thời hạn)")]
+    public async Task SetClaimBanAsync_04() { var a = await User("Admin"); var u = await User(); Is(await S.SetClaimBanAsync(a.Id, u.Id, true, new() { Reason = "x", Days = 366 }), 400, "365"); }
+
+    [Fact, UT("SetClaimBanAsync", 'A', "", "ban = true, Reason rỗng", "400", "Vui lòng nhập lý do cấm")]
+    public async Task SetClaimBanAsync_05() { var a = await User("Admin"); var u = await User(); Is(await S.SetClaimBanAsync(a.Id, u.Id, true, new() { Reason = "" }), 400); }
+
+    [Fact, UT("SetClaimBanAsync", 'A', "", "userId không tồn tại", "404", "Không tìm thấy tài khoản")]
+    public async Task SetClaimBanAsync_06() { var a = await User("Admin"); Is(await S.SetClaimBanAsync(a.Id, Guid.NewGuid(), true, new() { Reason = "x" }), 404); }
+
+    [Fact, UT("SetRatingHiddenAsync", 'A', "", "ratingId không tồn tại", "404", "Không tìm thấy đánh giá")]
+    public async Task SetRatingHiddenAsync_01() { var a = await User("Admin"); Is(await S.SetRatingHiddenAsync(a.Id, Guid.NewGuid(), true, "x"), 404); }
+
+    async Task<Guid> Rating()
+    {
+        var r = await User(); var e = await User();
+        return (await Add(new SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.FairPlayRating { Id = Guid.NewGuid(), ReviewerId = r.Id, RevieweeId = e.Id, ContextId = Guid.NewGuid(), Score = 1, Comment = "Chửi bậy" })).Id;
+    }
+
+    [Fact, UT("SetRatingHiddenAsync", 'N', "Có đánh giá đang hiển thị", "hidden = true, reason", "200; đánh giá bị ẩn", "Đã ẩn đánh giá")]
+    public async Task SetRatingHiddenAsync_02() { var a = await User("Admin"); var id = await Rating(); Is(await S.SetRatingHiddenAsync(a.Id, id, true, "Ngôn từ không phù hợp"), 200); }
+
+    [Fact, UT("SetRatingHiddenAsync", 'A', "Có đánh giá đang hiển thị", "hidden = true, reason rỗng", "400", "Vui lòng nhập lý do ẩn đánh giá")]
+    public async Task SetRatingHiddenAsync_03() { var a = await User("Admin"); var id = await Rating(); Is(await S.SetRatingHiddenAsync(a.Id, id, true, ""), 400); }
+
+    [Fact, UT("SetRatingHiddenAsync", 'A', "Đánh giá đang hiển thị", "hidden = false", "400", "Đánh giá đang hiển thị")]
+    public async Task SetRatingHiddenAsync_04() { var a = await User("Admin"); var id = await Rating(); Is(await S.SetRatingHiddenAsync(a.Id, id, false, null), 400, "đang hiển thị"); }
+
+    [Fact, UT("GetStatisticsAsync", 'N', "", "", "200 + phân bố điểm, số người bị chặn")]
+    public async Task GetStatisticsAsync_01() => Is(await S.GetStatisticsAsync(), 200);
+
+    [Fact, UT("GetSettingsAsync", 'N', "", "", "200 + điểm tối thiểu nhận suất (mặc định 30)")]
+    public async Task GetSettingsAsync_01() { var r = await S.GetSettingsAsync(); Is(r, 200); Assert.Equal(30, r.Data!.MinClaimScore); }
+
+    [Fact, UT("UpdateSettingsAsync", 'N', "", "MinClaimScore = 40", "200; điểm tối thiểu 40", "Đã cập nhật")]
+    public async Task UpdateSettingsAsync_01() { var a = await User("Admin"); Is(await S.UpdateSettingsAsync(a.Id, new() { MinClaimScore = 40 }), 200); await S.UpdateSettingsAsync(a.Id, new() { MinClaimScore = 30 }); }
+
+    [Fact, UT("UpdateSettingsAsync", 'B', "", "MinClaimScore = 101", "400", "Điểm tối thiểu phải từ 0 đến 100 (0 = không chặn)")]
+    public async Task UpdateSettingsAsync_02() { var a = await User("Admin"); Is(await S.UpdateSettingsAsync(a.Id, new() { MinClaimScore = 101 }), 400); }
+}
