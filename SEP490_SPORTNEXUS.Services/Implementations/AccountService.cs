@@ -307,23 +307,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
-            // Chỉ kiểm tra các trường có gửi lên; cùng luật định dạng như đăng ký
-            string? newUsername = !string.IsNullOrWhiteSpace(request.Username) && request.Username != account.Username ? request.Username : null;
-            string? newPhone = !string.IsNullOrWhiteSpace(request.Phone) ? AccountRules.NormalizePhone(request.Phone) : null;
-            if (newPhone == account.Phone) newPhone = null;
-            string? newEmail = !string.IsNullOrWhiteSpace(request.Email) ? AccountRules.NormalizeEmail(request.Email) : null;
-            if (newEmail != null && newEmail == account.Email.ToLower()) newEmail = null;
+            // Admin không được thay đổi thông tin riêng tư của người dùng (tên đăng nhập, mật khẩu, họ tên, SĐT, email, ảnh đại diện):
+            // người dùng tự cập nhật trong hồ sơ của mình. Admin chỉ được đổi vai trò, điểm Fair Play và trạng thái hoạt động
+            bool touchesPrivateInfo = (!string.IsNullOrWhiteSpace(request.Username) && request.Username != account.Username)
+                || !string.IsNullOrEmpty(request.Password)
+                || (request.FullName != null && request.FullName.Trim() != account.FullName)
+                || (!string.IsNullOrWhiteSpace(request.Phone) && AccountRules.NormalizePhone(request.Phone) != account.Phone)
+                || (!string.IsNullOrWhiteSpace(request.Email) && AccountRules.NormalizeEmail(request.Email) != account.Email.ToLower())
+                || (request.AvatarUrl != null && (string.IsNullOrWhiteSpace(request.AvatarUrl) ? null : request.AvatarUrl.Trim()) != account.AvatarUrl);
+            if (touchesPrivateInfo)
+                return new ApiResponse<AccountReponse?> { StatusCode = 403, Message = "Admin không có quyền thay đổi thông tin cá nhân của người dùng (tên đăng nhập, mật khẩu, họ tên, số điện thoại, email, ảnh đại diện).", Data = null };
 
-            if (newUsername != null && !AccountRules.IsValidUsername(newUsername)) return Bad(AccountRules.InvalidUsername);
-            if (newPhone != null && !AccountRules.IsValidPhone(newPhone)) return Bad(AccountRules.InvalidPhone);
-            if (newEmail != null && !AccountRules.IsValidEmail(newEmail)) return Bad(AccountRules.InvalidEmail);
-            if (request.FullName != null && AccountRules.ValidateFullName(request.FullName) is string nameError) return Bad(nameError);
-            if (!string.IsNullOrEmpty(request.Password) && AccountRules.ValidatePassword(request.Password) is string passwordError) return Bad(passwordError);
             if (request.FairPlayScore.HasValue && (request.FairPlayScore < 0 || request.FairPlayScore > FairPlayRules.MaxScore)) return Bad("Điểm Fair Play phải từ 0 đến 100");
-            if (AccountRules.ValidateAvatarUrl(request.AvatarUrl) is string avatarError) return Bad(avatarError);
-
-            var duplicateError = await AccountRules.FindDuplicateAsync(_context, newUsername, newPhone, newEmail, id);
-            if (duplicateError != null) return Bad(duplicateError);
 
             if (request.RoleId.HasValue)
             {
@@ -332,22 +327,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 account.RoleId = request.RoleId.Value;
             }
 
-            if (newUsername != null) account.Username = newUsername;
-            if (newPhone != null) { account.Phone = newPhone; account.IsPhoneVerified = false; }
-            if (newEmail != null) { account.Email = newEmail; account.IsEmailVerified = false; }
-            if (request.FullName != null) account.FullName = request.FullName.Trim();
-            if (request.AvatarUrl != null) account.AvatarUrl = string.IsNullOrWhiteSpace(request.AvatarUrl) ? null : request.AvatarUrl.Trim();
             if (request.FairPlayScore.HasValue) account.FairPlayScore = request.FairPlayScore.Value;
             if (request.IsActive.HasValue) account.IsActive = request.IsActive.Value;
 
-            // Đổi mật khẩu hoặc khóa tài khoản: đăng xuất mọi phiên đang dùng
-            bool revokeSessions = !string.IsNullOrEmpty(request.Password) || request.IsActive == false;
-            if (!string.IsNullOrEmpty(request.Password))
-            {
-                account.PasswordHash = HashPassword(request.Password);
-                account.HasPassword = true;
-            }
-            if (revokeSessions)
+            // Khóa tài khoản: đăng xuất mọi phiên đang dùng
+            if (request.IsActive == false)
             {
                 account.TokenRevokedAt = DateTimeOffset.UtcNow;
                 foreach (var t in await _context.RefreshTokens.Where(r => r.AccountId == id && !r.IsRevoked).ToListAsync()) t.IsRevoked = true;

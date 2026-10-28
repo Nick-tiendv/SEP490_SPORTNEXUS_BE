@@ -125,6 +125,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     && (maxPrice == null || c.DefaultPrice <= maxPrice)));
             }
 
+            // Khung giờ còn trống: cơ sở phải có ca Available (chưa tới giờ) nằm trọn trong khung, trên sân con đúng môn đang hoạt động
+            var window = ResolveSlotWindow(request);
+            DateTimeOffset windowFrom = default, windowTo = default;
+            if (window.HasValue)
+            {
+                (windowFrom, windowTo) = window.Value;
+                var slotCategoryId = request.CategoryId;
+                var nowUtc = DateTimeOffset.UtcNow;
+                query = query.Where(f => f.Courts.Any(c => !c.IsDeleted && c.Status == CourtStatuses.Active
+                    && (slotCategoryId == null || c.CategoryId == slotCategoryId)
+                    && _context.CourtSlots.Any(s => s.CourtId == c.Id && !s.IsDeleted && s.Status == CourtSlotStatus.Available
+                        && s.StartTime >= windowFrom && s.EndTime <= windowTo && s.StartTime > nowUtc)));
+            }
+
             if (request.MinRating.HasValue)
             {
                 var minRating = request.MinRating.Value;
@@ -182,9 +196,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     ReviewCount = f.Reviews.Count(r => !r.IsDeleted && !r.IsHidden),
                     CourtCount = f.Courts.Count(c => !c.IsDeleted && c.Status == CourtStatuses.Active),
                     Sports = f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active).Select(c => new { c.CategoryId, c.Category.Name }).ToList(),
+                    Courts = f.Courts.Where(c => !c.IsDeleted).OrderBy(c => c.Name).Select(c => new CourtResponse { Id = c.Id, FacilityId = c.FacilityId, CategoryId = c.CategoryId, CategoryName = c.Category.Name, Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice, CourtType = c.CourtType, IsIndoor = c.IsIndoor, SurfaceType = c.SurfaceType, MaxPlayers = c.MaxPlayers, TeamSize = c.TeamSize }).ToList(),
                     Amenities = f.FacilityAmenities.Select(fa => new AmenityResponse { Id = fa.AmenityId, Name = fa.Amenity.Name, IconCode = fa.Amenity.IconCode }).ToList()
                 })
                 .ToListAsync();
+
+            Dictionary<Guid, int>? availableCounts = null;
+            if (window.HasValue)
+            {
+                var pageIds = rows.Select(r => r.Id).ToList();
+                var slotCategoryId = request.CategoryId;
+                var nowUtc = DateTimeOffset.UtcNow;
+                availableCounts = await _context.CourtSlots.AsNoTracking()
+                    .Where(s => pageIds.Contains(s.Court.FacilityId) && !s.IsDeleted && s.Status == CourtSlotStatus.Available
+                        && !s.Court.IsDeleted && s.Court.Status == CourtStatuses.Active && (slotCategoryId == null || s.Court.CategoryId == slotCategoryId)
+                        && s.StartTime >= windowFrom && s.EndTime <= windowTo && s.StartTime > nowUtc)
+                    .GroupBy(s => s.Court.FacilityId)
+                    .Select(g => new { g.Key, Count = g.Count() })
+                    .ToDictionaryAsync(x => x.Key, x => x.Count);
+            }
 
             var items = rows.Select(r => new FacilitySearchItemResponse
             {
@@ -208,6 +238,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 AverageRating = Math.Round(r.AverageRating ?? 0, 1),
                 ReviewCount = r.ReviewCount,
                 CourtCount = r.CourtCount,
+                AvailableSlotCount = availableCounts == null ? null : availableCounts.GetValueOrDefault(r.Id),
+                Courts = r.Courts,
                 Sports = r.Sports.GroupBy(s => s.CategoryId).Select(g => new SportCategoryResponse { Id = g.Key, Name = g.First().Name }).ToList(),
                 Amenities = r.Amenities
             }).ToList();
@@ -311,7 +343,37 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (sort != null && sort is not ("distance" or "price_asc" or "price_desc" or "rating" or "newest"))
                 return "sortBy chỉ nhận: distance, price_asc, price_desc, rating, newest";
             if (sort == "distance" && !r.Lat.HasValue) return "Sắp xếp theo khoảng cách cần truyền vị trí lat/lng";
+
+            if (r.FromTime != null && ParseClock(r.FromTime) == null) return "fromTime phải có dạng HH:mm, từ 00:00 đến 23:59";
+            if (r.ToTime != null && ParseClock(r.ToTime) == null) return "toTime phải có dạng HH:mm, từ 00:00 đến 24:00";
+            var from = ParseClock(r.FromTime);
+            var to = ParseClock(r.ToTime);
+            if (from == TimeSpan.FromHours(24)) return "fromTime phải nhỏ hơn 24:00";
+            if (from.HasValue && to.HasValue && from >= to) return "fromTime phải nhỏ hơn toTime";
+            if (r.Date.HasValue && r.Date.Value.Date < VietnamTime.Today) return "Ngày tìm sân không được ở quá khứ";
+            if (r.Date.HasValue && r.Date.Value.Date > VietnamTime.Today.AddDays(60)) return "Chỉ tìm được khung giờ trống trong 60 ngày tới";
             return null;
+        }
+
+        /// <summary>Giờ HH:mm (00:00 - 24:00); null nếu sai định dạng</summary>
+        private static TimeSpan? ParseClock(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            var m = System.Text.RegularExpressions.Regex.Match(value.Trim(), @"^(\d{1,2}):(\d{2})$");
+            if (!m.Success) return null;
+            int h = int.Parse(m.Groups[1].Value), min = int.Parse(m.Groups[2].Value);
+            if (min > 59 || h > 24 || (h == 24 && min != 0)) return null;
+            return new TimeSpan(h, min, 0);
+        }
+
+        /// <summary>Khung giờ cần tìm ca trống (UTC); null nếu không lọc theo giờ</summary>
+        private static (DateTimeOffset From, DateTimeOffset To)? ResolveSlotWindow(FacilitySearchRequest r)
+        {
+            if (!r.Date.HasValue && string.IsNullOrWhiteSpace(r.FromTime) && string.IsNullOrWhiteSpace(r.ToTime)) return null;
+            var date = (r.Date ?? VietnamTime.Today).Date;
+            var from = ParseClock(r.FromTime) ?? TimeSpan.Zero;
+            var to = ParseClock(r.ToTime) ?? TimeSpan.FromHours(24);
+            return (VietnamTime.ToUtc(date, from), VietnamTime.ToUtc(date, to));
         }
 
         private static double HaversineKm(double lat1, double lng1, double lat2, double lng2)

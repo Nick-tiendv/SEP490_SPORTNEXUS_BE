@@ -158,10 +158,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var facilities = new List<AiFacilitySuggestion>();
             var lfgCards = new List<AiLfgSuggestion>();
             var unsupportedSport = intent.Sport != null && intent.SportCategoryId == null;
-            if (!unsupportedSport && intent.Intent == "SEARCH_COURT") facilities = await SearchCourtsAsync(intent, request!.Lat, request.Lng);
-            else if (!unsupportedSport && intent.Intent == "SEARCH_LFG") lfgCards = await SearchLfgAsync(intent, request!.Lat, request.Lng);
+            // Giờ người dùng nhập sai (vd 24:00-26:00, 25h): không tìm, báo lại thay vì bỏ qua khung giờ và gợi ý ca khác
+            var invalidClock = intent.Intent is ("SEARCH_COURT" or "SEARCH_LFG") ? FindInvalidClock(text) : null;
+            if (invalidClock == null && !unsupportedSport && intent.Intent == "SEARCH_COURT") facilities = await SearchCourtsAsync(intent, request!.Lat, request.Lng);
+            else if (invalidClock == null && !unsupportedSport && intent.Intent == "SEARCH_LFG") lfgCards = await SearchLfgAsync(intent, request!.Lat, request.Lng, userId);
 
-            var replyText = unsupportedSport && intent.Intent is ("SEARCH_COURT" or "SEARCH_LFG")
+            var replyText = invalidClock != null
+                ? $"Khung giờ \"{invalidClock}\" không hợp lệ. Giờ chơi chỉ từ 00:00 đến 24:00 và giờ kết thúc phải sau giờ bắt đầu, bạn nhập lại giúp mình nhé."
+                : unsupportedSport && intent.Intent is ("SEARCH_COURT" or "SEARCH_LFG")
                 ? $"Hiện SportNexus chưa có sân / kèo cho môn {intent.Sport}. Bạn thử tìm môn khác nhé."
                 : ComposeReply(ai.Reply, intent, facilities, lfgCards);
 
@@ -283,6 +287,27 @@ Kiến thức về SportNexus:
             return result;
         }
 
+        private static readonly System.Text.RegularExpressions.Regex ClockRegex =
+            new(@"(?<!\d)(\d{1,2})\s*(?::|h|giờ)\s*(\d{1,2})?(?:\s*(?:-|–|đến|tới)\s*(\d{1,2})\s*(?::|h|giờ)?\s*(\d{1,2})?)?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        /// <summary>Giờ sai trong câu người dùng: giờ &gt; 24, phút &gt; 59, quá 24:00, hoặc khoảng giờ kết thúc không sau giờ bắt đầu. Trả đoạn giờ sai hoặc null</summary>
+        private static string? FindInvalidClock(string text)
+        {
+            foreach (System.Text.RegularExpressions.Match m in ClockRegex.Matches(text))
+            {
+                static int? Minutes(System.Text.RegularExpressions.Group h, System.Text.RegularExpressions.Group mi)
+                {
+                    if (!h.Success) return null;
+                    int hour = int.Parse(h.Value), min = mi.Success ? int.Parse(mi.Value) : 0;
+                    return hour > 24 || min > 59 || (hour == 24 && min > 0) ? -1 : hour * 60 + min;
+                }
+                var start = Minutes(m.Groups[1], m.Groups[2]);
+                var end = Minutes(m.Groups[3], m.Groups[4]);
+                if (start == -1 || end == -1 || start == 24 * 60 || (start.HasValue && end.HasValue && end <= start)) return m.Value.Trim();
+            }
+            return null;
+        }
+
         private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) || s.Trim().ToLowerInvariant() is "null" or "none" ? null : s.Trim();
 
         // ================= Tra cứu dữ liệu thật =================
@@ -368,7 +393,7 @@ Kiến thức về SportNexus:
             return ordered.Take(5).Select(g => g.Item).ToList();
         }
 
-        private async Task<List<AiLfgSuggestion>> SearchLfgAsync(AiIntent intent, double? lat, double? lng)
+        private async Task<List<AiLfgSuggestion>> SearchLfgAsync(AiIntent intent, double? lat, double? lng, Guid userId)
         {
             var (from, to, tf, tt) = Window(intent);
             var res = await _lfgService.SearchAsync(new LfgSearchRequest
@@ -380,7 +405,7 @@ Kiến thức về SportNexus:
                 Lat = lat, Lng = lng, RadiusKm = lat.HasValue && lng.HasValue ? 30 : null,
                 SortBy = lat.HasValue && lng.HasValue ? "nearest" : null,
                 Page = 1, PageSize = 50
-            });
+            }, userId);
             var items = res.Data?.Items ?? new List<LfgCardSummaryResponse>();
             items = items.Where(c => InTimeRange(c.StartTime, tf, tt)).ToList();
             if (intent.Location != null)

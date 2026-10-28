@@ -204,7 +204,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// ngày chủ sân cố ý đóng). Khung ca và giá lấy theo cùng thứ của tuần trước (giữ giá giờ vàng); không có thì theo
         /// giờ mở cửa của cơ sở, thời lượng mặc định của môn và giá mặc định của sân con. Không bao giờ sửa ca có sẵn.
         /// </summary>
-        public async Task<int> AutoGenerateUpcomingSlotsAsync(DateTimeOffset now, int days, System.Threading.CancellationToken ct = default)
+        public async Task<int> AutoGenerateUpcomingSlotsAsync(DateTimeOffset now, int days, System.Threading.CancellationToken ct = default, Guid? courtId = null)
         {
             if (days < 1) return 0;
             var today = VietnamTime.ToVietnam(now).Date;
@@ -213,6 +213,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var courts = await _context.Courts.AsNoTracking().Where(FacilityRules.IsBookable)
                 .Where(c => c.Facility.AutoGenerateSlots)
+                .Where(c => courtId == null || c.Id == courtId)
                 .Select(c => new { c.Id, c.DefaultPrice, c.Facility.OpenTime, c.Facility.CloseTime, SlotMinutes = (int?)c.Category.DefaultSlotMinutes })
                 .ToListAsync(ct);
 

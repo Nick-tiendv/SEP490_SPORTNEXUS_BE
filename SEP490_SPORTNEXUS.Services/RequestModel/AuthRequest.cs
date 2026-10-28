@@ -48,6 +48,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
         [Required(ErrorMessage = "Mật khẩu mới là bắt buộc.")]
         [MinLength(6, ErrorMessage = "Mật khẩu mới phải có ít nhất 6 ký tự.")]
+        [MaxLength(64, ErrorMessage = "Mật khẩu mới tối đa 64 ký tự.")]
         public string NewPassword { get; set; } = null!;
 
         [Required(ErrorMessage = "Xác nhận mật khẩu là bắt buộc.")]
@@ -61,6 +62,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
         [Required(ErrorMessage = "Mật khẩu mới là bắt buộc.")]
         [MinLength(6, ErrorMessage = "Mật khẩu mới phải có ít nhất 6 ký tự.")]
+        [MaxLength(64, ErrorMessage = "Mật khẩu mới tối đa 64 ký tự.")]
         public string NewPassword { get; set; } = null!;
 
         [Required(ErrorMessage = "Xác nhận mật khẩu là bắt buộc.")]
