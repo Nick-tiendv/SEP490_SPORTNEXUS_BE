@@ -82,7 +82,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Admin: Cập nhật thông tin tài khoản (Vai trò, Số dư, Trạng thái hoạt động,...)
+        /// Admin: Cập nhật vai trò, điểm Fair Play, trạng thái hoạt động. Không được sửa thông tin cá nhân (403)
         /// </summary>
         [HttpPut("{id:guid}")]
         [Authorize(Roles = "Admin")]

@@ -11,7 +11,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     public static class AccountRules
     {
         public const int MinPasswordLength = 6;
+        public const int MaxPasswordLength = 64;
+        public const int MinFullNameLength = 2;
         public const int MaxFullNameLength = 100;
+        public const int MaxEmailLength = 254;
 
         private static readonly Regex UsernameRegex = new(@"^[a-zA-Z0-9._]{3,30}$");
         private static readonly Regex PhoneRegex = new(@"^0(3|5|7|8|9)[0-9]{8}$");
@@ -22,6 +25,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const string InvalidEmail = "Email không đúng định dạng (phải chứa ký tự '@' và tên miền hợp lệ như .com).";
         public const string EmptyFullName = "Họ và tên không được để trống.";
         public const string ShortPassword = "Mật khẩu phải có ít nhất 6 ký tự.";
+        public const string LongPassword = "Mật khẩu tối đa 64 ký tự.";
 
         /// <summary>Chuẩn hóa số điện thoại Việt Nam: bỏ dấu cách / - / ., đổi +84 / 84 thành 0</summary>
         public static string NormalizePhone(string? phone)
@@ -37,17 +41,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
 
         public static bool IsValidUsername(string? username) => !string.IsNullOrWhiteSpace(username) && UsernameRegex.IsMatch(username);
         public static bool IsValidPhone(string? cleanPhone) => !string.IsNullOrWhiteSpace(cleanPhone) && PhoneRegex.IsMatch(cleanPhone);
-        public static bool IsValidEmail(string? email) => !string.IsNullOrWhiteSpace(email) && EmailRegex.IsMatch(email.Trim());
+        public static bool IsValidEmail(string? email) => !string.IsNullOrWhiteSpace(email) && email.Trim().Length <= MaxEmailLength && EmailRegex.IsMatch(email.Trim());
 
         public static string? ValidateFullName(string? fullName)
         {
             if (string.IsNullOrWhiteSpace(fullName)) return EmptyFullName;
+            if (fullName.Trim().Length < MinFullNameLength) return $"Họ và tên phải có ít nhất {MinFullNameLength} ký tự.";
             if (fullName.Trim().Length > MaxFullNameLength) return $"Họ và tên tối đa {MaxFullNameLength} ký tự.";
             return null;
         }
 
         public static string? ValidatePassword(string? password) =>
-            string.IsNullOrWhiteSpace(password) || password.Length < MinPasswordLength ? ShortPassword : null;
+            string.IsNullOrWhiteSpace(password) || password.Length < MinPasswordLength ? ShortPassword
+            : password.Length > MaxPasswordLength ? LongPassword
+            : null;
 
         /// <summary>Kiểm tra định dạng thông tin tài khoản mới (phone đã chuẩn hóa); trả lỗi đầu tiên hoặc null</summary>
         public static string? ValidateNewAccount(string? username, string cleanPhone, string? email, string? fullName, string? password)

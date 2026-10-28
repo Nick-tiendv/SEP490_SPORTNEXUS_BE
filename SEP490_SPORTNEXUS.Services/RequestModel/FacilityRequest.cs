@@ -82,6 +82,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public decimal? MaxPrice { get; set; }
         /// <summary>Điểm đánh giá trung bình tối thiểu (1-5)</summary>
         public double? MinRating { get; set; }
+        /// <summary>
+        /// Lọc theo khung giờ còn trống (giờ Việt Nam): chỉ trả cơ sở có ít nhất 1 ca sân còn trống (đúng môn nếu có lọc môn)
+        /// nằm trọn trong [fromTime, toTime] của ngày date. Bỏ trống date khi có fromTime / toTime = hôm nay
+        /// </summary>
+        public DateTime? Date { get; set; }
+        /// <summary>Giờ bắt đầu khung cần tìm, dạng HH:mm (vd 18:00)</summary>
+        public string? FromTime { get; set; }
+        /// <summary>Giờ kết thúc khung cần tìm, dạng HH:mm (tối đa 24:00)</summary>
+        public string? ToTime { get; set; }
         /// <summary>distance | price_asc | price_desc | rating | newest (mặc định: distance nếu có lat/lng, ngược lại newest)</summary>
         public string? SortBy { get; set; }
         public int Page { get; set; } = 1;

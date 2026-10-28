@@ -97,7 +97,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         // XEM KÈO
         // =========================================================================
 
-        public async Task<ApiResponse<PagedResponse<LfgCardSummaryResponse>?>> SearchAsync(LfgSearchRequest r)
+        public async Task<ApiResponse<PagedResponse<LfgCardSummaryResponse>?>> SearchAsync(LfgSearchRequest r, Guid? viewerId = null)
         {
             var error = ValidateSearch(r);
             if (error != null) return Fail<PagedResponse<LfgCardSummaryResponse>?>(400, error);
@@ -113,6 +113,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 && c.Status == LfgCardStatus.PENDING && c.SlotsNeeded > 0
                 && c.Booking.Status != BookingStatus.CANCELLED
                 && c.Booking.CourtSlot.StartTime > now);
+            // Người xem không thấy kèo do chính mình tạo (xem ở "Kèo của tôi")
+            if (viewerId.HasValue) query = query.Where(c => c.HostId != viewerId.Value);
 
             if (r.CategoryId.HasValue) query = query.Where(c => c.Booking.CourtSlot.Court.CategoryId == r.CategoryId.Value);
             if (r.SideSize.HasValue) query = query.Where(c => c.SideSize == r.SideSize.Value);
@@ -734,7 +736,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var payMode = NormalizePayMode(request?.FriendPayMode);
             if (payMode == null) return Fail<object?>(400, "friendPayMode chỉ nhận: SELF (mỗi người tự trả) hoặc PAYER (bạn trả hộ).");
             string? side = null;
-            if (!string.IsNullOrWhiteSpace(request?.Side))
+            // ANY = không chọn phe, để hệ thống tự xếp
+            if (!string.IsNullOrWhiteSpace(request?.Side) && !request!.Side!.Trim().Equals("ANY", StringComparison.OrdinalIgnoreCase))
             {
                 side = request!.Side!.Trim().ToUpperInvariant();
                 if (side is not ("A" or "B")) return Fail<object?>(400, "side chỉ nhận A (cùng phe chủ kèo) hoặc B (đối thủ).");
@@ -1416,8 +1419,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static string? NormalizePayMode(string? mode)
         {
             if (string.IsNullOrWhiteSpace(mode)) return PayModeSelf;
+            // Chấp nhận thêm tên cũ phía client: ME = trả hộ cả nhóm, SPLIT = mỗi người tự trả
             var m = mode.Trim().ToUpperInvariant();
-            return m is PayModeSelf or PayModePayer ? m : null;
+            return m switch { "ME" => PayModePayer, "SPLIT" => PayModeSelf, PayModeSelf or PayModePayer => m, _ => null };
         }
 
         private static string BuildJoinMessage(LfgCard card, int friends, string payMode, DateTimeOffset expires)

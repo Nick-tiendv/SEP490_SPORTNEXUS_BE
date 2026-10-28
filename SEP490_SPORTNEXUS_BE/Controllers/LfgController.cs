@@ -32,7 +32,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpGet]
         public async Task<IActionResult> Search([FromQuery] LfgSearchRequest request)
         {
-            var res = await _service.SearchAsync(request);
+            var res = await _service.SearchAsync(request, GetCurrentUserId());
             return StatusCode(res.StatusCode, res);
         }
 

@@ -114,6 +114,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public double AverageRating { get; set; }
         public int ReviewCount { get; set; }
         public int CourtCount { get; set; }
+        /// <summary>Số ca còn trống trong khung giờ đang lọc (chỉ có khi truyền date / fromTime / toTime)</summary>
+        public int? AvailableSlotCount { get; set; }
+        /// <summary>Các sân con (chưa xóa) để chọn sân khi đặt; sân bảo trì / ngưng vẫn trả để hiển thị trạng thái</summary>
+        public List<CourtResponse> Courts { get; set; } = new();
         public List<SportCategoryResponse> Sports { get; set; } = new();
         public List<AmenityResponse> Amenities { get; set; } = new();
     }
