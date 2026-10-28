@@ -234,7 +234,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<Guid?>("BookingParticipantId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("CheckOutType")
+                        .HasColumnType("text");
+
                     b.Property<DateTimeOffset>("CheckedInAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("CheckedOutAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("FacilityId")
@@ -252,6 +258,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("BookingParticipantId");
+
+                    b.HasIndex("CheckedOutAt");
 
                     b.HasIndex("FacilityId");
 

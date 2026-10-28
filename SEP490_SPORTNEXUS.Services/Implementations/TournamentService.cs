@@ -2077,6 +2077,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
                 }
 
+                // Check-out vé giải: đấu thủ thua bị loại sau trận này; trận chung kết thì check-out mọi người còn lại
+                Guid eliminatedId = actualWinnerId == match.Participant1Id ? match.Participant2Id!.Value : match.Participant1Id!.Value;
+                await CheckInService.CheckOutTournamentAsync(_context, match.TournamentId, match.MatchIndex == 1 ? null : eliminatedId, actualWinnerId, DateTimeOffset.UtcNow);
+
                 await _context.SaveChangesAsync();
 
                 if (match.MatchIndex == 1)
@@ -2215,6 +2219,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await _context.TournamentParticipants
                     .Where(p => targetIds.Contains(p.TournamentId) && !p.IsDeleted && p.PaymentStatus == PaymentStatus.PAID)
                     .ExecuteUpdateAsync(s => s.SetProperty(p => p.PaymentStatus, PaymentStatus.REFUNDED));
+                foreach (var id in targetIds) await CheckInService.CheckOutTournamentAsync(_context, id, null, null, DateTimeOffset.UtcNow);
                 await _context.SaveChangesAsync();
                 foreach (var id in targetIds) await ReleaseTournamentCourtTimeAsync(id);
                 await tx.CommitAsync();

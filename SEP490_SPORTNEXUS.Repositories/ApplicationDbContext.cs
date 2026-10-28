@@ -185,6 +185,14 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .Property(c => c.Status)
                 .HasConversion<string>();
 
+            modelBuilder.Entity<CheckInLog>()
+                .Property(c => c.CheckOutType)
+                .HasConversion<string>();
+
+            // Job tự check-out chỉ quét các lượt còn mở
+            modelBuilder.Entity<CheckInLog>()
+                .HasIndex(c => c.CheckedOutAt);
+
             modelBuilder.Entity<CourtSlot>()
                 .HasOne(s => s.Tournament)
                 .WithMany()

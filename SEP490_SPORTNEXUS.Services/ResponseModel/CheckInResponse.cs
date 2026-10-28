@@ -30,5 +30,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 
         /// <summary>Check-in sau giờ bắt đầu quá 15 phút</summary>
         public bool IsLate { get; set; }
+
+        /// <summary>Thời điểm check-out (giờ Việt Nam); null = đang trên sân</summary>
+        public DateTimeOffset? CheckedOutAt { get; set; }
+
+        /// <summary>AUTO (hết giờ ca), OWNER (chủ sân kết thúc sớm), MATCH_END (vé giải: bị loại / giải kết thúc)</summary>
+        public string? CheckOutType { get; set; }
+
+        /// <summary>Số phút từ check-in tới check-out</summary>
+        public int? DurationMinutes { get; set; }
     }
 }

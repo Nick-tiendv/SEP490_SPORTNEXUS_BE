@@ -11,7 +11,7 @@ namespace SEP490_SPORTNEXUS_BE.API.BackgroundJobs
 {
     /// <summary>
     /// Định kỳ: hủy đơn chia tiền quá hạn 30 phút chưa đủ tiền, hủy kèo LFG chưa đủ người khi còn 2 ngày,
-    /// chuyển tiền đang giữ cho chủ sân khi hết giờ ca.
+    /// chuyển tiền đang giữ cho chủ sân khi hết giờ ca, tự check-out các lượt check-in khi hết giờ ca.
     /// Cấu hình: Wallet:SettlementEnabled (mặc định true), Wallet:SettlementIntervalMinutes (mặc định 5),
     /// Wallet:BookingSettlementHoldHours (giữ thêm bao lâu sau giờ chơi, mặc định 0), Wallet:BookingFeePercent (phí nền tảng, mặc định 0).
     /// </summary>
@@ -51,8 +51,10 @@ namespace SEP490_SPORTNEXUS_BE.API.BackgroundJobs
                     int expiredSplit = await bookingService.ExpireUnpaidSplitBookingsAsync(now);
                     int expiredLfg = await service.ExpireUnfilledLfgAsync(now, stoppingToken);
                     int settled = await service.SettleDueAsync(now, stoppingToken);
-                    if (expiredSplit + expiredLfg + settled > 0)
-                        _logger.LogInformation("Booking money: {Split} split bookings expired, {Lfg} LFG cards expired, {Settled} bookings paid to owners", expiredSplit, expiredLfg, settled);
+                    int checkedOut = await scope.ServiceProvider.GetRequiredService<ICheckInService>().AutoCheckOutAsync(now, stoppingToken);
+                    if (expiredSplit + expiredLfg + settled + checkedOut > 0)
+                        _logger.LogInformation("Booking money: {Split} split bookings expired, {Lfg} LFG cards expired, {Settled} bookings paid to owners, {CheckedOut} check-ins closed",
+                            expiredSplit, expiredLfg, settled, checkedOut);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
