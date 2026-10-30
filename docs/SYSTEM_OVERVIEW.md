@@ -1,0 +1,620 @@
+# SportNexus Backend – Tài liệu tổng quan hệ thống
+
+Tài liệu cho người mới vào dự án: hệ thống làm gì, mỗi tính năng chạy ra sao, tiền đi đâu, và các trường hợp phụ
+(khách không tới, hủy sát giờ, kèo không đủ người, khiếu nại sau khi chơi...).
+
+- Cấu trúc database, quan hệ giữa các bảng và tính năng nào dùng bảng nào: xem [DATABASE.md](DATABASE.md)
+- Sơ đồ ERD chi tiết từng cột: [ERD.md](ERD.md), [ERD-conceptual.md](ERD-conceptual.md)
+- Danh sách API: [../API_DOCUMENTATION.md](../API_DOCUMENTATION.md), luật validate: [../VALIDATION_RULES.md](../VALIDATION_RULES.md)
+
+> Mọi con số (24 giờ, 48 giờ, 5%, 15 phút...) bên dưới lấy từ code tại thời điểm viết. Khi sửa luật, sửa luôn tài liệu này.
+
+---
+
+## Mục lục
+
+1. [SportNexus là gì](#1-sportnexus-là-gì)
+2. [Kiến trúc và quy ước code](#2-kiến-trúc-và-quy-ước-code)
+3. [Các job chạy nền](#3-các-job-chạy-nền)
+4. [Ví và dòng tiền (đọc trước khi đọc các tính năng)](#4-ví-và-dòng-tiền)
+5. [Tài khoản và xác thực](#5-tài-khoản-và-xác-thực)
+6. [Cơ sở, sân con, ca sân](#6-cơ-sở-sân-con-ca-sân)
+7. [Đặt sân (Booking)](#7-đặt-sân-booking)
+8. [Check-in / check-out](#8-check-in--check-out)
+9. [Ghép kèo LFG](#9-ghép-kèo-lfg)
+10. [Điểm Fair Play](#10-điểm-fair-play)
+11. [Đội (Team)](#11-đội-team)
+12. [Giải đấu (Tournament)](#12-giải-đấu-tournament)
+13. [Khiếu nại / báo cáo](#13-khiếu-nại--báo-cáo)
+14. [Đánh giá cơ sở](#14-đánh-giá-cơ-sở)
+15. [Cộng đồng](#15-cộng-đồng)
+16. [Thông báo](#16-thông-báo)
+17. [Nạp tiền, rút tiền, gói đẩy tin](#17-nạp-tiền-rút-tiền-gói-đẩy-tin)
+18. [Trợ lý AI](#18-trợ-lý-ai)
+19. [Admin](#19-admin)
+20. [Cấu hình quan trọng](#20-cấu-hình-quan-trọng)
+21. [Lưu ý và giới hạn đã biết](#21-lưu-ý-và-giới-hạn-đã-biết)
+
+---
+
+## 1. SportNexus là gì
+
+Nền tảng đặt sân thể thao, ghép kèo và tổ chức giải đấu. Có 3 vai trò (bảng `Roles`, id cố định trong `RoleIds.cs`):
+
+| Vai trò | Làm gì |
+|---|---|
+| **Player** (người chơi) | Tìm sân, đặt sân (một mình hoặc chia tiền với bạn), ghép kèo LFG, lập đội, đăng ký giải, đánh giá sân, đánh giá Fair Play người chơi cùng, đăng bài cộng đồng, khiếu nại, chat với trợ lý AI |
+| **Owner** (chủ sân) | Xác minh danh tính (eKYC), tạo cơ sở và sân con, sinh ca sân và đặt giá, quét QR check-in, tạo đơn khách vãng lai, hủy đơn, tổ chức giải đấu, trả lời đánh giá / khiếu nại, rút tiền, mua gói đẩy tin |
+| **Admin** | Duyệt chủ sân và cơ sở, khóa cơ sở / đội / giải / tài khoản, phân xử khiếu nại, điều chỉnh ví và điểm Fair Play, xử lý rút tiền, gửi thông báo hệ thống, cấu hình (phí nền tảng, ngưỡng Fair Play, môn thể thao, tiện ích, gói đẩy tin) |
+
+Một tài khoản chỉ có một vai trò. Player muốn làm chủ sân thì Admin đổi vai trò, sau đó gửi hồ sơ eKYC.
+
+---
+
+## 2. Kiến trúc và quy ước code
+
+### 2.1 Cấu trúc solution
+
+```
+SEP490_SPORTNEXUS_BE/            Web API (.NET 10): Controllers, BackgroundJobs, Hubs (SignalR), Program.cs
+SEP490_SPORTNEXUS.Services/      Nghiệp vụ: Implementations (*Service), Helpers (luật dùng chung), Request/ResponseModel
+SEP490_SPORTNEXUS.Repositories/  EF Core: Entities, Enums, ApplicationDbContext, Migrations, Repository, AuditInterceptor
+SEP490_SPORTNEXUS.Tests/         Unit test tầng service
+docs/                            Tài liệu
+```
+
+Luồng một request: `Controller` → `I*Service` → `ApplicationDbContext` (đôi khi qua `*Repository` cho các truy vấn có khóa dòng).
+
+### 2.2 Công nghệ và dịch vụ ngoài
+
+| Thành phần | Dùng cho |
+|---|---|
+| PostgreSQL + EF Core (Npgsql) + PostGIS (NetTopologySuite) | Database; `Facility.Location` là kiểu `Point` để tìm sân gần |
+| JWT (access + refresh token theo phiên) | Xác thực, phân quyền theo role |
+| SignalR (`/hubs/notifications`) + Firebase Cloud Messaging | Thông báo realtime và push |
+| Firebase Phone Auth | Xác thực số điện thoại khi đăng ký |
+| Google / Facebook | Đăng nhập mạng xã hội |
+| PayOS (VietQR) | Nạp tiền thật vào ví, webhook `POST /api/v1/payments/payos/webhook` |
+| Cloudinary | Lưu ảnh (avatar, logo đội, ảnh cơ sở, giấy tờ eKYC) |
+| Gemini | Trợ lý AI hiểu câu hỏi tiếng Việt |
+| SMTP | Gửi email |
+
+### 2.3 Quy ước quan trọng
+
+- **Response chuẩn**: mọi service trả `ApiResponse<T> { StatusCode, Message, Data }`. Message là tiếng Việt, hiển thị thẳng cho người dùng.
+- **Giờ**: DB lưu UTC (`timestamptz`). Ngày/giờ người dùng nhập là giờ Việt Nam (UTC+7). Mọi quy đổi đi qua `Helpers/VietnamTime.cs`. Khi trả về FE, giờ được đổi sang +07:00.
+- **Xóa mềm**: hầu hết bảng kế thừa `Entity<T>` có cột `IsDeleted`. Không xóa cứng lịch sử đặt sân / giao dịch. Cơ sở, sân con, ca sân, tài khoản, đội, giải đều xóa mềm.
+- **Enum lưu dạng chuỗi** (`HasConversion<string>()`): `BookingStatus`, `CourtSlotStatus`, `PaymentStatus`, `TransactionType`, `LfgCardStatus`... Một số trạng thái khác là chuỗi tự do (`Facility.Status`, `WithdrawalRequest.Status`, `Transaction.Status`).
+- **Chống đua (race condition)**: các luồng tiền / giữ chỗ chạy trong transaction và khóa dòng bằng `SELECT ... FOR UPDATE` (ca sân, đơn, kèo, ví). Khi khóa nhiều dòng thì khóa theo thứ tự cố định (sắp xếp theo Guid) để tránh deadlock.
+- **Thông báo là phụ**: lỗi gửi thông báo được log và bỏ qua, không làm hỏng nghiệp vụ chính. Thông báo luôn gửi **sau** khi commit.
+- **Audit**: `AuditInterceptor` tự ghi mọi thay đổi (Added / Modified / Deleted) vào bảng `AuditLogs` (trừ chính `AuditLogs`, `NotificationLogs`, `PaymentGatewayLogs`).
+- **Luật dùng chung** nằm trong `SEP490_SPORTNEXUS.Services/Helpers/`:
+
+| File | Nội dung |
+|---|---|
+| `AccountRules` | Định dạng username / SĐT / email / mật khẩu, kiểm tra trùng, xóa mềm tài khoản |
+| `FacilityRules` | Cơ sở nào hiện công khai, sân con nào nhận đặt |
+| `LfgRules` | Mốc 48 giờ (chốt kèo) và 24 giờ (hủy sát giờ) |
+| `FairPlayRules` | Thang điểm, mức cộng / trừ, ngưỡng tối thiểu |
+| `PlatformSettings` | % phí nền tảng |
+| `QrTokens` | Sinh và kiểm tra mã QR tĩnh / động |
+| `SlotHoldRules` | Ca `Reserved` có thật sự đang bị giải đấu giữ không |
+| `SportScoringRules` | Luật tính điểm từng môn khi nhập tỉ số giải |
+| `SportTeamFormats` | Số người mỗi đội theo môn (bóng đá 5/7/11, bóng rổ 3/5/7) |
+| `WalletTransactionDisplay` | Mô tả dễ đọc và ảnh hưởng tới số dư của từng loại giao dịch |
+
+---
+
+## 3. Các job chạy nền
+
+Đăng ký trong `Program.cs`, code ở `SEP490_SPORTNEXUS_BE/BackgroundJobs/`. Mỗi job có cờ bật/tắt và chu kỳ trong `appsettings`.
+
+| Job | Chu kỳ mặc định | Làm gì |
+|---|---|---|
+| `BookingSettlementWorker` | 5 phút | (1) Hủy đơn chia tiền quá hạn 30 phút chưa đủ tiền. (2) Hủy kèo LFG chưa đủ người khi còn ≤ 2 ngày, hủy luôn đơn sân, hoàn 100%. (3) Hết giờ ca: chuyển tiền đang giữ của đơn sang ví chủ sân. (4) Hết giờ ca: tự check-out các lượt check-in còn mở. |
+| `LfgEscrowReleaseWorker` | 5 phút | Hết giờ ca + 2 giờ: chuyển tiền LFG đang giữ (của người không check-in) cho chủ kèo, trừ khi đang có khiếu nại chưa xử lý. Đóng các yêu cầu hủy kèo hết hạn bỏ phiếu. |
+| `FairPlayWorker` | 15 phút | Nhắc đánh giá sau trận, phạt vắng mặt kèo LFG, chốt điểm theo đánh giá khi hết hạn 24 giờ, tự hồi điểm dưới 40. |
+| `BookingReminderWorker` | 5 phút | Nhắc "sắp tới giờ chơi" trước 120 phút (chủ đơn, bạn đã góp tiền, người trong kèo LFG). |
+| `DepositExpiryWorker` | 5 phút | Đánh dấu `EXPIRED` các lệnh nạp PayOS quá hạn (15 phút + 10 phút chờ webhook trễ). |
+| `SlotAutoGenerateWorker` | 6 giờ | Tự sinh ca 14 ngày tới cho cơ sở bật `AutoGenerateSlots`. |
+| `NotificationBroadcastWorker` | 60 giây | Gửi các đợt thông báo hệ thống đã tới giờ hẹn. |
+
+---
+
+## 4. Ví và dòng tiền
+
+Đây là phần dễ sai nhất, đọc kỹ trước khi sửa bất kỳ luồng nào có tiền.
+
+### 4.1 Ví
+
+Mỗi tài khoản có đúng 1 `Wallet` (tạo khi đăng ký hoặc lần đầu cần dùng):
+
+- `Balance`: tiền khả dụng, tiêu được.
+- `FrozenBalance`: tiền **đang tạm giữ** (escrow), vẫn nằm trong ví của chính người trả nhưng không tiêu được.
+
+> Cột `Account.WalletBalance` là cột cũ, không còn được cập nhật. Số dư thật luôn đọc từ `Wallets.Balance`.
+
+Mọi thay đổi số dư phải ghi một dòng `Transactions` (`Type` + `Status` + `ReferenceId` trỏ tới đơn / kèo / giải / yêu cầu rút). Bảng đầy đủ các cặp `Type/Status` xem [DATABASE.md](DATABASE.md#transactions-sổ-giao-dịch).
+
+| Type | Ý nghĩa với Balance |
+|---|---|
+| `DEPOSIT` | + tiền vào (nạp tiền, chủ sân nhận tiền đơn, chủ kèo nhận tiền) |
+| `FREEZE` | Balance → FrozenBalance (tạm giữ) |
+| `RELEASE` | FrozenBalance ra khỏi ví (chuyển cho người khác); Balance không đổi |
+| `REFUND` | + tiền hoàn (từ FrozenBalance về Balance, hoặc từ người khác) |
+| `PAYOUT` | − tiền ra (mua gói, Admin trừ tiền, chủ sân bị trừ lại khi hoàn tiền). Ngoại lệ: `PAYOUT` với status `PRIZE_*` là tiền thưởng **vào** ví |
+
+### 4.2 Mô hình tạm giữ (escrow)
+
+Tiền không chuyển thẳng cho chủ sân lúc đặt. Nó bị giữ trong `FrozenBalance` của người trả cho tới khi chơi xong:
+
+```mermaid
+flowchart LR
+    A[Balance người trả] -- "đặt sân / vào kèo / đăng ký giải<br/>FREEZE" --> B[FrozenBalance người trả]
+    B -- "hủy hợp lệ<br/>REFUND" --> A
+    B -- "hết giờ ca / check-in / giải kết thúc<br/>RELEASE" --> C[Balance người nhận<br/>chủ sân / chủ kèo]
+    C -. "khiếu nại được hoàn sau khi đã nhận<br/>PAYOUT BOOKING_CLAWBACK" .-> A
+```
+
+| Loại tiền | Ai trả | Ai nhận | Nhận khi nào |
+|---|---|---|---|
+| Tiền đặt sân | Người đặt (+ bạn góp tiền) | Chủ sân (sau khi trừ phí nền tảng) | Hết giờ ca (`BookingSettlementWorker`) |
+| Phí hủy đơn (hủy < 24 giờ) | Người đặt | Chủ sân | Ngay lúc hủy |
+| Tiền suất kèo LFG | Người nhận suất | Chủ kèo | Lúc người đó check-in, hoặc hết giờ ca + 2 giờ |
+| Lệ phí giải | Người đăng ký | Chủ sân | Khi bảng đấu kết thúc |
+| Quỹ thưởng giải | Chủ sân (giữ lúc tạo giải) | VĐV / đội đoạt giải | Khi nhập tỉ số chung kết |
+| Tiền mua gói đẩy tin | Chủ sân | Nền tảng | Ngay lúc mua |
+
+### 4.3 Phí nền tảng
+
+`Booking.PlatformFee = round((PaidAmount − RefundedAmount) × % phí)`. % phí đọc theo thứ tự: bảng `SystemSettings` key `BookingFeePercent` (Admin chỉnh) → config `Wallet:BookingFeePercent` → mặc định **5%**. Chủ sân nhận `OwnerEarning = gross − fee`. Chỉ áp dụng cho tiền đặt sân.
+
+Mọi tính toán tiền đặt sân nằm trong `BookingPayoutHelper` (`HoldAsync`, `RefundAsync`, `SettleAsync`). Luôn gọi qua helper này, không tự cộng / trừ ví.
+
+### 4.4 Đối soát
+
+`WalletReconciliationService` (chỉ đọc, Admin gọi) kiểm tra: `Balance` = tổng ảnh hưởng của mọi giao dịch; `FrozenBalance` = tổng các khoản đang giữ thật; không ví nào âm (trừ ví chủ sân / chủ kèo từng bị trừ lại tiền do hoàn tiền: được phép âm, có cảnh báo).
+
+---
+
+## 5. Tài khoản và xác thực
+
+Code: `AuthService.cs`, `AuthService.Social.cs`, `AccountService.cs`, `UserProfileService.cs`.
+
+**Đăng ký** (Player): username / SĐT / email / họ tên / mật khẩu (luật trong `AccountRules`) → kiểm tra trùng → xác thực SĐT bằng Firebase ID token (hoặc OTP cũ khi bật cờ dev) → tạo `Account` + `Wallet` + (tùy chọn) môn yêu thích và trình độ (`UserSportProfiles`). Điểm Fair Play khởi đầu 100.
+
+**Đăng nhập** bằng username, email hoặc SĐT. Mỗi lần đăng nhập là một phiên (`RefreshTokens.SessionId`). Access token ngắn hạn, client gọi refresh khi gặp 401; refresh token xoay vòng (cấp mới thì thu hồi cũ). Đăng xuất một máy hoặc mọi máy.
+
+**Đăng nhập Google / Facebook**: backend xác minh token với nhà cung cấp → tìm theo `GoogleId`/`FacebookId` → rồi theo email (chỉ tự liên kết nếu tài khoản có sẵn đã xác thực email, chống chiếm tài khoản) → chưa có thì trả hồ sơ để FE hỏi, gọi lại với `confirmCreate = true` mới tạo. Tài khoản mạng xã hội chưa có SĐT / mật khẩu thì bổ sung sau.
+
+**Quên mật khẩu**: OTP (`OtpVerifications`, type `FORGOT_PASSWORD`) → verification token 15 phút → đặt mật khẩu mới → thu hồi mọi refresh token. OTP cách nhau tối thiểu 60 giây. Câu trả lời luôn giống nhau dù tài khoản có tồn tại hay không (chống dò tài khoản).
+
+**Khóa / xóa tài khoản**: khóa (`IsActive = false`) hoặc xóa mềm (`IsDeleted`) đều đặt `TokenRevokedAt` để mọi access token cũ hết hiệu lực, thu hồi refresh token, xóa device token. Xóa mềm nhả SĐT / email để đăng ký lại được và gỡ liên kết Google / Facebook. Lịch sử đặt sân / giao dịch giữ nguyên.
+
+**Admin không sửa được thông tin riêng tư** (tên, SĐT, email, mật khẩu, avatar) của người dùng; chỉ đổi vai trò, điểm Fair Play, trạng thái hoạt động.
+
+**eKYC chủ sân** (`OwnerVerifications`): chủ sân gửi CCCD 2 mặt + ảnh selfie (+ giấy phép kinh doanh) → `PENDING` → Admin `APPROVED` / `REJECTED` (có lý do, gửi lại được). Phải `APPROVED` mới tạo được cơ sở (tắt bằng `Owner:RequireVerification = false`).
+
+---
+
+## 6. Cơ sở, sân con, ca sân
+
+Code: `FacilityService.cs`, `AdminFacilityService.cs`, `CourtService.cs`, `CourtSlotService.cs`.
+
+### 6.1 Mô hình
+
+```
+Facility (cơ sở / cụm sân, của 1 chủ sân)
+  └── Court (sân con, thuộc 1 môn SportCategory, có DefaultPrice)
+        └── CourtSlot (ca sân: StartTime, EndTime, Price, Status)  ← thứ được đặt
+```
+
+### 6.2 Vòng đời cơ sở
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: Chủ sân tạo
+    PENDING --> APPROVED: Admin duyệt
+    PENDING --> REJECTED: Admin từ chối (lý do)
+    REJECTED --> PENDING: Chủ sân sửa thông tin (tự gửi duyệt lại)
+    APPROVED --> APPROVED: Admin khóa / mở khóa (IsLocked)
+```
+
+Cơ sở **hiện công khai và nhận đặt** chỉ khi: chưa xóa, `Status = ACTIVE`, `ApprovalStatus = APPROVED`, `IsLocked = false` (`FacilityRules.IsPublic`). Sân con nhận đặt khi thêm điều kiện sân con `ACTIVE` (`FacilityRules.IsBookable`).
+
+- **Admin khóa cơ sở**: bắt buộc lý do; tùy chọn hủy + hoàn 100% mọi đơn sắp tới (mỗi đơn một transaction riêng). Cơ sở bị khóa không hiện, không nhận đặt, không tổ chức giải mới.
+- **Chủ sân đóng cơ sở** (xóa mềm): bị chặn nếu còn đơn chưa kết thúc hoặc giải chưa kết thúc. Khi đóng: xóa mềm ca tương lai chưa đặt, sân con, cơ sở.
+- **Xóa sân con**: bị chặn nếu còn đơn sắp tới, đang được xếp cho trận giải, hoặc nằm trong khung giờ giữ cho giải còn diễn ra.
+
+### 6.3 Ca sân
+
+Trạng thái `CourtSlotStatus`:
+
+| Trạng thái | Nghĩa |
+|---|---|
+| `Available` | Trống, đặt được |
+| `Locking` | Đang giữ chỗ cho đơn chia tiền chưa góp đủ (tối đa 30 phút) |
+| `Booked` | Đã có đơn |
+| `Maintenance` | Chủ sân / Admin khóa (bảo trì) |
+| `Reserved` | Giữ cho giải đấu (trận cụ thể hoặc khung giờ của giải) |
+
+- **Sinh ca thủ công**: chủ sân chọn ngày, giờ (mặc định giờ mở / đóng cửa), thời lượng (mặc định theo môn: `SportCategory.DefaultSlotMinutes`), giá. Ca trùng ca trống có sẵn thì chỉ cập nhật giá; ca đã đặt / bảo trì giữ nguyên.
+- **Tự sinh ca** (`SlotAutoGenerateWorker`): chỉ sinh cho ngày sân con **chưa có ca nào** (kể cả ca đã xóa – để không sinh lại ngày chủ sân cố ý đóng). Khung giờ và giá copy từ cùng thứ của tuần trước (giữ giá giờ vàng); không có thì theo giờ mở cửa + giá mặc định. Không bao giờ sửa ca có sẵn.
+- **Ràng buộc DB**: không có 2 ca chưa xóa cùng `(CourtId, StartTime)`.
+- Chủ sân có thể đổi giá / khóa / mở hàng loạt ca chưa bắt đầu theo bộ lọc (thứ, khung giờ).
+
+---
+
+## 7. Đặt sân (Booking)
+
+Code: `BookingService.cs`, `BookingPayoutHelper.cs`, `BookingSettlementService.cs`, `BookingReminderService.cs`.
+
+### 7.1 Luồng chuẩn (đặt một mình)
+
+1. Người chơi chọn 1 ca (hoặc 1 ca + `NumberOfSlots` ca liên tiếp, tối đa 24 ca; mỗi ca tạo **1 Booking riêng**).
+2. Server khóa các ca (`FOR UPDATE`, theo thứ tự Guid), kiểm tra: ca chưa bắt đầu, `Available`, giá hợp lệ, sân đang nhận đặt.
+3. **Giá tính lại từ DB** (`CourtSlot.Price`), bỏ qua giá client gửi.
+4. Kiểm tra `Balance` đủ → giữ tiền (`FREEZE BOOKING_HOLD`, participant `HELD`).
+5. Tạo `Booking` (`PAID`), `BookingParticipant` cho người đặt (kèm mã QR tĩnh `BK-...`), ca → `Booked`.
+6. Thông báo người đặt và chủ sân.
+7. Trước giờ chơi 120 phút: nhắc giờ chơi.
+8. Tới sân: check-in (mục 8).
+9. Hết giờ ca: tiền giữ → ví chủ sân (trừ phí), `Booking.SettledAt` được đặt.
+
+### 7.2 Trạng thái
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: Đặt có chia tiền (chờ bạn góp)
+    [*] --> PAID: Đặt một mình
+    PENDING --> PAID: Mọi người góp đủ / người đặt trả nốt
+    PENDING --> CANCELLED: Quá hạn 30 phút / người đặt hủy
+    PAID --> CHECKED_IN: Người đầu tiên check-in
+    PAID --> CANCELLED: Khách / chủ sân / Admin hủy
+    CHECKED_IN --> CANCELLED: Chỉ chủ sân / Admin / khiếu nại được hoàn
+```
+
+- `Booking.Status` **không đổi khi hết giờ**. Đơn đã chơi xong vẫn là `PAID` (không ai check-in) hoặc `CHECKED_IN`. Đơn đã chốt tiền nhận biết bằng `SettledAt != null`.
+- `BookingParticipant.PaymentStatus`: `PENDING` (chưa góp) → `HELD` (đã góp, đang giữ) → `RELEASED` (đã chuyển chủ sân) hoặc `REFUNDED` (đã hoàn). Đơn vãng lai dùng `PAID`.
+
+### 7.3 Đặt sân chia tiền (split payment)
+
+- Người đặt gửi kèm `ParticipantIds` (bạn bè, tài khoản phải đang hoạt động). Mỗi ca: phần mỗi bạn = `floor(giá / số người)`, phần lẻ người đặt trả.
+- Người đặt trả phần mình ngay. Đơn `PENDING`, ca `Locking`, `PaymentDeadline` = 30 phút (không quá giờ bắt đầu).
+- Mỗi bạn gọi "góp tiền" → giữ tiền trong ví của bạn đó. Đủ hết → đơn `PAID`, ca `Booked`.
+- Người đặt có thể **trả nốt** phần của những người chưa góp → đơn xác nhận ngay, người chưa góp bị bỏ khỏi đơn.
+- Người đặt có thể **mời thêm người** khi chưa ai góp → chia lại, người đặt được hoàn chênh lệch (`REFUND SPLIT_RESHARE`).
+- **Quá hạn chưa đủ** → job hủy đơn, hoàn 100% cho người đã góp (`REFUND SPLIT_EXPIRED`), ca về `Available`.
+- Đơn `PENDING` không check-in được.
+
+### 7.4 Đơn khách vãng lai (walk-in)
+
+Chủ sân tạo đơn tại quầy cho khách trả tiền mặt. Tiền **không đi qua ví**. Đơn đánh dấu bằng `Booking.DynamicQRCode = "WALKIN|tên|sđt|ghi chú"`. Có SĐT trùng tài khoản thì gắn cho tài khoản đó, không thì `HostId` = chủ sân. Có thể tự check-in luôn. Đơn vãng lai không bị chốt tiền, hủy không hoàn qua ví.
+
+### 7.5 Các trường hợp phụ
+
+| Tình huống | Hệ thống xử lý |
+|---|---|
+| **Đặt xong, khách tới đúng giờ** | Chủ sân quét QR (hoặc điểm danh thủ công) từ 1 giờ trước giờ chơi tới hết ca → participant `IsCheckedIn`, đơn `CHECKED_IN`, ghi `CheckInLogs`. Hết ca: tự check-out (`AUTO`), tiền chuyển cho chủ sân. Nếu ≥ 2 người cùng check-in: nhắc đánh giá Fair Play nhau trong 24 giờ. |
+| **Đặt xong, khách KHÔNG tới** | Không hoàn tiền tự động. Đơn vẫn `PAID`. Hết giờ ca, job vẫn chuyển toàn bộ tiền cho chủ sân (chủ sân đã giữ sân cho khách). Đơn thường **không** bị trừ điểm Fair Play (phạt vắng mặt chỉ áp dụng cho kèo LFG). Khách có lý do chính đáng (sân hỏng, đóng cửa...) thì gửi khiếu nại (mục 13). |
+| **Khách tới sớm hơn 1 giờ** | Từ chối check-in: "Chưa tới giờ check-in". |
+| **Khách tới sau khi hết ca** | Từ chối check-in: "Ca chơi đã kết thúc". |
+| **Khách tới trễ (> 15 phút)** | Đơn thường: check-in bình thường, không phạt. Đơn của kèo LFG: người check-in trễ bị −10 điểm Fair Play (mục 9). |
+| **Chỉ một vài người trong đơn chia tiền tới** | Mỗi người có vé riêng; chỉ người được quét mới `IsCheckedIn`. Tiền của cả đơn vẫn chuyển cho chủ sân. Chỉ người đã check-in mới được đánh giá Fair Play nhau. |
+| **Khách về sớm** | Chủ sân bấm "kết thúc ca" → check-out mọi lượt còn mở (`OWNER`), không hoàn tiền, không ai check-in thêm vào ca đó được. |
+| **Khách hủy trước giờ chơi ≥ 24 giờ** | Hoàn 100% về `Balance` của từng người đã góp. Ca về `Available`. |
+| **Khách hủy trong vòng 24 giờ** | Không hoàn. Toàn bộ tiền thành phí hủy, chuyển cho chủ sân ngay (trừ phí nền tảng). Ca về `Available` (có thể bán lại). |
+| **Khách hủy đơn chia tiền chưa đủ người góp** | Luôn hoàn 100%, bất kể thời gian. |
+| **Khách muốn hủy sau giờ bắt đầu / đã check-in** | Không cho hủy. Chỉ còn cách khiếu nại. |
+| **Khách hủy đơn đang dùng cho kèo LFG** | Không cho hủy trực tiếp; phải hủy kèo (để hoàn tiền cho người trong kèo). |
+| **Chủ sân hủy** (mất điện, mưa, bảo trì...) | Luôn hoàn 100% bất kể thời gian. Tùy chọn khóa ca sang `Maintenance`. Nếu đơn có kèo LFG: hủy kèo, người trong kèo được hoàn 100%. |
+| **Admin hủy** | Admin chọn % hoàn 0–100. Tiền còn giữ: hoàn theo %, phần còn lại cho chủ sân. Tiền đã về chủ sân: trừ lại ví chủ sân. Người trong kèo LFG (nếu có) luôn được hoàn 100%. |
+| **Admin khóa cơ sở** | Tùy chọn hủy + hoàn 100% các đơn sắp tới. |
+| **Khiếu nại được chấp nhận sau khi tiền đã về chủ sân** | Trừ lại ví chủ sân (`PAYOUT BOOKING_CLAWBACK`), cộng cho người đã trả theo tỷ lệ góp. Ví chủ sân có thể âm. |
+| **Hai người đặt cùng 1 ca cùng lúc** | Khóa dòng ca + ràng buộc trạng thái: người thứ hai nhận lỗi "đã có người đặt". |
+| **Không đủ số dư** | Từ chối, không tạo gì. Người dùng nạp tiền qua PayOS rồi đặt lại. |
+
+---
+
+## 8. Check-in / check-out
+
+Code: `CheckInService.cs`, `BookingService.OwnerManualCheckInAsync / OwnerEndSessionAsync`.
+
+**Mã QR** (`QrTokens`):
+- Mã tĩnh: chuỗi ngẫu nhiên có tiền tố `BK-` (đơn), `LFG-` (kèo), `TN-` (giải), sinh mới mỗi lần đặt / nhận suất / đăng ký.
+- Mã động: `TICKET_{participantId}_{khung 30 giây}_{chữ ký HMAC}` – đổi mỗi 30 giây, chống chụp màn hình gửi người khác. Hợp lệ trong khung hiện tại hoặc khung liền trước (~60 giây). Khóa ký: `Qr:SigningKey` (không có thì dùng `Jwt:Key`).
+
+**Quét QR** (chủ sân, tại đúng cơ sở của mình): hệ thống tìm mã lần lượt trong `BookingParticipants` → `LfgParticipants` → `TournamentParticipants`.
+
+| Loại vé | Điều kiện | Hệ quả |
+|---|---|---|
+| Đơn đặt sân | Đơn không hủy, không `PENDING`, đúng cơ sở, chưa check-in, trong khung giờ, ca chưa bị chủ sân kết thúc | `IsCheckedIn`, đơn → `CHECKED_IN`. Nếu người này là chủ kèo LFG của đơn và trễ > 15 phút → −10 Fair Play |
+| Kèo LFG | Người chơi `ACCEPTED`, kèo không hủy, đúng cơ sở, trong khung giờ | `IsCheckedIn`, **tiền đang giữ chuyển ngay cho chủ kèo**; trễ > 15 phút → −10 Fair Play |
+| Giải đấu | Đúng cơ sở của giải, chưa check-in | `IsCheckedIn`, `PaymentStatus = CHECKED_IN`. **Không kiểm tra khung giờ** |
+
+Khung giờ check-in: từ **1 giờ trước** giờ bắt đầu tới **hết ca**.
+
+**Check-out** (`CheckInLogs.CheckOutType`):
+- `AUTO`: job tự check-out khi hết ca (giờ check-out = giờ kết thúc ca).
+- `OWNER`: chủ sân kết thúc ca sớm.
+- `MATCH_END`: vé giải được check-out khi đấu thủ bị loại, hoặc mọi người khi giải kết thúc / bị hủy. Sửa tỉ số làm đổi người thắng thì lượt của người nay thắng được mở lại.
+
+Người chơi xem lịch sử check-in của mình (lọc `BOOKING` / `LFG` / `TOURNAMENT`), có cờ đến trễ và thời lượng chơi.
+
+---
+
+## 9. Ghép kèo LFG
+
+Code: `LfgService.cs`, `LfgEscrowHelper.cs`, `LfgCancellationHelper.cs`, `LfgSettlementService.cs`, `Helpers/LfgRules.cs`.
+
+LFG (Looking For Group): người chơi đã đặt sân đăng "kèo" tìm thêm người. Ai nhận trước được suất (Flash Claim).
+
+### 9.1 Tạo kèo
+
+- Điều kiện: điểm Fair Play ≥ ngưỡng (mặc định 30) và không bị cấm nhận suất; ca phải bắt đầu **sau ít nhất 2 ngày**.
+- Chủ kèo **trả 100% tiền sân** qua luồng đặt sân chuẩn (tạo 1 Booking). Kèo trỏ tới booking đó.
+- Giá mỗi suất = `floor(giá ca / tổng số người)` (chủ kèo + bạn mang theo + người cần tìm). Chủ kèo không tự đặt giá.
+- Chủ kèo có thể mang theo bạn bè: chế độ `PAYER` (chủ kèo trả hộ – không thu thêm) hoặc `SELF` (bạn được giữ chỗ `INVITED`, tự xác nhận và trả trong 24 giờ, không quá mốc chốt kèo).
+- **Kèo đối kháng** (`SideSize`, ví dụ 5v5): chia phe A (phe chủ kèo) / B, mỗi phe tối đa `SideSize` người, số người theo thể thức môn và `Court.TeamSize`.
+
+### 9.2 Nhận suất
+
+Khóa dòng kèo (tránh 2 người cùng lấy suất cuối) → kiểm tra Fair Play, kèo chưa đủ, chưa tới giờ → tiền `PricePerPerson` bị giữ trong ví **người nhận** (`HELD`) → `SlotsNeeded` giảm, về 0 thì kèo `FILLED`. Có thể kéo theo bạn (cùng phe). Người đã bị chủ kèo loại thì không vào lại được.
+
+Tiền của người chơi chỉ chuyển cho chủ kèo khi người đó **check-in**, hoặc **hết giờ ca + 2 giờ** (job). Như vậy chủ kèo thu lại phần tiền sân đã ứng.
+
+### 9.3 Mốc thời gian
+
+```mermaid
+timeline
+    title Kèo LFG theo thời gian (T = giờ bắt đầu)
+    Trước T − 48h : Kèo đang gom người
+                  : Chủ kèo tự hủy được (hoàn 100% mọi người, chủ kèo −10 FP)
+                  : Người chơi rời kèo được hoàn 100%
+    Mốc T − 48h  : Chưa đủ người → hệ thống tự hủy kèo + đơn sân, hoàn 100% tất cả
+                  : Đủ người → kèo CHỐT
+    T − 48h → T − 24h : Chủ kèo muốn hủy phải gửi yêu cầu, mọi người bỏ phiếu
+                      : Người chơi rời kèo KHÔNG được hoàn, suất không mở lại
+    T − 24h → T  : Hủy (chủ kèo hoặc người chơi) → không ai được hoàn, −10 FP
+    T → hết ca   : Check-in, tiền chuyển cho chủ kèo
+    Hết ca + 30' : Phạt vắng mặt −10 FP
+    Hết ca + 2h  : Tiền còn giữ của người vắng → chủ kèo
+```
+
+### 9.4 Các trường hợp phụ
+
+| Tình huống | Hệ thống xử lý |
+|---|---|
+| **Người chơi tới, check-in đúng giờ** | Tiền giữ của người đó chuyển ngay cho chủ kèo. |
+| **Người chơi tới trễ > 15 phút** | Vẫn check-in được, nhưng −10 Fair Play (kèo đối kháng: trừ người đại diện đã mời nhóm). |
+| **Người chơi đã nhận suất nhưng KHÔNG tới** | Hết ca + 30 phút: −10 Fair Play (chỉ khi kèo có ít nhất 1 người check-in – nếu không ai check-in thì coi như cơ sở không dùng check-in, không phạt ai). Hết ca + 2 giờ: tiền giữ của người đó chuyển cho chủ kèo, **không hoàn**. |
+| **Chủ kèo không tới** | Chủ kèo check-in bằng vé của đơn đặt sân. Không check-in (mà có người khác check-in) → chủ kèo −10 Fair Play. |
+| **Kèo chưa đủ người khi còn 48 giờ** | Job tự hủy kèo và đơn sân, hoàn 100% cho người trong kèo và cho chủ kèo. |
+| **Chủ kèo hủy trước mốc chốt** | Hoàn 100% cho tất cả, hủy đơn sân hoàn 100% cho chủ kèo, chủ kèo −10 Fair Play. |
+| **Chủ kèo muốn hủy sau mốc chốt** | Gửi yêu cầu hủy (`LfgCancelRequests`), hạn bỏ phiếu 24 giờ nhưng chậm nhất 1 giờ trước giờ chơi. Một người không đồng ý → kèo vẫn diễn ra. Hết hạn chưa đủ phiếu → kèo vẫn diễn ra. Mọi người đồng ý: còn > 24 giờ → người chơi hoàn 100%, đơn sân hủy theo chính sách đặt sân (≥ 24 giờ = hoàn 100%), không trừ điểm; trong 24 giờ → không ai được hoàn (tiền giữ chuyển cho chủ kèo), chủ kèo −10. Không còn ai để hỏi → hủy luôn. |
+| **Người chơi rời kèo trước mốc chốt** | Hoàn 100%, suất mở lại. Người được trả hộ rời → hoàn phần đó cho người trả hộ. Người trả hộ rời → những người được trả hộ rời theo. |
+| **Người chơi rời kèo sau mốc chốt** | Không hoàn, tiền chuyển cho chủ kèo, suất không mở lại. Trong 24 giờ: thêm −10 Fair Play. |
+| **Bạn được mời (SELF) không xác nhận kịp** | Job nhả suất (`DECLINED`), kèo mở lại suất đó. |
+| **Chủ sân / Admin hủy đơn sân của kèo** | Hủy kèo, hoàn 100% cho người trong kèo (kể cả phần đã chuyển cho chủ kèo – trừ lại ví chủ kèo, có thể âm). |
+| **Admin chỉ hủy kèo** | Chủ kèo vẫn giữ sân, người tham gia được hoàn 100%. |
+| **Có khiếu nại chưa xử lý về đơn / kèo** | Job không chuyển tiền giữ cho chủ kèo cho tới khi Admin xử lý xong. |
+| **Fair Play dưới ngưỡng / bị cấm** | Không tạo kèo, không nhận suất. Thông báo lý do và mốc hết cấm. |
+
+---
+
+## 10. Điểm Fair Play
+
+Code: `FairPlayService.cs`, `AdminFairPlayService.cs`, `Helpers/FairPlayRules.cs`.
+
+Thang 0–100, tài khoản mới 100. **Mọi lần cộng / trừ đều ghi `FairPlayAdjustments`** (có `Source`, `Reason`, `ScoreAfter`).
+
+| Sự kiện | Điểm | Source |
+|---|---|---|
+| Vắng mặt kèo LFG đã nhận | −10 | `NO_SHOW` |
+| Check-in kèo LFG trễ > 15 phút | −10 | `LATE` |
+| Hủy suất / hủy kèo trong 24 giờ trước giờ chơi | −10 | `CANCEL` |
+| Chủ kèo tự hủy kèo (trước mốc chốt) | −10 | `CANCEL` |
+| Trung bình sao nhận được trong 1 trận: < 1.5 / < 2.5 / 2.5–4 / > 4 / ≥ 4.5 | −5 / −2 / 0 / +3 / +5 | `RATING` |
+| Điểm < 40: mỗi ngày tự hồi | +1 (tối đa tới 40) | `RECOVERY` |
+| Admin điều chỉnh / phạt khi xử lý khiếu nại | tùy | `ADMIN` / `REPORT` |
+
+**Đánh giá lẫn nhau**: chỉ những người **cùng check-in** trong một "trận" (một kèo LFG, hoặc một đơn đặt sân thường có ≥ 2 người check-in) mới được chấm nhau 1–5 sao, từ giờ bắt đầu tới hết ca + 24 giờ. Mỗi cặp (người chấm, người bị chấm, trận) chỉ một lần. Điểm được cộng / trừ **một lần cho cả trận** khi hết hạn đánh giá (`FairPlayContextSettlements` đánh dấu đã xử lý để không chạy lại). Admin có thể ẩn đánh giá ác ý (không tính khi chốt).
+
+**Ngưỡng tối thiểu** để tạo / nhận suất LFG: `SystemSettings.FairPlayMinClaimScore` (mặc định 30). Admin có thể cấm nhận suất có thời hạn (`Account.IsClaimBanned`, `ClaimBannedUntil`).
+
+**Kèo đối kháng**: người đi cùng nhóm do người khác mời thì điểm cộng / trừ tính cho người mời (người đại diện).
+
+---
+
+## 11. Đội (Team)
+
+Code: `TeamService.cs`, `AdminTeamService.cs`.
+
+- Người tạo là đội trưởng (`Team.CreatedById`) và là thành viên đầu tiên.
+- Thêm thành viên bằng **lời mời** (`TeamInvitations`, có hạn), người được mời phải chấp nhận. `EXPIRED` là trạng thái suy ra (PENDING quá hạn), không lưu.
+- Thành viên tự rời; đội trưởng loại thành viên, sửa thông tin, giải tán (xóa mềm, giữ lịch sử giải).
+- Không giải tán được khi đội còn đăng ký giải chưa kết thúc.
+- Admin khóa đội → hủy các lời mời đang chờ, đội không nhận thêm người.
+- Đội dùng cho: giải đấu thể thức đội (`PREMADE_TEAMS`), kèo LFG (`LfgCard.TeamId`, ít dùng).
+
+---
+
+## 12. Giải đấu (Tournament)
+
+Code: `TournamentService.cs`, `TournamentCourtService.cs`, `AdminTournamentService.cs`, `Helpers/SportScoringRules.cs`.
+
+### 12.1 Cấu trúc
+
+- **Giải mẹ** (`ParentTournamentId = null`): vỏ chứa tên, ảnh, luật, ngày, hạn đăng ký.
+- **Bảng đấu** (giải con): mỗi bảng có thể thức (`SINGLES` đấu đơn / `PREMADE_TEAMS` đội lập sẵn / `RANDOM_DOUBLES` ghép đôi ngẫu nhiên), số suất tối đa, lệ phí, giải thưởng (`TournamentPrizes`, vị trí `1st`, `2nd`...). Người chơi đăng ký vào **bảng**, không đăng ký vào giải mẹ.
+- Thể thức: loại trực tiếp (Knockout), cây nhị phân `BracketMatch.MatchIndex` (1 = chung kết, 2–3 = bán kết, ...; người thắng trận `i` lên trận `i / 2`).
+
+### 12.2 Luồng
+
+1. Chủ sân (cơ sở đã duyệt, không bị khóa) tạo giải mẹ + các bảng. **Tổng tiền thưởng bị giữ từ ví chủ sân** (`FREEZE PRIZE_FUND`), không đủ thì không tạo được.
+2. Chủ sân giữ khung giờ sân cho giải (`TournamentCourtService`): ca trong khung → `Reserved`, `CourtSlot.TournamentId` = giải; khách không đặt được.
+3. Người chơi đăng ký bảng (khóa dòng bảng để không vượt `MaxParticipants`): lệ phí bị giữ trong ví người đăng ký (`FREEZE`), nhận vé QR `TN-`. Đấu đội: đội trưởng / thành viên đăng ký cho đội, số thành viên phải nằm trong giới hạn của bảng (hoặc của môn).
+4. `RANDOM_DOUBLES`: chủ sân bốc thăm, hệ thống ghép cặp ngẫu nhiên và tạo `Team` cho mỗi cặp (cần số người chẵn, ≥ 2).
+5. Chủ sân **sinh sơ đồ nhánh** → bảng `IN_PROGRESS` (khóa đăng ký / rút).
+6. Chủ sân xếp trận vào ca (`BracketMatch.CourtSlotId`, không bắt buộc), người chơi check-in bằng QR.
+7. Chủ sân nhập tỉ số → kiểm tra theo luật môn (`SportScoringRules`: cầu lông 21 điểm / 3 ván, tennis 6-x / 7-5 / 7-6, bóng đá tổng bàn + luân lưu `SetNumber = 99`...) → người thắng lên vòng sau; người thua bị check-out.
+8. Nhập tỉ số **chung kết** → trả thưởng 1st / 2nd (đội: chia đều cho thành viên), bảng `FINISHED`, chuyển lệ phí đang giữ cho chủ sân, trả lại quỹ thưởng chưa dùng (ví dụ giải Ba), trả các ca `Reserved` chưa dùng, check-out mọi người.
+
+### 12.3 Các trường hợp phụ
+
+| Tình huống | Hệ thống xử lý |
+|---|---|
+| **Rút đăng ký trước hạn đăng ký** | Hoàn 100% lệ phí. Đấu đội: cả đội rút. |
+| **Rút sau hạn đăng ký (chưa sinh nhánh)** | Được rút nhưng không hoàn; lệ phí chuyển cho chủ sân khi giải kết thúc. |
+| **Rút sau khi đã sinh nhánh** | Không cho rút. |
+| **Bảng đầy** | Từ chối đăng ký. |
+| **Đấu thủ không tới** | Không có xử lý tự động. Chủ sân nhập kết quả trận (ví dụ xử thắng cho bên có mặt). Không trừ Fair Play. |
+| **Nhập sai tỉ số** | Nhập lại được; điểm cũ bị xóa, người thắng mới được đưa lên vòng sau, lượt check-out được sửa theo. |
+| **Hủy giải** (chủ sân / Admin) | Giải mẹ thì hủy mọi bảng chưa kết thúc: hoàn toàn bộ lệ phí đang giữ, trả chủ sân phần quỹ thưởng chưa dùng, trả các ca chưa tới giờ, check-out, thông báo. Tiền thưởng đã trả cho các trận đã xong giữ nguyên. |
+| **Xóa giải** | Chỉ khi chưa có ai đăng ký còn hiệu lực hoặc giải đã bị hủy. |
+| **Admin khóa giải** | Giải bị khóa không thao tác được (`IsLocked`, `LockReason`). |
+
+---
+
+## 13. Khiếu nại / báo cáo
+
+Code: `ReportService.cs`. Bảng `SystemReports`.
+
+Đối tượng (`TargetType`): `BOOKING` (đơn đặt sân), `FACILITY` (cơ sở), `USER` (người dùng), `COMMUNITY_POST` (bài viết).
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: Người chơi gửi (lý do, mô tả, ảnh, % muốn hoàn)
+    PENDING --> OWNER_RESPONDED: Chủ sân giải trình (BOOKING / FACILITY)
+    PENDING --> WITHDRAWN: Người gửi rút lại
+    OWNER_RESPONDED --> WITHDRAWN
+    PENDING --> RESOLVED_REFUNDED: Admin xử hoàn tiền
+    OWNER_RESPONDED --> RESOLVED_REFUNDED
+    PENDING --> RESOLVED_NO_REFUND: Admin xử đúng nhưng không hoàn
+    OWNER_RESPONDED --> RESOLVED_NO_REFUND
+    PENDING --> REJECTED: Admin bác
+    OWNER_RESPONDED --> REJECTED
+```
+
+- Khiếu nại đơn: chỉ người đặt hoặc người tham gia đơn; mỗi người tối đa 1 khiếu nại đang mở cho 1 đơn.
+- **Hoàn tiền** (`REFUND`, chỉ cho `BOOKING`): Admin chọn 1–100%. Hệ thống hoàn phần **chênh lệch** so với số đã hoàn trước đó (ví dụ khách đã hủy sát giờ không được hoàn, nay khiếu nại được hoàn thêm). Tiền còn giữ thì hoàn từ tiền giữ; đã về chủ sân thì trừ lại ví chủ sân. Đơn chuyển `CANCELLED`, tùy chọn khóa ca bảo trì.
+- Kèm theo (tùy chọn, khi không bác): trừ điểm Fair Play người bị báo cáo, xóa bài viết bị báo cáo.
+- Ghi `AuditLogs`, thông báo người gửi và chủ sân.
+- Khiếu nại đang mở (`PENDING` / `OWNER_RESPONDED`) về đơn / kèo sẽ **chặn việc chuyển tiền kèo LFG** cho chủ kèo. Lưu ý: không chặn việc chốt tiền đơn đặt sân cho chủ sân (tiền đơn vẫn chuyển khi hết ca; hoàn sau thì trừ lại).
+
+---
+
+## 14. Đánh giá cơ sở
+
+Code: `FacilityReviewService.cs`, `OwnerFacilityReviewService.cs`, `AdminFacilityReviewService.cs`.
+
+- Điều kiện: không phải chủ sân, **đã từng check-in** tại cơ sở (vé đơn / kèo / giải, hoặc là người đặt của một đơn đã `CHECKED_IN` tại đó), chưa có đánh giá còn hiệu lực. 1–5 sao + bình luận.
+- Người dùng xóa (mềm) rồi đánh giá lại được.
+- Chủ sân trả lời (`OwnerReply`), xem thống kê theo cơ sở.
+- Admin ẩn đánh giá vi phạm (`IsHidden`, lý do), thống kê top cao / thấp.
+
+---
+
+## 15. Cộng đồng
+
+Code: `CommunityService.cs`.
+
+- Bài viết: nội dung, ảnh (`MediaUrls` jsonb), gắn môn, có thể chia sẻ kèo LFG hoặc giải đấu.
+- Bình luận lồng **1 cấp** (trả lời một câu trả lời thì gắn vào bình luận gốc). Xóa bình luận gốc xóa luôn câu trả lời. Chủ bài được xóa bình luận trong bài mình.
+- Lượt thích: unique `(PostId, UserId)`, thích lại thì dùng lại bản ghi cũ.
+- Bảng tin "nổi bật": bài 7 ngày gần nhất, nhiều tương tác (bình luận tính gấp đôi lượt thích).
+- Bài / bình luận bị xóa hoặc bị Admin ẩn thì không hiện và không tương tác được.
+
+---
+
+## 16. Thông báo
+
+Code: `NotificationService.cs`, `AdminNotificationService.cs`, `DeviceTokenService.cs`, `Hubs/`.
+
+- Mọi thông báo ghi `NotificationLogs` (Type: `BOOKING`, `LFG`, `TEAM`, `TOURNAMENT`, `REVIEW`, `COMMUNITY`, `WALLET`, `REPORT`, `SYSTEM`; `ReferenceType` + `ReferenceId` để FE mở đúng màn hình), rồi đẩy realtime qua SignalR và push FCM tới các thiết bị (`DeviceTokens`).
+- Người dùng tắt được từng nhóm (`Account.DisabledNotificationTypes`), trừ nhóm bắt buộc: `BOOKING`, `WALLET`, `REPORT`, `SYSTEM`.
+- Admin gửi thông báo hệ thống (`NotificationBroadcasts`): ngay hoặc hẹn giờ, tới mọi người / theo vai trò / danh sách user; thu hồi được nếu job chưa gửi. Mỗi người nhận có 1 `NotificationLog` gắn `BroadcastId`.
+
+---
+
+## 17. Nạp tiền, rút tiền, gói đẩy tin
+
+**Nạp tiền (PayOS)** – `WalletService`, `BackOfficeService`:
+1. Người dùng nhập số tiền (10.000đ – 50.000.000đ, số nguyên) → tạo `Transaction DEPOSIT PENDING_PAYMENT` với `ExternalRef` = orderCode PayOS → trả link / mã VietQR (hạn 15 phút).
+2. Người dùng chuyển khoản → PayOS gọi webhook → kiểm tra chữ ký → ghi `PaymentGatewayLogs` → chuyển giao dịch sang `SUCCESS` **có điều kiện** (chỉ cộng tiền 1 lần) → cộng `Balance`.
+3. Quá hạn chưa trả → job đánh `EXPIRED`. Người dùng tự hủy → `CANCELLED`. **Nếu ngân hàng vẫn báo đã nhận tiền cho lệnh đã hủy / hết hạn thì vẫn cộng tiền.**
+
+Không có nạp giả lập; chưa cấu hình PayOS thì API trả 503. Seed / test dùng Admin cộng tiền.
+
+**Rút tiền** – `WithdrawalService` (duyệt thủ công):
+1. Người dùng gửi yêu cầu (tối thiểu 50.000đ, cấu hình `Wallet:MinWithdrawal`), kèm tài khoản ngân hàng → tiền bị giữ ngay (`FREEZE WITHDRAW_HOLD`), yêu cầu `PENDING`.
+2. Admin chuyển khoản tay rồi bấm "Đã chuyển" kèm mã giao dịch ngân hàng → `COMPLETED`, `RELEASE WITHDRAWN`.
+3. Hoặc Admin từ chối (lý do) / người dùng tự hủy khi còn `PENDING` → tiền trả lại ví (`REFUND WITHDRAW_REJECTED` / `WITHDRAW_CANCELLED`).
+
+**Gói đẩy tin** – `PromotionService`: Admin tạo gói (`PromotionPackages`: đẩy `FACILITY` hoặc `TOURNAMENT`, N ngày, giá). Chủ sân mua bằng ví (`PAYOUT PROMOTION`, doanh thu nền tảng) → `Promotions` có `StartAt / EndAt`. Mua tiếp khi đang chạy thì nối thời hạn. Cơ sở / giải đang được đẩy luôn đứng đầu danh sách tìm kiếm.
+
+**Admin điều chỉnh ví**: cộng / trừ có ghi lý do (`DEPOSIT` / `PAYOUT` status `ADMIN_ADJUST`).
+
+---
+
+## 18. Trợ lý AI
+
+Code: `AiAssistantService.cs`, `GeminiClient.cs`.
+
+Người dùng hỏi tiếng Việt tự nhiên ("tối mai có sân cầu lông nào ở Cầu Giấy dưới 150k không"). Gemini **chỉ** dùng để trích ý định (môn, khu vực, ngày giờ, giá) và viết lời dẫn; danh sách sân trống / kèo trả về là **dữ liệu thật** truy vấn từ DB nên không bị bịa. Giờ người dùng nhập sai (25h, 24:00–26:00) thì báo lại thay vì đoán. Có giới hạn tần suất; khi model Gemini hết quota thì tự chuyển model dự phòng. Hội thoại lưu `AiChatSessions` / `AiPromptLogs`.
+
+---
+
+## 19. Admin
+
+- **Dashboard** (`AdminDashboardService`): người dùng, đơn, doanh thu, ví toàn hệ thống.
+- **Duyệt**: chủ sân (eKYC), cơ sở.
+- **Khóa**: tài khoản, cơ sở, đội, giải, cấm nhận suất LFG.
+- **Đơn đặt sân**: xem, thống kê, hủy với % hoàn tùy chọn.
+- **LFG**: xem giao dịch của kèo, hủy kèo hoặc hủy cả đơn.
+- **Fair Play**: điều chỉnh điểm, ẩn đánh giá, đặt ngưỡng tối thiểu.
+- **Ví**: xem mọi ví / giao dịch, điều chỉnh số dư, thống kê dòng tiền, đối soát, xử lý rút tiền, đặt % phí nền tảng.
+- **Master data**: môn thể thao (thời lượng ca mặc định, luật tính điểm, giới hạn số người mỗi đội), tiện ích, gói đẩy tin.
+- **Thông báo hệ thống**, **khiếu nại**, **kiểm duyệt đánh giá**.
+
+Chủ sân có dashboard riêng (`OwnerDashboardService`): doanh thu tính theo ngày chơi, gồm tiền đơn đã chơi + phí hủy giữ lại; thu nhập thực nhận (`WalletService.GetOwnerEarningsAsync`).
+
+---
+
+## 20. Cấu hình quan trọng
+
+| Key | Mặc định | Ý nghĩa |
+|---|---|---|
+| `ConnectionStrings:DefaultConnection` | – | PostgreSQL (cần extension PostGIS) |
+| `Jwt:Key`, `Jwt:AccessTokenMinutes` | – | Ký token, thời hạn access token |
+| `Qr:SigningKey` | `Jwt:Key` | Ký mã QR động |
+| `Auth:RequirePhoneVerification` | true | Đăng ký phải xác thực SĐT |
+| `Auth:ExposeDevOtp` | false | Trả OTP trong response để test. **Không bật trên môi trường thật** |
+| `Owner:RequireVerification` | true | Chủ sân phải qua eKYC mới tạo cơ sở |
+| `Wallet:BookingFeePercent` | 5 | % phí nền tảng (bị ghi đè bởi `SystemSettings.BookingFeePercent`) |
+| `Wallet:BookingSettlementHoldHours` | 0 | Giữ tiền đơn thêm bao lâu sau giờ chơi |
+| `Wallet:MinWithdrawal` | 50000 | Số tiền rút tối thiểu |
+| `Lfg:EscrowReleaseGraceHours` | 2 | Chờ bao lâu sau giờ chơi mới chuyển tiền kèo cho chủ kèo |
+| `FairPlay:RatingWindowHours` | 24 | Hạn đánh giá sau trận |
+| `Booking:ReminderLeadMinutes` | 120 | Nhắc giờ chơi trước bao lâu |
+| `PayOS:*`, `PayOS:DepositExpireMinutes` | 15 | Thông tin PayOS, hạn link nạp |
+| `Slots:AutoGenerateDays` | 14 | Số ngày tự sinh ca |
+| `*:Enabled` / `*:IntervalMinutes` của từng job | xem mục 3 | Bật / tắt và chu kỳ job |
+
+`SystemSettings` (Admin chỉnh trên giao diện): `BookingFeePercent`, `FairPlayMinClaimScore`.
+
+---
+
+## 21. Lưu ý và giới hạn đã biết
+
+Những điểm người mới hay hiểu nhầm, hoặc hành vi hiện tại có thể cần sửa:
+
+1. **Đơn đặt sân thường không có xử lý "vắng mặt"**: khách không tới vẫn mất tiền, không bị trừ Fair Play, đơn vẫn ở `PAID`. Muốn biết đơn nào không tới: đơn `PAID` + `SettledAt != null` + không participant nào `IsCheckedIn`.
+2. **Sơ đồ nhánh giải với số đấu thủ lẻ**: `GenerateBracket` xếp vòng 1 theo cặp (`numTeams / 2` trận) và không có cơ chế "bye". Với số đấu thủ lẻ (3, 5, 7...), đấu thủ cuối danh sách không được xếp vào trận nào và trận ở vòng trên có thể thiếu một bên. Cần chặn hoặc bổ sung bye nếu cho phép số lẻ.
+3. **Check-in vé giải không kiểm tra khung giờ** (khác với đơn và kèo).
+4. **Khiếu nại không chặn việc chốt tiền đơn đặt sân** (chỉ chặn tiền kèo LFG). Hoàn tiền sau đó sẽ trừ lại ví chủ sân, ví có thể âm.
+5. **`LfgCard.RequireApproval` luôn là `false`** khi tạo kèo; luồng duyệt / từ chối người xin vào kèo vẫn còn trong code nhưng không đi tới được qua tạo kèo.
+6. **`Account.WalletBalance` không được cập nhật**; đọc số dư từ `Wallets`.
+7. **`Entities/SystemLogs/*.cs`** là class rỗng còn sót, bảng thật nằm ở `Entities/System/`.
+8. **Đơn vãng lai** nhận diện bằng chuỗi `WALKIN|...` trong `Booking.DynamicQRCode` (không có cột riêng).
+9. Đơn nhiều ca liên tiếp tạo **nhiều Booking độc lập**; hủy / check-in / chốt tiền từng đơn riêng.
