@@ -1178,6 +1178,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (await IsLockedAsync(tour))
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Giải đấu đang bị Quản trị viên tạm khóa, chưa thể đăng ký." };
+            if (await OnboardingRules.IsMissingAsync(_context, userId))
+                return new ApiResponse<object?> { StatusCode = 403, Message = OnboardingRules.NotCompletedMessage };
 
             // 2. Kiểm tra trạng thái giải đấu
             if (tour.Status != TournamentStatus.OPEN)

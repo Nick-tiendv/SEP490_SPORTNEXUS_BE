@@ -339,6 +339,8 @@ public abstract class TestBase(DbFixture fx) : IClassFixture<DbFixture>
             PasswordHash = password == null ? "" : Sha(password), HasPassword = password != null,
             RoleId = role == "Owner" ? OwnerRole : role == "Admin" ? AdminRole : PlayerRole,
             IsActive = active, FairPlayScore = fairPlay, IsPhoneVerified = true,
+            // Người chơi trong test mặc định đã làm khảo sát (bắt buộc trước khi tạo / nhận kèo, đăng ký giải)
+            OnboardingCompletedAt = DateTimeOffset.UtcNow,
         };
         await using var db = Db();
         db.Add(acc);

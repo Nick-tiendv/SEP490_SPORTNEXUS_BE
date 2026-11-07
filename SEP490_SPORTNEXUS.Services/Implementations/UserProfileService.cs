@@ -105,6 +105,126 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         // =========================================================================
+        // KHẢO SÁT NGƯỜI CHƠI (môn, trình độ, nội dung hay chơi, lịch rảnh, sở thích)
+        // =========================================================================
+
+        public static readonly string[] Genders = { "MALE", "FEMALE" };
+        public static readonly string[] Goals = { "EXCHANGE", "TRAINING", "COMPETITION" };
+        public static readonly string[] Frequencies = { "RARELY", "WEEKLY_1_2", "WEEKLY_3_PLUS" };
+        private const int MaxAvailabilitySlots = 28;
+        private const int MaxFormatsPerSport = 5;
+
+        public async Task<ApiResponse<OnboardingResponse?>> GetOnboardingAsync(Guid userId)
+        {
+            var account = await _context.Accounts.AsNoTracking().Where(a => a.Id == userId)
+                .Select(a => new { a.Gender, a.OnboardingCompletedAt }).FirstOrDefaultAsync();
+            if (account == null) return Fail<OnboardingResponse?>(404, "Không tìm thấy tài khoản");
+
+            var sports = await _context.UserSportProfiles.AsNoTracking()
+                .Where(p => p.UserId == userId && !p.IsDeleted)
+                .OrderBy(p => p.SportCategory.Name)
+                .Select(p => new { p.SportCategoryId, SportName = p.SportCategory.Name, p.SkillLevel, p.PreferredFormats })
+                .ToListAsync();
+            var slots = await _context.UserAvailabilities.AsNoTracking()
+                .Where(a => a.UserId == userId && !a.IsDeleted)
+                .OrderBy(a => a.DayOfWeek).ThenBy(a => a.StartTime)
+                .ToListAsync();
+            var pref = await _context.UserPreferences.AsNoTracking().FirstOrDefaultAsync(p => p.UserId == userId && !p.IsDeleted);
+
+            var data = new OnboardingResponse
+            {
+                IsCompleted = account.OnboardingCompletedAt != null,
+                CompletedAt = account.OnboardingCompletedAt,
+                Gender = account.Gender,
+                Sports = sports.Select(s => new OnboardingSportResponse
+                {
+                    SportCategoryId = s.SportCategoryId, SportName = s.SportName, SkillLevel = s.SkillLevel,
+                    PreferredFormats = string.IsNullOrEmpty(s.PreferredFormats) ? new() : s.PreferredFormats.Split(',').ToList()
+                }).ToList(),
+                Availability = slots.Select(a => new AvailabilityItem { DayOfWeek = a.DayOfWeek, StartTime = a.StartTime.ToString("HH:mm"), EndTime = a.EndTime.ToString("HH:mm") }).ToList(),
+                Latitude = pref?.Latitude, Longitude = pref?.Longitude, RadiusKm = pref?.RadiusKm,
+                MaxPricePerHour = pref?.MaxPricePerHour, Goal = pref?.Goal, Frequency = pref?.Frequency
+            };
+            return new() { StatusCode = 200, Message = data.IsCompleted ? "Success" : "Bạn chưa hoàn thành khảo sát người chơi", Data = data };
+        }
+
+        public async Task<ApiResponse<OnboardingResponse?>> SaveOnboardingAsync(Guid userId, OnboardingRequest request)
+        {
+            if (request == null) return Fail<OnboardingResponse?>(400, "Dữ liệu khảo sát không hợp lệ");
+            var gender = string.IsNullOrWhiteSpace(request.Gender) ? null : request.Gender.Trim().ToUpperInvariant();
+            if (gender != null && !Genders.Contains(gender)) return Fail<OnboardingResponse?>(400, $"Giới tính chỉ nhận: {string.Join(", ", Genders)}");
+
+            var sports = request.Sports ?? new();
+            if (sports.Count == 0) return Fail<OnboardingResponse?>(400, "Vui lòng chọn ít nhất 1 môn hay chơi");
+            var sportError = await ValidateSportsAsync(sports.Select(s => new SportProfileItem { SportCategoryId = s.SportCategoryId, SkillLevel = s.SkillLevel }).ToList());
+            if (sportError != null) return Fail<OnboardingResponse?>(400, sportError);
+            var formats = new Dictionary<Guid, string?>();
+            foreach (var s in sports)
+            {
+                var list = (s.PreferredFormats ?? new()).Select(f => (f ?? "").Trim().ToUpperInvariant()).Where(f => f.Length > 0).Distinct().ToList();
+                if (list.Count > MaxFormatsPerSport) return Fail<OnboardingResponse?>(400, $"Mỗi môn chọn tối đa {MaxFormatsPerSport} nội dung hay chơi");
+                if (list.Any(f => f is not ("SINGLES" or "DOUBLES") && !(int.TryParse(f, out var n) && n >= 1 && n <= Helpers.SportTeamFormats.MaxTeamSize)))
+                    return Fail<OnboardingResponse?>(400, $"Nội dung hay chơi chỉ nhận SINGLES, DOUBLES hoặc số người mỗi đội (1 - {Helpers.SportTeamFormats.MaxTeamSize})");
+                formats[s.SportCategoryId] = list.Count == 0 ? null : string.Join(",", list);
+            }
+
+            var availability = request.Availability ?? new();
+            if (availability.Count == 0) return Fail<OnboardingResponse?>(400, "Vui lòng chọn ít nhất 1 khung giờ rảnh");
+            if (availability.Count > MaxAvailabilitySlots) return Fail<OnboardingResponse?>(400, $"Chỉ chọn tối đa {MaxAvailabilitySlots} khung giờ rảnh");
+            var slots = new List<(int Day, TimeOnly Start, TimeOnly End)>();
+            foreach (var a in availability)
+            {
+                if (a.DayOfWeek < 0 || a.DayOfWeek > 6) return Fail<OnboardingResponse?>(400, "Thứ trong tuần chỉ nhận 0 (Chủ nhật) đến 6 (Thứ bảy)");
+                if (!TimeOnly.TryParseExact(a.StartTime ?? "", "HH:mm", out var start) || !TimeOnly.TryParseExact(a.EndTime ?? "", "HH:mm", out var end))
+                    return Fail<OnboardingResponse?>(400, "Giờ rảnh phải theo định dạng HH:mm");
+                if (end <= start) return Fail<OnboardingResponse?>(400, "Giờ kết thúc phải sau giờ bắt đầu");
+                if (slots.Any(x => x.Day == a.DayOfWeek && start < x.End && x.Start < end)) return Fail<OnboardingResponse?>(400, "Các khung giờ rảnh trong cùng 1 ngày không được trùng nhau");
+                slots.Add((a.DayOfWeek, start, end));
+            }
+
+            if (request.Latitude.HasValue != request.Longitude.HasValue) return Fail<OnboardingResponse?>(400, "Vị trí phải có cả vĩ độ và kinh độ");
+            if (request.Latitude is < -90 or > 90 || request.Longitude is < -180 or > 180) return Fail<OnboardingResponse?>(400, "Vị trí không hợp lệ");
+            if (request.RadiusKm is < 1 or > 50) return Fail<OnboardingResponse?>(400, "Bán kính di chuyển phải từ 1 đến 50 km");
+            if (request.MaxPricePerHour is <= 0 or > 10_000_000) return Fail<OnboardingResponse?>(400, "Mức giá mỗi giờ phải lớn hơn 0 và không quá 10.000.000đ");
+            var goal = string.IsNullOrWhiteSpace(request.Goal) ? null : request.Goal.Trim().ToUpperInvariant();
+            if (goal != null && !Goals.Contains(goal)) return Fail<OnboardingResponse?>(400, $"Mục tiêu chỉ nhận: {string.Join(", ", Goals)}");
+            var frequency = string.IsNullOrWhiteSpace(request.Frequency) ? null : request.Frequency.Trim().ToUpperInvariant();
+            if (frequency != null && !Frequencies.Contains(frequency)) return Fail<OnboardingResponse?>(400, $"Tần suất chơi chỉ nhận: {string.Join(", ", Frequencies)}");
+
+            var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == userId);
+            if (account == null) return Fail<OnboardingResponse?>(404, "Không tìm thấy tài khoản");
+
+            await ReplaceSportsAsync(userId, sports.Select(s => new SportProfileItem { SportCategoryId = s.SportCategoryId, SkillLevel = s.SkillLevel }).ToList());
+            foreach (var profile in _context.UserSportProfiles.Local.Where(p => p.UserId == userId && _context.Entry(p).State != EntityState.Deleted))
+                profile.PreferredFormats = formats.GetValueOrDefault(profile.SportCategoryId);
+
+            _context.UserAvailabilities.RemoveRange(await _context.UserAvailabilities.Where(a => a.UserId == userId).ToListAsync());
+            _context.UserAvailabilities.AddRange(slots.Select(x => new UserAvailability { Id = Guid.NewGuid(), UserId = userId, DayOfWeek = x.Day, StartTime = x.Start, EndTime = x.End }));
+
+            var pref = await _context.UserPreferences.FirstOrDefaultAsync(p => p.UserId == userId);
+            if (pref == null)
+            {
+                pref = new UserPreference { Id = Guid.NewGuid(), UserId = userId };
+                _context.UserPreferences.Add(pref);
+            }
+            pref.Latitude = request.Latitude;
+            pref.Longitude = request.Longitude;
+            pref.RadiusKm = request.RadiusKm;
+            pref.MaxPricePerHour = request.MaxPricePerHour;
+            pref.Goal = goal;
+            pref.Frequency = frequency;
+            pref.UpdatedAt = DateTimeOffset.UtcNow;
+
+            account.Gender = gender;
+            account.OnboardingCompletedAt ??= DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+
+            var res = await GetOnboardingAsync(userId);
+            res.Message = "Đã lưu khảo sát người chơi";
+            return res;
+        }
+
+        // =========================================================================
         // eKYC CHỦ SÂN
         // =========================================================================
 

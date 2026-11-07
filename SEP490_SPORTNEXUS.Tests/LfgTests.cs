@@ -203,6 +203,14 @@ public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
     [Fact, UT("ClaimSlotAsync", 'N', "Kèo cần 3 người", "Kéo theo 1 bạn, FriendPayMode = PAYER (trả hộ)", "200; người nhận suất giữ 100.000đ cho 2 người, bạn được mời (INVITED)", "Tham gia kèo thành công")]
     public async Task ClaimSlotAsync_12() { var (_, card, _) = await Card(slots: 3); var p = await User(balance: 500_000); var f = await User(); Is(await S.ClaimSlotAsync(p.Id, card, new() { FriendIds = new() { f.Id }, FriendPayMode = "PAYER" }), 200); }
 
+    [Fact, UT("ClaimSlotAsync", 'A', "Người chơi chưa làm khảo sát người chơi", "Nhận suất", "403; không giữ tiền", "Vui lòng hoàn thành khảo sát người chơi (môn, trình độ, lịch rảnh) trước khi tham gia.")]
+    public async Task ClaimSlotAsync_13()
+    {
+        var (_, card, _) = await Card(); var p = await User(balance: 500_000);
+        await using (var db = Db()) { (await db.Accounts.FindAsync(p.Id))!.OnboardingCompletedAt = null; await db.SaveChangesAsync(); }
+        Is(await S.ClaimSlotAsync(p.Id, card), 403, "khảo sát"); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
+    }
+
     // ---------------- ApproveAsync / RejectAsync
     [Fact, UT("ApproveAsync", 'N', "Kèo cần duyệt, có 1 yêu cầu PENDING", "Host duyệt", "200; người chơi ACCEPTED, giữ 50.000đ", "Đã duyệt người chơi vào kèo.")]
     public async Task ApproveAsync_01() { var (h, card, _) = await Card(approval: true); var p = await Joined(card); Is(await S.ApproveAsync(h.Id, card, p.Id), 200, "Đã duyệt"); Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(p.Id)); }

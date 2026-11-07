@@ -22,6 +22,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public bool IsNewUser { get; set; }
         /// <summary>Chưa có số điện thoại (tài khoản mạng xã hội): cần gọi POST /api/auth/me/phone trước khi đặt sân</summary>
         public bool NeedsPhone { get; set; }
+        /// <summary>Người chơi chưa làm khảo sát (môn, trình độ, lịch rảnh): FE hiện màn khảo sát, gọi PUT /api/auth/me/onboarding</summary>
+        public bool NeedsOnboarding { get; set; }
         public bool HasPassword { get; set; } = true;
         /// <summary>Đăng nhập mạng xã hội lần đầu, chưa có tài khoản: chưa tạo gì, FE hỏi người dùng rồi gọi lại với confirmCreate = true</summary>
         public bool NeedsConfirmation { get; set; }

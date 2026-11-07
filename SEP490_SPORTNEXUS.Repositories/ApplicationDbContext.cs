@@ -50,6 +50,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<PaymentGatewayLog> PaymentGatewayLogs { get; set; }
         public DbSet<SystemSetting> SystemSettings { get; set; }
         public DbSet<UserSportProfile> UserSportProfiles { get; set; }
+        public DbSet<UserAvailability> UserAvailabilities { get; set; }
+        public DbSet<UserPreference> UserPreferences { get; set; }
         public DbSet<OwnerVerification> OwnerVerifications { get; set; }
         public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
         public DbSet<PromotionPackage> PromotionPackages { get; set; }
@@ -247,6 +249,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasIndex(p => new { p.UserId, p.SportCategoryId })
                 .IsUnique()
                 .HasFilter("\"IsDeleted\" = false");
+
+            modelBuilder.Entity<UserAvailability>()
+                .HasIndex(a => a.UserId);
+
+            modelBuilder.Entity<UserPreference>()
+                .HasIndex(p => p.UserId)
+                .IsUnique();
 
             modelBuilder.Entity<OwnerVerification>()
                 .HasIndex(v => new { v.UserId, v.CreatedAt });

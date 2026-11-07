@@ -322,6 +322,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Điểm Fair Play dưới mức tối thiểu / bị cấm thì không được tạo kèo
             var hostBlock = await FairPlayRules.GetClaimBlockReasonAsync(_context, hostId);
             if (hostBlock != null) return Fail<LfgCardDetailResponse?>(403, hostBlock);
+            if (await OnboardingRules.IsMissingAsync(_context, hostId)) return Fail<LfgCardDetailResponse?>(403, OnboardingRules.NotCompletedMessage);
 
             var friendError = await ValidateFriendsAsync(friendIds);
             if (friendError != null) return Fail<LfgCardDetailResponse?>(400, friendError);
@@ -765,6 +766,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (!userActive) return Fail<object?>(403, "Tài khoản của bạn đang bị khóa.");
                 var claimBlock = await FairPlayRules.GetClaimBlockReasonAsync(_context, userId);
                 if (claimBlock != null) return Fail<object?>(403, claimBlock);
+                if (await OnboardingRules.IsMissingAsync(_context, userId)) return Fail<object?>(403, OnboardingRules.NotCompletedMessage);
                 var friendError = await ValidateFriendsAsync(friendIds);
                 if (friendError != null) return Fail<object?>(400, friendError);
 

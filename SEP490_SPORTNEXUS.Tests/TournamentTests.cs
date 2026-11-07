@@ -558,6 +558,14 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("RegisterTournamentAsync", 'A', "", "tournamentId không tồn tại", "404", "Giải đấu không tồn tại.")]
     public async Task RegisterTournamentAsync_16() => Is(await S.RegisterTournamentAsync((await User()).Id, Guid.NewGuid(), null), 404);
 
+    [Fact, UT("RegisterTournamentAsync", 'A', "Người chơi chưa làm khảo sát người chơi, bảng đơn đang mở", "Đăng ký", "403", "Vui lòng hoàn thành khảo sát người chơi (môn, trình độ, lịch rảnh) trước khi tham gia.")]
+    public async Task RegisterTournamentAsync_17()
+    {
+        var (_, _, _, _, c) = await Tour(); var u = await User();
+        await using (var db = Db()) { (await db.Accounts.FindAsync(u.Id))!.OnboardingCompletedAt = null; await db.SaveChangesAsync(); }
+        Is(await S.RegisterTournamentAsync(u.Id, c, null), 403, "khảo sát");
+    }
+
     // ---------------- GetTournamentParticipantsAsync / GetQrTicketAsync / CancelRegistrationAsync / GetMyRegistrationsAsync
     [Fact, UT("GetTournamentParticipantsAsync", 'N', "Bảng có 1 người đăng ký", "childId", "200 + danh sách người tham gia", "Success")]
     public async Task GetTournamentParticipantsAsync_01() { var (_, _, _, _, c) = await Tour(); await S.RegisterTournamentAsync((await User()).Id, c, null); Is(await S.GetTournamentParticipantsAsync(c), 200); }
