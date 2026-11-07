@@ -127,6 +127,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu cần ít nhất một bảng đấu con (hạng mục thi đấu)." };
             }
 
+            // Luật theo môn: môn đồng đội chỉ thi đấu theo đội; môn vợt thi đấu đơn (cá nhân) hoặc đôi (đội 2 người)
+            var sport = await _context.SportCategories.AsNoTracking().Where(c => c.Id == request.CategoryId && !c.IsDeleted)
+                .Select(c => new { c.Name, c.ScoringRule }).FirstOrDefaultAsync();
+            var sportRule = sport == null ? null : SportScoringRules.EffectiveRule(sport.ScoringRule, sport.Name);
+            bool teamSport = sportRule is "FOOTBALL" or "BASKETBALL";
+            bool racketSport = sportRule is "BADMINTON" or "TENNIS" or "PICKLEBALL";
+            foreach (var child in request.Children)
+            {
+                if (teamSport && child.CategoryType != TournamentCategoryType.PREMADE_TEAMS)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Bảng đấu '{child.Name}': {sport!.Name} là môn đồng đội, chỉ thi đấu theo đội (PREMADE_TEAMS)." };
+                if (racketSport && child.CategoryType == TournamentCategoryType.PREMADE_TEAMS)
+                {
+                    if ((child.MinTeamSize.HasValue && child.MinTeamSize != 2) || (child.MaxTeamSize.HasValue && child.MaxTeamSize != 2))
+                        return new ApiResponse<object?> { StatusCode = 400, Message = $"Bảng đấu '{child.Name}': nội dung đôi của {sport!.Name} mỗi đội đúng 2 người." };
+                    child.MinTeamSize = 2;
+                    child.MaxTeamSize = 2;
+                }
+            }
+
             foreach (var child in request.Children)
             {
                 if (child.MaxParticipants < 2)
@@ -456,6 +475,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     {
                         Id = Guid.NewGuid(),
                         Name = $"Cặp đôi: {p1Name} & {p2Name}",
+                        SportCategoryId = tour.CategoryId,
                         CreatedById = p1.UserId!.Value,
                         CreateAt = DateTimeOffset.UtcNow
                     };
@@ -1227,6 +1247,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (team.IsLocked)
                     return new ApiResponse<object?> { StatusCode = 403, Message = "Đội của bạn đang bị Quản trị viên khóa, không thể đăng ký giải đấu." + (string.IsNullOrEmpty(team.LockedReason) ? "" : $" Lý do: {team.LockedReason}") };
+
+                // Đội chỉ đăng ký giải đúng môn đã khai khi tạo đội
+                if (team.SportCategoryId == null)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đội chưa khai môn và trình độ. Đội trưởng hãy cập nhật thông tin đội trước khi đăng ký giải." };
+                if (team.SportCategoryId != tour.CategoryId)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đội không cùng môn với giải đấu này." };
 
                 // Kiểm tra người đăng ký có thuộc đội này không
                 var isTeamMember = team.CreatedById == userId || team.Members.Any(m => m.AccountId == userId && !m.IsDeleted);

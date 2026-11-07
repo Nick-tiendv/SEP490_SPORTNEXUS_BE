@@ -39,6 +39,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             if (string.IsNullOrWhiteSpace(request.Name))
                 return new ApiResponse<TeamResponse> { StatusCode = 400, Message = "Tên đội không được để trống." };
+            var sportError = await ValidateTeamSportAsync(request.SportCategoryId, request.SkillLevel);
+            if (sportError != null) return new ApiResponse<TeamResponse> { StatusCode = 400, Message = sportError };
 
             var creator = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == creatorUserId && !a.IsDeleted);
             if (creator == null)
@@ -53,6 +55,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Name = request.Name.Trim(),
                     Description = request.Description,
                     LogoUrl = request.LogoUrl,
+                    SportCategoryId = request.SportCategoryId,
+                    SkillLevel = request.SkillLevel.Trim().ToUpperInvariant(),
                     CreatedById = creatorUserId,
                     CreateAt = DateTimeOffset.UtcNow
                 };
@@ -141,6 +145,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 var teams = await _context.Teams
                     .Include(t => t.CreatedBy)
+                    .Include(t => t.SportCategory)
                     .Include(t => t.Members.Where(m => !m.IsDeleted)).ThenInclude(m => m.Account)
                     .Where(t => myTeamIds.Contains(t.Id) && !t.IsDeleted)
                     .OrderByDescending(t => t.CreateAt)
@@ -152,6 +157,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Name = t.Name,
                     Description = t.Description,
                     LogoUrl = t.LogoUrl,
+                    SportCategoryId = t.SportCategoryId,
+                    SportName = t.SportCategory?.Name,
+                    SkillLevel = t.SkillLevel,
                     CreatedById = t.CreatedById,
                     CreatedByName = t.CreatedBy?.FullName,
                     CreateAt = t.CreateAt,
@@ -186,6 +194,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var team = await _context.Teams
                     .Include(t => t.CreatedBy)
+                    .Include(t => t.SportCategory)
                     .Include(t => t.Members.Where(m => !m.IsDeleted)).ThenInclude(m => m.Account)
                     .FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
 
@@ -199,6 +208,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Name = team.Name,
                     Description = team.Description,
                     LogoUrl = team.LogoUrl,
+                    SportCategoryId = team.SportCategoryId,
+                    SportName = team.SportCategory?.Name,
+                    SkillLevel = team.SkillLevel,
                     CreatedById = team.CreatedById,
                     CreatedByName = team.CreatedBy?.FullName,
                     CreateAt = team.CreateAt,
@@ -315,6 +327,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         // QUẢN LÝ ĐỘI (ĐỘI TRƯỞNG)
         // =========================================================================
 
+        /// <summary>Môn của đội phải tồn tại, trình độ thuộc 4 mức; trả về thông báo lỗi hoặc null</summary>
+        private async Task<string?> ValidateTeamSportAsync(Guid sportCategoryId, string? skillLevel)
+        {
+            if (sportCategoryId == Guid.Empty || !await _context.SportCategories.AnyAsync(c => c.Id == sportCategoryId && !c.IsDeleted))
+                return "Vui lòng chọn môn thể thao của đội.";
+            if (!UserProfileService.SkillLevels.Contains((skillLevel ?? "").Trim().ToUpperInvariant()))
+                return $"Trình độ đội chỉ nhận: {string.Join(", ", UserProfileService.SkillLevels)}.";
+            return null;
+        }
+
         public async Task<ApiResponse<TeamResponse>> UpdateTeamAsync(Guid captainUserId, Guid teamId, UpdateTeamRequest request)
         {
             var team = await _context.Teams.FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
@@ -327,8 +349,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (team.IsLocked)
                 return Fail<TeamResponse>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Không thể sửa thông tin đội.");
 
-            if (request.Name == null && request.Description == null && request.LogoUrl == null)
+            if (request.Name == null && request.Description == null && request.LogoUrl == null && request.SportCategoryId == null && request.SkillLevel == null)
                 return Fail<TeamResponse>(400, "Vui lòng nhập thông tin cần sửa.");
+
+            // Đội cũ chưa khai môn: khai môn + trình độ 1 lần. Đội đã có môn thì không đổi được môn (Elo gắn theo môn)
+            if (request.SportCategoryId.HasValue || request.SkillLevel != null)
+            {
+                if (team.SportCategoryId.HasValue && request.SportCategoryId.HasValue && request.SportCategoryId != team.SportCategoryId)
+                    return Fail<TeamResponse>(400, "Đội đã khai môn, không thể đổi sang môn khác.");
+                var sportError = await ValidateTeamSportAsync(request.SportCategoryId ?? team.SportCategoryId ?? Guid.Empty, request.SkillLevel ?? team.SkillLevel);
+                if (sportError != null) return Fail<TeamResponse>(400, sportError);
+                team.SportCategoryId = request.SportCategoryId ?? team.SportCategoryId;
+                team.SkillLevel = (request.SkillLevel ?? team.SkillLevel)!.Trim().ToUpperInvariant();
+            }
 
             if (request.Name != null)
             {
