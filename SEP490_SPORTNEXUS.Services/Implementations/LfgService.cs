@@ -28,7 +28,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// và tự xác nhận, trả phần mình trong 24 giờ; chế độ PAYER: người mời trả hộ (tiền cộng vào phần của người mời).
     /// Kèo đối kháng (SideSize): chia phe A (phe chủ kèo) / B, mỗi phe tối đa SideSize người.
     /// </summary>
-    public class LfgService : ILfgService
+    public partial class LfgService : ILfgService
     {
         private const int MaxSlots = 30;
         private const int MaxSideSize = 15;
@@ -319,6 +319,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (strangers < 0 || strangers + friendIds.Count > MaxSlots)
                 return Fail<LfgCardDetailResponse?>(400, $"Tổng số người tham gia (không tính chủ kèo) tối đa {MaxSlots}.");
 
+            if (!string.IsNullOrWhiteSpace(request.SkillLevelTag) && !UserProfileService.SkillLevels.Contains(request.SkillLevelTag.Trim().ToUpperInvariant()))
+                return Fail<LfgCardDetailResponse?>(400, $"Trình độ kèo chỉ nhận: {string.Join(", ", UserProfileService.SkillLevels)}.");
+
             // Điểm Fair Play dưới mức tối thiểu / bị cấm thì không được tạo kèo
             var hostBlock = await FairPlayRules.GetClaimBlockReasonAsync(_context, hostId);
             if (hostBlock != null) return Fail<LfgCardDetailResponse?>(403, hostBlock);
@@ -366,7 +369,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 SlotsNeeded = strangers,
                 SideSize = request.SideSize,
                 PricePerPerson = price,
-                SkillLevelTag = string.IsNullOrWhiteSpace(request.SkillLevelTag) ? null : request.SkillLevelTag.Trim(),
+                SkillLevelTag = string.IsNullOrWhiteSpace(request.SkillLevelTag) ? null : request.SkillLevelTag.Trim().ToUpperInvariant(),
                 Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
                 RequireApproval = false,
                 Status = strangers == 0 ? LfgCardStatus.FILLED : LfgCardStatus.PENDING,
@@ -383,10 +386,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 else { p.Status = LfgParticipantStatus.INVITED; p.InviteExpiresAt = expires; }
                 _context.LfgParticipants.Add(p);
             }
+            var place = await _context.Courts.AsNoTracking().Where(c => c.Id == slot.CourtId).Select(c => new { c.CategoryId, c.FacilityId }).FirstAsync();
+            ActivityLog.Add(_context, hostId, ActivityLog.CreateLfg, place.CategoryId, place.FacilityId, card.Id, slot.StartTime);
             await _context.SaveChangesAsync();
 
             var hostName = await _context.Accounts.Where(a => a.Id == hostId).Select(a => a.FullName).FirstOrDefaultAsync();
             await NotifyFriendsAsync(friendIds, payMode, hostName, card, price, expires);
+            // Không phát kèo cho toàn hệ thống: chỉ báo những người phù hợp nhất theo khảo sát + hành vi
+            if (card.SlotsNeeded > 0) await NotifyMatchingPlayersAsync(card.Id, friendIds.Append(hostId));
 
             var res = await GetDetailAsync(card.Id, hostId);
             res.StatusCode = 201;
@@ -424,7 +431,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 card.PricePerPerson = Math.Floor(card.Booking.TotalAmount / (1 + card.TotalSlots));
                 card.Status = LfgCardStatus.PENDING;
             }
-            if (request.SkillLevelTag != null) card.SkillLevelTag = string.IsNullOrWhiteSpace(request.SkillLevelTag) ? null : request.SkillLevelTag.Trim();
+            if (request.SkillLevelTag != null)
+            {
+                var tag = request.SkillLevelTag.Trim().ToUpperInvariant();
+                if (tag.Length > 0 && !UserProfileService.SkillLevels.Contains(tag))
+                    return Fail<LfgCardDetailResponse?>(400, $"Trình độ kèo chỉ nhận: {string.Join(", ", UserProfileService.SkillLevels)}.");
+                card.SkillLevelTag = tag.Length == 0 ? null : tag;
+            }
             if (request.Description != null) card.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
             await _context.SaveChangesAsync();
 
@@ -758,7 +771,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (card.SlotsNeeded < groupSize)
                     return Fail<object?>(400, $"Kèo chỉ còn {card.SlotsNeeded} suất, không đủ cho nhóm {groupSize} người.");
 
-                var booking = await _context.Bookings.Include(b => b.CourtSlot).FirstAsync(b => b.Id == card.BookingId);
+                var booking = await _context.Bookings.Include(b => b.CourtSlot).ThenInclude(s => s.Court).FirstAsync(b => b.Id == card.BookingId);
                 if (booking.Status == BookingStatus.CANCELLED) return Fail<object?>(400, "Đặt sân của kèo đã bị hủy.");
                 if (booking.CourtSlot.StartTime <= DateTimeOffset.UtcNow) return Fail<object?>(400, "Kèo đã tới giờ chơi, không thể tham gia.");
 
@@ -828,6 +841,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         return Fail<object?>(400, payError);
                     }
                     message = BuildJoinMessage(card, friendRows.Count, payMode, expires);
+                    ActivityLog.Add(_context, userId, ActivityLog.ClaimLfg, booking.CourtSlot.Court.CategoryId, booking.CourtSlot.Court.FacilityId, card.Id, booking.CourtSlot.StartTime);
                 }
 
                 await _context.SaveChangesAsync();

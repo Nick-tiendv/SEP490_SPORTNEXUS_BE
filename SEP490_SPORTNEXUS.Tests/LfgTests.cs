@@ -635,3 +635,59 @@ public class AdminFairPlayServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("UpdateSettingsAsync", 'B', "", "MinClaimScore = 101", "400", "Điểm tối thiểu phải từ 0 đến 100 (0 = không chặn)")]
     public async Task UpdateSettingsAsync_02() { var a = await User("Admin"); Is(await S.UpdateSettingsAsync(a.Id, new() { MinClaimScore = 101 }), 400); }
 }
+
+public class LfgRecommendTests(DbFixture fx) : LfgBase(fx)
+{
+    ILfgService S => Lfg;
+
+    /// <summary>Người chơi đã khảo sát môn sport, trình độ level, rảnh cả ngày của thứ day (giờ VN)</summary>
+    async Task<Account> Surveyed(Guid sport, int day, string level = "BEGINNER")
+    {
+        var u = await User(balance: 500_000);
+        await using var db = Db();
+        db.Add(new SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.UserSportProfile { Id = Guid.NewGuid(), UserId = u.Id, SportCategoryId = sport, SkillLevel = level });
+        db.Add(new SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.UserAvailability { Id = Guid.NewGuid(), UserId = u.Id, DayOfWeek = day, StartTime = new TimeOnly(0, 0), EndTime = TimeOnly.MaxValue });
+        await db.SaveChangesAsync();
+        return u;
+    }
+
+    async Task<(Guid sport, int day)> CardSport(Guid card)
+    {
+        await using var db = Db();
+        var x = await db.LfgCards.Where(c => c.Id == card).Select(c => new { c.Booking.CourtSlot.Court.CategoryId, c.Booking.CourtSlot.StartTime }).FirstAsync();
+        return (x.CategoryId, (int)SEP490_SPORTNEXUS_BE.Services.Helpers.VietnamTime.ToVietnam(x.StartTime).DayOfWeek);
+    }
+
+    [Fact, UT("GetRecommendedAsync", 'N', "Kèo đang mở môn S; người chơi khảo sát môn S, rảnh đúng thứ của kèo", "userId", "200 + kèo đó, có lý do khung giờ", "Success")]
+    public async Task GetRecommendedAsync_01()
+    {
+        var (_, card, _) = await Card(); var (sport, day) = await CardSport(card); var u = await Surveyed(sport, day);
+        var r = await S.GetRecommendedAsync(u.Id); Is(r, 200);
+        var hit = Assert.Single(r.Data!, x => x.Card.Id == card); Assert.Contains(hit.Reasons, x => x.Contains("khung giờ"));
+    }
+
+    [Fact, UT("GetRecommendedAsync", 'B', "Người chơi chỉ khảo sát môn khác", "userId", "200 + không có kèo môn S")]
+    public async Task GetRecommendedAsync_02()
+    {
+        var (_, card, _) = await Card(); var (_, day) = await CardSport(card); var u = await Surveyed((await Sport()).Id, day);
+        var r = await S.GetRecommendedAsync(u.Id); Is(r, 200); Assert.DoesNotContain(r.Data!, x => x.Card.Id == card);
+    }
+
+    [Fact, UT("CreateAsync", 'N', "Có người chơi đã khảo sát cùng môn, cùng trình độ, rảnh đúng thứ của ca", "Tạo kèo trình độ BEGINNER", "201; người phù hợp nhận thông báo \"Có kèo phù hợp với bạn\"")]
+    public async Task CreateAsync_notifiesMatches()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72), price: 150_000);
+        int day = (int)SEP490_SPORTNEXUS_BE.Services.Helpers.VietnamTime.ToVietnam(sl.StartTime).DayOfWeek;
+        Guid sport; await using (var db = Db()) sport = (await db.Courts.FindAsync(c.Id))!.CategoryId;
+        var u = await Surveyed(sport, day);
+        Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, SkillLevelTag = "beginner" }), 201);
+        await using var db2 = Db(); Assert.True(await db2.NotificationLogs.AnyAsync(n => n.UserId == u.Id && n.Title == "Có kèo phù hợp với bạn"));
+    }
+
+    [Fact, UT("CreateAsync", 'A', "", "SkillLevelTag = \"Trung bình khá\"", "400", "Trình độ kèo chỉ nhận: BEGINNER, INTERMEDIATE, ADVANCED, PROFESSIONAL.")]
+    public async Task CreateAsync_badSkillTag()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72), price: 150_000);
+        Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, SkillLevelTag = "Trung bình khá" }), 400, "Trình độ kèo");
+    }
+}

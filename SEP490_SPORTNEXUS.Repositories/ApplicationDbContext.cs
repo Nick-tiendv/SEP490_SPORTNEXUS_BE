@@ -56,6 +56,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<SportRatingHistory> SportRatingHistories { get; set; }
         public DbSet<TournamentStaff> TournamentStaffs { get; set; }
         public DbSet<MatchOfficial> MatchOfficials { get; set; }
+        public DbSet<UserActivityLog> UserActivityLogs { get; set; }
         public DbSet<OwnerVerification> OwnerVerifications { get; set; }
         public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
         public DbSet<PromotionPackage> PromotionPackages { get; set; }
@@ -266,6 +267,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .IsUnique();
             modelBuilder.Entity<SportRating>()
                 .HasIndex(r => new { r.SportCategoryId, r.RatingType, r.Rating });
+
+            modelBuilder.Entity<UserActivityLog>()
+                .HasIndex(l => new { l.UserId, l.CreatedAt });
 
             modelBuilder.Entity<OwnerVerification>()
                 .HasIndex(v => new { v.UserId, v.CreatedAt });

@@ -1512,6 +1512,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     _context.TournamentParticipants.Add(participant);
                 }
 
+                ActivityLog.Add(_context, userId, ActivityLog.RegisterTournament, tour.CategoryId, tour.FacilityId, tour.Id, tour.StartDate);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 

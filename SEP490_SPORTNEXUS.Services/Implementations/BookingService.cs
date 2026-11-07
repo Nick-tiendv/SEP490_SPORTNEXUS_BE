@@ -394,6 +394,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
                 }
 
+                var bookedPlace = await _context.Courts.AsNoTracking().Where(c => c.Id == lockedSlots[0].CourtId).Select(c => new { c.CategoryId, c.FacilityId }).FirstAsync();
+                ActivityLog.Add(_context, hostId, ActivityLog.BookCourt, bookedPlace.CategoryId, bookedPlace.FacilityId, createdBookings[0].Id, lockedSlots[0].StartTime);
                 await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
 

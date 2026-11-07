@@ -500,3 +500,27 @@ public class EloRulesTests
     [Fact, UT("Rank", 'B', "", "1099 / 1100 / 1700", "Đồng / Bạc / Kim cương")]
     public void Rank_01() { Assert.Equal("Đồng", EloRules.Rank(1099)); Assert.Equal("Bạc", EloRules.Rank(1100)); Assert.Equal("Kim cương", EloRules.Rank(1700)); }
 }
+
+public class LfgMatchScoreTests
+{
+    static readonly Guid Sport = Guid.NewGuid(), Fac = Guid.NewGuid();
+    // Thứ 3 19:00 giờ Việt Nam = 12:00 UTC
+    static readonly DateTimeOffset Start = new(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
+    static LfgMatchScore.CardInfo Card(string? tag = "INTERMEDIATE", int? side = 2) => new(Sport, tag, Start, Start.AddHours(1), 21.03, 105.85, side, 100m, Fac);
+    static LfgMatchScore.PlayerInfo Player(string skill = "INTERMEDIATE", bool free = true, Guid? sport = null) => new(
+        new() { [sport ?? Sport] = (skill, "DOUBLES") },
+        free ? new() { (2, new TimeOnly(18, 0), new TimeOnly(22, 0)) } : new(),
+        21.03, 105.86, 5, new() { Fac });
+
+    [Fact, UT("Score", 'N', "", "Cùng trình độ, rảnh đúng giờ, cách ~1 km, đúng nội dung đôi, chủ kèo 100 FP, sân từng chơi", "≥ 90 điểm, có lý do khung giờ")]
+    public void Score_01() { var (s, r) = LfgMatchScore.Score(Card(), Player()); Assert.True(s >= 90); Assert.Contains(r, x => x.Contains("khung giờ")); }
+
+    [Fact, UT("Score", 'A', "", "Người chơi không chơi môn của kèo", "0, không lý do")]
+    public void Score_02() { var (s, r) = LfgMatchScore.Score(Card(), Player(sport: Guid.NewGuid())); Assert.Equal(0, s); Assert.Empty(r); }
+
+    [Fact, UT("Score", 'B', "", "Lệch 2 bậc trình độ, không rảnh giờ đó", "Điểm thấp hơn trường hợp phù hợp và < 50")]
+    public void Score_03() { var (s, _) = LfgMatchScore.Score(Card("ADVANCED"), Player("BEGINNER", free: false)); Assert.True(s < 50); }
+
+    [Fact, UT("DistanceKm", 'N', "", "Hai điểm cách nhau 0.01 độ kinh tuyến ở vĩ độ 21", "≈ 1.04 km")]
+    public void DistanceKm_01() { Assert.Equal(1.04, LfgMatchScore.DistanceKm(21.03, 105.85, 21.03, 105.86), 1); }
+}
