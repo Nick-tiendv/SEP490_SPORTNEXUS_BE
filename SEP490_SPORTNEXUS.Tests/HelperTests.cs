@@ -398,8 +398,8 @@ public class SportTeamFormatsTests
     [Fact, UT("AllowedTeamSizes", 'N', "", "rule = FOOTBALL", "[5, 7, 11]")]
     public void AllowedTeamSizes_01() { Assert.Equal(new[] { 5, 7, 11 }, SportTeamFormats.AllowedTeamSizes("FOOTBALL", "Bóng đá")); }
 
-    [Fact, UT("AllowedTeamSizes", 'N', "", "rule = BADMINTON", "null (không giới hạn thể thức)")]
-    public void AllowedTeamSizes_02() { Assert.Null(SportTeamFormats.AllowedTeamSizes("BADMINTON", "Cầu lông")); }
+    [Fact, UT("AllowedTeamSizes", 'N', "", "rule = BADMINTON", "[1, 2] (đơn / đôi)")]
+    public void AllowedTeamSizes_02() { Assert.Equal(new[] { 1, 2 }, SportTeamFormats.AllowedTeamSizes("BADMINTON", "Cầu lông")); }
 
     [Fact, UT("Validate", 'N', "", "teamSize = 7, Bóng đá", "null (hợp lệ)")]
     public void Validate_01() { Assert.Null(SportTeamFormats.Validate(7, "FOOTBALL", "Bóng đá")); }
@@ -410,14 +410,17 @@ public class SportTeamFormatsTests
     [Fact, UT("Validate", 'N', "", "teamSize = 3, Bóng rổ", "null (hợp lệ)")]
     public void Validate_03() { Assert.Null(SportTeamFormats.Validate(3, "BASKETBALL", "Bóng rổ")); }
 
-    [Fact, UT("Validate", 'B', "", "teamSize = 15, Cầu lông", "null (hợp lệ)")]
-    public void Validate_04() { Assert.Null(SportTeamFormats.Validate(15, "BADMINTON", "Cầu lông")); }
+    [Fact, UT("Validate", 'N', "", "teamSize = 2, Cầu lông", "null (hợp lệ)")]
+    public void Validate_04() { Assert.Null(SportTeamFormats.Validate(2, "BADMINTON", "Cầu lông")); }
 
-    [Fact, UT("Validate", 'B', "", "teamSize = 16, Cầu lông", "Thông báo lỗi")]
-    public void Validate_05() { Assert.NotNull(SportTeamFormats.Validate(16, "BADMINTON", "Cầu lông")); }
+    [Fact, UT("Validate", 'A', "", "teamSize = 3, Cầu lông", "Thông báo lỗi")]
+    public void Validate_05() { Assert.NotNull(SportTeamFormats.Validate(3, "BADMINTON", "Cầu lông")); }
 
-    [Fact, UT("Validate", 'B', "", "teamSize = 0, Cầu lông", "Thông báo lỗi")]
-    public void Validate_06() { Assert.NotNull(SportTeamFormats.Validate(0, "BADMINTON", "Cầu lông")); }
+    [Fact, UT("Validate", 'A', "", "teamSize = 7, Bóng rổ", "Thông báo lỗi (bỏ 7x7)")]
+    public void Validate_06() { Assert.NotNull(SportTeamFormats.Validate(7, "BASKETBALL", "Bóng rổ")); }
+
+    [Fact, UT("Validate", 'B', "", "teamSize = 16, môn không có thể thức", "Thông báo lỗi")]
+    public void Validate_07() { Assert.NotNull(SportTeamFormats.Validate(16, null, "Môn khác")); }
 }
 
 public class VietnamTimeTests
