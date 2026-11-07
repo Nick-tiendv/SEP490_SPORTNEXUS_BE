@@ -34,7 +34,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                 type: "character varying(20)",
                 maxLength: 20,
                 nullable: false,
-                defaultValue: "");
+                defaultValue: "EXCHANGE");
 
             migrationBuilder.AddColumn<string>(
                 name: "Tier",
@@ -42,7 +42,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                 type: "character varying(20)",
                 maxLength: 20,
                 nullable: false,
-                defaultValue: "");
+                defaultValue: "AMATEUR");
         }
 
         /// <inheritdoc />
