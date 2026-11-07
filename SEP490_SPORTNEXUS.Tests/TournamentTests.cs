@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
@@ -411,8 +412,66 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("CreateTournamentAsync", 'A', "", "FacilityId không tồn tại", "404", "Cơ sở thể thao không tồn tại.")]
     public async Task CreateTournamentAsync_04() { var o = await Owner(); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(Guid.NewGuid(), s.Id)), 404); }
 
-    [Fact, UT("CreateTournamentAsync", 'A', "Cơ sở của chủ sân khác", "FacilityId đó", "403", "Bạn không có quyền tạo giải đấu cho cơ sở này.")]
-    public async Task CreateTournamentAsync_05() { var o = await Owner(); var o2 = await Owner(); var f = await Facility(o2); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id)), 403); }
+    [Fact, UT("CreateTournamentAsync", 'N', "Người chơi, cơ sở của chủ sân khác đã duyệt", "FacilityId đó", "201; giải ở trạng thái PENDING (chờ Admin duyệt), người chơi là Ban tổ chức", "Đã gửi yêu cầu tổ chức giải, chờ Quản trị viên duyệt.")]
+    public async Task CreateTournamentAsync_05()
+    {
+        var u = await User(); var o2 = await Owner(); var f = await Facility(o2); var s = await Sport(); var req = Req(f.Id, s.Id);
+        Is(await S.CreateTournamentAsync(u.Id, req), 201, "chờ Quản trị viên duyệt");
+        await using var db = Db(); var t = await db.Tournaments.FirstAsync(x => x.Name == req.Name && x.ParentTournamentId == null);
+        Assert.Equal(TournamentApprovalStatuses.Pending, t.ApprovalStatus); Assert.Equal(u.Id, t.OrganizerId);
+    }
+
+    /// <summary>Người chơi gửi yêu cầu tổ chức giải đơn (phí 100.000đ) ở cơ sở của chủ sân khác. Trả về (người tổ chức, cơ sở, id giải tổng, id bảng)</summary>
+    async Task<(Account organizer, Facility fac, Guid parent, Guid child)> PlayerTour(decimal fee = 100_000)
+    {
+        var u = await User(); var o = await Owner(); var f = await Facility(o); var s = await Sport(); var req = Req(f.Id, s.Id, fee: fee);
+        Is(await S.CreateTournamentAsync(u.Id, req), 201);
+        await using var db = Db();
+        var parent = await db.Tournaments.Where(t => t.Name == req.Name && t.ParentTournamentId == null).Select(t => t.Id).FirstAsync();
+        var child = await db.Tournaments.Where(t => t.ParentTournamentId == parent).Select(t => t.Id).FirstAsync();
+        return (u, f, parent, child);
+    }
+
+    [Fact, UT("CreateTournamentAsync", 'A', "Giải người chơi tạo đang chờ duyệt", "Người khác đăng ký bảng đấu", "400; giải không hiện ở danh sách công khai", "Giải đấu đang chờ Quản trị viên duyệt, chưa nhận đăng ký.")]
+    public async Task CreateTournamentAsync_05b()
+    {
+        var (_, f, _, child) = await PlayerTour(fee: 0);
+        Is(await S.RegisterTournamentAsync((await User()).Id, child, null), 400, "chờ Quản trị viên duyệt");
+        var list = await S.GetTournamentsAsync(f.Id, null, null); Is(list, 200);
+        Assert.Empty((System.Collections.IEnumerable)list.Data!);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Giải do người chơi tổ chức (Admin đã duyệt), 2 người đóng phí 100.000đ, phí nền tảng 5%", "Người tổ chức nhập tỉ số chung kết", "200; người tổ chức nhận 190.000đ lệ phí, chủ sân không nhận")]
+    public async Task UpdateScoreAndAdvanceAsync_organizer()
+    {
+        var (u, f, parent, child) = await PlayerTour();
+        Is(await Svc<IAdminTournamentService>().ReviewRequestAsync((await User("Admin")).Id, parent, true, null), 200, "Đã duyệt");
+        var a = await User(balance: 500_000); var b = await User(balance: 500_000);
+        Is(await S.RegisterTournamentAsync(a.Id, child, null), 200); Is(await S.RegisterTournamentAsync(b.Id, child, null), 200);
+        Is(await S.GenerateBracketAsync(child, u.Id), 200);
+        Guid m; await using (var db = Db()) m = await db.BracketMatches.Where(x => x.TournamentId == child).Select(x => x.Id).FirstAsync();
+        Is(await S.UpdateScoreAndAdvanceAsync(u.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        Assert.Equal(190_000m, (await WalletOf(u.Id))[0]);
+        Assert.Equal(0m, (await WalletOf(f.OwnerId))[0]);
+    }
+
+    [Fact, UT("AssignMatchCourtAsync", 'A', "Giải do người chơi tổ chức, ca sân trống người tổ chức chưa đặt", "Xếp trận vào ca đó", "400", "Ban tổ chức chỉ được xếp trận vào ca sân mình đã đặt tại cơ sở này. Hãy đặt sân trước rồi xếp trận.")]
+    public async Task AssignMatchCourtAsync_organizer()
+    {
+        var (u, f, parent, child) = await PlayerTour(fee: 0);
+        Is(await Svc<IAdminTournamentService>().ReviewRequestAsync((await User("Admin")).Id, parent, true, null), 200);
+        Is(await S.RegisterTournamentAsync((await User()).Id, child, null), 200); Is(await S.RegisterTournamentAsync((await User()).Id, child, null), 200);
+        Is(await S.GenerateBracketAsync(child, u.Id), 200);
+        Guid m; await using (var db = Db()) m = await db.BracketMatches.Where(x => x.TournamentId == child).Select(x => x.Id).FirstAsync();
+        var court = await Court(f, await Sport());
+        var sl = await Slot(court, Hour(48));
+        Is(await S.AssignMatchCourtAsync(u.Id, m, sl.Id), 400, "đã đặt");
+
+        // Người tổ chức đặt ca đó (trả tiền thuê sân qua hệ thống) rồi xếp trận: được
+        await using (var db = Db()) { var acc = await db.Wallets.FirstAsync(w => w.UserId == u.Id); acc.Balance = 500_000; await db.SaveChangesAsync(); }
+        Is(await Svc<IBookingService>().CreateBookingAsync(u.Id, new() { CourtSlotId = sl.Id }), 201);
+        Is(await S.AssignMatchCourtAsync(u.Id, m, sl.Id), 200, "thành công");
+    }
 
     [Fact, UT("CreateTournamentAsync", 'A', "Cơ sở chưa được duyệt", "FacilityId đó", "400", "Cơ sở chưa được Quản trị viên duyệt, không thể tạo giải đấu.")]
     public async Task CreateTournamentAsync_06() { var o = await Owner(); var f = await Facility(o, approved: false); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id)), 400, "chưa được"); }
@@ -956,4 +1015,32 @@ public class AdminTournamentServiceTests(DbFixture fx) : TeamBase(fx)
 
     [Fact, UT("SetLockAsync", 'A', "", "tournamentId không tồn tại", "404", "Giải đấu không tồn tại")]
     public async Task SetLockAsync_08() => Is(await S.SetLockAsync((await User("Admin")).Id, Guid.NewGuid(), true, "x"), 404);
+
+    // ---------------- ReviewRequestAsync
+    async Task<Guid> Pending()
+    {
+        var u = await User(); var o = await Owner(); var f = await Facility(o); var s = await Sport(); var name = Uniq("Giải ");
+        Is(await Tours.CreateTournamentAsync(u.Id, new() { FacilityId = f.Id, CategoryId = s.Id, Name = name, StartDate = Now.AddDays(7),
+            Children = { new() { Name = "Bảng A", CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 } } }), 201);
+        await using var db = Db(); return await db.Tournaments.Where(t => t.Name == name && t.ParentTournamentId == null).Select(t => t.Id).FirstAsync();
+    }
+
+    [Fact, UT("ReviewRequestAsync", 'N', "Yêu cầu tổ chức giải đang chờ duyệt (1 bảng con)", "approve = true", "200; giải tổng và bảng con APPROVED", "Đã duyệt yêu cầu tổ chức giải")]
+    public async Task ReviewRequestAsync_01()
+    {
+        var p = await Pending(); var r = await S.ReviewRequestAsync((await User("Admin")).Id, p, true, null); Is(r, 200, "Đã duyệt");
+        await using var db = Db(); Assert.All(await db.Tournaments.Where(t => t.Id == p || t.ParentTournamentId == p).ToListAsync(), t => Assert.Equal(TournamentApprovalStatuses.Approved, t.ApprovalStatus));
+    }
+
+    [Fact, UT("ReviewRequestAsync", 'N', "Yêu cầu đang chờ duyệt", "approve = false, reason = \"Thiếu thông tin\"", "200; REJECTED, lưu lý do", "Đã từ chối yêu cầu tổ chức giải")]
+    public async Task ReviewRequestAsync_02() { var p = await Pending(); var r = await S.ReviewRequestAsync((await User("Admin")).Id, p, false, "Thiếu thông tin"); Is(r, 200, "từ chối"); Assert.Equal("Thiếu thông tin", r.Data!.ApprovalNote); }
+
+    [Fact, UT("ReviewRequestAsync", 'A', "Yêu cầu đang chờ duyệt", "approve = false, reason rỗng", "400", "Vui lòng nhập lý do từ chối")]
+    public async Task ReviewRequestAsync_03() { var p = await Pending(); Is(await S.ReviewRequestAsync((await User("Admin")).Id, p, false, " "), 400, "lý do"); }
+
+    [Fact, UT("ReviewRequestAsync", 'A', "Giải chủ sân tạo (đã APPROVED)", "approve = true", "400", "Giải đấu không ở trạng thái chờ duyệt")]
+    public async Task ReviewRequestAsync_04() { var (_, _, _, p, _) = await Tour(); Is(await S.ReviewRequestAsync((await User("Admin")).Id, p, true, null), 400, "chờ duyệt"); }
+
+    [Fact, UT("ReviewRequestAsync", 'A', "", "tournamentId không tồn tại", "404", "Giải đấu không tồn tại")]
+    public async Task ReviewRequestAsync_05() => Is(await S.ReviewRequestAsync((await User("Admin")).Id, Guid.NewGuid(), true, null), 404);
 }

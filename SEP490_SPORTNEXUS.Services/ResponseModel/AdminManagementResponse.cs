@@ -86,6 +86,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? FacilityName { get; set; }
         public Guid OwnerId { get; set; }
         public string? OwnerName { get; set; }
+        /// <summary>Ban tổ chức (chủ sân, hoặc người chơi gửi yêu cầu tổ chức)</summary>
+        public Guid OrganizerId { get; set; }
+        public string? OrganizerName { get; set; }
+        /// <summary>APPROVED | PENDING | REJECTED</summary>
+        public string ApprovalStatus { get; set; } = null!;
+        public string? ApprovalNote { get; set; }
         public Guid CategoryId { get; set; }
         public string? CategoryName { get; set; }
         public int SubTournamentCount { get; set; }

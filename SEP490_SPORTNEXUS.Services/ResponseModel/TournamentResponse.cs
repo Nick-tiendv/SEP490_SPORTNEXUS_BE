@@ -154,6 +154,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid Id { get; set; }
         public string Name { get; set; } = null!;
         public string Status { get; set; } = null!;
+        /// <summary>APPROVED | PENDING (chờ Admin duyệt yêu cầu tổ chức) | REJECTED</summary>
+        public string ApprovalStatus { get; set; } = null!;
+        /// <summary>Lý do Admin từ chối</summary>
+        public string? ApprovalNote { get; set; }
         public Guid FacilityId { get; set; }
         public string FacilityName { get; set; } = null!;
         public Guid CategoryId { get; set; }

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -21,7 +22,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _notificationService = notificationService;
         }
 
-        public async Task<ApiResponse<PagedResponse<AdminTournamentItemResponse>?>> GetTournamentsAsync(string? keyword, string? status, Guid? facilityId, Guid? ownerId, bool? isLocked, int page, int pageSize)
+        public async Task<ApiResponse<PagedResponse<AdminTournamentItemResponse>?>> GetTournamentsAsync(string? keyword, string? status, Guid? facilityId, Guid? ownerId, bool? isLocked, int page, int pageSize, string? approvalStatus = null)
         {
             page = Math.Max(1, page);
             pageSize = pageSize < 1 ? 20 : Math.Min(pageSize, 100);
@@ -42,6 +43,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (facilityId.HasValue) query = query.Where(t => t.FacilityId == facilityId.Value);
             if (ownerId.HasValue) query = query.Where(t => t.Facility.OwnerId == ownerId.Value);
             if (isLocked.HasValue) query = query.Where(t => t.IsLocked == isLocked.Value);
+            if (!string.IsNullOrWhiteSpace(approvalStatus))
+            {
+                var ap = approvalStatus.Trim().ToUpperInvariant();
+                if (ap is not (TournamentApprovalStatuses.Approved or TournamentApprovalStatuses.Pending or TournamentApprovalStatuses.Rejected))
+                    return Fail<PagedResponse<AdminTournamentItemResponse>?>(400, "approvalStatus chỉ nhận: APPROVED, PENDING, REJECTED");
+                query = query.Where(t => t.ApprovalStatus == ap);
+            }
 
             var total = await query.CountAsync();
             var items = await query
@@ -58,6 +66,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     FacilityName = t.Facility.Name,
                     OwnerId = t.Facility.OwnerId,
                     OwnerName = _context.Accounts.Where(a => a.Id == t.Facility.OwnerId).Select(a => a.FullName).FirstOrDefault(),
+                    OrganizerId = t.OrganizerId,
+                    OrganizerName = t.Organizer.FullName,
+                    ApprovalStatus = t.ApprovalStatus,
+                    ApprovalNote = t.ApprovalNote,
                     CategoryId = t.CategoryId,
                     CategoryName = _context.SportCategories.Where(c => c.Id == t.CategoryId).Select(c => c.Name).FirstOrDefault(),
                     SubTournamentCount = _context.Tournaments.Count(c => c.ParentTournamentId == t.Id && !c.IsDeleted),
@@ -128,7 +140,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             try
             {
-                await _notificationService.SendAndLogNotificationAsync(tour.Facility.OwnerId,
+                await _notificationService.SendAndLogNotificationAsync(tour.OrganizerId,
                     locked ? "Giải đấu bị tạm khóa" : "Giải đấu đã được mở khóa",
                     locked ? $"Quản trị viên đã tạm khóa giải \"{tour.Name}\": giải bị ẩn khỏi danh sách và ngừng nhận đăng ký. Lý do: {reason}"
                            : $"Giải \"{tour.Name}\" đã được mở khóa và hiển thị trở lại.",
@@ -142,9 +154,47 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Id = t.Id, Name = t.Name, Status = t.Status.ToString(), Format = t.Format, CategoryType = t.CategoryType.ToString(),
                     FacilityId = t.FacilityId, FacilityName = t.Facility.Name, OwnerId = t.Facility.OwnerId, CategoryId = t.CategoryId,
                     IsLocked = t.IsLocked, LockReason = t.LockReason, CancelledAt = t.CancelledAt, CancelReason = t.CancelReason, SettledAt = t.SettledAt,
-                    PrizeFundAmount = t.PrizeFundAmount, PrizePaidAmount = t.PrizePaidAmount
+                    PrizeFundAmount = t.PrizeFundAmount, PrizePaidAmount = t.PrizePaidAmount,
+                    OrganizerId = t.OrganizerId, OrganizerName = t.Organizer.FullName, ApprovalStatus = t.ApprovalStatus, ApprovalNote = t.ApprovalNote
                 }).FirstAsync();
             return Ok<AdminTournamentItemResponse?>(item, locked ? "Đã khóa giải đấu" : "Đã mở khóa giải đấu");
+        }
+
+        /// <summary>
+        /// Duyệt / từ chối yêu cầu tổ chức giải của người chơi (giải tổng + mọi bảng con).
+        /// Duyệt: giải hiện công khai và nhận đăng ký. Từ chối: bắt buộc lý do, giải không mở đăng ký
+        /// </summary>
+        public async Task<ApiResponse<AdminTournamentItemResponse?>> ReviewRequestAsync(Guid adminId, Guid tournamentId, bool approve, string? reason)
+        {
+            var tour = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
+            if (tour == null) return Fail<AdminTournamentItemResponse?>(404, "Giải đấu không tồn tại");
+            if (tour.ParentTournamentId != null) return Fail<AdminTournamentItemResponse?>(400, "Chỉ duyệt được giải tổng (giải mẹ); các bảng con được duyệt theo");
+            if (tour.ApprovalStatus != TournamentApprovalStatuses.Pending) return Fail<AdminTournamentItemResponse?>(400, "Giải đấu không ở trạng thái chờ duyệt");
+            reason = reason?.Trim();
+            if (!approve && string.IsNullOrEmpty(reason)) return Fail<AdminTournamentItemResponse?>(400, "Vui lòng nhập lý do từ chối");
+            if (reason?.Length > 500) return Fail<AdminTournamentItemResponse?>(400, "Lý do tối đa 500 ký tự");
+
+            var status = approve ? TournamentApprovalStatuses.Approved : TournamentApprovalStatuses.Rejected;
+            var all = await _context.Tournaments.Where(t => (t.Id == tournamentId || t.ParentTournamentId == tournamentId) && !t.IsDeleted).ToListAsync();
+            foreach (var t in all)
+            {
+                t.ApprovalStatus = status;
+                t.ApprovalNote = approve ? null : reason;
+            }
+            await _context.SaveChangesAsync();
+
+            try
+            {
+                await _notificationService.SendAndLogNotificationAsync(tour.OrganizerId,
+                    approve ? "Yêu cầu tổ chức giải đã được duyệt" : "Yêu cầu tổ chức giải bị từ chối",
+                    approve ? $"Giải \"{tour.Name}\" đã được duyệt và bắt đầu nhận đăng ký."
+                            : $"Giải \"{tour.Name}\" không được duyệt. Lý do: {reason}",
+                    NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tour.Id);
+            }
+            catch { /* Thông báo là phụ */ }
+
+            var item = (await GetTournamentsAsync(null, null, null, null, null, 1, 100, null)).Data!.Items.FirstOrDefault(i => i.Id == tournamentId);
+            return Ok<AdminTournamentItemResponse?>(item, approve ? "Đã duyệt yêu cầu tổ chức giải" : "Đã từ chối yêu cầu tổ chức giải");
         }
 
         private static ApiResponse<T> Ok<T>(T data, string message = "Success") => new() { StatusCode = 200, Message = message, Data = data };

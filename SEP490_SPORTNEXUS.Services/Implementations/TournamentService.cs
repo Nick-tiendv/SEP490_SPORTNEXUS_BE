@@ -26,14 +26,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly IWalletRepository _walletRepo;
         private readonly INotificationService _notificationService;
 
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
+
         public TournamentService(
             ApplicationDbContext context,
             ITournamentRepository tourRepo,
             IBracketMatchRepository bracketRepo,
             IWalletRepository walletRepo,
             INotificationService notificationService,
-            Microsoft.Extensions.Logging.ILogger<TournamentService> logger)
+            Microsoft.Extensions.Logging.ILogger<TournamentService> logger,
+            Microsoft.Extensions.Configuration.IConfiguration configuration)
         {
+            _configuration = configuration;
             _notificationService = notificationService;
             _logger = logger;
             _context = context;
@@ -108,10 +112,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Cơ sở thể thao không tồn tại." };
             }
 
-            if (facility.OwnerId != ownerId)
-            {
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền tạo giải đấu cho cơ sở này." };
-            }
+            // Chủ sân tổ chức tại cơ sở của mình: mở đăng ký ngay. Người khác (người chơi) gửi yêu cầu tổ chức, chờ Admin duyệt
+            bool isFacilityOwner = facility.OwnerId == ownerId;
+            string approvalStatus = isFacilityOwner ? TournamentApprovalStatuses.Approved : TournamentApprovalStatuses.Pending;
 
             // Cơ sở chưa được duyệt hoặc đang bị khóa thì không được tổ chức giải
             if (facility.ApprovalStatus != FacilityApprovalStatuses.Approved || facility.IsLocked)
@@ -168,6 +171,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     Id = parentId,
                     FacilityId = request.FacilityId,
+                    OrganizerId = ownerId,
+                    ApprovalStatus = approvalStatus,
                     CategoryId = request.CategoryId,
                     Name = request.Name,
                     CategoryType = TournamentCategoryType.SINGLES, // Dummy for parent wrapper
@@ -189,6 +194,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Id = childId,
                         ParentTournamentId = parentId,
                         FacilityId = request.FacilityId,
+                        OrganizerId = ownerId,
+                        ApprovalStatus = approvalStatus,
                         CategoryId = request.CategoryId,
                         Name = childDto.Name,
                         CategoryType = childDto.CategoryType,
@@ -227,8 +234,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 201,
-                    Message = "Tạo Giải đấu thành công.",
-                    Data = new { parentId }
+                    Message = isFacilityOwner ? "Tạo Giải đấu thành công." : "Đã gửi yêu cầu tổ chức giải, chờ Quản trị viên duyệt.",
+                    Data = new { parentId, approvalStatus }
                 };
             }
             catch (Exception ex)
@@ -271,7 +278,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
             if (tour.ParentTournamentId.HasValue)
                 tour = await _context.Tournaments.Include(t => t.Facility).FirstAsync(t => t.Id == tour.ParentTournamentId.Value);
-            if (!isAdmin && tour.Facility.OwnerId != actorId)
+            if (!isAdmin && tour.OrganizerId != actorId)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền sửa giải đấu này." };
             if (tour.Status == TournamentStatus.CANCELLED)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy." };
@@ -318,19 +325,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             try
             {
-                var ownerFacilityIds = await _context.Facilities
-                    .Where(f => f.OwnerId == ownerId && !f.IsDeleted)
-                    .Select(f => f.Id)
-                    .ToListAsync();
-
-                if (!ownerFacilityIds.Any())
-                {
-                    return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = new List<MyTournamentOwnerResponse>() };
-                }
-
                 var parents = await _context.Tournaments
                     .Include(t => t.Facility)
-                    .Where(t => ownerFacilityIds.Contains(t.FacilityId) && !t.ParentTournamentId.HasValue && !t.IsDeleted)
+                    .Where(t => t.OrganizerId == ownerId && !t.ParentTournamentId.HasValue && !t.IsDeleted)
                     .OrderByDescending(t => t.Id)
                     .ToListAsync();
 
@@ -384,6 +381,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Id = parent.Id,
                         Name = parent.Name,
                         Status = parent.Status.ToString(),
+                        ApprovalStatus = parent.ApprovalStatus,
+                        ApprovalNote = parent.ApprovalNote,
                         FacilityId = parent.FacilityId,
                         FacilityName = parent.Facility?.Name ?? "",
                         CategoryId = parent.CategoryId,
@@ -417,7 +416,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
 
-            if (tour.Facility.OwnerId != ownerId && !isAdmin)
+            if (tour.OrganizerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền thao tác trên giải đấu của cơ sở này." };
 
             if (tour.Status != TournamentStatus.OPEN)
@@ -508,7 +507,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
 
-            if (tour.Facility.OwnerId != ownerId && !isAdmin)
+            if (tour.OrganizerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền thao tác trên giải đấu của cơ sở này." };
 
             if (tour.Status != TournamentStatus.OPEN)
@@ -604,8 +603,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Bảng đấu không tồn tại." };
 
-            if (tour.Facility.OwnerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu của cơ sở này." };
+            if (tour.OrganizerId != ownerId && !isAdmin)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu này." };
 
             if (tour.Status != TournamentStatus.OPEN)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Bảng đấu không ở trạng thái mở đăng ký." };
@@ -739,8 +738,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Bảng đấu không tồn tại." };
 
-            if (tour.Facility.OwnerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu của cơ sở này." };
+            if (tour.OrganizerId != ownerId && !isAdmin)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu này." };
 
             if (tour.Status != TournamentStatus.OPEN)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Không thể xóa người tham gia khi giải đấu đã chốt sơ đồ nhánh hoặc đang diễn ra." };
@@ -790,8 +789,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Bảng đấu không tồn tại." };
 
-            if (tour.Facility.OwnerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu của cơ sở này." };
+            if (tour.OrganizerId != ownerId && !isAdmin)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu này." };
 
             Guid targetParticipantId = Guid.Empty;
 
@@ -880,7 +879,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var query = _context.Tournaments
                     .Include(t => t.Facility)
-                    .Where(t => !t.ParentTournamentId.HasValue && !t.IsDeleted && !t.IsLocked);
+                    .Where(t => !t.ParentTournamentId.HasValue && !t.IsDeleted && !t.IsLocked && t.ApprovalStatus == TournamentApprovalStatuses.Approved);
 
                 if (facilityId.HasValue)
                 {
@@ -1116,7 +1115,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .ToListAsync();
 
                 // Số điện thoại và mã QR check-in chỉ cho chủ sân của giải / Admin, hoặc chính người đó (và đồng đội cùng đội)
-                bool organizer = isAdmin || (currentUserId.HasValue && tour.Facility?.OwnerId == currentUserId.Value);
+                bool organizer = isAdmin || (currentUserId.HasValue && tour.OrganizerId == currentUserId.Value);
                 var myTeamIds = currentUserId.HasValue
                     ? participants.Where(p => p.UserId == currentUserId.Value && p.TeamId.HasValue).Select(p => p.TeamId!.Value).ToHashSet()
                     : new HashSet<Guid>();
@@ -1178,6 +1177,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (await IsLockedAsync(tour))
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Giải đấu đang bị Quản trị viên tạm khóa, chưa thể đăng ký." };
+            if (tour.ApprovalStatus != TournamentApprovalStatuses.Approved)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đang chờ Quản trị viên duyệt, chưa nhận đăng ký." };
             if (await OnboardingRules.IsMissingAsync(_context, userId))
                 return new ApiResponse<object?> { StatusCode = 403, Message = OnboardingRules.NotCompletedMessage };
 
@@ -1406,7 +1407,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await tx.CommitAsync();
 
                 var registerInfo = await _context.Tournaments.AsNoTracking().Where(t => t.Id == tour.Id)
-                    .Select(t => new { t.Facility.OwnerId, ParentName = t.ParentTournament != null ? t.ParentTournament.Name : null })
+                    .Select(t => new { OwnerId = t.OrganizerId, ParentName = t.ParentTournament != null ? t.ParentTournament.Name : null })
                     .FirstOrDefaultAsync();
                 var tourDisplayName = registerInfo?.ParentName != null ? $"{registerInfo.ParentName} - {tour.Name}" : tour.Name;
                 await NotifyTournamentAsync(new[] { userId }, "Đăng ký giải đấu thành công",
@@ -1667,8 +1668,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 var category = await _context.SportCategories.FirstOrDefaultAsync(c => c.Id == match.Tournament.CategoryId);
 
-                // Số điện thoại 2 bên chỉ cho chủ sân của giải / Admin / chính 2 người thi đấu
-                var ownerId = await _context.Facilities.Where(f => f.Id == match.Tournament.FacilityId).Select(f => f.OwnerId).FirstOrDefaultAsync();
+                // Số điện thoại 2 bên chỉ cho Ban tổ chức / Admin / chính 2 người thi đấu
+                var ownerId = match.Tournament.OrganizerId;
                 bool seePhones = isAdmin || (currentUserId.HasValue && (currentUserId.Value == ownerId
                     || match.Participant1?.UserId == currentUserId.Value || match.Participant2?.UserId == currentUserId.Value));
 
@@ -1791,7 +1792,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "sortBy chỉ nhận: upcoming, deadline, newest" };
 
             var now = DateTimeOffset.UtcNow;
-            var query = _context.Tournaments.AsNoTracking().Where(t => !t.ParentTournamentId.HasValue && !t.IsDeleted && !t.IsLocked);
+            var query = _context.Tournaments.AsNoTracking().Where(t => !t.ParentTournamentId.HasValue && !t.IsDeleted && !t.IsLocked && t.ApprovalStatus == TournamentApprovalStatuses.Approved);
             if (!string.IsNullOrWhiteSpace(request.Keyword))
             {
                 var pattern = $"%{request.Keyword.Trim()}%";
@@ -1882,7 +1883,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Trận đấu không tồn tại." };
 
             // Phân quyền: Chỉ CourtOwner sở hữu cơ sở thể thao này mới được cập nhật điểm
-            if (match.Tournament.Facility.OwnerId != ownerId && !isAdmin)
+            if (match.Tournament.OrganizerId != ownerId && !isAdmin)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền cập nhật điểm cho trận đấu của giải cơ sở này." };
             if (match.Tournament.Status == TournamentStatus.CANCELLED)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy." };
@@ -2163,8 +2164,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var tour = await _context.Tournaments.Include(t => t.Facility).FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
             if (tour == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
-            if (tour.Facility.OwnerId != actorId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu của cơ sở này." };
+            if (tour.OrganizerId != actorId && !isAdmin)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu này." };
             if (tour.Status == TournamentStatus.CANCELLED) return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy trước đó." };
             if (tour.Status == TournamentStatus.FINISHED) return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã kết thúc, không thể hủy." };
 
@@ -2195,11 +2196,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 foreach (var id in targetIds) await ReleaseTournamentCourtTimeAsync(id);
                 await tx.CommitAsync();
 
-                var by = isAdmin && tour.Facility.OwnerId != actorId ? "Quản trị viên" : "Ban tổ chức";
+                var by = isAdmin && tour.OrganizerId != actorId ? "Quản trị viên" : "Ban tổ chức";
                 await NotifyTournamentAsync(userIds, "Giải đấu đã bị hủy",
                     $"{by} đã hủy giải \"{tour.Name}\". Lệ phí đã được hoàn về ví của bạn. Lý do: {reason}", tour.Id);
-                if (isAdmin && tour.Facility.OwnerId != actorId)
-                    await NotifyTournamentAsync(new[] { tour.Facility.OwnerId }, "Giải đấu của bạn đã bị hủy",
+                if (isAdmin && tour.OrganizerId != actorId)
+                    await NotifyTournamentAsync(new[] { tour.OrganizerId }, "Giải đấu của bạn đã bị hủy",
                         $"Quản trị viên đã hủy giải \"{tour.Name}\". Phần quỹ thưởng chưa dùng ({prizeReturned:N0}đ) đã được trả về ví. Lý do: {reason}", tour.Id);
 
                 return new ApiResponse<object?>
@@ -2225,8 +2226,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var tour = await _context.Tournaments.Include(t => t.Facility).FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
             if (tour == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
-            if (tour.Facility.OwnerId != actorId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu của cơ sở này." };
+            if (tour.OrganizerId != actorId && !isAdmin)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu này." };
 
             var all = await _context.Tournaments.Where(t => (t.Id == tournamentId || t.ParentTournamentId == tournamentId) && !t.IsDeleted).ToListAsync();
             if (all.Any(t => t.Status == TournamentStatus.IN_PROGRESS || t.Status == TournamentStatus.FINISHED))
@@ -2358,14 +2359,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Bảng đấu kết thúc: chuyển phí tham gia đang giữ tạm của người chơi vào ví chủ sân,
-        /// trả lại chủ sân phần quỹ thưởng chưa dùng (vd giải Ba không được trả tự động)
+        /// Bảng đấu kết thúc: chuyển phí tham gia đang giữ tạm của người chơi vào ví Ban tổ chức (trừ phí nền tảng),
+        /// trả lại chủ sân phần quỹ thưởng chưa dùng của giải cũ (vd giải Ba không được trả tự động)
         /// </summary>
         private async Task SettleTournamentMoneyAsync(Guid tournamentId)
         {
             var tour = await _context.Tournaments.Include(t => t.Facility).FirstAsync(t => t.Id == tournamentId);
             if (tour.SettledAt != null) return;
             var ownerId = tour.Facility.OwnerId;
+            var organizerId = tour.OrganizerId;
 
             // Số phí còn đang giữ của từng ví = tiền đã giữ khi đăng ký - tiền đã hoàn khi hủy đăng ký
             var held = await _context.Transactions.AsNoTracking()
@@ -2383,8 +2385,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var payerUserIds = await _context.Wallets.AsNoTracking()
                 .Where(w => held.Select(h => h.WalletId).Contains(w.Id))
                 .ToDictionaryAsync(w => w.Id, w => w.UserId);
-            var wallets = await _walletRepo.GetOrCreateWalletsForUpdateAsync(payerUserIds.Values.Append(ownerId));
+            var wallets = await _walletRepo.GetOrCreateWalletsForUpdateAsync(payerUserIds.Values.Append(ownerId).Append(organizerId).Distinct());
             var ownerWallet = wallets[ownerId];
+            var organizerWallet = wallets[organizerId];
 
             decimal totalFees = 0;
             foreach (var h in held)
@@ -2400,10 +2403,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             if (totalFees > 0)
             {
-                ownerWallet.Balance += totalFees;
+                // Lệ phí về Ban tổ chức sau khi trừ phí nền tảng (cùng % với đặt sân)
+                tour.PlatformFee = Math.Round(totalFees * await PlatformSettings.GetBookingFeePercentAsync(_context, _configuration) / 100m, 0);
+                organizerWallet.Balance += totalFees - tour.PlatformFee;
                 _context.Transactions.Add(new Transaction
                 {
-                    Id = Guid.NewGuid(), WalletId = ownerWallet.Id, Type = TransactionType.DEPOSIT, Amount = totalFees,
+                    Id = Guid.NewGuid(), WalletId = organizerWallet.Id, Type = TransactionType.DEPOSIT, Amount = totalFees - tour.PlatformFee,
                     ReferenceId = tournamentId, Status = TournamentFeeStatus, CreatedAt = DateTimeOffset.UtcNow
                 });
             }
@@ -2532,8 +2537,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (match == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Trận đấu không tồn tại." };
 
-            if (match.Tournament.Facility.OwnerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền phân sân cho trận đấu của cơ sở này." };
+            if (match.Tournament.OrganizerId != ownerId && !isAdmin)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền phân sân cho trận đấu của giải này." };
             if (match.Tournament.Status == TournamentStatus.CANCELLED)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy." };
             if (!isAdmin && await IsLockedAsync(match.Tournament))
@@ -2557,6 +2562,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã bắt đầu hoặc đã qua, hãy chọn ca khác." };
 
             bool heldByOtherMatch = await SlotHoldRules.IsHeldByMatchAsync(_context, courtSlotId, matchId);
+            if (heldByOtherMatch)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã được giữ cho trận đấu khác." };
+
+            // BTC không phải chủ sân: chỉ xếp trận vào ca chính BTC đã đặt và trả tiền thuê sân qua hệ thống
+            bool bookedByOrganizer = courtSlot.Status == CourtSlotStatus.Booked && await _context.Bookings.AnyAsync(b => b.CourtSlotId == courtSlotId && !b.IsDeleted
+                && b.HostId == match.Tournament.OrganizerId && (b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN));
+            if (!bookedByOrganizer && match.Tournament.Facility.OwnerId != match.Tournament.OrganizerId)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Ban tổ chức chỉ được xếp trận vào ca sân mình đã đặt tại cơ sở này. Hãy đặt sân trước rồi xếp trận." };
             // Ca nằm trong khung giờ đã giữ cho chính giải này (hoặc giải mẹ của bảng đấu)
             bool inOwnBlock = courtSlot.Status == CourtSlotStatus.Reserved && courtSlot.TournamentId.HasValue
                 && (courtSlot.TournamentId == match.TournamentId || courtSlot.TournamentId == match.Tournament.ParentTournamentId);
@@ -2569,8 +2582,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (blockedByOtherTournament)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Khung giờ này đã được giữ cho giải đấu khác." };
 
-            // Ca phải còn trống: không có khách đặt, không bảo trì, không bị trận khác giữ
-            if (courtSlot.Status != CourtSlotStatus.Available && !orphanReserved)
+            // Ca phải còn trống: không có khách đặt, không bảo trì, không bị trận khác giữ (trừ ca BTC đã đặt)
+            if (!bookedByOrganizer && courtSlot.Status != CourtSlotStatus.Available && !orphanReserved)
                 return new ApiResponse<object?>
                 {
                     StatusCode = 400,
@@ -2582,15 +2595,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
                 };
 
-            if (heldByOtherMatch)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã được giữ cho trận đấu khác." };
-
             var keepTournamentId = inOwnBlock ? courtSlot.TournamentId : null;
 
             using var transaction = await _context.Database.BeginTransactionAsync();
 
-            // Giữ ca mới (cập nhật có điều kiện để 2 request cùng lúc không giữ trùng 1 ca)
-            int reserved = await _context.CourtSlots
+            // Giữ ca mới (cập nhật có điều kiện để 2 request cùng lúc không giữ trùng 1 ca); ca BTC đã đặt thì giữ nguyên đơn đặt sân
+            int reserved = bookedByOrganizer ? 1 : await _context.CourtSlots
                 .Where(s => s.Id == courtSlotId && (s.Status == CourtSlotStatus.Available || (orphanReserved && s.Status == CourtSlotStatus.Reserved)))
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Reserved).SetProperty(x => x.TournamentId, keepTournamentId));
             if (reserved == 0)
