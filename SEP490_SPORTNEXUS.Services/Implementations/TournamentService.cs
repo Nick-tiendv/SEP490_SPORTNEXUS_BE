@@ -160,9 +160,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var imageUrl = string.IsNullOrWhiteSpace(request.ImageUrl) ? null : request.ImageUrl.Trim();
             var rules = string.IsNullOrWhiteSpace(request.Rules) ? null : request.Rules.Trim();
 
-            // Tổng tiền thưởng chủ sân tự nhập: phải có đủ trong ví, bị giữ tạm tới khi giải kết thúc
-            decimal totalPrizeFund = request.Children.Sum(c => c.Prizes?.Sum(p => p.RewardAmount) ?? 0);
-
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
@@ -206,9 +203,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         ImageUrl = imageUrl,
                         Rules = rules
                     };
-                    child.PrizeFundAmount = childDto.Prizes?.Sum(p => p.RewardAmount) ?? 0;
                     _context.Tournaments.Add(child);
 
+                    // Giải thưởng chỉ để hiển thị: BTC tự trao ngoài hệ thống, không giữ quỹ trong ví
                     if (childDto.Prizes != null)
                     {
                         foreach (var p in childDto.Prizes)
@@ -224,45 +221,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
                 }
 
-                if (totalPrizeFund > 0)
-                {
-                    var ownerWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(ownerId);
-                    if (ownerWallet.Balance < totalPrizeFund)
-                    {
-                        await tx.RollbackAsync();
-                        return new ApiResponse<object?>
-                        {
-                            StatusCode = 400,
-                            Message = $"Số dư ví không đủ để đặt quỹ giải thưởng. Cần {totalPrizeFund:N0}đ, số dư hiện tại {ownerWallet.Balance:N0}đ."
-                        };
-                    }
-                    ownerWallet.Balance -= totalPrizeFund;
-                    ownerWallet.FrozenBalance += totalPrizeFund;
-                    foreach (var child in _context.Tournaments.Local.Where(t => t.ParentTournamentId == parentId && t.PrizeFundAmount > 0).ToList())
-                    {
-                        _context.Transactions.Add(new Transaction
-                        {
-                            Id = Guid.NewGuid(),
-                            WalletId = ownerWallet.Id,
-                            Type = TransactionType.FREEZE,
-                            Amount = child.PrizeFundAmount,
-                            ReferenceId = child.Id,
-                            Status = PrizeFundStatus,
-                            CreatedAt = DateTimeOffset.UtcNow
-                        });
-                    }
-                }
-
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
                 return new ApiResponse<object?>
                 {
                     StatusCode = 201,
-                    Message = totalPrizeFund > 0
-                        ? $"Tạo Giải đấu thành công. Đã giữ {totalPrizeFund:N0}đ trong ví làm quỹ giải thưởng."
-                        : "Tạo Giải đấu thành công.",
-                    Data = new { parentId, prizeFund = totalPrizeFund }
+                    Message = "Tạo Giải đấu thành công.",
+                    Data = new { parentId }
                 };
             }
             catch (Exception ex)
@@ -2040,10 +2006,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
                 else
                 {
-                    // MatchIndex == 1 (Trận Chung kết - Final) -> Tự động trao thưởng và đóng giải!
-                    var prizes = await _context.TournamentPrizes
-                        .Where(p => p.TournamentId == match.TournamentId && !p.IsDeleted)
-                        .ToListAsync();
+                    // MatchIndex == 1 (Trận Chung kết - Final) -> đóng giải.
+                    // Giải mới không giữ quỹ thưởng (BTC trao thưởng ngoài hệ thống); chỉ giải tạo trước thay đổi này
+                    // còn quỹ đã giữ trong ví mới được trả thưởng tự động như cũ
+                    bool hasHeldPrizeFund = await _context.Tournaments.AnyAsync(t => t.Id == match.TournamentId && t.PrizeFundAmount > 0);
+                    var prizes = hasHeldPrizeFund
+                        ? await _context.TournamentPrizes.Where(p => p.TournamentId == match.TournamentId && !p.IsDeleted).ToListAsync()
+                        : new List<TournamentPrize>();
 
                     // Trao giải Nhất (1st)
                     var firstPrize = prizes.FirstOrDefault(p => p.Position == "1st" || p.Position == "1" || p.Position.ToLower().Contains("nhất"));

@@ -402,11 +402,11 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("CreateTournamentAsync", 'N', "Chủ sân có cơ sở đã duyệt, ví 1.000.000đ", "1 bảng đơn 4 người, phí 0, không giải thưởng, bắt đầu sau 7 ngày", "201", "Tạo Giải đấu thành công.")]
     public async Task CreateTournamentAsync_01() { var o = await Owner(balance: 1_000_000); var f = await Facility(o); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id)), 201, "thành công"); }
 
-    [Fact, UT("CreateTournamentAsync", 'N', "Chủ sân ví 1.000.000đ", "Giải nhất 300.000đ", "201; giữ 300.000đ làm quỹ thưởng (Frozen)", "Tạo Giải đấu thành công. Đã giữ 300,000đ trong ví làm quỹ giải thưởng.")]
-    public async Task CreateTournamentAsync_02() { var o = await Owner(balance: 1_000_000); var f = await Facility(o); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id, prize: 300_000)), 201, "quỹ giải thưởng"); Assert.Equal(new[] { 700_000m, 300_000m }, await WalletOf(o.Id)); }
+    [Fact, UT("CreateTournamentAsync", 'N', "Chủ sân ví 1.000.000đ", "Giải nhất 300.000đ", "201; giải thưởng chỉ lưu để hiển thị, ví không bị giữ tiền", "Tạo Giải đấu thành công.")]
+    public async Task CreateTournamentAsync_02() { var o = await Owner(balance: 1_000_000); var f = await Facility(o); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id, prize: 300_000)), 201, "thành công"); Assert.Equal(new[] { 1_000_000m, 0m }, await WalletOf(o.Id)); }
 
-    [Fact, UT("CreateTournamentAsync", 'B', "Chủ sân ví 100.000đ", "Giải nhất 300.000đ", "400", "Số dư ví không đủ để đặt quỹ giải thưởng. Cần 300,000đ, số dư hiện tại 100,000đ.")]
-    public async Task CreateTournamentAsync_03() { var o = await Owner(balance: 100_000); var f = await Facility(o); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id, prize: 300_000)), 400, "Số dư ví không đủ"); }
+    [Fact, UT("CreateTournamentAsync", 'B', "Chủ sân ví 0đ", "Giải nhất 300.000đ", "201 (không cần số dư cho giải thưởng)", "Tạo Giải đấu thành công.")]
+    public async Task CreateTournamentAsync_03() { var o = await Owner(balance: 0); var f = await Facility(o); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id, prize: 300_000)), 201, "thành công"); }
 
     [Fact, UT("CreateTournamentAsync", 'A', "", "FacilityId không tồn tại", "404", "Cơ sở thể thao không tồn tại.")]
     public async Task CreateTournamentAsync_04() { var o = await Owner(); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(Guid.NewGuid(), s.Id)), 404); }
@@ -722,12 +722,13 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     public async Task GetMyMatchesAsync_02() { var u = await User(); Is(await S.GetMyMatchesAsync(u.Id, DateTime.Today, DateTime.Today.AddDays(7)), 200, "chưa có trận"); }
 
     // ---------------- UpdateScoreAndAdvanceAsync
-    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Trận chung kết, giải nhất 200.000đ", "ScoreP1 = 3, ScoreP2 = 1", "200; trận FINISHED, bảng FINISHED, trao 200.000đ cho người thắng", "Cập nhật tỉ số thành công. '...' chiến thắng với tỉ số 3-1.")]
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Trận chung kết, giải nhất 200.000đ (chỉ hiển thị)", "ScoreP1 = 3, ScoreP2 = 1", "200; trận FINISHED, bảng FINISHED, không trả thưởng qua ví", "Cập nhật tỉ số thành công. '...' chiến thắng với tỉ số 3-1.")]
     public async Task UpdateScoreAndAdvanceAsync_01()
     {
         var (o, _, _, c, m, _, _) = await Bracket(prize: 200_000);
         Is(await S.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200, "chiến thắng");
         await using var db = Db(); Assert.Equal(TournamentStatus.FINISHED, (await db.Tournaments.FindAsync(c))!.Status);
+        Assert.False(await db.Transactions.AnyAsync(t => t.ReferenceId == c && t.Status.StartsWith("PRIZE_")));
     }
 
     [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Trận sẵn sàng", "Không nhập điểm", "400", "Vui lòng nhập điểm số các hiệp đấu (Sets hoặc ScoreP1, ScoreP2).")]
@@ -810,8 +811,8 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("CancelTournamentAsync", 'A', "", "tournamentId không tồn tại", "404", "Giải đấu không tồn tại.")]
     public async Task CancelTournamentAsync_08() => Is(await S.CancelTournamentAsync((await Owner()).Id, Guid.NewGuid(), "x"), 404);
 
-    [Fact, UT("DeleteTournamentAsync", 'N', "Giải chưa có ai đăng ký, quỹ thưởng 300.000đ", "Chủ sân xóa", "200; trả 300.000đ quỹ thưởng về ví", "Đã xóa giải đấu và trả 300,000đ quỹ thưởng về ví.")]
-    public async Task DeleteTournamentAsync_01() { var (o, _, _, p, _) = await Tour(prize: 300_000); Is(await S.DeleteTournamentAsync(o.Id, p), 200, "300,000"); Assert.Equal(new[] { 1_000_000m, 0m }, await WalletOf(o.Id)); }
+    [Fact, UT("DeleteTournamentAsync", 'N', "Giải chưa có ai đăng ký, giải thưởng 300.000đ (chỉ hiển thị)", "Chủ sân xóa", "200; ví chủ sân không đổi", "Đã xóa giải đấu.")]
+    public async Task DeleteTournamentAsync_01() { var (o, _, _, p, _) = await Tour(prize: 300_000); Is(await S.DeleteTournamentAsync(o.Id, p), 200, "Đã xóa giải đấu"); Assert.Equal(new[] { 1_000_000m, 0m }, await WalletOf(o.Id)); }
 
     [Fact, UT("DeleteTournamentAsync", 'A', "Giải đã có người đăng ký", "Chủ sân xóa", "400", "Giải đã có người đăng ký. Hãy hủy giải (hoàn lệ phí cho người chơi) trước khi xóa.")]
     public async Task DeleteTournamentAsync_02() { var (o, _, _, p, c) = await Tour(); await S.RegisterTournamentAsync((await User()).Id, c, null); Is(await S.DeleteTournamentAsync(o.Id, p), 400, "có người đăng ký"); }
