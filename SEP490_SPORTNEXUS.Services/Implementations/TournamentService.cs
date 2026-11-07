@@ -91,6 +91,82 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _ => type.ToString()
         };
 
+        /// <summary>
+        /// Cấp độ giải và điều kiện Elo. Ao làng: không xét Elo. Bán chuyên / Chuyên nghiệp: mặc định Elo ≥ 1200 / 1500 và đã thi đấu
+        /// ≥ 3 / 10 trận giải, Ban tổ chức ghi đè được. Mục đích phát triển chuyên môn phải từ Bán chuyên trở lên
+        /// </summary>
+        private static string? ResolveRatingLimits(string tier, string purpose, CreateTournamentRequest request, out int? minRating, out int? maxRating, out int? minMatches)
+        {
+            minRating = maxRating = minMatches = null;
+            if (tier is not (TournamentTiers.Amateur or TournamentTiers.SemiPro or TournamentTiers.Pro))
+                return "Cấp độ giải chỉ nhận: AMATEUR, SEMI_PRO, PRO.";
+            if (purpose is not (TournamentPurposes.Exchange or TournamentPurposes.Commercial or TournamentPurposes.Development))
+                return "Mục đích tổ chức chỉ nhận: EXCHANGE, COMMERCIAL, DEVELOPMENT.";
+            if (purpose == TournamentPurposes.Development && tier == TournamentTiers.Amateur)
+                return "Giải phát triển chuyên môn phải từ cấp Bán chuyên (SEMI_PRO) trở lên.";
+            if (tier == TournamentTiers.Amateur) return null;
+
+            minRating = request.MinRating ?? (tier == TournamentTiers.Pro ? 1500 : 1200);
+            maxRating = request.MaxRating;
+            minMatches = request.MinRatedMatches ?? (tier == TournamentTiers.Pro ? 10 : 3);
+            if (minRating < 0 || maxRating < 0 || minMatches < 0) return "Điều kiện Elo / số trận không được âm.";
+            if (maxRating.HasValue && maxRating < minRating) return "Elo tối đa không được nhỏ hơn Elo tối thiểu.";
+            return null;
+        }
+
+        /// <summary>
+        /// Điều kiện Elo của giải: đơn xét Elo Đơn của người đăng ký; đôi ngẫu nhiên xét Elo Đôi; đội môn đồng đội xét Elo đội;
+        /// đôi cố định xét trung bình Elo Đôi 2 người (số trận lấy người ít nhất). Trả về thông báo lỗi hoặc null
+        /// </summary>
+        private async Task<string?> CheckRatingLimitAsync(Tournament tour, Guid userId, Guid? teamId)
+        {
+            if (tour.Tier == TournamentTiers.Amateur || (tour.MinRating == null && tour.MaxRating == null && tour.MinRatedMatches == null)) return null;
+
+            var sport = await _context.SportCategories.AsNoTracking().Where(c => c.Id == tour.CategoryId).Select(c => new { c.Name, c.ScoringRule }).FirstOrDefaultAsync();
+            bool teamSport = SportScoringRules.EffectiveRule(sport?.ScoringRule, sport?.Name) is "FOOTBALL" or "BASKETBALL";
+            List<(int Rating, int Matches)> values;
+            string label;
+            if (tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS && teamId.HasValue)
+            {
+                if (teamSport)
+                {
+                    var level = await _context.Teams.Where(t => t.Id == teamId.Value).Select(t => t.SkillLevel).FirstOrDefaultAsync();
+                    values = new() { await SportRatingHelper.CurrentAsync(_context, EloRules.OwnerTeam, teamId.Value, tour.CategoryId, EloRules.Team, level) };
+                    label = "Elo đội";
+                }
+                else
+                {
+                    var memberIds = await _context.TeamMembers.AsNoTracking().Where(m => m.TeamId == teamId.Value && !m.IsDeleted).Select(m => m.AccountId).ToListAsync();
+                    values = new();
+                    foreach (var id in memberIds) values.Add(await UserRatingAsync(id, tour.CategoryId, EloRules.Doubles));
+                    label = "Elo Đôi trung bình của cặp";
+                }
+            }
+            else
+            {
+                var type = tour.CategoryType == TournamentCategoryType.RANDOM_DOUBLES ? EloRules.Doubles : EloRules.Singles;
+                values = new() { await UserRatingAsync(userId, tour.CategoryId, type) };
+                label = type == EloRules.Doubles ? "Elo Đôi" : "Elo Đơn";
+            }
+            if (values.Count == 0) return null;
+
+            int rating = (int)Math.Round(values.Average(v => v.Rating));
+            int matches = values.Min(v => v.Matches);
+            bool ok = (tour.MinRating == null || rating >= tour.MinRating) && (tour.MaxRating == null || rating <= tour.MaxRating)
+                && (tour.MinRatedMatches == null || matches >= tour.MinRatedMatches);
+            if (ok) return null;
+            string range = tour.MaxRating.HasValue ? $"từ {tour.MinRating ?? 0} đến {tour.MaxRating}" : $"từ {tour.MinRating ?? 0}";
+            return $"Giải yêu cầu {label} {range}" + (tour.MinRatedMatches > 0 ? $" và đã thi đấu ít nhất {tour.MinRatedMatches} trận giải" : "")
+                + $". Hiện tại: {rating} ({matches} trận giải).";
+        }
+
+        private async Task<(int Rating, int Matches)> UserRatingAsync(Guid userId, Guid sportId, string type)
+        {
+            var level = await _context.UserSportProfiles.AsNoTracking().Where(p => p.UserId == userId && p.SportCategoryId == sportId && !p.IsDeleted)
+                .Select(p => p.SkillLevel).FirstOrDefaultAsync();
+            return await SportRatingHelper.CurrentAsync(_context, EloRules.OwnerUser, userId, sportId, type, level);
+        }
+
         private static string GetRegistrationGuide(TournamentCategoryType type) => type switch
         {
             TournamentCategoryType.SINGLES => "Đăng ký cá nhân (không cần chọn đội)",
@@ -171,6 +247,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
             }
 
+            var tier = string.IsNullOrWhiteSpace(request.Tier) ? TournamentTiers.Amateur : request.Tier.Trim().ToUpperInvariant();
+            var purpose = string.IsNullOrWhiteSpace(request.Purpose) ? TournamentPurposes.Exchange : request.Purpose.Trim().ToUpperInvariant();
+            var limitError = ResolveRatingLimits(tier, purpose, request, out var minRating, out var maxRating, out var minMatches);
+            if (limitError != null) return new ApiResponse<object?> { StatusCode = 400, Message = limitError };
+
             var now = DateTimeOffset.UtcNow;
             var startDate = request.StartDate;
             var endDate = request.EndDate ?? startDate;
@@ -192,6 +273,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     FacilityId = request.FacilityId,
                     OrganizerId = ownerId,
                     ApprovalStatus = approvalStatus,
+                    Tier = tier, Purpose = purpose, MinRating = minRating, MaxRating = maxRating, MinRatedMatches = minMatches,
                     CategoryId = request.CategoryId,
                     Name = request.Name,
                     CategoryType = TournamentCategoryType.SINGLES, // Dummy for parent wrapper
@@ -215,6 +297,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         FacilityId = request.FacilityId,
                         OrganizerId = ownerId,
                         ApprovalStatus = approvalStatus,
+                        Tier = tier, Purpose = purpose, MinRating = minRating, MaxRating = maxRating, MinRatedMatches = minMatches,
                         CategoryId = request.CategoryId,
                         Name = childDto.Name,
                         CategoryType = childDto.CategoryType,
@@ -940,6 +1023,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Name = t.Name,
                     Status = t.Status.ToString(),
                     Format = t.Format,
+                    Tier = t.Tier, Purpose = t.Purpose, MinRating = t.MinRating, MaxRating = t.MaxRating, MinRatedMatches = t.MinRatedMatches,
                     FacilityId = t.FacilityId,
                     FacilityName = t.Facility?.Name,
                     FacilityAddress = t.Facility?.Address,
@@ -1021,6 +1105,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Name = tour.Name,
                         Status = tour.Status.ToString(),
                         Format = tour.Format,
+                        Tier = tour.Tier, Purpose = tour.Purpose, MinRating = tour.MinRating, MaxRating = tour.MaxRating, MinRatedMatches = tour.MinRatedMatches,
                         FacilityId = tour.FacilityId,
                         FacilityName = tour.Facility?.Name,
                         FacilityAddress = tour.Facility?.Address,
@@ -1065,6 +1150,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Name = tour.Name,
                         Status = tour.Status.ToString(),
                         Format = tour.Format,
+                        Tier = tour.Tier, Purpose = tour.Purpose, MinRating = tour.MinRating, MaxRating = tour.MaxRating, MinRatedMatches = tour.MinRatedMatches,
                         FacilityId = tour.FacilityId,
                         FacilityName = tour.Facility?.Name,
                         FacilityAddress = tour.Facility?.Address,
@@ -1284,6 +1370,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (alreadyJoined)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Bạn đã đăng ký tham gia bảng đấu này rồi!" };
             }
+
+            // Bán chuyên / Chuyên nghiệp: kiểm tra điều kiện Elo (ao làng không xét)
+            var ratingError = await CheckRatingLimitAsync(tour, userId, teamId);
+            if (ratingError != null) return new ApiResponse<object?> { StatusCode = 400, Message = ratingError };
 
             // 4. Kiểm tra giới hạn số lượng (MaxParticipants) - Chống overbooking
             if (tour.MaxParticipants > 0)
@@ -1866,6 +1956,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Name = t.Name,
                 Status = t.Status.ToString(),
                 Format = t.Format,
+                Tier = t.Tier, Purpose = t.Purpose, MinRating = t.MinRating, MaxRating = t.MaxRating, MinRatedMatches = t.MinRatedMatches,
                 FacilityId = t.FacilityId,
                 FacilityName = t.Facility?.Name,
                 FacilityAddress = t.Facility?.Address,

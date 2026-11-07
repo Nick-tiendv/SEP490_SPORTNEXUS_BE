@@ -661,6 +661,59 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
             Children = { new() { Name = "Đôi nam", CategoryType = TournamentCategoryType.PREMADE_TEAMS, MaxParticipants = 4, MaxTeamSize = 3 } } }), 400, "đúng 2 người");
     }
 
+    /// <summary>Giải đơn cấp độ tier của chủ sân; trả về id bảng con</summary>
+    async Task<(SportCategory sport, Guid child)> TierTour(string tier, int? minMatches = null)
+    {
+        var o = await Owner(); var f = await Facility(o); var s = await Sport(); var req = Req(f.Id, s.Id); req.Tier = tier; req.MinRatedMatches = minMatches;
+        Is(await S.CreateTournamentAsync(o.Id, req), 201);
+        await using var db = Db(); return (s, await db.Tournaments.Where(t => t.ParentTournament!.Name == req.Name).Select(t => t.Id).FirstAsync());
+    }
+
+    async Task Level(Account u, SportCategory s, string level) { await using var db = Db(); db.Add(new UserSportProfile { Id = Guid.NewGuid(), UserId = u.Id, SportCategoryId = s.Id, SkillLevel = level }); await db.SaveChangesAsync(); }
+
+    [Fact, UT("CreateTournamentAsync", 'N', "", "Tier = SEMI_PRO, không nhập điều kiện", "201; lưu mặc định Elo ≥ 1200, ≥ 3 trận giải")]
+    public async Task CreateTournamentAsync_tier()
+    {
+        var (_, c) = await TierTour("semi_pro");
+        await using var db = Db(); var t = await db.Tournaments.FindAsync(c);
+        Assert.Equal(TournamentTiers.SemiPro, t!.Tier); Assert.Equal(1200, t.MinRating); Assert.Equal(3, t.MinRatedMatches);
+    }
+
+    [Fact, UT("CreateTournamentAsync", 'A', "", "Tier = AMATEUR, Purpose = DEVELOPMENT", "400", "Giải phát triển chuyên môn phải từ cấp Bán chuyên (SEMI_PRO) trở lên.")]
+    public async Task CreateTournamentAsync_purpose()
+    {
+        var o = await Owner(); var f = await Facility(o); var s = await Sport(); var req = Req(f.Id, s.Id); req.Purpose = "DEVELOPMENT";
+        Is(await S.CreateTournamentAsync(o.Id, req), 400, "phát triển chuyên môn");
+    }
+
+    [Fact, UT("CreateTournamentAsync", 'A', "", "Tier = \"LEGEND\"", "400", "Cấp độ giải chỉ nhận: AMATEUR, SEMI_PRO, PRO.")]
+    public async Task CreateTournamentAsync_badTier()
+    {
+        var o = await Owner(); var f = await Facility(o); var s = await Sport(); var req = Req(f.Id, s.Id); req.Tier = "LEGEND";
+        Is(await S.CreateTournamentAsync(o.Id, req), 400, "Cấp độ giải");
+    }
+
+    [Fact, UT("RegisterTournamentAsync", 'A', "Giải SEMI_PRO (Elo ≥ 1200), người chơi khai trình độ BEGINNER (Elo khởi đầu 1000)", "Đăng ký bảng đơn", "400", "Giải yêu cầu Elo Đơn từ 1200 ... Hiện tại: 1000 (0 trận giải).")]
+    public async Task RegisterTournamentAsync_elo()
+    {
+        var (s, c) = await TierTour("SEMI_PRO", 0); var u = await User(); await Level(u, s, "BEGINNER");
+        Is(await S.RegisterTournamentAsync(u.Id, c, null), 400, "Hiện tại: 1000");
+    }
+
+    [Fact, UT("RegisterTournamentAsync", 'N', "Giải SEMI_PRO, không yêu cầu số trận, người chơi khai ADVANCED (Elo khởi đầu 1400)", "Đăng ký bảng đơn", "200")]
+    public async Task RegisterTournamentAsync_eloOk()
+    {
+        var (s, c) = await TierTour("SEMI_PRO", 0); var u = await User(); await Level(u, s, "ADVANCED");
+        Is(await S.RegisterTournamentAsync(u.Id, c, null), 200);
+    }
+
+    [Fact, UT("RegisterTournamentAsync", 'B', "Giải SEMI_PRO mặc định (≥ 3 trận giải), người chơi ADVANCED nhưng chưa thi đấu giải nào", "Đăng ký bảng đơn", "400", "... đã thi đấu ít nhất 3 trận giải ...")]
+    public async Task RegisterTournamentAsync_eloMatches()
+    {
+        var (s, c) = await TierTour("SEMI_PRO"); var u = await User(); await Level(u, s, "ADVANCED");
+        Is(await S.RegisterTournamentAsync(u.Id, c, null), 400, "ít nhất 3 trận");
+    }
+
     // ---------------- GetTournamentParticipantsAsync / GetQrTicketAsync / CancelRegistrationAsync / GetMyRegistrationsAsync
     [Fact, UT("GetTournamentParticipantsAsync", 'N', "Bảng có 1 người đăng ký", "childId", "200 + danh sách người tham gia", "Success")]
     public async Task GetTournamentParticipantsAsync_01() { var (_, _, _, _, c) = await Tour(); await S.RegisterTournamentAsync((await User()).Id, c, null); Is(await S.GetTournamentParticipantsAsync(c), 200); }

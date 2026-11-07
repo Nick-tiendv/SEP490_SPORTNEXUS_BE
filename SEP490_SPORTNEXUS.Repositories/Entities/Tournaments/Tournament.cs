@@ -27,6 +27,18 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [MaxLength(500)]
         public string? ApprovalNote { get; set; }
 
+        /// <summary>Cấp độ: AMATEUR (ao làng, không xét Elo, bốc thăm ngẫu nhiên) | SEMI_PRO | PRO (xét Elo, xếp hạt giống)</summary>
+        [MaxLength(20)]
+        public string Tier { get; set; } = TournamentTiers.Amateur;
+        /// <summary>Mục đích: EXCHANGE (giao lưu) | COMMERCIAL (thương mại) | DEVELOPMENT (phát triển chuyên môn)</summary>
+        [MaxLength(20)]
+        public string Purpose { get; set; } = TournamentPurposes.Exchange;
+        /// <summary>Điều kiện Elo khi đăng ký (null = không giới hạn); Elo theo loại của bảng đấu (đơn / đôi / đội)</summary>
+        public int? MinRating { get; set; }
+        public int? MaxRating { get; set; }
+        /// <summary>Số trận giải tối thiểu đã thi đấu (chống tạo tài khoản mới để vào giải hạng thấp)</summary>
+        public int? MinRatedMatches { get; set; }
+
         public Guid CategoryId { get; set; }
 
         public Guid? ParentTournamentId { get; set; }
@@ -100,6 +112,20 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
 
         public ICollection<TournamentPrize> Prizes { get; set; } = new List<TournamentPrize>();
         public ICollection<TournamentParticipant> Participants { get; set; } = new List<TournamentParticipant>();
+    }
+
+    public static class TournamentTiers
+    {
+        public const string Amateur = "AMATEUR";
+        public const string SemiPro = "SEMI_PRO";
+        public const string Pro = "PRO";
+    }
+
+    public static class TournamentPurposes
+    {
+        public const string Exchange = "EXCHANGE";
+        public const string Commercial = "COMMERCIAL";
+        public const string Development = "DEVELOPMENT";
     }
 
     /// <summary>Trạng thái duyệt yêu cầu tổ chức giải</summary>

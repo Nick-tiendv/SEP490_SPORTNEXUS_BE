@@ -19,6 +19,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? ImageUrl { get; set; }
         /// <summary>Điều lệ riêng của giải (tối đa 8000 ký tự)</summary>
         public string? Rules { get; set; }
+        /// <summary>AMATEUR (mặc định, ao làng: không xét Elo) | SEMI_PRO (mặc định Elo ≥ 1200, ≥ 3 trận giải) | PRO (mặc định Elo ≥ 1500, ≥ 10 trận giải)</summary>
+        public string? Tier { get; set; }
+        /// <summary>EXCHANGE (giao lưu, mặc định) | COMMERCIAL (thương mại) | DEVELOPMENT (phát triển chuyên môn, phải từ SEMI_PRO)</summary>
+        public string? Purpose { get; set; }
+        /// <summary>Ghi đè điều kiện Elo mặc định của cấp độ (không áp dụng cho AMATEUR)</summary>
+        public int? MinRating { get; set; }
+        public int? MaxRating { get; set; }
+        public int? MinRatedMatches { get; set; }
         public List<TournamentChildDto> Children { get; set; } = new List<TournamentChildDto>();
     }
 

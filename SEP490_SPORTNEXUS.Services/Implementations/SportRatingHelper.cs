@@ -38,6 +38,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             foreach (var r in losers) AddChange(context, r, match.Id, isFinal, winnerExpected, won: false);
         }
 
+        /// <summary>Elo hiện tại và số trận đã tính (chưa có thì là Elo khởi đầu theo trình độ, 0 trận); không tạo dòng mới</summary>
+        internal static async Task<(int Rating, int Matches)> CurrentAsync(ApplicationDbContext context, string ownerType, Guid ownerId, Guid sportId, string ratingType, string? skillLevel)
+        {
+            var r = await context.SportRatings.AsNoTracking()
+                .Where(x => x.OwnerType == ownerType && x.OwnerId == ownerId && x.SportCategoryId == sportId && x.RatingType == ratingType)
+                .Select(x => new { x.Rating, x.RatedMatches }).FirstOrDefaultAsync();
+            return r == null ? (EloRules.StartingRating(skillLevel), 0) : (r.Rating, r.RatedMatches);
+        }
+
         /// <summary>Hoàn lại các thay đổi Elo đã tính cho 1 trận</summary>
         internal static async Task RevertMatchAsync(ApplicationDbContext context, Guid matchId)
         {

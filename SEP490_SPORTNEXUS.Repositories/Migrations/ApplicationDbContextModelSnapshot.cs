@@ -2450,7 +2450,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<int>("MaxParticipants")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("MaxRating")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("MaxTeamSize")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("MinRatedMatches")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("MinRating")
                         .HasColumnType("integer");
 
                     b.Property<int?>("MinTeamSize")
@@ -2476,6 +2485,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<decimal>("PrizePaidAmount")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<DateTimeOffset?>("RegistrationDeadline")
                         .HasColumnType("timestamp with time zone");
 
@@ -2490,6 +2504,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Tier")
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
