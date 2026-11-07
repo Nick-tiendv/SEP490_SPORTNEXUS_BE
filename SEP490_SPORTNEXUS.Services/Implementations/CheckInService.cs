@@ -118,7 +118,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Vé LFG này không thuộc cụm sân hiện tại!" };
 
                     if (lp.IsCheckedIn) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
-                    // Check-in kèo chuyển tiền tạm giữ cho chủ kèo nên chỉ cho phép khi đã gần giờ chơi
+                    // Check-in kèo gắn tiền tạm giữ vào đơn sân nên chỉ cho phép khi đã gần giờ chơi
                     var lfgTimeError = CheckTimeWindow(lp.LfgCard.Booking.CourtSlot.StartTime, lp.LfgCard.Booking.CourtSlot.EndTime);
                     if (lfgTimeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = lfgTimeError };
                     if (await IsSessionEndedAsync(_context, lp.LfgCard.BookingId)) return new ApiResponse<object?> { StatusCode = 400, Message = SessionEndedMessage };
@@ -127,14 +127,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, LfgParticipantId = lp.Id });
                     var lateNote = await PenalizeLateAsync(lp.UserId!.Value, lp.LfgCardId, lp.LfgCard.SideSize, lp.InvitedById, lp.LfgCard.Booking.CourtSlot.StartTime);
 
-                    // Người chơi đã có mặt -> chuyển tiền đang tạm giữ cho chủ kèo
+                    // Người chơi đã có mặt -> tiền đang tạm giữ thành phần góp tiền sân của người chơi (chủ kèo được hoàn phần đó)
                     bool released = await LfgEscrowHelper.ReleaseAsync(_context, _walletRepo, _logger, lp, lp.LfgCard);
                     await _context.SaveChangesAsync(); await tx.CommitAsync();
                     return new ApiResponse<object?>
                     {
                         StatusCode = 200,
                         Message = (released && lp.AmountPaid > 0
-                            ? $"Check-in LFG thành công! Đã chuyển {lp.AmountPaid:N0}đ tạm giữ cho chủ kèo."
+                            ? $"Check-in LFG thành công! {lp.AmountPaid:N0}đ tạm giữ đã được tính vào tiền sân."
                             : "Check-in LFG thành công!") + lateNote
                     };
                 }

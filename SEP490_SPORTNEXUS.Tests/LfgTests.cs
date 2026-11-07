@@ -30,6 +30,15 @@ public abstract class LfgBase(DbFixture fx) : TestBase(fx)
         return p;
     }
 
+    /// <summary>Tiền người dùng đang góp (HELD) trong đơn sân của kèo</summary>
+    protected async Task<decimal> BookingShare(Guid card, Guid userId)
+    {
+        await using var db = Db();
+        var bookingId = await db.LfgCards.Where(c => c.Id == card).Select(c => c.BookingId).FirstAsync();
+        return await db.BookingParticipants.Where(b => b.BookingId == bookingId && b.UserId == userId && !b.IsDeleted && b.PaymentStatus == PaymentStatus.HELD)
+            .SumAsync(b => b.AmountContributed);
+    }
+
     protected async Task Move(Guid slotId, double startH, double endH)
     {
         await using var db = Db(); var s = await db.CourtSlots.FindAsync(slotId);
@@ -290,8 +299,15 @@ public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
     [Fact, UT("LeaveAsync", 'N', "Kèo cần duyệt, yêu cầu đang PENDING", "Rút yêu cầu", "200", "Đã hủy yêu cầu tham gia kèo.")]
     public async Task LeaveAsync_02() { var (_, card, _) = await Card(approval: true); var p = await Joined(card); Is(await S.LeaveAsync(p.Id, card), 200, "Đã hủy yêu cầu"); }
 
-    [Fact, UT("LeaveAsync", 'N', "Kèo đã chốt (còn 30 giờ)", "Rời kèo, reason hợp lệ", "200; không hoàn tiền, tiền chuyển cho host", "Đã hủy suất. Kèo đã chốt nên tiền không được hoàn.")]
-    public async Task LeaveAsync_03() { var (_, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, 30, 31); Is(await S.LeaveAsync(p.Id, card, "Ốm"), 200, "không được hoàn"); Assert.Equal(new[] { 450_000m, 0m }, await WalletOf(p.Id)); }
+    [Fact, UT("LeaveAsync", 'N', "Kèo đã chốt (còn 30 giờ)", "Rời kèo, reason hợp lệ", "200; không hoàn tiền; 50.000đ thành phần góp tiền sân của người rời, host được hoàn 50.000đ", "Đã hủy suất. Kèo đã chốt nên tiền không được hoàn.")]
+    public async Task LeaveAsync_03()
+    {
+        var (h, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, 30, 31);
+        Is(await S.LeaveAsync(p.Id, card, "Ốm"), 200, "không được hoàn");
+        Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(p.Id));
+        Assert.Equal(new[] { 900_000m, 100_000m }, await WalletOf(h.Id));
+        Assert.Equal(50_000m, await BookingShare(card, p.Id));
+    }
 
     [Fact, UT("LeaveAsync", 'B', "Kèo đã chốt, còn 10 giờ (< 24 giờ)", "Rời kèo", "200; không hoàn tiền, trừ điểm Fair Play (hủy muộn)", "Bị trừ ... điểm Fair Play vì hủy trong vòng 24 giờ trước giờ chơi.")]
     public async Task LeaveAsync_04() { var (_, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, 10, 11); Is(await S.LeaveAsync(p.Id, card, "Ốm"), 200, "Fair Play"); }
@@ -386,14 +402,38 @@ public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
 
 public class LfgSettlementServiceTests(DbFixture fx) : LfgBase(fx)
 {
-    [Fact, UT("ReleaseDueAsync", 'N', "Kèo đã chơi xong, 1 người ACCEPTED giữ 50.000đ", "now", "Giải ngân >= 1; tiền giữ của người chơi chuyển cho host")]
+    [Fact, UT("ReleaseDueAsync", 'N', "Kèo đã chơi xong, 1 người ACCEPTED giữ 50.000đ (sân 150.000đ, host trả trước)", "now", "Giải ngân >= 1; 50.000đ của người chơi vẫn giữ nhưng thành phần góp tiền sân của họ; host được hoàn 50.000đ (không có tiền chuyển giữa người chơi)")]
     public async Task ReleaseDueAsync_01()
     {
         var (h, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, -3, -2);
-        var before = (await WalletOf(h.Id))[0];
         Assert.True(await Svc<ILfgSettlementService>().ReleaseDueAsync(Now) >= 1);
-        Assert.Equal(0, (await WalletOf(p.Id))[1]);
-        Assert.True((await WalletOf(h.Id))[0] > before);
+        Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(p.Id));
+        Assert.Equal(new[] { 900_000m, 100_000m }, await WalletOf(h.Id));
+        Assert.Equal(50_000m, await BookingShare(card, p.Id));
+    }
+
+    [Fact, UT("ReleaseDueAsync", 'N', "Như trên, sau đó đơn sân hết hạn khiếu nại (hết ca 25 giờ trước)", "Giải ngân kèo rồi chốt đơn sân", "Chủ sân nhận 142.500đ (150.000đ trừ 5%) từ host và người chơi; không còn tiền tạm giữ")]
+    public async Task ReleaseDueAsync_03()
+    {
+        var (h, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, -3, -2);
+        await Svc<ILfgSettlementService>().ReleaseDueAsync(Now);
+        await Move(sl.Id, -26, -25);
+        Assert.True(await Svc<IBookingSettlementService>().SettleDueAsync(Now) >= 1);
+        Assert.Equal(new[] { 450_000m, 0m }, await WalletOf(p.Id));
+        Assert.Equal(new[] { 900_000m, 0m }, await WalletOf(h.Id));
+        Guid ownerId; await using (var db = Db()) ownerId = await db.LfgCards.Where(c => c.Id == card).Select(c => c.Booking.CourtSlot.Court.Facility.OwnerId).FirstAsync();
+        Assert.Equal(142_500m, (await WalletOf(ownerId))[0]);
+    }
+
+    [Fact, UT("ReleaseDueAsync", 'A', "Đã giải ngân vào đơn sân, sau đó Admin hủy kèo (giữ đơn sân)", "CancelCardAsync", "Người chơi được hoàn 50.000đ từ phần góp tiền sân; host giữ lại 50.000đ như lúc trả trước")]
+    public async Task ReleaseDueAsync_04()
+    {
+        var (h, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, -3, -2);
+        await Svc<ILfgSettlementService>().ReleaseDueAsync(Now);
+        Is(await Svc<IAdminLfgService>().CancelCardAsync((await User("Admin")).Id, card, new() { Reason = "Vi phạm" }), 200);
+        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
+        Assert.Equal(new[] { 850_000m, 150_000m }, await WalletOf(h.Id));
+        Assert.Equal(0m, await BookingShare(card, p.Id));
     }
 
     [Fact, UT("ReleaseDueAsync", 'B', "Kèo chưa diễn ra", "now", "Không giải ngân; tiền vẫn giữ")]

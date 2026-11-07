@@ -21,7 +21,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// </summary>
     internal static class LfgCancellationHelper
     {
-        /// <param name="ChargedFromHost">Phần tiền hoàn bị trừ lại từ ví chủ kèo (tiền đã chuyển cho chủ kèo trước đó)</param>
+        /// <param name="ChargedFromHost">Phần tiền hoàn chủ kèo phải chịu (phần chủ kèo đã được hoàn khi người chơi check-in, hoặc tiền đã chuyển cho chủ kèo ở dữ liệu cũ)</param>
         internal record Result(Guid CardId, Guid HostId, int RefundedCount, decimal TotalRefunded, decimal ChargedFromHost, List<(Guid UserId, decimal Amount)> Participants);
 
         internal static async Task<Result?> CancelAsync(ApplicationDbContext context, IWalletRepository walletRepo, ILogger logger, LfgCard card, string reason)
@@ -50,8 +50,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 decimal refund = 0m;
                 if (p.Status == LfgParticipantStatus.ACCEPTED)
                 {
-                    // Tiền đang tạm giữ được mở khóa cho người chơi. Chỉ phần đã chuyển cho chủ kèo (check-in sớm / dữ liệu cũ)
-                    // mới bị trừ lại từ ví chủ kèo; không chặn hoàn tiền nên ví chủ kèo có thể âm và được ghi log để đối soát.
+                    // Tiền đang tạm giữ được mở khóa cho người chơi. Phần đã tính vào tiền sân (check-in sớm) thì chủ kèo giữ lại phần đó;
+                    // dữ liệu cũ đã chuyển cho chủ kèo thì trừ lại ví chủ kèo. Không chặn hoàn tiền nên ví chủ kèo có thể âm và được ghi log.
                     var (result, _) = await LfgEscrowHelper.RefundAsync(context, walletRepo, logger, p, card, allowHostNegative: true);
                     if (result != null && result.Amount > 0)
                     {
@@ -82,7 +82,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     string body = isHost
                         ? $"{cancelledBy} {what} bạn tạo; kèo bị hủy và {result.RefundedCount} người tham gia đã được hoàn {result.TotalRefunded:N0}đ"
-                            + (result.ChargedFromHost > 0 ? $" (trong đó {result.ChargedFromHost:N0}đ trừ từ ví của bạn vì đã được chuyển cho bạn trước đó)" : " từ tiền đang tạm giữ")
+                            + (result.ChargedFromHost > 0 ? $" (trong đó {result.ChargedFromHost:N0}đ trừ từ ví của bạn vì bạn đã được hoàn phần đó trước đó)" : " từ tiền đang tạm giữ")
                             + $". Lý do: {reason}"
                         : $"{cancelledBy} {what} bạn tham gia." + (amount > 0 ? $" Bạn được hoàn {amount:N0}đ." : "") + $" Lý do: {reason}";
                     await notificationService.SendAndLogNotificationAsync(userId, "Kèo đã bị hủy", body, "LFG", NotificationReferenceTypes.LfgCard, result.CardId);
