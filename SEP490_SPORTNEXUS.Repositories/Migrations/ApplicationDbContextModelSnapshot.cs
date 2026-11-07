@@ -111,6 +111,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsNoShow")
+                        .HasColumnType("boolean");
+
                     b.Property<decimal>("OwnerEarning")
                         .HasColumnType("decimal(18,2)");
 

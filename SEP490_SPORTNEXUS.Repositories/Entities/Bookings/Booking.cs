@@ -46,6 +46,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
         /// </summary>
         public DateTimeOffset? SettledAt { get; set; }
 
+        /// <summary>Hết ca mà không ai check-in (đánh dấu lúc chốt tiền); không hoàn tiền, không trừ Fair Play</summary>
+        public bool IsNoShow { get; set; }
+
         /// <summary>Tổng tiền người chơi đã trả cho đơn (chốt lúc SettledAt)</summary>
         [Column(TypeName = "decimal(18,2)")]
         public decimal PaidAmount { get; set; }

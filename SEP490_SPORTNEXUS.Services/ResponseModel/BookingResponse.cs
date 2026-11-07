@@ -10,6 +10,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>"Host" nếu mình là người đặt, "Participant" nếu được bạn bè mời.</summary>
         public string MyRole { get; set; } = null!;
         public string BookingStatus { get; set; } = null!;
+        /// <summary>Hết ca mà không ai check-in</summary>
+        public bool IsNoShow { get; set; }
         public string FacilityName { get; set; } = null!;
         public string? FacilityAddress { get; set; }
         public string CourtName { get; set; } = null!;
@@ -49,6 +51,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     {
         public Guid BookingId { get; set; }
         public string BookingStatus { get; set; } = null!;
+        /// <summary>Hết ca mà không ai check-in</summary>
+        public bool IsNoShow { get; set; }
         public string MyRole { get; set; } = null!;
         public bool IsWalkIn { get; set; }
         public string? CustomerNote { get; set; }
@@ -115,6 +119,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     {
         public Guid BookingId { get; set; }
         public string BookingStatus { get; set; } = null!;
+        /// <summary>Hết ca mà không ai check-in</summary>
+        public bool IsNoShow { get; set; }
         public bool IsWalkIn { get; set; }
         public Guid FacilityId { get; set; }
         public string FacilityName { get; set; } = null!;
@@ -155,6 +161,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     {
         public Guid BookingId { get; set; }
         public string BookingStatus { get; set; } = null!;
+        /// <summary>Hết ca mà không ai check-in</summary>
+        public bool IsNoShow { get; set; }
         public bool IsWalkIn { get; set; }
 
         public Guid FacilityId { get; set; }

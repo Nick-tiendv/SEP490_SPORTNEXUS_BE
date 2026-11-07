@@ -15,6 +15,7 @@ using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
@@ -28,8 +29,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly ILogger<BookingService> _logger;
         private readonly IConfiguration _configuration;
 
-        public BookingService(ApplicationDbContext context, ICourtSlotRepository slotRepo, IWalletRepository walletRepo, INotificationService notificationService, ILogger<BookingService> logger, IConfiguration configuration)
+        private readonly IEmailSender _emailSender;
+
+        public BookingService(ApplicationDbContext context, ICourtSlotRepository slotRepo, IWalletRepository walletRepo, INotificationService notificationService, ILogger<BookingService> logger, IConfiguration configuration, IEmailSender emailSender)
         {
+            _emailSender = emailSender;
             _configuration = configuration;
             _context = context;
             _slotRepo = slotRepo;
@@ -166,6 +170,43 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context.Courts.Where(c => c.Id == courtId).Where(FacilityRules.IsBookable).AnyAsync();
 
         private static string PlayTime(DateTimeOffset start) => VietnamTime.Format(start);
+
+        /// <summary>
+        /// Gửi email xác nhận kèm mã vé cho người chơi đã trả tiền của các đơn (email đã xác thực).
+        /// Lỗi SMTP không làm hỏng nghiệp vụ
+        /// </summary>
+        private async Task SendTicketEmailsAsync(IEnumerable<Guid> bookingIds)
+        {
+            if (!_emailSender.IsConfigured) return;
+            var ids = bookingIds.ToList();
+            var tickets = await _context.BookingParticipants.AsNoTracking()
+                .Where(p => ids.Contains(p.BookingId) && !p.IsDeleted && p.PaymentStatus != PaymentStatus.PENDING
+                    && p.User.IsEmailVerified && p.Booking.Status == BookingStatus.PAID)
+                .Select(p => new
+                {
+                    p.User.Email, p.User.FullName, p.QrCode,
+                    Facility = p.Booking.CourtSlot.Court.Facility.Name, Court = p.Booking.CourtSlot.Court.Name,
+                    p.Booking.CourtSlot.StartTime, p.Booking.CourtSlot.EndTime
+                })
+                .ToListAsync();
+            foreach (var t in tickets)
+            {
+                try
+                {
+                    string body = $"<p>Chào {WebUtility.HtmlEncode(t.FullName)},</p>"
+                        + $"<p>Đơn đặt sân của bạn đã được xác nhận:</p><ul>"
+                        + $"<li>Sân: {WebUtility.HtmlEncode(t.Facility)} - {WebUtility.HtmlEncode(t.Court)}</li>"
+                        + $"<li>Thời gian: {PlayTime(t.StartTime)} – {VietnamTime.ToVietnam(t.EndTime):HH:mm}</li>"
+                        + $"<li>Mã vé: <b>{WebUtility.HtmlEncode(t.QrCode)}</b></li></ul>"
+                        + "<p>Khi đến sân, mở ứng dụng SportNexus để hiện mã QR cho chủ sân quét.</p>";
+                    await _emailSender.SendAsync(t.Email, "Xác nhận đặt sân SportNexus", body);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Send booking ticket email failed");
+                }
+            }
+        }
 
         /// <summary>Thông báo nhóm BOOKING trỏ tới đơn đặt sân; lỗi gửi không làm hỏng nghiệp vụ</summary>
         private async Task NotifyBookingAsync(Guid userId, string title, string body, Guid bookingId)
@@ -377,6 +418,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         if (bookedInfo.OwnerId != hostId)
                             await NotifyBookingAsync(bookedInfo.OwnerId, "Có đơn đặt sân mới",
                                 $"{bookedInfo.HostName} vừa đặt {slotText} tại {bookedInfo.FacilityName} - {bookedInfo.CourtName}, bắt đầu {PlayTime(bookedInfo.StartTime)}.", firstBooking.Id);
+                        await SendTicketEmailsAsync(createdBookings.Select(b => b.Id));
                     }
                 }
                 return new ApiResponse<object?>
@@ -442,6 +484,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (info.OwnerId != booking.HostId)
                 await NotifyBookingAsync(info.OwnerId, "Có đơn đặt sân mới",
                     $"{info.HostName} vừa đặt sân tại {info.FacilityName} - {info.CourtName}, bắt đầu {PlayTime(info.StartTime)}.", booking.Id);
+            await SendTicketEmailsAsync(new[] { booking.Id });
         }
 
         public async Task<ApiResponse<object?>> JoinBookingAsync(Guid userId, Guid bookingId)
@@ -930,6 +973,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     BookingId = b.Id,
                     MyRole = b.HostId == userId ? "Host" : "Participant",
                     BookingStatus = b.Status.ToString(),
+                    IsNoShow = b.IsNoShow,
                     FacilityName = court.Facility.Name,
                     FacilityAddress = court.Facility.Address,
                     CourtName = court.Name,
@@ -986,6 +1030,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 BookingId = booking.Id,
                 BookingStatus = booking.Status.ToString(),
+                IsNoShow = booking.IsNoShow,
                 MyRole = myRole,
                 IsWalkIn = walkIn.IsWalkIn,
                 CustomerNote = walkIn.Note,
@@ -1206,6 +1251,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     BookingId = b.Id,
                     BookingStatus = b.Status.ToString(),
+                    IsNoShow = b.IsNoShow,
                     IsWalkIn = walkIn.IsWalkIn,
                     FacilityId = court.FacilityId,
                     FacilityName = court.Facility.Name,
@@ -1808,6 +1854,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     BookingId = b.Id,
                     BookingStatus = b.Status.ToString(),
+                    IsNoShow = b.IsNoShow,
                     IsWalkIn = walkIn.IsWalkIn,
                     FacilityId = facility.Id,
                     FacilityName = facility.Name,
@@ -1885,6 +1932,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 BookingId = booking.Id,
                 BookingStatus = booking.Status.ToString(),
+                IsNoShow = booking.IsNoShow,
                 MyRole = "Admin",
                 IsWalkIn = walkIn.IsWalkIn,
                 CustomerNote = walkIn.Note,

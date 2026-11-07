@@ -81,6 +81,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         }
 
                         credited = await BookingPayoutHelper.SettleAsync(_context, _walletRepo, _configuration, booking);
+                        // Không ai check-in: cả vé đơn lẫn vé kèo LFG gắn với đơn (check-in kèo không đổi trạng thái đơn)
+                        booking.IsNoShow = !booking.Participants.Any(p => p.IsCheckedIn)
+                            && !await _context.LfgParticipants.AnyAsync(lp => lp.LfgCard.BookingId == booking.Id && lp.IsCheckedIn, cancellationToken);
                         await _context.SaveChangesAsync(cancellationToken);
                         await tx.CommitAsync(cancellationToken);
                     }
