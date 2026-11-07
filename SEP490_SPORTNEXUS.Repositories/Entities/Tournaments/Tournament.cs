@@ -39,6 +39,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         /// <summary>Số trận giải tối thiểu đã thi đấu (chống tạo tài khoản mới để vào giải hạng thấp)</summary>
         public int? MinRatedMatches { get; set; }
 
+        /// <summary>Số đấu thủ / đội tối thiểu để thi đấu (null = 2); hết hạn đăng ký mà thiếu thì Ban tổ chức quyết định</summary>
+        public int? MinParticipants { get; set; }
+        /// <summary>Hạn Ban tổ chức chọn hủy / gia hạn / vẫn thi đấu khi thiếu người; quá hạn hệ thống tự hủy</summary>
+        public DateTimeOffset? CloseDecisionDueAt { get; set; }
+
         public Guid CategoryId { get; set; }
 
         public Guid? ParentTournamentId { get; set; }

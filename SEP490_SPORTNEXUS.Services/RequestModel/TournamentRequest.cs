@@ -65,11 +65,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string Name { get; set; } = null!;
         public TournamentCategoryType CategoryType { get; set; }
         public int MaxParticipants { get; set; }
+        /// <summary>Số đấu thủ / đội tối thiểu để thi đấu (mặc định 2, không quá MaxParticipants)</summary>
+        public int? MinParticipants { get; set; }
         public decimal EntryFee { get; set; }
         public List<PrizeDto> Prizes { get; set; } = new List<PrizeDto>();
         /// <summary>Chỉ dùng cho bảng đấu đội (categoryType = 1): số thành viên tối thiểu / tối đa mỗi đội. Bỏ trống = theo cấu hình môn</summary>
         public int? MinTeamSize { get; set; }
         public int? MaxTeamSize { get; set; }
+    }
+
+    public class RegistrationDecisionRequest
+    {
+        /// <summary>CANCEL (hủy, hoàn 100% lệ phí) | EXTEND (gia hạn đăng ký tới NewDeadline) | CONTINUE (vẫn thi đấu với số người hiện có, cần ≥ 2)</summary>
+        public string Decision { get; set; } = null!;
+        public DateTimeOffset? NewDeadline { get; set; }
+        public string? Reason { get; set; }
     }
 
     public class PrizeDto

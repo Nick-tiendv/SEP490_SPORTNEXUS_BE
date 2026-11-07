@@ -1,0 +1,138 @@
+using Microsoft.EntityFrameworkCore;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace SEP490_SPORTNEXUS_BE.Services.Implementations
+{
+    /// <summary>
+    /// Việc định kỳ của giải đấu:
+    /// - Hết hạn đăng ký mà bảng đấu thiếu người: báo Ban tổ chức chọn hủy / gia hạn / vẫn thi đấu trong 24 giờ; quá hạn không chọn thì tự hủy, hoàn 100% lệ phí
+    /// - Quá giờ thi đấu 15 phút mà chỉ 1 bên đã check-in: bên vắng bị xử thua (walkover) và trừ điểm Fair Play
+    /// </summary>
+    public partial class TournamentService
+    {
+        public static readonly TimeSpan RegistrationDecisionWindow = TimeSpan.FromHours(24);
+        public static readonly TimeSpan MatchNoShowWait = TimeSpan.FromMinutes(15);
+        public const int DefaultMinParticipants = 2;
+
+        public async Task<int> ProcessDueAsync(DateTimeOffset now, CancellationToken ct = default)
+        {
+            int done = await ProcessRegistrationDeadlinesAsync(now);
+            done += await ProcessMatchNoShowsAsync(now);
+            return done;
+        }
+
+        private Task<int> CompetitorCountAsync(Guid tournamentId) =>
+            _context.TournamentParticipants.Where(p => p.TournamentId == tournamentId && !p.IsDeleted)
+                .Select(p => p.TeamId ?? p.Id).Distinct().CountAsync();
+
+        private async Task<int> ProcessRegistrationDeadlinesAsync(DateTimeOffset now)
+        {
+            int done = 0;
+            var closing = await _context.Tournaments
+                .Where(t => t.ParentTournamentId != null && !t.IsDeleted && t.Status == TournamentStatus.OPEN && !t.IsLocked
+                    && t.ApprovalStatus == TournamentApprovalStatuses.Approved && t.RegistrationDeadline != null && t.RegistrationDeadline <= now
+                    && (t.CloseDecisionDueAt == null || t.CloseDecisionDueAt <= now))
+                .Take(50).ToListAsync();
+            foreach (var t in closing)
+            {
+                int count = await CompetitorCountAsync(t.Id);
+                if (count >= (t.MinParticipants ?? DefaultMinParticipants)) continue;
+                if (t.CloseDecisionDueAt == null)
+                {
+                    t.CloseDecisionDueAt = now + RegistrationDecisionWindow;
+                    await _context.SaveChangesAsync();
+                    await NotifyTournamentAsync(new[] { t.OrganizerId }, "Bảng đấu chưa đủ người",
+                        $"Bảng \"{t.Name}\" hết hạn đăng ký với {count}/{t.MinParticipants ?? DefaultMinParticipants} đấu thủ. Hãy chọn hủy, gia hạn đăng ký hoặc vẫn thi đấu trong 24 giờ; quá hạn hệ thống sẽ tự hủy và hoàn lệ phí.", t.Id);
+                }
+                else
+                {
+                    _context.ChangeTracker.Clear();
+                    await CancelTournamentAsync(t.OrganizerId, t.Id, "Không đủ số lượng đấu thủ và Ban tổ chức không quyết định trong 24 giờ.");
+                }
+                done++;
+            }
+            return done;
+        }
+
+        /// <summary>Ban tổ chức quyết định với bảng đấu thiếu người: CANCEL (hủy, hoàn 100%) | EXTEND (gia hạn đăng ký) | CONTINUE (vẫn thi đấu, cần ≥ 2)</summary>
+        public async Task<ApiResponse<object?>> DecideRegistrationAsync(Guid actorId, Guid tournamentId, RegistrationDecisionRequest request, bool isAdmin = false)
+        {
+            var tour = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
+            if (tour == null) return Res(404, "Giải đấu không tồn tại.");
+            if (tour.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
+            if (tour.Status != TournamentStatus.OPEN || tour.CloseDecisionDueAt == null)
+                return Res(400, "Bảng đấu không ở trạng thái chờ quyết định (chỉ khi hết hạn đăng ký mà thiếu người).");
+
+            var decision = request?.Decision?.Trim().ToUpperInvariant();
+            int count = await CompetitorCountAsync(tour.Id);
+            switch (decision)
+            {
+                case "CANCEL":
+                    return await CancelTournamentAsync(actorId, tour.Id, string.IsNullOrWhiteSpace(request!.Reason) ? "Không đủ số lượng đấu thủ." : request.Reason, isAdmin);
+                case "EXTEND":
+                    var deadline = request!.NewDeadline;
+                    if (deadline == null || deadline <= DateTimeOffset.UtcNow) return Res(400, "Hạn đăng ký mới phải sau thời điểm hiện tại.");
+                    if (tour.StartDate.HasValue && deadline > tour.StartDate) return Res(400, "Hạn đăng ký mới không được sau giờ bắt đầu giải.");
+                    tour.RegistrationDeadline = deadline;
+                    tour.CloseDecisionDueAt = null;
+                    await _context.SaveChangesAsync();
+                    return Res(200, $"Đã gia hạn đăng ký tới {VietnamTime.Format(deadline.Value)}.");
+                case "CONTINUE":
+                    if (count < 2) return Res(400, "Cần ít nhất 2 đấu thủ / đội để thi đấu.");
+                    tour.MinParticipants = count;
+                    tour.CloseDecisionDueAt = null;
+                    await _context.SaveChangesAsync();
+                    return Res(200, $"Bảng đấu sẽ thi đấu với {count} đấu thủ / đội. Hãy sinh sơ đồ thi đấu.");
+                default:
+                    return Res(400, "Quyết định chỉ nhận: CANCEL, EXTEND, CONTINUE.");
+            }
+        }
+
+        private async Task<int> ProcessMatchNoShowsAsync(DateTimeOffset now)
+        {
+            var cutoff = now - MatchNoShowWait;
+            var due = await _context.BracketMatches.AsNoTracking()
+                .Where(m => !m.IsDeleted && m.Status == "SCHEDULED" && m.Participant1Id != null && m.Participant2Id != null
+                    && m.CourtSlot != null && m.CourtSlot.StartTime <= cutoff && m.CourtSlot.EndTime > now.AddDays(-1)
+                    && m.Tournament.Status == TournamentStatus.IN_PROGRESS)
+                .Select(m => new { m.Id, m.TournamentId, m.Participant1Id, m.Participant2Id, m.Tournament.OrganizerId, m.Tournament.Name })
+                .Take(50).ToListAsync();
+            int done = 0;
+            foreach (var m in due)
+            {
+                bool p1 = await SidePresentAsync(m.Participant1Id!.Value);
+                bool p2 = await SidePresentAsync(m.Participant2Id!.Value);
+                if (p1 == p2) continue; // cả 2 cùng có mặt / cùng vắng: Ban tổ chức tự xử lý
+                var winner = p1 ? m.Participant1Id.Value : m.Participant2Id.Value;
+                var absent = p1 ? m.Participant2Id.Value : m.Participant1Id.Value;
+                _context.ChangeTracker.Clear();
+                var res = await UpdateScoreAndAdvanceAsync(m.OrganizerId, m.Id, new UpdateMatchScoreRequest { ResultType = MatchResultTypes.Walkover, WinnerId = winner }, isAdmin: true);
+                if (res.StatusCode != 200) continue;
+                foreach (var userId in await GetParticipantUserIdsAsync(new[] { absent }))
+                    await FairPlayRules.ApplyAsync(_context, userId, FairPlayRules.NoShowPenalty, FairPlayRules.SourceNoShow,
+                        $"Không có mặt thi đấu giải \"{m.Name}\" (xử thua)", m.Id);
+                await _context.SaveChangesAsync();
+                done++;
+            }
+            return done;
+        }
+
+        /// <summary>1 bên đã check-in: đấu thủ đơn đã quét vé, hoặc ít nhất 1 thành viên của đội đã quét vé</summary>
+        private async Task<bool> SidePresentAsync(Guid participantId)
+        {
+            var p = await _context.TournamentParticipants.AsNoTracking().Where(x => x.Id == participantId).Select(x => new { x.TournamentId, x.TeamId, x.IsCheckedIn }).FirstOrDefaultAsync();
+            if (p == null) return false;
+            if (p.TeamId == null) return p.IsCheckedIn;
+            return await _context.TournamentParticipants.AnyAsync(x => x.TournamentId == p.TournamentId && x.TeamId == p.TeamId && !x.IsDeleted && x.IsCheckedIn);
+        }
+    }
+}

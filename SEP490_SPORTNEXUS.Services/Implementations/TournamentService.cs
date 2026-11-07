@@ -230,6 +230,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             foreach (var child in request.Children)
             {
+                if (child.MinParticipants.HasValue && (child.MinParticipants < 2 || child.MinParticipants > child.MaxParticipants))
+                {
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Bảng đấu '{child.Name}': số đấu thủ tối thiểu phải từ 2 đến số tối đa." };
+                }
                 if (child.MaxParticipants < 2)
                 {
                     return new ApiResponse<object?> { StatusCode = 400, Message = $"Bảng đấu '{child.Name}' phải có số lượng người/đội tham gia tối đa từ 2 trở lên." };
@@ -308,6 +312,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Name = childDto.Name,
                         CategoryType = childDto.CategoryType,
                         MaxParticipants = childDto.MaxParticipants,
+                        MinParticipants = childDto.MinParticipants,
                         EntryFee = childDto.EntryFee,
                         Status = TournamentStatus.OPEN,
                         MinTeamSize = childDto.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? childDto.MinTeamSize : null,

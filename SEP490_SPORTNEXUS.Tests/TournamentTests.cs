@@ -1402,3 +1402,83 @@ public class TournamentStaffTests(DbFixture fx) : TeamBase(fx)
         Is(await S.SetMatchOfficialsAsync(o.Id, m, new() { StaffIds = new() { staffId } }), 400, "REFEREE");
     }
 }
+
+public class TournamentJobTests(DbFixture fx) : TeamBase(fx)
+{
+    ITournamentService S => Tours;
+
+    /// <summary>Bảng đơn phí 50.000đ, 1 người đã đăng ký, hạn đăng ký đã qua</summary>
+    async Task<(Account owner, Guid child, Account player)> Short()
+    {
+        var (o, _, _, _, c) = await Tour(fee: 50_000); var u = await User(balance: 500_000);
+        Is(await S.RegisterTournamentAsync(u.Id, c, null), 200);
+        await using var db = Db(); (await db.Tournaments.FindAsync(c))!.RegistrationDeadline = Now.AddMinutes(-1); await db.SaveChangesAsync();
+        return (o, c, u);
+    }
+
+    [Fact, UT("ProcessDueAsync", 'N', "Bảng hết hạn đăng ký, 1/2 đấu thủ", "Chạy job", "Bảng chờ Ban tổ chức quyết định (hạn 24 giờ), chưa hủy")]
+    public async Task ProcessDue_shortfall()
+    {
+        var (_, c, _) = await Short();
+        Assert.True(await S.ProcessDueAsync(Now) >= 1);
+        await using var db = Db(); var t = await db.Tournaments.FindAsync(c);
+        Assert.NotNull(t!.CloseDecisionDueAt); Assert.Equal(TournamentStatus.OPEN, t.Status);
+    }
+
+    [Fact, UT("ProcessDueAsync", 'N', "Bảng thiếu người, đã quá hạn quyết định 24 giờ", "Chạy job", "Bảng tự hủy, người đã đăng ký được hoàn 100% lệ phí")]
+    public async Task ProcessDue_autoCancel()
+    {
+        var (_, c, u) = await Short();
+        await S.ProcessDueAsync(Now);
+        await using (var db = Db()) { (await db.Tournaments.FindAsync(c))!.CloseDecisionDueAt = Now.AddMinutes(-1); await db.SaveChangesAsync(); }
+        await S.ProcessDueAsync(Now);
+        await using var db2 = Db(); Assert.Equal(TournamentStatus.CANCELLED, (await db2.Tournaments.FindAsync(c))!.Status);
+        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id));
+    }
+
+    [Fact, UT("DecideRegistrationAsync", 'A', "Bảng thiếu người chờ quyết định, mới 1 đấu thủ", "Decision = CONTINUE", "400", "Cần ít nhất 2 đấu thủ / đội để thi đấu.")]
+    public async Task DecideRegistration_continueTooFew() { var (o, c, _) = await Short(); await S.ProcessDueAsync(Now); Is(await S.DecideRegistrationAsync(o.Id, c, new() { Decision = "CONTINUE" }), 400, "ít nhất 2"); }
+
+    [Fact, UT("DecideRegistrationAsync", 'N', "Bảng thiếu người chờ quyết định", "Decision = EXTEND, NewDeadline = 2 ngày sau", "200; nhận đăng ký tiếp", "Đã gia hạn đăng ký tới ...")]
+    public async Task DecideRegistration_extend()
+    {
+        var (o, c, _) = await Short(); await S.ProcessDueAsync(Now);
+        Is(await S.DecideRegistrationAsync(o.Id, c, new() { Decision = "EXTEND", NewDeadline = Now.AddDays(2) }), 200, "gia hạn");
+        Is(await S.RegisterTournamentAsync((await User(balance: 500_000)).Id, c, null), 200);
+    }
+
+    [Fact, UT("DecideRegistrationAsync", 'A', "Bảng chưa hết hạn đăng ký", "Decision = CANCEL", "400", "Bảng đấu không ở trạng thái chờ quyết định ...")]
+    public async Task DecideRegistration_notPending() { var (o, _, _, _, c) = await Tour(); Is(await S.DecideRegistrationAsync(o.Id, c, new() { Decision = "CANCEL" }), 400, "chờ quyết định"); }
+
+    [Fact, UT("ProcessDueAsync", 'N', "Chung kết đã xếp ca bắt đầu 20 phút trước, chỉ đấu thủ 1 đã check-in", "Chạy job", "Đấu thủ 2 bị xử thua (WALKOVER), trừ 10 Fair Play; giải kết thúc")]
+    public async Task ProcessDue_walkover()
+    {
+        var (o, f, s, c, m, p1, p2) = await Bracket();
+        var sl = await Slot(await Court(f, s), DateTimeOffset.UtcNow.AddMinutes(-20), status: CourtSlotStatus.Reserved);
+        await using (var db = Db())
+        {
+            (await db.BracketMatches.FindAsync(m))!.CourtSlotId = sl.Id;
+            var tp = await db.TournamentParticipants.FirstAsync(x => x.TournamentId == c && x.UserId == p1.Id); tp.IsCheckedIn = true;
+            await db.SaveChangesAsync();
+        }
+        Assert.True(await S.ProcessDueAsync(Now) >= 1);
+        await using var db2 = Db();
+        var match = await db2.BracketMatches.FindAsync(m);
+        Assert.Equal("WALKOVER", match!.ResultType); Assert.Equal(TournamentStatus.FINISHED, (await db2.Tournaments.FindAsync(c))!.Status);
+        Assert.Equal(90m, (await db2.Accounts.FindAsync(p2.Id))!.FairPlayScore);
+    }
+
+    [Fact, UT("ScanQrCodeAsync", 'A', "Vé giải, trận của người này xếp ca sau 3 giờ", "Chủ sân quét vé", "400", "Chưa tới giờ check-in: mở từ 45 phút trước trận (...).")]
+    public async Task Scan_tooEarly()
+    {
+        var (o, f, s, c, m, p1, _) = await Bracket();
+        var sl = await Slot(await Court(f, s), Hour(3), status: CourtSlotStatus.Reserved);
+        string qr;
+        await using (var db = Db())
+        {
+            (await db.BracketMatches.FindAsync(m))!.CourtSlotId = sl.Id; await db.SaveChangesAsync();
+            qr = (await db.TournamentParticipants.FirstAsync(x => x.TournamentId == c && x.UserId == p1.Id)).QrCode!;
+        }
+        Is(await Svc<ICheckInService>().ScanQrCodeAsync(o.Id, f.Id, qr), 400, "Chưa tới giờ check-in");
+    }
+}

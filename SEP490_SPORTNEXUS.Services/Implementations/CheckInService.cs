@@ -145,6 +145,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     if (tp.Tournament.FacilityId != facilityId)
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Vé giải đấu này không thuộc cụm sân hiện tại!" };
                     if (tp.IsCheckedIn || tp.PaymentStatus == Repositories.Enums.PaymentStatus.CHECKED_IN) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
+                    // Đã xếp lịch trận: chỉ mở check-in từ 45 phút trước trận sắp tới của đấu thủ / đội
+                    var sideIds = await _context.TournamentParticipants.Where(x => x.TournamentId == tp.TournamentId && !x.IsDeleted
+                        && (x.Id == tp.Id || (tp.TeamId != null && x.TeamId == tp.TeamId))).Select(x => x.Id).ToListAsync();
+                    var nextStart = await _context.BracketMatches.Where(m => m.TournamentId == tp.TournamentId && !m.IsDeleted && m.Status != "FINISHED" && m.CourtSlot != null
+                            && ((m.Participant1Id != null && sideIds.Contains(m.Participant1Id.Value)) || (m.Participant2Id != null && sideIds.Contains(m.Participant2Id.Value))))
+                        .OrderBy(m => m.CourtSlot!.StartTime).Select(m => (DateTimeOffset?)m.CourtSlot!.StartTime).FirstOrDefaultAsync();
+                    if (nextStart.HasValue && DateTimeOffset.UtcNow < nextStart.Value.AddMinutes(-45))
+                        return new ApiResponse<object?> { StatusCode = 400, Message = $"Chưa tới giờ check-in: mở từ 45 phút trước trận ({VietnamTime.Format(nextStart.Value)})." };
                     tp.IsCheckedIn = true;
                     tp.PaymentStatus = Repositories.Enums.PaymentStatus.CHECKED_IN;
                     _context.TournamentParticipants.Update(tp);

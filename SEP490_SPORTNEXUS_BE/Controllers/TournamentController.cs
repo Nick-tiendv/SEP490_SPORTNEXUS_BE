@@ -364,6 +364,19 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Bảng đấu hết hạn đăng ký mà thiếu người: Ban tổ chức chọn trong 24 giờ.
+        /// decision: CANCEL (hủy, hoàn 100%) | EXTEND (gia hạn tới newDeadline) | CONTINUE (vẫn thi đấu, cần ≥ 2)
+        /// </summary>
+        [HttpPost("{id:guid}/registration-decision")]
+        [Authorize(Roles = "Owner,Player,Admin")]
+        public async Task<IActionResult> DecideRegistration(Guid id, [FromBody] RegistrationDecisionRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.DecideRegistrationAsync(userId, id, request, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Xếp lịch tự động các trận chưa có ca của bảng đấu vào ca sân của giải, đề xuất trọng tài; BTC sửa lại được</summary>
         [HttpPost("{id:guid}/auto-schedule")]
         [Authorize(Roles = "Owner,Player,Admin")]
