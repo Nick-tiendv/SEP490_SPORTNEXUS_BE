@@ -29,6 +29,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [MaxLength(5)]
         public string? GroupName { get; set; }
 
+        /// <summary>NORMAL | WALKOVER (một bên không ra sân / thiếu người) | RETIRED (bỏ cuộc giữa trận, tỉ số dở dang)</summary>
+        [MaxLength(10)]
+        public string ResultType { get; set; } = MatchResultTypes.Normal;
+
         public Guid? Participant1Id { get; set; }
         [ForeignKey(nameof(Participant1Id))]
         public TournamentParticipant? Participant1 { get; set; }
@@ -45,6 +49,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         public string Status { get; set; } = "SCHEDULED";
 
         public ICollection<MatchScoreDetail> Scores { get; set; } = new List<MatchScoreDetail>();
+    }
+
+    public static class MatchResultTypes
+    {
+        public const string Normal = "NORMAL";
+        public const string Walkover = "WALKOVER";
+        public const string Retired = "RETIRED";
     }
 
     public static class BracketStages

@@ -102,6 +102,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// </summary>
         public int? TiebreakP1 { get; set; }
         public int? TiebreakP2 { get; set; }
+
+        /// <summary>
+        /// NORMAL (mặc định) | WALKOVER (bên thua không ra sân: không cần tỉ số) | RETIRED (bỏ cuộc giữa trận: tỉ số dở dang, không kiểm tra luật).
+        /// WALKOVER / RETIRED bắt buộc truyền WinnerId
+        /// </summary>
+        public string? ResultType { get; set; }
     }
 
     public class MatchSetScoreDto

@@ -20,6 +20,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Tính Elo cho trận vừa có kết quả; trận đã tính trước đó (sửa tỉ số) thì hoàn lại lần tính cũ trước</summary>
         internal static async Task ApplyMatchAsync(ApplicationDbContext context, BracketMatch match, Guid winnerParticipantId)
         {
+            // Không ra sân: bên bị xử thua vẫn bị trừ Elo, bên được xử thắng không được cộng
             await RevertMatchAsync(context, match.Id);
             if (!match.Participant1Id.HasValue || !match.Participant2Id.HasValue) return;
             var loserParticipantId = winnerParticipantId == match.Participant1Id ? match.Participant2Id.Value : match.Participant1Id.Value;
@@ -35,7 +36,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             double winnerExpected = EloRules.Expected(winners.Average(r => r.Rating), losers.Average(r => r.Rating));
             bool isGroup = match.Stage == BracketStages.Group;
             bool isFinal = !isGroup && match.MatchIndex == 1;
-            foreach (var r in winners) AddChange(context, r, match.Id, isFinal, isGroup, winnerExpected, won: true);
+            if (match.ResultType != MatchResultTypes.Walkover)
+                foreach (var r in winners) AddChange(context, r, match.Id, isFinal, isGroup, winnerExpected, won: true);
             foreach (var r in losers) AddChange(context, r, match.Id, isFinal, isGroup, winnerExpected, won: false);
         }
 

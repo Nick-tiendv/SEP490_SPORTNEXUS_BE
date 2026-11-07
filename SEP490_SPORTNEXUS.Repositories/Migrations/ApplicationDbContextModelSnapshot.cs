@@ -2245,6 +2245,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<Guid?>("Participant2Id")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ResultType")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
                     b.Property<string>("RoundName")
                         .IsRequired()
                         .HasMaxLength(50)

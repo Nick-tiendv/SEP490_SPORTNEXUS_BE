@@ -1738,6 +1738,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 m.MatchIndex,
                 m.Stage,
                 m.GroupName,
+                m.ResultType,
                 m.RoundName,
                 m.Status,
                 m.CourtSlotId,
@@ -2025,9 +2026,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
             }
 
+            // Loại kết quả: không ra sân / bỏ cuộc giữa trận thì BTC chỉ định bên thắng
+            var resultType = string.IsNullOrWhiteSpace(request.ResultType) ? MatchResultTypes.Normal : request.ResultType.Trim().ToUpperInvariant();
+            if (resultType is not (MatchResultTypes.Normal or MatchResultTypes.Walkover or MatchResultTypes.Retired))
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Loại kết quả chỉ nhận: NORMAL, WALKOVER, RETIRED." };
+            bool specialResult = resultType != MatchResultTypes.Normal;
+            if (specialResult && request.WinnerId != match.Participant1Id && request.WinnerId != match.Participant2Id)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Kết quả không ra sân / bỏ cuộc phải chỉ định đấu thủ thắng (WinnerId là 1 trong 2 bên của trận)." };
+
             // Chuẩn hóa danh sách điểm các hiệp (Hỗ trợ cả format sets[] lẫn scoreP1/scoreP2)
             var sets = request.Sets?.Where(s => s != null).ToList() ?? new List<MatchSetScoreDto>();
-            if (!sets.Any())
+            if (resultType == MatchResultTypes.Walkover) sets.Clear();
+            else if (!sets.Any())
             {
                 if (request.ScoreP1.HasValue && request.ScoreP2.HasValue)
                 {
@@ -2051,7 +2061,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Kiểm tra tỉ số theo luật từng môn và xác định bên thắng
             for (int i = 0; i < sets.Count; i++) sets[i].SetNumber = i + 1;
             var rules = SportScoringRules.Resolve(category?.ScoringRule, sportName);
-            var outcome = SportScoringRules.Evaluate(rules, sets.Select(x => (x.ScoreP1, x.ScoreP2)).ToList(), request.TiebreakP1, request.TiebreakP2);
+            var outcome = specialResult
+                ? new SportScoringRules.Result
+                {
+                    WinnerSide = request.WinnerId == match.Participant1Id ? 1 : 2,
+                    ScoreP1 = sets.Sum(x => x.ScoreP1), ScoreP2 = sets.Sum(x => x.ScoreP2),
+                    Summary = resultType == MatchResultTypes.Walkover ? "thắng do đối thủ không ra sân" : "thắng do đối thủ bỏ cuộc"
+                }
+                : SportScoringRules.Evaluate(rules, sets.Select(x => (x.ScoreP1, x.ScoreP2)).ToList(), request.TiebreakP1, request.TiebreakP2);
             if (outcome.Error != null)
                 return new ApiResponse<object?> { StatusCode = 400, Message = outcome.Error };
             Guid actualWinnerId = outcome.WinnerSide == 1 ? match.Participant1Id.Value : match.Participant2Id.Value;
@@ -2075,6 +2092,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 match.WinnerId = actualWinnerId;
                 match.Status = "FINISHED";
+                match.ResultType = resultType;
                 // Elo chỉ tính qua trận giải; sửa tỉ số thì hoàn lại lần tính cũ rồi tính lại
                 await SportRatingHelper.ApplyMatchAsync(_context, match, actualWinnerId);
 

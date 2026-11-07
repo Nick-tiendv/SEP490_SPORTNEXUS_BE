@@ -69,8 +69,9 @@ public abstract class TeamBase(DbFixture fx) : TestBase(fx)
         Is(await Tours.RegisterTournamentAsync(b.Id, child, null), 200);
         Is(await Tours.GenerateBracketAsync(child, o.Id), 200);
         await using var db = Db();
-        var m = await db.BracketMatches.Where(x => x.TournamentId == child).Select(x => x.Id).FirstAsync();
-        return (o, f, s, child, m, a, b);
+        var match = await db.BracketMatches.Include(x => x.Participant1).FirstAsync(x => x.TournamentId == child);
+        // Bốc thăm ngẫu nhiên: trả về 2 người theo thứ tự trong trận (p1 = đấu thủ 1)
+        return match.Participant1!.UserId == a.Id ? (o, f, s, child, match.Id, a, b) : (o, f, s, child, match.Id, b, a);
     }
 
     protected async Task SetStatus(Guid tour, TournamentStatus st) { await using var db = Db(); (await db.Tournaments.FindAsync(tour))!.Status = st; await db.SaveChangesAsync(); }
@@ -1294,4 +1295,39 @@ public class TournamentFormatTests(DbFixture fx) : TeamBase(fx)
         var g = (await Matches(c)).First(m => m.Stage == "GROUP");
         Is(await S.UpdateScoreAndAdvanceAsync(o.Id, g.Id, new() { ScoreP1 = 1, ScoreP2 = 3 }), 400, "Vòng bảng đã kết thúc");
     }
+
+    async Task<(Account o, Guid child, SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.BracketMatch final, SportCategory sport)> Final2()
+    {
+        var (o, _, sport, _, child) = await Tour(max: 4);
+        for (int i = 0; i < 2; i++) Is(await S.RegisterTournamentAsync((await User()).Id, child, null), 200);
+        Is(await S.GenerateBracketAsync(child, o.Id), 200);
+        return (o, child, (await Matches(child)).Single(), sport);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Chung kết 2 người", "ResultType = WALKOVER, WinnerId = đấu thủ 1, không nhập tỉ số", "200; giải kết thúc; bên bị xử thua bị trừ Elo, bên thắng không được cộng", "... thắng do đối thủ không ra sân")]
+    public async Task UpdateScore_walkover()
+    {
+        var (o, c, m, sport) = await Final2();
+        Is(await S.UpdateScoreAndAdvanceAsync(o.Id, m.Id, new() { ResultType = "walkover", WinnerId = m.Participant1Id }), 200, "không ra sân");
+        await using var db = Db();
+        var p1 = await db.TournamentParticipants.FindAsync(m.Participant1Id); var p2 = await db.TournamentParticipants.FindAsync(m.Participant2Id);
+        var w = await db.SportRatings.FirstAsync(r => r.OwnerId == p1!.UserId && r.SportCategoryId == sport.Id); Assert.Equal(1000, w.Rating); Assert.Equal(0, w.RatedMatches);
+        Assert.True((await db.SportRatings.FirstAsync(r => r.OwnerId == p2!.UserId && r.SportCategoryId == sport.Id)).Rating < 1000);
+        Assert.Equal("WALKOVER", (await db.BracketMatches.FindAsync(m.Id))!.ResultType);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Chung kết 2 người", "ResultType = RETIRED, WinnerId = đấu thủ 2, tỉ số dở dang 5 - 3", "200; đấu thủ 2 thắng dù đang thua điểm", "... thắng do đối thủ bỏ cuộc")]
+    public async Task UpdateScore_retired()
+    {
+        var (o, _, m, _) = await Final2();
+        var r = await S.UpdateScoreAndAdvanceAsync(o.Id, m.Id, new() { ResultType = "RETIRED", WinnerId = m.Participant2Id, ScoreP1 = 5, ScoreP2 = 3 });
+        Is(r, 200, "bỏ cuộc");
+        await using var db = Db(); Assert.Equal(m.Participant2Id, (await db.BracketMatches.FindAsync(m.Id))!.WinnerId);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Chung kết 2 người", "ResultType = WALKOVER, không có WinnerId", "400", "Kết quả không ra sân / bỏ cuộc phải chỉ định đấu thủ thắng ...")]
+    public async Task UpdateScore_walkoverNoWinner() { var (o, _, m, _) = await Final2(); Is(await S.UpdateScoreAndAdvanceAsync(o.Id, m.Id, new() { ResultType = "WALKOVER" }), 400, "chỉ định đấu thủ thắng"); }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Chung kết 2 người", "ResultType = \"DRAW\"", "400", "Loại kết quả chỉ nhận: NORMAL, WALKOVER, RETIRED.")]
+    public async Task UpdateScore_badResultType() { var (o, _, m, _) = await Final2(); Is(await S.UpdateScoreAndAdvanceAsync(o.Id, m.Id, new() { ResultType = "DRAW", ScoreP1 = 1, ScoreP2 = 0 }), 400, "Loại kết quả"); }
 }
