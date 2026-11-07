@@ -28,6 +28,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
 
         public DateTimeOffset CheckedInAt { get; set; } = DateTimeOffset.UtcNow;
 
+        /// <summary>Người quét vé (chủ sân / trọng tài), null với điểm danh thủ công cũ</summary>
+        public Guid? ScannedById { get; set; }
+
         /// <summary>Thời điểm kết thúc lượt chơi; null = vẫn đang trên sân</summary>
         public DateTimeOffset? CheckedOutAt { get; set; }
         public CheckOutType? CheckOutType { get; set; }

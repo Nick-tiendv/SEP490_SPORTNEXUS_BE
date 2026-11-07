@@ -255,6 +255,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<Guid?>("LfgParticipantId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("ScannedById")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("TournamentParticipantId")
                         .HasColumnType("uuid");
 
