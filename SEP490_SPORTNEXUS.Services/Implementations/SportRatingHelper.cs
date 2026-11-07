@@ -33,9 +33,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (winners.Count == 0 || losers.Count == 0) return;
 
             double winnerExpected = EloRules.Expected(winners.Average(r => r.Rating), losers.Average(r => r.Rating));
-            bool isFinal = match.MatchIndex == 1;
-            foreach (var r in winners) AddChange(context, r, match.Id, isFinal, winnerExpected, won: true);
-            foreach (var r in losers) AddChange(context, r, match.Id, isFinal, winnerExpected, won: false);
+            bool isGroup = match.Stage == BracketStages.Group;
+            bool isFinal = !isGroup && match.MatchIndex == 1;
+            foreach (var r in winners) AddChange(context, r, match.Id, isFinal, isGroup, winnerExpected, won: true);
+            foreach (var r in losers) AddChange(context, r, match.Id, isFinal, isGroup, winnerExpected, won: false);
         }
 
         /// <summary>Elo hiện tại và số trận đã tính (chưa có thì là Elo khởi đầu theo trình độ, 0 trận); không tạo dòng mới</summary>
@@ -61,9 +62,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        private static void AddChange(ApplicationDbContext context, SportRating rating, Guid matchId, bool isFinal, double winnerExpected, bool won)
+        private static void AddChange(ApplicationDbContext context, SportRating rating, Guid matchId, bool isFinal, bool isGroup, double winnerExpected, bool won)
         {
-            int k = EloRules.KFactor(isFinal, rating.RatedMatches);
+            int k = EloRules.KFactor(isFinal, rating.RatedMatches, isGroup);
             int delta = EloRules.Delta(k, winnerExpected) * (won ? 1 : -1);
             context.SportRatingHistories.Add(new SportRatingHistory
             {

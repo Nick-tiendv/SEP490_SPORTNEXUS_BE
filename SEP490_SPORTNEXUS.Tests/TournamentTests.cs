@@ -1208,3 +1208,90 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("GetLeaderboardAsync", 'A', "", "ratingType = \"MIXED\"", "400", "ratingType chỉ nhận: SINGLES, DOUBLES, TEAM")]
     public async Task GetLeaderboardAsync_02() => Is(await S.GetLeaderboardAsync(Guid.NewGuid(), "MIXED", 1, 20), 400);
 }
+
+public class TournamentFormatTests(DbFixture fx) : TeamBase(fx)
+{
+    ITournamentService S => Tours;
+
+    /// <summary>Bảng đơn n người đã đăng ký (giải ao làng). Trả về (BTC, id bảng)</summary>
+    async Task<(Account owner, Guid child)> Registered(int n)
+    {
+        var (o, _, _, _, child) = await Tour(max: 16);
+        for (int i = 0; i < n; i++) Is(await S.RegisterTournamentAsync((await User()).Id, child, null), 200);
+        return (o, child);
+    }
+
+    async Task<List<SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.BracketMatch>> Matches(Guid child)
+    {
+        await using var db = Db(); return await db.BracketMatches.AsNoTracking().Where(m => m.TournamentId == child).ToListAsync();
+    }
+
+    /// <summary>Nhập tỉ số mọi trận đang chờ (đấu thủ 1 thắng 3-1) tới khi không còn trận nào sẵn sàng</summary>
+    async Task PlayAll(Account o, Guid child, string stage)
+    {
+        while (true)
+        {
+            var next = (await Matches(child)).FirstOrDefault(m => m.Stage == stage && m.Status == "SCHEDULED" && m.Participant1Id != null && m.Participant2Id != null);
+            if (next == null) return;
+            Is(await S.UpdateScoreAndAdvanceAsync(o.Id, next.Id, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        }
+    }
+
+    [Fact, UT("GenerateBracketAsync", 'N', "5 người đăng ký, không chọn thể thức", "format = null", "200; loại trực tiếp khung 8: 7 trận, 3 trận miễn đấu đã có người thắng")]
+    public async Task GenerateBracketAsync_byes()
+    {
+        var (o, c) = await Registered(5);
+        Is(await S.GenerateBracketAsync(c, o.Id), 200, "Knockout");
+        var ms = await Matches(c);
+        Assert.Equal(7, ms.Count); Assert.Equal(3, ms.Count(m => m.Status == "FINISHED" && m.WinnerId != null));
+        Assert.Contains(ms, m => m.MatchIndex == 1 && m.RoundName == "Chung kết");
+    }
+
+    [Fact, UT("GenerateBracketAsync", 'N', "3 người, loại trực tiếp", "Đá hết các trận", "Giải FINISHED sau chung kết (1 người miễn đấu vòng 1)")]
+    public async Task GenerateBracketAsync_byeFinal()
+    {
+        var (o, c) = await Registered(3);
+        Is(await S.GenerateBracketAsync(c, o.Id, false, "KNOCKOUT"), 200);
+        await PlayAll(o, c, "KNOCKOUT");
+        await using var db = Db(); Assert.Equal(TournamentStatus.FINISHED, (await db.Tournaments.FindAsync(c))!.Status);
+    }
+
+    [Fact, UT("GenerateBracketAsync", 'N', "4 người, ROUND_ROBIN", "Đá hết 6 trận vòng tròn", "6 trận GROUP; giải FINISHED; bảng xếp hạng 4 dòng, nhất bảng 3 thắng hoặc theo hiệu số")]
+    public async Task GenerateBracketAsync_roundRobin()
+    {
+        var (o, c) = await Registered(4);
+        Is(await S.GenerateBracketAsync(c, o.Id, false, "round_robin"), 200, "RoundRobin");
+        Assert.Equal(6, (await Matches(c)).Count(m => m.Stage == "GROUP"));
+        await PlayAll(o, c, "GROUP");
+        await using (var db = Db()) Assert.Equal(TournamentStatus.FINISHED, (await db.Tournaments.FindAsync(c))!.Status);
+        var st = await S.GetStandingsAsync(c); Is(st, 200, "Success");
+    }
+
+    [Fact, UT("GenerateBracketAsync", 'N', "6 người, GROUP_KNOCKOUT", "Đá hết vòng bảng", "2 bảng × 3 trận; hết vòng bảng sinh 3 trận loại trực tiếp cho 4 người (nhất + nhì 2 bảng); đá tiếp tới chung kết thì giải FINISHED")]
+    public async Task GenerateBracketAsync_groupKnockout()
+    {
+        var (o, c) = await Registered(6);
+        Is(await S.GenerateBracketAsync(c, o.Id, false, "GROUP_KNOCKOUT"), 200);
+        Assert.Equal(6, (await Matches(c)).Count(m => m.Stage == "GROUP"));
+        await PlayAll(o, c, "GROUP");
+        Assert.Equal(3, (await Matches(c)).Count(m => m.Stage == "KNOCKOUT"));
+        await PlayAll(o, c, "KNOCKOUT");
+        await using var db = Db(); Assert.Equal(TournamentStatus.FINISHED, (await db.Tournaments.FindAsync(c))!.Status);
+    }
+
+    [Fact, UT("GenerateBracketAsync", 'A', "2 người", "format = ROUND_ROBIN", "400", "Thể thức vòng tròn cần từ 3 đến 8 đấu thủ / đội.")]
+    public async Task GenerateBracketAsync_rrTooFew() { var (o, c) = await Registered(2); Is(await S.GenerateBracketAsync(c, o.Id, false, "ROUND_ROBIN"), 400, "vòng tròn"); }
+
+    [Fact, UT("GenerateBracketAsync", 'A', "4 người", "format = \"SWISS\"", "400", "Thể thức chỉ nhận: KNOCKOUT, ROUND_ROBIN, GROUP_KNOCKOUT.")]
+    public async Task GenerateBracketAsync_badFormat() { var (o, c) = await Registered(4); Is(await S.GenerateBracketAsync(c, o.Id, false, "SWISS"), 400, "Thể thức chỉ nhận"); }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Vòng bảng đã xong, đã sinh vòng loại trực tiếp", "Sửa tỉ số 1 trận vòng bảng", "400", "Vòng bảng đã kết thúc, không thể sửa tỉ số.")]
+    public async Task UpdateScore_groupLocked()
+    {
+        var (o, c) = await Registered(6);
+        Is(await S.GenerateBracketAsync(c, o.Id, false, "GROUP_KNOCKOUT"), 200);
+        await PlayAll(o, c, "GROUP");
+        var g = (await Matches(c)).First(m => m.Stage == "GROUP");
+        Is(await S.UpdateScoreAndAdvanceAsync(o.Id, g.Id, new() { ScoreP1 = 1, ScoreP2 = 3 }), 400, "Vòng bảng đã kết thúc");
+    }
+}

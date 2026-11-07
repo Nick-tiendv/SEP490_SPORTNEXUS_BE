@@ -20,7 +20,14 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [MaxLength(50)]
         public string RoundName { get; set; } = null!;
 
-        public int MatchIndex { get; set; } // The Binary Tree Index (1 = Final, 2 = Semifinal 1, 3 = Semifinal 2...)
+        public int MatchIndex { get; set; } // The Binary Tree Index (1 = Final, 2 = Semifinal 1, 3 = Semifinal 2...); trận vòng bảng từ 1000
+
+        /// <summary>KNOCKOUT (loại trực tiếp, cây nhị phân theo MatchIndex) | GROUP (vòng bảng / vòng tròn)</summary>
+        [MaxLength(10)]
+        public string Stage { get; set; } = BracketStages.Knockout;
+        /// <summary>Tên bảng (A, B, ...) với trận vòng bảng</summary>
+        [MaxLength(5)]
+        public string? GroupName { get; set; }
 
         public Guid? Participant1Id { get; set; }
         [ForeignKey(nameof(Participant1Id))]
@@ -38,5 +45,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         public string Status { get; set; } = "SCHEDULED";
 
         public ICollection<MatchScoreDetail> Scores { get; set; } = new List<MatchScoreDetail>();
+    }
+
+    public static class BracketStages
+    {
+        public const string Knockout = "KNOCKOUT";
+        public const string Group = "GROUP";
     }
 }

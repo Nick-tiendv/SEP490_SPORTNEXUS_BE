@@ -113,17 +113,19 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Chốt danh sách VĐV, sinh sơ đồ nhánh đấu loại trực tiếp và chuyển giải sang IN_PROGRESS
+        /// Chốt danh sách VĐV, sinh sơ đồ thi đấu và chuyển giải sang IN_PROGRESS.
+        /// format: KNOCKOUT (loại trực tiếp, có miễn đấu) | ROUND_ROBIN (vòng tròn, 3-8 đấu thủ) | GROUP_KNOCKOUT (vòng bảng → loại trực tiếp, từ 6).
+        /// Bỏ trống: tới 8 đấu thủ dùng KNOCKOUT, từ 9 dùng GROUP_KNOCKOUT. Ao làng bốc thăm ngẫu nhiên, bán chuyên / chuyên nghiệp xếp hạt giống theo Elo
         /// </summary>
         [HttpPost("{id:guid}/generate-bracket")]
         [Authorize(Roles = "Owner,Player,Admin")]
-        public async Task<IActionResult> GenerateBracket(Guid id)
+        public async Task<IActionResult> GenerateBracket(Guid id, [FromQuery] string? format)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId))
                 return Unauthorized();
 
-            var res = await _service.GenerateBracketAsync(id, ownerId, User.IsInRole("Admin"));
+            var res = await _service.GenerateBracketAsync(id, ownerId, User.IsInRole("Admin"), format);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -334,6 +336,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// <summary>
         /// Xem sơ đồ nhánh đấu trực tiếp
         /// </summary>
+        /// <summary>Bảng xếp hạng vòng bảng / vòng tròn (điểm, thắng, thua, hiệu số, ghi được)</summary>
+        [HttpGet("{id:guid}/standings")]
+        public async Task<IActionResult> GetStandings(Guid id)
+        {
+            var res = await _service.GetStandingsAsync(id);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpGet("{id:guid}/bracket")]
         public async Task<IActionResult> GetBracket(Guid id)
         {

@@ -17,7 +17,7 @@ using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
-    public class TournamentService : ITournamentService
+    public partial class TournamentService : ITournamentService
     {
         private readonly ApplicationDbContext _context;
         private readonly Microsoft.Extensions.Logging.ILogger<TournamentService> _logger;
@@ -122,32 +122,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             if (tour.Tier == TournamentTiers.Amateur || (tour.MinRating == null && tour.MaxRating == null && tour.MinRatedMatches == null)) return null;
 
-            var sport = await _context.SportCategories.AsNoTracking().Where(c => c.Id == tour.CategoryId).Select(c => new { c.Name, c.ScoringRule }).FirstOrDefaultAsync();
-            bool teamSport = SportScoringRules.EffectiveRule(sport?.ScoringRule, sport?.Name) is "FOOTBALL" or "BASKETBALL";
-            List<(int Rating, int Matches)> values;
-            string label;
-            if (tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS && teamId.HasValue)
-            {
-                if (teamSport)
-                {
-                    var level = await _context.Teams.Where(t => t.Id == teamId.Value).Select(t => t.SkillLevel).FirstOrDefaultAsync();
-                    values = new() { await SportRatingHelper.CurrentAsync(_context, EloRules.OwnerTeam, teamId.Value, tour.CategoryId, EloRules.Team, level) };
-                    label = "Elo đội";
-                }
-                else
-                {
-                    var memberIds = await _context.TeamMembers.AsNoTracking().Where(m => m.TeamId == teamId.Value && !m.IsDeleted).Select(m => m.AccountId).ToListAsync();
-                    values = new();
-                    foreach (var id in memberIds) values.Add(await UserRatingAsync(id, tour.CategoryId, EloRules.Doubles));
-                    label = "Elo Đôi trung bình của cặp";
-                }
-            }
-            else
-            {
-                var type = tour.CategoryType == TournamentCategoryType.RANDOM_DOUBLES ? EloRules.Doubles : EloRules.Singles;
-                values = new() { await UserRatingAsync(userId, tour.CategoryId, type) };
-                label = type == EloRules.Doubles ? "Elo Đôi" : "Elo Đơn";
-            }
+            var values = await CompetitorRatingsAsync(tour, userId, tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? teamId : null);
+            string label = values.Label;
             if (values.Count == 0) return null;
 
             int rating = (int)Math.Round(values.Average(v => v.Rating));
@@ -158,6 +134,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             string range = tour.MaxRating.HasValue ? $"từ {tour.MinRating ?? 0} đến {tour.MaxRating}" : $"từ {tour.MinRating ?? 0}";
             return $"Giải yêu cầu {label} {range}" + (tour.MinRatedMatches > 0 ? $" và đã thi đấu ít nhất {tour.MinRatedMatches} trận giải" : "")
                 + $". Hiện tại: {rating} ({matches} trận giải).";
+        }
+
+        private sealed class RatingValues : List<(int Rating, int Matches)> { public string Label { get; set; } = ""; }
+
+        /// <summary>
+        /// Elo đại diện cho 1 đấu thủ: đội môn đồng đội → Elo đội; đội / cặp môn khác → Elo Đôi từng thành viên;
+        /// cá nhân → Elo Đơn (bảng đơn) hoặc Elo Đôi (bảng đôi ngẫu nhiên)
+        /// </summary>
+        private async Task<RatingValues> CompetitorRatingsAsync(Tournament tour, Guid userId, Guid? teamId)
+        {
+            var values = new RatingValues();
+            if (teamId.HasValue)
+            {
+                var sport = await _context.SportCategories.AsNoTracking().Where(c => c.Id == tour.CategoryId).Select(c => new { c.Name, c.ScoringRule }).FirstOrDefaultAsync();
+                if (SportScoringRules.EffectiveRule(sport?.ScoringRule, sport?.Name) is "FOOTBALL" or "BASKETBALL")
+                {
+                    var level = await _context.Teams.Where(t => t.Id == teamId.Value).Select(t => t.SkillLevel).FirstOrDefaultAsync();
+                    values.Add(await SportRatingHelper.CurrentAsync(_context, EloRules.OwnerTeam, teamId.Value, tour.CategoryId, EloRules.Team, level));
+                    values.Label = "Elo đội";
+                    return values;
+                }
+                var memberIds = await _context.TeamMembers.AsNoTracking().Where(m => m.TeamId == teamId.Value && !m.IsDeleted).Select(m => m.AccountId).ToListAsync();
+                foreach (var id in memberIds) values.Add(await UserRatingAsync(id, tour.CategoryId, EloRules.Doubles));
+                values.Label = "Elo Đôi trung bình của cặp";
+                return values;
+            }
+            var type = tour.CategoryType == TournamentCategoryType.RANDOM_DOUBLES ? EloRules.Doubles : EloRules.Singles;
+            if (userId != Guid.Empty) values.Add(await UserRatingAsync(userId, tour.CategoryId, type));
+            values.Label = type == EloRules.Doubles ? "Elo Đôi" : "Elo Đơn";
+            return values;
         }
 
         private async Task<(int Rating, int Matches)> UserRatingAsync(Guid userId, Guid sportId, string type)
@@ -601,7 +607,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<object?>> GenerateBracketAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false)
+        public async Task<ApiResponse<object?>> GenerateBracketAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false, string? format = null)
         {
             var tour = await _context.Tournaments
                 .Include(t => t.Facility)
@@ -637,39 +643,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Không đủ số lượng VĐV / đội để xếp lịch thi đấu (tối thiểu 2)." };
 
                 int numTeams = distinctCompetitors.Count;
-                int totalMatches = numTeams - 1;
+                // BTC chọn thể thức; không chọn thì hệ thống gợi ý theo số đấu thủ
+                var chosen = NormalizeFormat(format) ?? SuggestFormat(numTeams);
+                if (chosen == "")
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Thể thức chỉ nhận: KNOCKOUT, ROUND_ROBIN, GROUP_KNOCKOUT." };
+                var formatError = ValidateFormat(chosen, numTeams);
+                if (formatError != null) return new ApiResponse<object?> { StatusCode = 400, Message = formatError };
 
-                var matches = new List<BracketMatch>();
-                // Create empty matches for future rounds
-                for (int i = 1; i <= totalMatches - (numTeams / 2); i++)
+                var seeded = (await OrderCompetitorsAsync(tour, distinctCompetitors)).Select(c => c.Id).ToList();
+                var matches = chosen switch
                 {
-                    matches.Add(new BracketMatch
-                    {
-                        Id = Guid.NewGuid(),
-                        TournamentId = tournamentId,
-                        MatchIndex = i,
-                        RoundName = $"Round {i}",
-                        Status = "PENDING"
-                    });
-                }
-
-                // Create first round matches and assign teams
-                int firstRoundStartIndex = totalMatches - (numTeams / 2) + 1;
-                int pIndex = 0;
-                for (int i = firstRoundStartIndex; i <= totalMatches; i++)
-                {
-                    matches.Add(new BracketMatch
-                    {
-                        Id = Guid.NewGuid(),
-                        TournamentId = tournamentId,
-                        MatchIndex = i,
-                        RoundName = "First Round",
-                        Participant1Id = distinctCompetitors[pIndex].Id,
-                        Participant2Id = distinctCompetitors[pIndex + 1].Id,
-                        Status = "SCHEDULED"
-                    });
-                    pIndex += 2;
-                }
+                    FormatRoundRobin => BuildGroups(tournamentId, seeded, 1),
+                    FormatGroupKnockout => BuildGroups(tournamentId, seeded, (numTeams + 3) / 4),
+                    _ => BuildKnockout(tournamentId, seeded)
+                };
+                tour.Format = chosen;
 
                 _context.BracketMatches.AddRange(matches);
 
@@ -686,7 +674,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Chốt sổ và sinh nhánh đấu thành công với {matches.Count} trận đấu ({numTeams} đấu thủ/đội). Trạng thái giải đấu chuyển sang IN_PROGRESS."
+                    Message = $"Chốt sổ và sinh nhánh đấu thành công ({chosen}) với {matches.Count} trận đấu ({numTeams} đấu thủ/đội). Trạng thái giải đấu chuyển sang IN_PROGRESS."
                 };
             }
             catch (Exception ex)
@@ -1748,6 +1736,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 m.Id,
                 m.MatchIndex,
+                m.Stage,
+                m.GroupName,
                 m.RoundName,
                 m.Status,
                 m.CourtSlotId,
@@ -2012,7 +2002,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Trận đấu chưa sẵn sàng để nhập điểm vì chưa xác định đủ 2 đấu thủ từ vòng trước." };
 
             // Kiểm tra trạng thái trận đấu
-            if (match.Status == "FINISHED")
+            if (match.Status == "FINISHED" && match.Stage == BracketStages.Group)
+            {
+                if (match.Tournament.Status == TournamentStatus.FINISHED
+                    || await _context.BracketMatches.AnyAsync(m => m.TournamentId == match.TournamentId && m.Stage == BracketStages.Knockout && !m.IsDeleted))
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vòng bảng đã kết thúc, không thể sửa tỉ số." };
+            }
+            else if (match.Status == "FINISHED")
             {
                 if (match.MatchIndex > 1)
                 {
@@ -2109,8 +2105,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         ScoreP1 = request.TiebreakP1!.Value, ScoreP2 = request.TiebreakP2!.Value
                     });
 
+                // Vòng bảng: không đẩy ai lên; hết vòng bảng thì kết thúc giải (vòng tròn) hoặc sinh vòng loại trực tiếp
+                bool isGroupMatch = match.Stage == BracketStages.Group;
+                bool tournamentFinished = !isGroupMatch && match.MatchIndex == 1;
+                string? championName = null;
+                if (isGroupMatch)
+                {
+                    await _context.SaveChangesAsync();
+                    (tournamentFinished, championName) = await OnGroupMatchFinishedAsync(match);
+                }
                 // Tiến đội thắng lên vòng tiếp theo trong cây nhị phân (Binary Tree Bracket)
-                if (match.MatchIndex > 1)
+                else if (match.MatchIndex > 1)
                 {
                     int nextMatchIndex = match.MatchIndex / 2; // Floor division
                     var nextMatch = await _bracketRepo.GetMatchByIndexAsync(match.TournamentId, nextMatchIndex);
@@ -2170,11 +2175,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 // Check-out vé giải: đấu thủ thua bị loại sau trận này; trận chung kết thì check-out mọi người còn lại
                 Guid eliminatedId = actualWinnerId == match.Participant1Id ? match.Participant2Id!.Value : match.Participant1Id!.Value;
-                await CheckInService.CheckOutTournamentAsync(_context, match.TournamentId, match.MatchIndex == 1 ? null : eliminatedId, actualWinnerId, DateTimeOffset.UtcNow);
+                if (tournamentFinished || !isGroupMatch)
+                    await CheckInService.CheckOutTournamentAsync(_context, match.TournamentId, tournamentFinished ? null : eliminatedId, actualWinnerId, DateTimeOffset.UtcNow);
 
                 await _context.SaveChangesAsync();
 
-                if (match.MatchIndex == 1)
+                if (tournamentFinished)
                 {
                     await SettleTournamentMoneyAsync(match.TournamentId);
                     await _context.SaveChangesAsync();
@@ -2182,7 +2188,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 // Trả lại các ca sân chưa tới giờ đang giữ cho trận vừa xong (đấu sớm),
                 // hoặc cho mọi trận của giải nếu đây là trận chung kết (giải đã kết thúc)
-                if (match.MatchIndex == 1) await ReleaseTournamentCourtTimeAsync(match.TournamentId);
+                if (tournamentFinished) await ReleaseTournamentCourtTimeAsync(match.TournamentId);
                 else await ReleaseFutureReservedSlotsAsync(_context.BracketMatches.Where(m => m.Id == matchId));
                 await tx.CommitAsync();
 
@@ -2197,7 +2203,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     await NotifyTournamentAsync(await GetParticipantUserIdsAsync(new[] { loserId }), "Kết quả trận đấu",
                         $"Kết quả {match.RoundName}: {score}. {winnerName} thắng trận này.", match.TournamentId);
 
-                    if (match.MatchIndex == 1)
+                    if (tournamentFinished)
                     {
                         // Chung kết xong: báo toàn bộ người tham gia giải
                         var allParticipantIds = await _context.TournamentParticipants.AsNoTracking()
@@ -2205,7 +2211,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             .Select(p => p.Id)
                             .ToListAsync();
                         await NotifyTournamentAsync(await GetParticipantUserIdsAsync(allParticipantIds), "Giải đấu đã kết thúc",
-                            $"Giải đấu đã kết thúc. Nhà vô địch: {winnerName}.", match.TournamentId);
+                            $"Giải đấu đã kết thúc. Nhà vô địch: {championName ?? winnerName}.", match.TournamentId);
                     }
                 }
 
@@ -2230,7 +2236,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         scoreP2 = outcome.ScoreP2,
                         sets = sets.Select(s => new { s.SetNumber, s.ScoreP1, s.ScoreP2 }),
                         tiebreak = hasTiebreak ? new { scoreP1 = request.TiebreakP1, scoreP2 = request.TiebreakP2 } : null,
-                        isTournamentFinished = (match.MatchIndex == 1)
+                        isTournamentFinished = tournamentFinished
                     }
                 };
             }
