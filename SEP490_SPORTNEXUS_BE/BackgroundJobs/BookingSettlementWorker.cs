@@ -11,9 +11,9 @@ namespace SEP490_SPORTNEXUS_BE.API.BackgroundJobs
 {
     /// <summary>
     /// Định kỳ: hủy đơn chia tiền quá hạn 30 phút chưa đủ tiền, hủy kèo LFG chưa đủ người khi còn 2 ngày,
-    /// chuyển tiền đang giữ cho chủ sân khi hết giờ ca, tự check-out các lượt check-in khi hết giờ ca.
+    /// chuyển tiền đang giữ cho chủ sân khi hết giờ ca + hạn khiếu nại (đơn không bị khiếu nại), tự check-out các lượt check-in khi hết giờ ca.
     /// Cấu hình: Wallet:SettlementEnabled (mặc định true), Wallet:SettlementIntervalMinutes (mặc định 5),
-    /// Wallet:BookingSettlementHoldHours (giữ thêm bao lâu sau giờ chơi, mặc định 0), Wallet:BookingFeePercent (phí nền tảng, mặc định 0).
+    /// Wallet:BookingSettlementHoldHours (hạn khiếu nại sau giờ chơi, mặc định 24), Wallet:BookingFeePercent (phí nền tảng, mặc định 0).
     /// </summary>
     public class BookingSettlementWorker : BackgroundService
     {

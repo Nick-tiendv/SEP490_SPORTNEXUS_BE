@@ -37,6 +37,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             await context.SaveChangesAsync();
         }
 
+        public const double DefaultBookingComplaintHours = 24;
+
+        /// <summary>
+        /// Hạn khiếu nại đơn đặt sân sau khi hết ca (Wallet:BookingSettlementHoldHours, mặc định 24 giờ).
+        /// Tiền đơn chỉ chuyển cho chủ sân sau hạn này, nên khiếu nại không phải trừ lại ví chủ sân
+        /// </summary>
+        public static TimeSpan BookingComplaintWindow(IConfiguration configuration) =>
+            TimeSpan.FromHours(double.TryParse(configuration["Wallet:BookingSettlementHoldHours"], NumberStyles.Number, CultureInfo.InvariantCulture, out var h) && h >= 0
+                ? h : DefaultBookingComplaintHours);
+
         private static bool TryParse(string? value, out decimal percent) =>
             decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out percent) && percent >= 0 && percent <= 100;
     }

@@ -323,7 +323,7 @@ public class AdminWalletServiceTests(DbFixture fx) : TestBase(fx)
     {
         var (o, _, c, _) = await Venue(); var p = await User(balance: 500_000); var sl = await Slot(c, Hour(30));
         Is(await Svc<IBookingService>().CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id }), 201);
-        await using (var db = Db()) { var s = await db.CourtSlots.FindAsync(sl.Id); s!.StartTime = Now.AddHours(-2); s.EndTime = Now.AddHours(-1); await db.SaveChangesAsync(); }
+        await using (var db = Db()) { var s = await db.CourtSlots.FindAsync(sl.Id); s!.StartTime = Now.AddHours(-26); s.EndTime = Now.AddHours(-25); await db.SaveChangesAsync(); }
         Is(await S.RunSettlementAsync(), 200, "Đã chuyển tiền");
         Assert.True((await WalletOf(o.Id))[0] > 0);
     }
@@ -342,21 +342,40 @@ public partial class BookingSettlementServiceTests(DbFixture fx) : TestBase(fx)
 {
     IBookingSettlementService S => Svc<IBookingSettlementService>();
 
-    async Task<(Account owner, Account player, Guid slot)> Ended(bool checkedIn = false)
+    /// <summary>Đơn 100.000đ PAID, ca kết thúc endedHoursAgo giờ trước (mặc định 25, đã quá hạn khiếu nại 24 giờ)</summary>
+    async Task<(Account owner, Account player, Guid slot)> Ended(int endedHoursAgo = 25)
     {
         var (o, _, c, _) = await Venue(); var p = await User(balance: 500_000); var sl = await Slot(c, Hour(30));
         Is(await Svc<IBookingService>().CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id }), 201);
-        await using var db = Db(); var s = await db.CourtSlots.FindAsync(sl.Id); s!.StartTime = Now.AddHours(-2); s.EndTime = Now.AddHours(-1); await db.SaveChangesAsync();
+        await using var db = Db(); var s = await db.CourtSlots.FindAsync(sl.Id); s!.StartTime = Now.AddHours(-endedHoursAgo - 1); s.EndTime = Now.AddHours(-endedHoursAgo); await db.SaveChangesAsync();
         return (o, p, sl.Id);
     }
 
-    [Fact, UT("SettleDueAsync", 'N', "Đơn 100.000đ PAID, ca đã kết thúc, hoa hồng 5%", "now", "Quyết toán >= 1 đơn; tiền giữ của người chơi về 0, chủ sân +95.000đ")]
+    [Fact, UT("SettleDueAsync", 'N', "Đơn 100.000đ PAID, hết ca 25 giờ trước (quá hạn khiếu nại 24 giờ), hoa hồng 5%", "now", "Quyết toán >= 1 đơn; tiền giữ của người chơi về 0, chủ sân +95.000đ; đánh dấu No-show vì không ai check-in")]
     public async Task SettleDueAsync_01()
     {
-        var (o, p, _) = await Ended();
+        var (o, p, sl) = await Ended();
         Assert.True(await S.SettleDueAsync(Now) >= 1);
         Assert.Equal(0, (await WalletOf(p.Id))[1]);
         Assert.Equal(95_000, (await WalletOf(o.Id))[0]);
+        await using var db = Db(); Assert.True(await db.Bookings.Where(b => b.CourtSlotId == sl).Select(b => b.IsNoShow).FirstAsync());
+    }
+
+    [Fact, UT("SettleDueAsync", 'B', "Đơn PAID, hết ca 1 giờ trước (còn trong hạn khiếu nại 24 giờ)", "now", "Không quyết toán; tiền vẫn giữ")]
+    public async Task SettleDueAsync_04() { var (o, p, _) = await Ended(1); await S.SettleDueAsync(Now); Assert.Equal(100_000, (await WalletOf(p.Id))[1]); Assert.Equal(0, (await WalletOf(o.Id))[0]); }
+
+    [Fact, UT("SettleDueAsync", 'A', "Đơn PAID đã quá hạn khiếu nại nhưng có khiếu nại đang chờ xử lý", "now", "Không quyết toán tới khi Admin xử lý xong")]
+    public async Task SettleDueAsync_05()
+    {
+        var (o, p, sl) = await Ended();
+        await using (var db = Db())
+        {
+            var b = await db.Bookings.Where(x => x.CourtSlotId == sl).FirstAsync();
+            db.Add(new SEP490_SPORTNEXUS_BE.Repositories.Entities.System.SystemReport { Id = Guid.NewGuid(), ReporterId = p.Id, TargetType = ReportTargetType.BOOKING, BookingId = b.Id, Reason = "Sân hỏng", Description = "x", Status = ReportStatus.PENDING });
+            await db.SaveChangesAsync();
+        }
+        await S.SettleDueAsync(Now);
+        Assert.Equal(100_000, (await WalletOf(p.Id))[1]); Assert.Equal(0, (await WalletOf(o.Id))[0]);
     }
 
     [Fact, UT("SettleDueAsync", 'B', "Đơn PAID, ca chưa kết thúc", "now", "Không quyết toán đơn này; tiền vẫn giữ")]

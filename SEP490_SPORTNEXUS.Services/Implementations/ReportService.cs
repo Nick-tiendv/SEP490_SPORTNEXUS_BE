@@ -215,6 +215,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     };
                 }
 
+                // Đơn đã chơi: chỉ khiếu nại trong hạn sau khi hết ca; quá hạn thì tiền đã chuyển cho chủ sân
+                var complaintWindow = PlatformSettings.BookingComplaintWindow(_configuration);
+                if (booking.Status != BookingStatus.CANCELLED && booking.CourtSlot != null
+                    && booking.CourtSlot.EndTime + complaintWindow <= DateTimeOffset.UtcNow)
+                {
+                    return new ApiResponse<ReportDetailResponse?>
+                    {
+                        StatusCode = 400,
+                        Message = $"Đã quá hạn khiếu nại đơn đặt sân ({complaintWindow.TotalHours:0} giờ sau khi hết giờ chơi)."
+                    };
+                }
+
                 resolvedFacilityId = booking.CourtSlot?.Court?.FacilityId;
                 ownerUserIdToNotify = booking.CourtSlot?.Court?.Facility?.OwnerId;
 
