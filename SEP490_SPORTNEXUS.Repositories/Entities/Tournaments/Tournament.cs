@@ -43,6 +43,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         public int? MinParticipants { get; set; }
         /// <summary>Hạn Ban tổ chức chọn hủy / gia hạn / vẫn thi đấu khi thiếu người; quá hạn hệ thống tự hủy</summary>
         public DateTimeOffset? CloseDecisionDueAt { get; set; }
+        /// <summary>Số phút sau khi trận kết thúc được khiếu nại kết quả (null = 15)</summary>
+        public int? MatchComplaintMinutes { get; set; }
 
         public Guid CategoryId { get; set; }
 

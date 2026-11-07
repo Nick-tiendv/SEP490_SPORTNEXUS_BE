@@ -33,6 +33,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [MaxLength(10)]
         public string ResultType { get; set; } = MatchResultTypes.Normal;
 
+        /// <summary>Thời điểm nhập kết quả gần nhất (mốc tính hạn khiếu nại kết quả trận)</summary>
+        public DateTimeOffset? FinishedAt { get; set; }
+
         public Guid? Participant1Id { get; set; }
         [ForeignKey(nameof(Participant1Id))]
         public TournamentParticipant? Participant1 { get; set; }

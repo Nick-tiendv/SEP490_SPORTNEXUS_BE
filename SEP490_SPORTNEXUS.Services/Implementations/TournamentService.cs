@@ -2098,6 +2098,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 match.WinnerId = actualWinnerId;
                 match.Status = "FINISHED";
                 match.ResultType = resultType;
+                match.FinishedAt = DateTimeOffset.UtcNow;
                 // Elo chỉ tính qua trận giải; sửa tỉ số thì hoàn lại lần tính cũ rồi tính lại
                 await SportRatingHelper.ApplyMatchAsync(_context, match, actualWinnerId);
 

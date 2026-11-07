@@ -2229,6 +2229,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<Guid?>("CourtSlotId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("GroupName")
                         .HasMaxLength(5)
                         .HasColumnType("character varying(5)");
@@ -2487,6 +2490,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<string>("LockReason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<int?>("MatchComplaintMinutes")
+                        .HasColumnType("integer");
 
                     b.Property<int>("MaxParticipants")
                         .HasColumnType("integer");

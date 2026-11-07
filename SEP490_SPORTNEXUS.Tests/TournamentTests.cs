@@ -1482,3 +1482,31 @@ public class TournamentJobTests(DbFixture fx) : TeamBase(fx)
         Is(await Svc<ICheckInService>().ScanQrCodeAsync(o.Id, f.Id, qr), 400, "Chưa tới giờ check-in");
     }
 }
+
+public class MatchReportTests(DbFixture fx) : TeamBase(fx)
+{
+    IReportService R => Svc<IReportService>();
+
+    async Task<(Guid match, Account p1, Account p2)> Played()
+    {
+        var (o, _, _, _, m, p1, p2) = await Bracket();
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        return (m, p1, p2);
+    }
+
+    static CreateReportRequest Req(Guid match) => new() { TargetType = "MATCH", TargetObjectId = match, Reason = "WRONG_MATCH_RESULT", Description = "Nhập ngược tỉ số" };
+
+    [Fact, UT("CreateReportAsync", 'N', "Trận chung kết vừa có kết quả", "Người thua khiếu nại (TargetType = MATCH)", "201", "Gửi đơn báo cáo / khiếu nại thành công.")]
+    public async Task CreateReport_match() { var (m, _, p2) = await Played(); Is(await R.CreateReportAsync(p2.Id, Req(m)), 201); }
+
+    [Fact, UT("CreateReportAsync", 'A', "Trận đã có kết quả", "Người không thi đấu trận đó khiếu nại", "403", "Chỉ người thi đấu trận này mới được khiếu nại kết quả.")]
+    public async Task CreateReport_matchStranger() { var (m, _, _) = await Played(); Is(await R.CreateReportAsync((await User()).Id, Req(m)), 403, "Chỉ người thi đấu"); }
+
+    [Fact, UT("CreateReportAsync", 'B', "Trận kết thúc 16 phút trước (hạn 15 phút)", "Người thua khiếu nại", "400", "Đã quá hạn khiếu nại kết quả trận (15 phút sau khi trận kết thúc).")]
+    public async Task CreateReport_matchLate()
+    {
+        var (m, _, p2) = await Played();
+        await using (var db = Db()) { (await db.BracketMatches.FindAsync(m))!.FinishedAt = DateTimeOffset.UtcNow.AddMinutes(-16); await db.SaveChangesAsync(); }
+        Is(await R.CreateReportAsync(p2.Id, Req(m)), 400, "quá hạn");
+    }
+}

@@ -5,7 +5,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Enums
         BOOKING,
         FACILITY,
         USER,
-        COMMUNITY_POST
+        COMMUNITY_POST,
+        /// <summary>Kết quả trận đấu giải (TargetObjectId = id trận)</summary>
+        MATCH
     }
 
     public enum ReportStatus
