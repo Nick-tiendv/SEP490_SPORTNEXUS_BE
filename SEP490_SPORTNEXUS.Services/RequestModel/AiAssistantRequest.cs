@@ -12,4 +12,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public double? Lat { get; set; }
         public double? Lng { get; set; }
     }
+    /// <summary>Ca sân (CourtSlotId) chọn từ danh sách trợ lý AI gợi ý</summary>
+    public class AiConfirmBookingRequest
+    {
+        public Guid CourtSlotId { get; set; }
+    }
 }

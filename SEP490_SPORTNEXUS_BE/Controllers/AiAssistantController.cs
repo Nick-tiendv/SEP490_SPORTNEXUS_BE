@@ -71,6 +71,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>Xóa một cuộc trò chuyện</summary>
+        /// <summary>
+        /// Người dùng xác nhận đặt 1 ca trong danh sách trợ lý AI vừa gợi ý (messageId = tin trả lời của AI).
+        /// Đi qua luồng đặt sân chuẩn: kiểm tra số dư, giữ tiền, gửi vé QR
+        /// </summary>
+        [HttpPost("messages/{messageId:guid}/book")]
+        public async Task<IActionResult> ConfirmBooking(Guid messageId, [FromBody] AiConfirmBookingRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.ConfirmBookingAsync(userId, messageId, request.CourtSlotId);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpDelete("sessions/{id:guid}")]
         public async Task<IActionResult> DeleteSession(Guid id)
         {
