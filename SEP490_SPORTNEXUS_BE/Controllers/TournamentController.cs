@@ -336,6 +336,44 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// <summary>
         /// Xem sơ đồ nhánh đấu trực tiếp
         /// </summary>
+        /// <summary>Thêm nhân sự giải (trọng tài / người nhập điểm / khác). Có accountId thì người đó nhập được tỉ số tới khi giải kết thúc</summary>
+        [HttpPost("{id:guid}/staff")]
+        [Authorize(Roles = "Owner,Player,Admin")]
+        public async Task<IActionResult> AddStaff(Guid id, [FromBody] AddTournamentStaffRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.AddStaffAsync(userId, id, request, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpGet("{id:guid}/staff")]
+        [Authorize(Roles = "Owner,Player,Admin")]
+        public async Task<IActionResult> GetStaff(Guid id)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.GetStaffAsync(userId, id, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
+        [HttpDelete("{id:guid}/staff/{staffId:guid}")]
+        [Authorize(Roles = "Owner,Player,Admin")]
+        public async Task<IActionResult> RemoveStaff(Guid id, Guid staffId)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.RemoveStaffAsync(userId, id, staffId, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Xếp lịch tự động các trận chưa có ca của bảng đấu vào ca sân của giải, đề xuất trọng tài; BTC sửa lại được</summary>
+        [HttpPost("{id:guid}/auto-schedule")]
+        [Authorize(Roles = "Owner,Player,Admin")]
+        public async Task<IActionResult> AutoSchedule(Guid id)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.AutoScheduleAsync(userId, id, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Bảng xếp hạng vòng bảng / vòng tròn (điểm, thắng, thua, hiệu số, ghi được)</summary>
         [HttpGet("{id:guid}/standings")]
         public async Task<IActionResult> GetStandings(Guid id)
@@ -405,6 +443,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// <summary>
         /// Phân sân đấu và khung giờ cho trận đấu (CourtSlot)
         /// </summary>
+        /// <summary>Phân công trọng tài (nhân sự vai trò REFEREE của giải) cho trận; không trùng giờ trận khác</summary>
+        [HttpPut("{matchId:guid}/officials")]
+        [Authorize(Roles = "Owner,Player,Admin")]
+        public async Task<IActionResult> SetOfficials(Guid matchId, [FromBody] SetMatchOfficialsRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.SetMatchOfficialsAsync(userId, matchId, request, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpPut("{matchId:guid}/assign-court")]
         [Authorize(Roles = "Owner,Player,Admin")]
         public async Task<IActionResult> AssignCourt(Guid matchId, [FromBody] AssignMatchCourtRequest request)

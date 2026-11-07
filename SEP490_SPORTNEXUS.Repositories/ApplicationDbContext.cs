@@ -54,6 +54,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<UserPreference> UserPreferences { get; set; }
         public DbSet<SportRating> SportRatings { get; set; }
         public DbSet<SportRatingHistory> SportRatingHistories { get; set; }
+        public DbSet<TournamentStaff> TournamentStaffs { get; set; }
+        public DbSet<MatchOfficial> MatchOfficials { get; set; }
         public DbSet<OwnerVerification> OwnerVerifications { get; set; }
         public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
         public DbSet<PromotionPackage> PromotionPackages { get; set; }

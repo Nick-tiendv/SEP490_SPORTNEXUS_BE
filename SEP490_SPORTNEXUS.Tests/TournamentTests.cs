@@ -1331,3 +1331,74 @@ public class TournamentFormatTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Chung kết 2 người", "ResultType = \"DRAW\"", "400", "Loại kết quả chỉ nhận: NORMAL, WALKOVER, RETIRED.")]
     public async Task UpdateScore_badResultType() { var (o, _, m, _) = await Final2(); Is(await S.UpdateScoreAndAdvanceAsync(o.Id, m.Id, new() { ResultType = "DRAW", ScoreP1 = 1, ScoreP2 = 0 }), 400, "Loại kết quả"); }
 }
+
+public class TournamentStaffTests(DbFixture fx) : TeamBase(fx)
+{
+    ITournamentService S => Tours;
+    static AddTournamentStaffRequest Ref(Guid? account = null, string role = "REFEREE") => new() { FullName = "Trọng tài A", Phone = "0912345678", Role = role, AccountId = account };
+
+    [Fact, UT("AddStaffAsync", 'N', "Giải đang mở", "Trọng tài có tài khoản", "201", "Đã thêm nhân sự giải.")]
+    public async Task AddStaffAsync_01() { var (o, _, _, p, _) = await Tour(); Is(await S.AddStaffAsync(o.Id, p, Ref((await User()).Id)), 201, "Đã thêm"); }
+
+    [Fact, UT("AddStaffAsync", 'A', "", "Role = \"COACH\"", "400", "Vai trò chỉ nhận: REFEREE, SCORER, OTHER.")]
+    public async Task AddStaffAsync_02() { var (o, _, _, p, _) = await Tour(); Is(await S.AddStaffAsync(o.Id, p, Ref(role: "COACH")), 400, "Vai trò"); }
+
+    [Fact, UT("AddStaffAsync", 'A', "Người không phải Ban tổ chức", "Thêm nhân sự", "403")]
+    public async Task AddStaffAsync_03() { var (_, _, _, p, _) = await Tour(); Is(await S.AddStaffAsync((await User()).Id, p, Ref()), 403); }
+
+    [Fact, UT("AddStaffAsync", 'A', "Tài khoản đã có trong danh sách nhân sự", "Thêm lại", "400", "Tài khoản này đã có trong danh sách nhân sự của giải.")]
+    public async Task AddStaffAsync_04() { var (o, _, _, p, _) = await Tour(); var u = await User(); await S.AddStaffAsync(o.Id, p, Ref(u.Id)); Is(await S.AddStaffAsync(o.Id, p, Ref(u.Id)), 400, "đã có"); }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Người nhập điểm (SCORER có tài khoản) của giải", "Nhập tỉ số chung kết", "200")]
+    public async Task UpdateScore_scorer()
+    {
+        var (o, _, _, c, m, _, _) = await Bracket(); var scorer = await User();
+        Guid parent; await using (var db = Db()) parent = (await db.Tournaments.FindAsync(c))!.ParentTournamentId!.Value;
+        Is(await S.AddStaffAsync(o.Id, parent, Ref(scorer.Id, "SCORER")), 201);
+        Is(await S.UpdateScoreAndAdvanceAsync(scorer.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Người chơi không thuộc nhân sự giải", "Nhập tỉ số", "403")]
+    public async Task UpdateScore_stranger() { var (_, _, _, _, m, _, _) = await Bracket(); Is(await S.UpdateScoreAndAdvanceAsync((await User()).Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 403); }
+
+    [Fact, UT("AutoScheduleAsync", 'N', "Bảng 4 người đã sinh nhánh (2 trận bán kết), 2 ca sân giữ cho giải, 2 trọng tài", "Xếp lịch tự động", "200; 2 trận có ca, mỗi trận 1 trọng tài", "Đã xếp lịch 2 trận.")]
+    public async Task AutoScheduleAsync_01()
+    {
+        var (o, f, s, p, c) = await Tour(max: 4);
+        for (int i = 0; i < 4; i++) Is(await S.RegisterTournamentAsync((await User()).Id, c, null), 200);
+        Is(await S.GenerateBracketAsync(c, o.Id), 200);
+        var court = await Court(f, s);
+        foreach (var h in new[] { 48, 50 })
+        {
+            var sl = await Slot(court, Hour(h), status: CourtSlotStatus.Reserved);
+            await using var db = Db(); (await db.CourtSlots.FindAsync(sl.Id))!.TournamentId = p; await db.SaveChangesAsync();
+        }
+        Is(await S.AddStaffAsync(o.Id, p, Ref()), 201); Is(await S.AddStaffAsync(o.Id, p, new() { FullName = "Trọng tài B", Phone = "0912345679", Role = "REFEREE" }), 201);
+        Is(await S.AutoScheduleAsync(o.Id, c), 200, "Đã xếp lịch 2 trận");
+        await using var db2 = Db();
+        var semis = await db2.BracketMatches.Where(m => m.TournamentId == c && m.MatchIndex > 1).ToListAsync();
+        Assert.All(semis, m => Assert.NotNull(m.CourtSlotId));
+        Assert.Equal(2, await db2.MatchOfficials.CountAsync(x => semis.Select(m => m.Id).Contains(x.BracketMatchId)));
+    }
+
+    [Fact, UT("AutoScheduleAsync", 'B', "2 trận bán kết, chỉ 1 ca sân", "Xếp lịch tự động", "200; 1 trận có ca, 1 trận chờ", "... còn 1 trận chưa có ca phù hợp ...")]
+    public async Task AutoScheduleAsync_02()
+    {
+        var (o, f, s, p, c) = await Tour(max: 4);
+        for (int i = 0; i < 4; i++) Is(await S.RegisterTournamentAsync((await User()).Id, c, null), 200);
+        Is(await S.GenerateBracketAsync(c, o.Id), 200);
+        var sl = await Slot(await Court(f, s), Hour(48), status: CourtSlotStatus.Reserved);
+        await using (var db = Db()) { (await db.CourtSlots.FindAsync(sl.Id))!.TournamentId = c; await db.SaveChangesAsync(); }
+        Is(await S.AutoScheduleAsync(o.Id, c), 200, "còn 1 trận");
+    }
+
+    [Fact, UT("SetMatchOfficialsAsync", 'A', "Nhân sự vai trò SCORER", "Phân công làm trọng tài trận", "400", "Chỉ phân công được trọng tài (vai trò REFEREE) ...")]
+    public async Task SetMatchOfficialsAsync_01()
+    {
+        var (o, _, _, c, m, _, _) = await Bracket();
+        Guid parent; await using (var db = Db()) parent = (await db.Tournaments.FindAsync(c))!.ParentTournamentId!.Value;
+        Is(await S.AddStaffAsync(o.Id, parent, Ref(role: "SCORER")), 201);
+        Guid staffId; await using (var db = Db()) staffId = await db.TournamentStaffs.Where(x => x.TournamentId == parent).Select(x => x.Id).FirstAsync();
+        Is(await S.SetMatchOfficialsAsync(o.Id, m, new() { StaffIds = new() { staffId } }), 400, "REFEREE");
+    }
+}

@@ -1990,8 +1990,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (match == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Trận đấu không tồn tại." };
 
-            // Phân quyền: Chỉ CourtOwner sở hữu cơ sở thể thao này mới được cập nhật điểm
-            if (match.Tournament.OrganizerId != ownerId && !isAdmin)
+            // Phân quyền: Ban tổ chức, hoặc trọng tài / người nhập điểm có tài khoản của giải (tới khi giải kết thúc)
+            if (!isAdmin && !await CanScoreAsync(match, ownerId))
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền cập nhật điểm cho trận đấu của giải cơ sở này." };
             if (match.Tournament.Status == TournamentStatus.CANCELLED)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy." };
