@@ -191,7 +191,10 @@ public class WithdrawalServiceTests(DbFixture fx) : TestBase(fx)
     public async Task CreateAsync_03() { var u = await Ready(50_000); Is(await S.CreateAsync(u.Id, new() { Amount = 50_000 }), 201); }
 
     [Fact, UT("CreateAsync", 'A', "Chưa lưu tài khoản ngân hàng", "Amount = 100.000", "400", "Vui lòng lưu tài khoản ngân hàng trước khi rút tiền")]
-    public async Task CreateAsync_04() { var u = await User(balance: 500_000); Is(await S.CreateAsync(u.Id, new() { Amount = 100_000 }), 400, "lưu tài khoản ngân hàng"); }
+    public async Task CreateAsync_04() { var u = await User("Owner", 500_000); Is(await S.CreateAsync(u.Id, new() { Amount = 100_000 }), 400, "lưu tài khoản ngân hàng"); }
+
+    [Fact, UT("CreateAsync", 'A', "Người chơi, ví 500.000đ, đã lưu tài khoản ngân hàng", "Amount = 100.000", "403; ví không đổi", "Chỉ chủ sân được rút tiền")]
+    public async Task CreateAsync_04b() { var u = await User(balance: 500_000); Is(await S.UpdateBankAccountAsync(u.Id, Bank), 200); Is(await S.CreateAsync(u.Id, new() { Amount = 100_000 }), 403, "Chỉ chủ sân"); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id)); }
 
     [Fact, UT("CreateAsync", 'A', "Đang có 1 yêu cầu chờ xử lý", "Tạo thêm yêu cầu", "400", "Bạn đang có 1 yêu cầu rút tiền chờ xử lý")]
     public async Task CreateAsync_05() { var u = await Ready(); await Requested(u); Is(await S.CreateAsync(u.Id, new() { Amount = 50_000 }), 400, "chờ xử lý"); }
