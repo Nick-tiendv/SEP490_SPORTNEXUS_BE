@@ -2300,6 +2300,92 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.ToTable("MatchScoreDetails");
                 });
 
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.SportRating", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("OwnerType")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<int>("RatedMatches")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Rating")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RatingType")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<Guid>("SportCategoryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SportCategoryId", "RatingType", "Rating");
+
+                    b.HasIndex("OwnerType", "OwnerId", "SportCategoryId", "RatingType")
+                        .IsUnique();
+
+                    b.ToTable("SportRatings");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.SportRatingHistory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BracketMatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Delta")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsReverted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("K")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RatingAfter")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RatingBefore")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("SportRatingId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BracketMatchId");
+
+                    b.HasIndex("SportRatingId");
+
+                    b.ToTable("SportRatingHistories");
+                });
+
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.Tournament", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3218,6 +3304,36 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .IsRequired();
 
                     b.Navigation("BracketMatch");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.SportRating", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData.SportCategory", "SportCategory")
+                        .WithMany()
+                        .HasForeignKey("SportCategoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("SportCategory");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.SportRatingHistory", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.BracketMatch", "BracketMatch")
+                        .WithMany()
+                        .HasForeignKey("BracketMatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.SportRating", "SportRating")
+                        .WithMany()
+                        .HasForeignKey("SportRatingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("BracketMatch");
+
+                    b.Navigation("SportRating");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.Tournament", b =>

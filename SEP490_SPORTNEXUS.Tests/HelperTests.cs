@@ -476,3 +476,27 @@ public class WalletTransactionDisplayTests
     [Fact, UT("Describe", 'A', "", "type = \"ABC\", status = \"XYZ\" (không có trong bảng)", "Chuỗi mô tả mặc định (không rỗng)")]
     public void Describe_03() { Assert.False(string.IsNullOrEmpty(WalletTransactionDisplay.Describe("ABC", "XYZ"))); }
 }
+
+public class EloRulesTests
+{
+    [Fact, UT("StartingRating", 'N', "", "skillLevel = INTERMEDIATE", "1200")]
+    public void StartingRating_01() { Assert.Equal(1200, EloRules.StartingRating("intermediate")); }
+
+    [Fact, UT("StartingRating", 'B', "", "skillLevel = null (chưa khai)", "1000")]
+    public void StartingRating_02() { Assert.Equal(1000, EloRules.StartingRating(null)); }
+
+    [Fact, UT("Expected", 'N', "", "1300 vs 1200", "≈ 0.64")]
+    public void Expected_01() { Assert.Equal(0.64, EloRules.Expected(1300, 1200), 2); }
+
+    [Fact, UT("KFactor", 'N', "", "Chung kết, đã 10 trận", "40")]
+    public void KFactor_01() { Assert.Equal(40, EloRules.KFactor(true, 10)); }
+
+    [Fact, UT("KFactor", 'B', "", "Trận thường, 9 trận (Elo tạm tính)", "35 × 1.5 làm tròn = 52")]
+    public void KFactor_02() { Assert.Equal(52, EloRules.KFactor(false, 9)); }
+
+    [Fact, UT("Delta", 'N', "", "K = 30, kỳ vọng thắng 0.64", "11")]
+    public void Delta_01() { Assert.Equal(11, EloRules.Delta(30, 0.64)); }
+
+    [Fact, UT("Rank", 'B', "", "1099 / 1100 / 1700", "Đồng / Bạc / Kim cương")]
+    public void Rank_01() { Assert.Equal("Đồng", EloRules.Rank(1099)); Assert.Equal("Bạc", EloRules.Rank(1100)); Assert.Equal("Kim cương", EloRules.Rank(1700)); }
+}

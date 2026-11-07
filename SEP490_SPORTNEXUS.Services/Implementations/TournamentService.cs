@@ -1988,6 +1988,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 match.WinnerId = actualWinnerId;
                 match.Status = "FINISHED";
+                // Elo chỉ tính qua trận giải; sửa tỉ số thì hoàn lại lần tính cũ rồi tính lại
+                await SportRatingHelper.ApplyMatchAsync(_context, match, actualWinnerId);
 
                 // Xóa chi tiết điểm cũ nếu đã từng nhập
                 var existingScores = await _context.MatchScoreDetails.Where(s => s.BracketMatchId == matchId).ToListAsync();

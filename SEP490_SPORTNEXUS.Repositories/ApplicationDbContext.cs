@@ -52,6 +52,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<UserSportProfile> UserSportProfiles { get; set; }
         public DbSet<UserAvailability> UserAvailabilities { get; set; }
         public DbSet<UserPreference> UserPreferences { get; set; }
+        public DbSet<SportRating> SportRatings { get; set; }
+        public DbSet<SportRatingHistory> SportRatingHistories { get; set; }
         public DbSet<OwnerVerification> OwnerVerifications { get; set; }
         public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
         public DbSet<PromotionPackage> PromotionPackages { get; set; }
@@ -256,6 +258,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
             modelBuilder.Entity<UserPreference>()
                 .HasIndex(p => p.UserId)
                 .IsUnique();
+
+            modelBuilder.Entity<SportRating>()
+                .HasIndex(r => new { r.OwnerType, r.OwnerId, r.SportCategoryId, r.RatingType })
+                .IsUnique();
+            modelBuilder.Entity<SportRating>()
+                .HasIndex(r => new { r.SportCategoryId, r.RatingType, r.Rating });
 
             modelBuilder.Entity<OwnerVerification>()
                 .HasIndex(v => new { v.UserId, v.CreatedAt });
