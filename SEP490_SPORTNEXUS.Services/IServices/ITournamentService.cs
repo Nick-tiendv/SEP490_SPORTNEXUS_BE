@@ -21,6 +21,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> DecideRegistrationAsync(Guid actorId, Guid tournamentId, RegistrationDecisionRequest request, bool isAdmin = false);
         /// <summary>Job định kỳ: bảng đấu hết hạn đăng ký mà thiếu người, trận quá giờ mà 1 bên vắng</summary>
         Task<int> ProcessDueAsync(DateTimeOffset now, System.Threading.CancellationToken ct = default);
+        /// <summary>Tính Elo cho trận đã hết hạn khiếu nại kết quả (cũng chạy trong ProcessDueAsync)</summary>
+        Task<int> ProcessPendingRatingsAsync(DateTimeOffset now);
         Task<ApiResponse<object?>> AddParticipantAsync(Guid ownerId, Guid tournamentId, AddTournamentParticipantRequest request, bool isAdmin = false);
         Task<ApiResponse<object?>> RemoveParticipantAsync(Guid ownerId, Guid tournamentId, Guid participantId, bool isAdmin = false);
         Task<ApiResponse<object?>> CheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request, bool isAdmin = false);

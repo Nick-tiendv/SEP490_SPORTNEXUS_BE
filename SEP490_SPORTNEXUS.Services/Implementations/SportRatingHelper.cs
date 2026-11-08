@@ -70,46 +70,52 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             team.SkillLevel = EloRules.LevelOf(average);
         }
 
-        /// <summary>Tính Elo cho trận vừa có kết quả; trận đã tính trước đó (sửa tỉ số) thì hoàn lại lần tính cũ trước</summary>
-        internal static async Task ApplyMatchAsync(ApplicationDbContext context, BracketMatch match, Guid winnerParticipantId)
+        /// <summary>
+        /// Tính Elo cho kết quả hiện tại của trận (WinnerId = null là hòa); trận đã tính trước đó thì hoàn lại lần tính cũ trước.
+        /// Gọi khi hết hạn khiếu nại kết quả (TournamentService.ProcessPendingRatingsAsync)
+        /// </summary>
+        internal static async Task ApplyMatchAsync(ApplicationDbContext context, BracketMatch match)
         {
             await RevertMatchAsync(context, match.Id);
             if (!match.Participant1Id.HasValue || !match.Participant2Id.HasValue) return;
-            var loserParticipantId = winnerParticipantId == match.Participant1Id ? match.Participant2Id.Value : match.Participant1Id.Value;
             var sportId = match.Tournament.CategoryId;
 
-            var winner = await SideAsync(context, winnerParticipantId, sportId);
-            var loser = await SideAsync(context, loserParticipantId, sportId);
-            if (winner == null || loser == null) return;
+            var a = await SideAsync(context, match.Participant1Id.Value, sportId);
+            var b = await SideAsync(context, match.Participant2Id.Value, sportId);
+            if (a == null || b == null) return;
 
             bool isGroup = match.Stage == BracketStages.Group;
             bool isFinal = !isGroup && match.MatchIndex == 1;
             // Không ra sân: bên bị xử thua vẫn bị trừ Elo, bên được xử thắng không được cộng
             bool walkover = match.ResultType == MatchResultTypes.Walkover;
+            double scoreA = match.WinnerId == match.Participant1Id ? 1 : match.WinnerId == match.Participant2Id ? 0 : 0.5;
 
-            double winnerAvg = winner.Main.Average(r => r.Rating), loserAvg = loser.Main.Average(r => r.Rating);
-            double expected = EloRules.Expected(winnerAvg, loserAvg);
-            bool provisional = winner.Main.Any(r => r.RatedMatches < EloRules.ProvisionalMatches);
-            bool upset = !walkover && provisional && loserAvg - winnerAvg >= EloRules.UpsetGap;
-            double winnerScale = upset ? 1.5 : 1;
+            double avgA = a.Main.Average(r => r.Rating), avgB = b.Main.Average(r => r.Rating);
+            double expectedA = EloRules.Expected(avgA, avgB);
+            var winner = scoreA == 1 ? a : scoreA == 0 ? b : null;
+            double winnerGap = winner == a ? avgB - avgA : avgA - avgB;
+            bool provisional = winner?.Main.Any(r => r.RatedMatches < EloRules.ProvisionalMatches) == true;
+            bool upset = winner != null && !walkover && provisional && winnerGap >= EloRules.UpsetGap;
 
-            if (!walkover)
-                foreach (var r in winner.Main) AddChange(context, r, match.Id, isFinal, isGroup, expected, won: true, winnerScale);
-            foreach (var r in loser.Main) AddChange(context, r, match.Id, isFinal, isGroup, expected, won: false, 1);
+            double ScaleOf(Side side) => upset && side == winner ? 1.5 : 1;
+            bool Skip(Side side) => walkover && side == winner;
+
+            foreach (var (side, score, expected) in new[] { (a, scoreA, expectedA), (b, 1 - scoreA, 1 - expectedA) })
+                if (!Skip(side))
+                    foreach (var r in side.Main) AddChange(context, r, match.Id, isFinal, isGroup, score - expected, ScaleOf(side));
 
             // Trận theo đội: Elo cá nhân của từng thành viên đổi nửa K, kỳ vọng tính theo Elo cá nhân 2 bên
-            if (winner.Members.Count > 0 && loser.Members.Count > 0 && (winner.IsTeam || loser.IsTeam))
+            if (a.Members.Count > 0 && b.Members.Count > 0 && (a.IsTeam || b.IsTeam))
             {
-                double memberExpected = EloRules.Expected(winner.Members.Average(r => r.Rating), loser.Members.Average(r => r.Rating));
-                if (winner.IsTeam && !walkover)
-                    foreach (var r in winner.Members) AddChange(context, r, match.Id, isFinal, isGroup, memberExpected, won: true, 0.5 * winnerScale);
-                if (loser.IsTeam)
-                    foreach (var r in loser.Members) AddChange(context, r, match.Id, isFinal, isGroup, memberExpected, won: false, 0.5);
+                double memberExpectedA = EloRules.Expected(a.Members.Average(r => r.Rating), b.Members.Average(r => r.Rating));
+                foreach (var (side, score, expected) in new[] { (a, scoreA, memberExpectedA), (b, 1 - scoreA, 1 - memberExpectedA) })
+                    if (side.IsTeam && !Skip(side))
+                        foreach (var r in side.Members) AddChange(context, r, match.Id, isFinal, isGroup, score - expected, 0.5 * ScaleOf(side));
             }
 
             if (upset)
-                foreach (var r in winner.Main) Flag(r, $"Còn Elo tạm tính nhưng thắng đối thủ hơn {loserAvg - winnerAvg:0} Elo (trận {match.Id})");
-            else if (isFinal && provisional && match.Tournament.Tier == TournamentTiers.Amateur)
+                foreach (var r in winner!.Main) Flag(r, $"Còn Elo tạm tính nhưng thắng đối thủ hơn {winnerGap:0} Elo (trận {match.Id})");
+            else if (winner != null && isFinal && provisional && match.Tournament.Tier == TournamentTiers.Amateur)
                 foreach (var r in winner.Main) Flag(r, $"Còn Elo tạm tính nhưng vô địch giải ao làng (trận {match.Id})");
         }
 
@@ -151,10 +157,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             context.SportRatings.Local.FirstOrDefault(r => r.OwnerType == ownerType && r.OwnerId == ownerId && r.SportCategoryId == sportId && r.RatingType == ratingType)
             ?? await context.SportRatings.FirstOrDefaultAsync(r => r.OwnerType == ownerType && r.OwnerId == ownerId && r.SportCategoryId == sportId && r.RatingType == ratingType);
 
-        private static void AddChange(ApplicationDbContext context, SportRating rating, Guid matchId, bool isFinal, bool isGroup, double winnerExpected, bool won, double kScale)
+        /// <summary>Δ = K × (kết quả - kỳ vọng), kết quả: thắng 1, hòa 0.5, thua 0</summary>
+        private static void AddChange(ApplicationDbContext context, SportRating rating, Guid matchId, bool isFinal, bool isGroup, double scoreMinusExpected, double kScale)
         {
             int k = (int)Math.Round(EloRules.KFactor(isFinal, rating.RatedMatches, isGroup) * kScale);
-            int delta = EloRules.Delta(k, winnerExpected) * (won ? 1 : -1);
+            int delta = (int)Math.Round(k * scoreMinusExpected);
             context.SportRatingHistories.Add(new SportRatingHistory
             {
                 Id = Guid.NewGuid(), SportRatingId = rating.Id, BracketMatchId = matchId, Source = EloRules.SourceMatch,

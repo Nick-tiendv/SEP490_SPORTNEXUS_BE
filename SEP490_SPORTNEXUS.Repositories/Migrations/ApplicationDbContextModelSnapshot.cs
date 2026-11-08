@@ -2391,6 +2391,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<Guid?>("Participant2Id")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("RatingAppliedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("ResultType")
                         .IsRequired()
                         .HasMaxLength(10)

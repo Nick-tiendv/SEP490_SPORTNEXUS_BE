@@ -24,7 +24,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <param name="ChargedFromHost">Phần tiền hoàn chủ kèo phải chịu (phần chủ kèo đã được hoàn khi người chơi check-in, hoặc tiền đã chuyển cho chủ kèo ở dữ liệu cũ)</param>
         internal record Result(Guid CardId, Guid HostId, int RefundedCount, decimal TotalRefunded, decimal ChargedFromHost, List<(Guid UserId, decimal Amount)> Participants);
 
-        internal static async Task<Result?> CancelAsync(ApplicationDbContext context, IWalletRepository walletRepo, ILogger logger, LfgCard card, string reason)
+        /// <param name="bookingRefunded">
+        /// Kèo bị hủy vì đơn sân bị hủy và đơn đã được hoàn: phần của người chơi đã check-in (đã gắn vào đơn sân) được hoàn đủ trong
+        /// luồng hoàn của đơn sân (BookingPayoutHelper), ở đây chỉ đánh dấu đã hoàn, không hoàn lần 2
+        /// </param>
+        internal static async Task<Result?> CancelAsync(ApplicationDbContext context, IWalletRepository walletRepo, ILogger logger, LfgCard card, string reason, bool bookingRefunded = false)
         {
             if (card.Status == LfgCardStatus.CANCELLED) return null;
 
@@ -48,7 +52,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             foreach (var p in participants)
             {
                 decimal refund = 0m;
-                if (p.Status == LfgParticipantStatus.ACCEPTED)
+                if (p.Status == LfgParticipantStatus.ACCEPTED && bookingRefunded && p.AmountPaid > 0
+                    && p.PaymentStatus is PaymentStatus.RELEASED or PaymentStatus.PAID
+                    && await context.BookingParticipants.AnyAsync(b => b.BookingId == card.BookingId && b.UserId == p.UserId && !b.IsDeleted))
+                {
+                    refund = p.AmountPaid;
+                    p.PaymentStatus = PaymentStatus.REFUNDED;
+                    p.SettledAt = now;
+                    refundedCount++;
+                    totalRefunded += refund;
+                }
+                else if (p.Status == LfgParticipantStatus.ACCEPTED)
                 {
                     // Tiền đang tạm giữ được mở khóa cho người chơi. Phần đã tính vào tiền sân (check-in sớm) thì chủ kèo giữ lại phần đó;
                     // dữ liệu cũ đã chuyển cho chủ kèo thì trừ lại ví chủ kèo. Không chặn hoàn tiền nên ví chủ kèo có thể âm và được ghi log.

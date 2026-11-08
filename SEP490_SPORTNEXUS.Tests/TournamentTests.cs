@@ -19,6 +19,8 @@ public abstract class TeamBase(DbFixture fx) : TestBase(fx)
     SportCategory? _sport;
     /// <summary>Môn dùng chung trong 1 test cho đội và giải (đội chỉ đăng ký được giải cùng môn)</summary>
     protected async Task<SportCategory> TeamSport() => _sport ??= await Sport();
+    /// <summary>Dùng môn s cho đội và giải trong test (vd môn bóng đá)</summary>
+    protected void UseSport(SportCategory s) => _sport = s;
 
     /// <summary>Đội do cap làm đội trưởng; mỗi người trong members được mời và đã chấp nhận.</summary>
     protected async Task<(Account cap, Guid team)> Team(params Account[] members)
@@ -1205,6 +1207,8 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
     {
         var (o, _, s, _, m, a, b) = await Bracket();
         Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        Assert.Equal(1000, (await RatingOf(a.Id, s.Id, EloRules.Personal))!.Rating);
+        await ApplyRatings();
         var ra = await RatingOf(a.Id, s.Id, EloRules.Personal); var rb = await RatingOf(b.Id, s.Id, EloRules.Personal);
         Assert.Equal(1040, ra!.Rating); Assert.Equal(960, rb!.Rating); Assert.Equal(1, ra.RatedMatches);
     }
@@ -1214,6 +1218,7 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
     {
         var (o, _, s, _, m, a, b) = await Bracket(); await SetElo(b.Id, s.Id, 1400);
         Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 0 }), 200);
+        await ApplyRatings();
         var ra = await RatingOf(a.Id, s.Id, EloRules.Personal);
         Assert.True(ra!.IsFlagged); Assert.Contains("400", ra.FlagReason); Assert.Equal(1000 + EloRules.Delta(120, EloRules.Expected(1000, 1400)), ra.Rating);
     }
@@ -1231,7 +1236,9 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
             m = semi.Id; p1 = semi.Participant1!.UserId!.Value; p2 = semi.Participant2!.UserId!.Value;
         }
         Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        await ApplyRatings();
         Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 1, ScoreP2 = 3 }), 200);
+        await ApplyRatings();
         var r1 = await RatingOf(p1, s.Id, EloRules.Personal); var r2 = await RatingOf(p2, s.Id, EloRules.Personal);
         Assert.True(r2!.Rating > 1000); Assert.True(r1!.Rating < 1000); Assert.Equal(1, r1.RatedMatches); Assert.Equal(2000, r1.Rating + r2.Rating);
     }
@@ -1245,6 +1252,7 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
         Is(await Tours.GenerateBracketAsync(child, o.Id), 200);
         Guid m; Guid winnerTeam; await using (var db = Db()) { var mt = await db.BracketMatches.Include(x => x.Participant1).FirstAsync(x => x.TournamentId == child); m = mt.Id; winnerTeam = mt.Participant1!.TeamId!.Value; }
         Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 0 }), 200);
+        await ApplyRatings();
         var (winCap, winMember) = winnerTeam == t1 ? (c1, m1) : (c2, m2);
         Assert.Equal(1040, (await RatingOf(winnerTeam, s.Id, EloRules.Team))!.Rating);
         Assert.Equal(1020, (await RatingOf(winCap.Id, s.Id, EloRules.Personal))!.Rating);
@@ -1254,7 +1262,7 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("GetMyRatingsAsync", 'N', "Người chơi đã thắng 1 chung kết", "userId", "200 + dòng PERSONAL của môn đó, 1040 = hạng Đồng, Elo tạm tính", "Success")]
     public async Task GetMyRatingsAsync_01()
     {
-        var (o, _, s, _, m, a, _) = await Bracket(); await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 });
+        var (o, _, s, _, m, a, _) = await Bracket(); await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }); await ApplyRatings();
         var r = await S.GetMyRatingsAsync(a.Id); Is(r, 200, "Success");
         var row = Assert.Single(r.Data!, x => x.SportCategoryId == s.Id); Assert.Equal(EloRules.Personal, row.RatingType); Assert.Equal("Đồng", row.Rank); Assert.True(row.IsProvisional);
     }
@@ -1265,7 +1273,7 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("GetLeaderboardAsync", 'N', "1 chung kết đơn đã đá", "sportCategoryId, PERSONAL", "200; người thắng đứng đầu")]
     public async Task GetLeaderboardAsync_01()
     {
-        var (o, _, s, _, m, a, _) = await Bracket(); await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 });
+        var (o, _, s, _, m, a, _) = await Bracket(); await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }); await ApplyRatings();
         var r = await S.GetLeaderboardAsync(s.Id, "personal", 1, 20); Is(r, 200);
         Assert.Equal(a.Id, r.Data!.Items.First().OwnerId); Assert.Equal(2, r.Data.TotalItems);
     }
@@ -1373,6 +1381,7 @@ public class TournamentFormatTests(DbFixture fx) : TeamBase(fx)
     {
         var (o, c, m, sport) = await Final2();
         Is(await S.UpdateScoreAndAdvanceAsync(o.Id, m.Id, new() { ResultType = "walkover", WinnerId = m.Participant1Id }), 200, "không ra sân");
+        await ApplyRatings();
         await using var db = Db();
         var p1 = await db.TournamentParticipants.FindAsync(m.Participant1Id); var p2 = await db.TournamentParticipants.FindAsync(m.Participant2Id);
         var w = await db.SportRatings.FirstAsync(r => r.OwnerId == p1!.UserId && r.SportCategoryId == sport.Id); Assert.Equal(1000, w.Rating); Assert.Equal(0, w.RatedMatches);

@@ -114,7 +114,7 @@ Luồng một request: `Controller` → `I*Service` → `ApplicationDbContext` (
 |---|---|---|
 | `BookingSettlementWorker` | 5 phút | (1) Hủy đơn chia tiền quá hạn 30 phút chưa đủ tiền. (2) Hủy kèo LFG chưa đủ người khi còn ≤ 2 ngày, hủy luôn đơn sân, hoàn 100%. (3) Hết giờ ca + hạn khiếu nại 24 giờ (`Wallet:BookingSettlementHoldHours`), đơn không có khiếu nại đang mở: chuyển tiền đang giữ của đơn sang ví chủ sân, đánh dấu `IsNoShow` nếu không ai check-in. (4) Hết giờ ca: tự check-out các lượt check-in còn mở. |
 | `LfgEscrowReleaseWorker` | 5 phút | Hết giờ ca + 2 giờ: tiền LFG đang giữ (của người không check-in) được tính vào tiền sân của đơn (mục 9.2), trừ khi đang có khiếu nại chưa xử lý. Đóng các yêu cầu hủy kèo hết hạn bỏ phiếu. |
-| `TournamentWorker` | 5 phút | Bảng đấu hết hạn đăng ký mà thiếu người: báo Ban tổ chức, quá 24 giờ không quyết thì tự hủy + hoàn lệ phí. Trận quá giờ 15 phút mà chỉ 1 bên check-in: xử thua bên vắng (walkover), trừ 10 Fair Play. |
+| `TournamentWorker` | 5 phút | Bảng đấu hết hạn đăng ký mà thiếu người: báo Ban tổ chức, quá 24 giờ không quyết thì tự hủy + hoàn lệ phí. Trận quá giờ 15 phút mà chỉ 1 bên check-in: xử thua bên vắng (walkover), trừ 10 Fair Play. Trận đã có kết quả, hết hạn khiếu nại (15 phút) và không còn khiếu nại đang mở: cộng / trừ Elo (`BracketMatch.RatingAppliedAt`). |
 | `FairPlayWorker` | 15 phút | Nhắc đánh giá sau trận, phạt vắng mặt kèo LFG, chốt điểm theo đánh giá khi hết hạn 24 giờ, tự hồi điểm dưới 40. |
 | `BookingReminderWorker` | 5 phút | Nhắc "sắp tới giờ chơi" trước 120 phút (chủ đơn, bạn đã góp tiền, người trong kèo LFG). |
 | `DepositExpiryWorker` | 5 phút | Đánh dấu `EXPIRED` các lệnh nạp PayOS quá hạn (15 phút + 10 phút chờ webhook trễ). |
@@ -397,7 +397,7 @@ timeline
 | **Người chơi rời kèo trước mốc chốt** | Hoàn 100%, suất mở lại. Người được trả hộ rời → hoàn phần đó cho người trả hộ. Người trả hộ rời → những người được trả hộ rời theo. |
 | **Người chơi rời kèo sau mốc chốt** | Không hoàn, tiền chuyển cho chủ kèo, suất không mở lại. Trong 24 giờ: thêm −10 Fair Play. |
 | **Bạn được mời (SELF) không xác nhận kịp** | Job nhả suất (`DECLINED`), kèo mở lại suất đó. |
-| **Chủ sân / Admin hủy đơn sân của kèo** | Hủy kèo, hoàn 100% cho người trong kèo (kể cả phần đã chuyển cho chủ kèo – trừ lại ví chủ kèo, có thể âm). |
+| **Chủ sân / Admin hủy đơn sân của kèo** | Hủy kèo, hoàn 100% cho người trong kèo. Người đã check-in (phần tiền đã gắn vào đơn sân) được hoàn đủ ngay trong luồng hoàn của đơn sân **kể cả khi Admin chọn hoàn dưới 100%**: phần thiếu trừ vào phần hoàn của chủ kèo, không đủ thì chủ sân chịu; không hoàn lần 2 từ ví chủ kèo. |
 | **Admin chỉ hủy kèo** | Chủ kèo vẫn giữ sân, người tham gia được hoàn 100%. |
 | **Có khiếu nại chưa xử lý về đơn / kèo** | Job không chuyển tiền giữ cho chủ kèo cho tới khi Admin xử lý xong. |
 | **Fair Play dưới ngưỡng / bị cấm** | Không tạo kèo, không nhận suất. Thông báo lý do và mốc hết cấm. |
@@ -461,7 +461,7 @@ Code: `TournamentService.cs` (+ `.Formats.cs` thể thức / bốc thăm / xếp
 | `ROUND_ROBIN` | 3 – 8 đấu thủ | 1 bảng vòng tròn (circle method). Hết các trận: giải kết thúc, vô địch = nhất bảng |
 | `GROUP_KNOCKOUT` | Mặc định khi ≥ 9 (tối thiểu 6) | Bảng 3–4 đấu thủ chia theo nhóm hạt giống. Hết vòng bảng: lấy lũy thừa 2 lớn nhất ≤ 2 × số bảng (nhất bảng trước, rồi nhì tốt nhất) vào vòng loại trực tiếp; người bị loại được check-out |
 
-Trận vòng bảng: `Stage = GROUP`, `GroupName`, `MatchIndex` từ 1000. Bốc thăm: ao làng ngẫu nhiên; bán chuyên / chuyên nghiệp xếp theo Elo. Xếp hạng bảng (`GET /tournaments/{id}/standings`): điểm thắng (bóng đá 3, bóng rổ 2, môn khác 1) → đối đầu (2 bên bằng điểm) → hiệu số ván / bàn → điểm / bàn ghi được. **Chưa hỗ trợ hòa.** Đã có vòng loại trực tiếp thì không sửa được tỉ số vòng bảng.
+Trận vòng bảng: `Stage = GROUP`, `GroupName`, `MatchIndex` từ 1000. Bốc thăm: ao làng ngẫu nhiên; bán chuyên / chuyên nghiệp xếp theo Elo. Xếp hạng bảng (`GET /tournaments/{id}/standings`): điểm thắng (bóng đá 3, bóng rổ 2, môn khác 1) → đối đầu (2 bên bằng điểm) → hiệu số ván / bàn → điểm / bàn ghi được. **Hòa**: chỉ trận vòng bảng / vòng tròn môn bóng đá (tỉ số bằng nhau, không nhập luân lưu): `ResultType = DRAW`, `WinnerId = null`, mỗi đội 1 điểm, Elo tính hòa (0.5). Loại trực tiếp và các môn khác phải có bên thắng. Đã có vòng loại trực tiếp thì không sửa được tỉ số vòng bảng.
 
 ### 12.3 Luồng
 
@@ -472,7 +472,7 @@ Trận vòng bảng: `Stage = GROUP`, `GroupName`, `MatchIndex` từ 1000. Bốc
 5. Hết hạn đăng ký: thiếu người → Ban tổ chức chọn trong 24 giờ `CANCEL` / `EXTEND` / `CONTINUE` (`/registration-decision`), quá hạn hệ thống tự hủy, hoàn 100%.
 6. Sinh sơ đồ theo thể thức (bảng → `IN_PROGRESS`), xếp lịch tự động (`/auto-schedule`: ca của giải, đấu thủ nghỉ ≥ 20 phút, đề xuất trọng tài rảnh ít trận nhất; BTC sửa ca / trọng tài, `PUT /matches/{id}/officials`).
 7. Check-in bằng QR từ 45 phút trước trận. Quá giờ 15 phút mà chỉ 1 bên có mặt: xử thua bên vắng, trừ 10 Fair Play.
-8. Nhập tỉ số theo luật môn (`SportScoringRules`); `resultType`: `NORMAL` / `WALKOVER` (không ra sân, không cần tỉ số) / `RETIRED` (bỏ cuộc, tỉ số dở dang). Người thắng lên vòng sau, cập nhật Elo (mục 22.2). Người thi đấu khiếu nại kết quả trong 15 phút (`TargetType = MATCH`).
+8. Nhập tỉ số theo luật môn (`SportScoringRules`); `resultType`: `NORMAL` / `WALKOVER` (không ra sân, không cần tỉ số) / `RETIRED` (bỏ cuộc, tỉ số dở dang). Người thắng lên vòng sau ngay. Người thi đấu khiếu nại kết quả trong 15 phút (`TargetType = MATCH`). **Elo chỉ tính khi hết hạn khiếu nại và không còn khiếu nại đang mở** (job `ProcessPendingRatingsAsync`, mục 22.2); sửa tỉ số thì Elo lần cũ được hoàn ngay và chờ hết hạn khiếu nại mới tính lại.
 9. Kết thúc (chung kết / hết vòng tròn): lệ phí đang giữ → ví Ban tổ chức (trừ phí nền tảng), trả ca `Reserved` chưa dùng, check-out mọi người.
 
 ### 12.4 Các trường hợp phụ
@@ -626,9 +626,9 @@ Chủ sân có dashboard riêng (`OwnerDashboardService`): doanh thu tính theo 
 Những điểm người mới hay hiểu nhầm, hoặc hành vi hiện tại có thể cần sửa:
 
 1. **Đơn đặt sân thường vắng mặt**: khách không tới vẫn mất tiền, không bị trừ Fair Play; lúc chốt tiền đơn được đánh dấu `Booking.IsNoShow = true`.
-2. **Trận giải chưa hỗ trợ hòa**: trận nào cũng phải có bên thắng (bóng đá vòng bảng hòa thì đá luân lưu).
-3. **QR tĩnh vẫn được chấp nhận khi quét** (chờ chốt QĐ23); kết quả quét đã trả họ tên + ảnh để đối chiếu đúng người.
-4. **Admin hủy đơn sân của kèo với tỉ lệ hoàn < 100% sau khi người chơi đã check-in kèo**: phần của người chơi đã nằm trong đơn sân nên chỉ được hoàn theo tỉ lệ Admin chọn.
+2. **Ảnh giấy tờ eKYC không tự xóa** (đã chốt giữ ảnh); link xem ảnh hết hạn sau 10 phút.
+3. **QR tĩnh được chấp nhận khi quét** (đã chốt QĐ23: giữ mã tĩnh); kết quả quét trả họ tên + ảnh để đối chiếu đúng người.
+4. **Trận giải chỉ hòa được ở vòng bảng bóng đá**; môn tính theo ván / bóng rổ luôn phải có bên thắng.
 5. **`LfgCard.RequireApproval` luôn là `false`** khi tạo kèo; luồng duyệt / từ chối người xin vào kèo vẫn còn trong code nhưng không đi tới được qua tạo kèo.
 6. **`Account.WalletBalance` không được cập nhật**; đọc số dư từ `Wallets`.
 7. **`Entities/SystemLogs/*.cs`** là class rỗng còn sót, bảng thật nằm ở `Entities/System/`.
@@ -661,11 +661,11 @@ Chỉ thay đổi qua **trận giải** (LFG không tính), đánh giá trình �
 
 ### 22.4 Trợ lý AI
 
-Thêm ý định `SEARCH_TOURNAMENT`; câu hỏi thiếu môn / vị trí thì lấy từ khảo sát. `POST /api/v1/ai/messages/{messageId}/book`: người dùng xác nhận đặt 1 ca trong danh sách AI vừa gợi ý, đi qua luồng đặt sân chuẩn (AI không tự trừ tiền).
+Thêm ý định `SEARCH_TOURNAMENT`; câu hỏi thiếu môn / vị trí thì lấy từ khảo sát. `POST /api/v1/ai/messages/{messageId}/book`: người dùng xác nhận đặt 1 ca trong danh sách AI vừa gợi ý, đi qua luồng đặt sân chuẩn (AI không tự trừ tiền). Ý định `CREATE_LFG` ("tạo kèo cầu lông thứ 7, cần thêm 3 người"): AI gợi ý ca trống mở kèo được (bắt đầu sau 2 ngày), người dùng xác nhận `POST /api/v1/ai/messages/{messageId}/lfg` (`courtSlotId`, `slotsNeeded` – trống thì lấy theo câu hỏi, `skillLevelTag`, `description`) → luồng tạo kèo chuẩn (`LfgService.CreateAsync`).
 
 ### 22.5 Bảo mật giấy tờ eKYC
 
-Số CCCD lưu mã hóa AES-256-GCM (`PiiProtector`, khóa `Security:PiiKey` base64 32 byte) + `IdNumberHash` để kiểm tra trùng. Ảnh giấy tờ upload dạng Cloudinary `authenticated` (lưu `auth:{publicId}`), chỉ trả link có chữ ký khi Admin xem chi tiết; mỗi lần xem ghi `AuditLogs` (`VIEW_KYC`). Hồ sơ cũ (chưa mã hóa, link công khai) vẫn đọc được.
+Số CCCD lưu mã hóa AES-256-GCM (`PiiProtector`, khóa `Security:PiiKey` base64 32 byte) + `IdNumberHash` để kiểm tra trùng. Ảnh giấy tờ upload dạng Cloudinary `authenticated` (lưu `auth:{publicId}`), chỉ trả link tải có chữ ký **hết hạn sau 10 phút** (Cloudinary `DownloadPrivate`, `expires_at`) khi Admin xem chi tiết; ảnh không tự xóa; mỗi lần xem ghi `AuditLogs` (`VIEW_KYC`). Hồ sơ cũ (chưa mã hóa, link công khai) vẫn đọc được.
 
 ### 22.6 Check-in
 

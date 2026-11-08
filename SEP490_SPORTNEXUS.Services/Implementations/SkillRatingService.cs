@@ -209,10 +209,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var now = DateTimeOffset.UtcNow;
             var match = await _context.BracketMatches.AsNoTracking().Where(m => m.Id == contextId && !m.IsDeleted)
-                .Select(m => new { m.WinnerId, m.FinishedAt, m.Tournament.CategoryId, m.Participant1Id, m.Participant2Id }).FirstOrDefaultAsync();
+                .Select(m => new { m.Status, m.FinishedAt, m.Tournament.CategoryId, m.Participant1Id, m.Participant2Id }).FirstOrDefaultAsync();
             if (match != null)
             {
-                if (match.WinnerId == null) return (Guid.Empty, (400, "Trận chưa có kết quả, chưa thể đánh giá."));
+                if (match.Status != "FINISHED") return (Guid.Empty, (400, "Trận chưa có kết quả, chưa thể đánh giá."));
                 if (match.FinishedAt.HasValue && now > match.FinishedAt.Value + FeedbackWindow) return (Guid.Empty, (400, "Đã hết hạn đánh giá trình độ cho trận này."));
                 var participantIds = new[] { match.Participant1Id, match.Participant2Id }.Where(x => x.HasValue).Select(x => x!.Value).ToList();
                 var players = await _context.TournamentParticipants.AsNoTracking().Where(p => participantIds.Contains(p.Id))

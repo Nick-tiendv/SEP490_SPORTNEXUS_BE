@@ -17,7 +17,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         /// </summary>
         Task<string> UploadPrivateImageAsync(Stream stream, string fileName, string folder);
 
-        /// <summary>Link xem ảnh: mã "auth:..." thành link có chữ ký; link công khai (dữ liệu cũ) trả nguyên</summary>
+        /// <summary>Link xem ảnh: mã "auth:..." thành link có chữ ký hết hạn sau 10 phút; link công khai (dữ liệu cũ) trả nguyên</summary>
         string ResolveUrl(string stored);
     }
 }

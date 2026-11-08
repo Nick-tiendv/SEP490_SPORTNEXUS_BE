@@ -371,6 +371,9 @@ public abstract class TestBase(DbFixture fx) : IClassFixture<DbFixture>
         Id = Guid.NewGuid(), OwnerType = EloRules.OwnerUser, OwnerId = userId, SportCategoryId = sportId, RatingType = EloRules.Personal, Rating = rating
     };
 
+    /// <summary>Chạy job tính Elo như lúc đã hết hạn khiếu nại kết quả trận (16 phút sau)</summary>
+    protected Task<int> ApplyRatings() => Svc<ITournamentService>().ProcessPendingRatingsAsync(DateTimeOffset.UtcNow.AddMinutes(16));
+
     /// <summary>Đặt Elo cá nhân của 1 môn</summary>
     protected async Task SetElo(Guid userId, Guid sportId, int rating, int matches = 0)
     {

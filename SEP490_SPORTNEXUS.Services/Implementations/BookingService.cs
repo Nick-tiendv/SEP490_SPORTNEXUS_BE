@@ -1494,7 +1494,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var card = await _context.LfgCards
                 .FromSqlInterpolated($"SELECT * FROM \"LfgCards\" WHERE \"BookingId\" = {bookingId} AND NOT \"IsDeleted\" AND \"Status\" <> 'CANCELLED' FOR UPDATE")
                 .FirstOrDefaultAsync();
-            return card == null ? null : await LfgCancellationHelper.CancelAsync(_context, _walletRepo, _logger, card, reason);
+            return card == null ? null : await LfgCancellationHelper.CancelAsync(_context, _walletRepo, _logger, card, reason, bookingRefunded: true);
         }
 
         public async Task<ApiResponse<object?>> OwnerCancelBookingAsync(Guid ownerId, Guid bookingId, OwnerCancelBookingRequest? request)

@@ -83,6 +83,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Người dùng xác nhận mở kèo LFG ở 1 ca trong danh sách trợ lý AI vừa gợi ý (ý định CREATE_LFG).
+        /// Đi qua luồng tạo kèo chuẩn: đặt sân, giữ tiền, gửi thông báo cho người chơi phù hợp
+        /// </summary>
+        [HttpPost("messages/{messageId:guid}/lfg")]
+        public async Task<IActionResult> ConfirmLfg(Guid messageId, [FromBody] AiConfirmLfgRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.ConfirmLfgAsync(userId, messageId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpDelete("sessions/{id:guid}")]
         public async Task<IActionResult> DeleteSession(Guid id)
         {

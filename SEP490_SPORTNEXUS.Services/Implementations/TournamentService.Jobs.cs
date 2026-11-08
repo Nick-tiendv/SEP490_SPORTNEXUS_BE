@@ -16,6 +16,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// Việc định kỳ của giải đấu:
     /// - Hết hạn đăng ký mà bảng đấu thiếu người: báo Ban tổ chức chọn hủy / gia hạn / vẫn thi đấu trong 24 giờ; quá hạn không chọn thì tự hủy, hoàn 100% lệ phí
     /// - Quá giờ thi đấu 15 phút mà chỉ 1 bên đã check-in: bên vắng bị xử thua (walkover) và trừ điểm Fair Play
+    /// - Trận đã có kết quả, hết hạn khiếu nại (MatchComplaintMinutes, mặc định 15 phút) và không còn khiếu nại đang mở: cộng / trừ Elo
     /// </summary>
     public partial class TournamentService
     {
@@ -27,6 +28,30 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             int done = await ProcessRegistrationDeadlinesAsync(now);
             done += await ProcessMatchNoShowsAsync(now);
+            done += await ProcessPendingRatingsAsync(now);
+            return done;
+        }
+
+        /// <summary>
+        /// Tính Elo cho các trận đã hết hạn khiếu nại kết quả mà không có khiếu nại đang mở (khiếu nại được xử lý xong thì lần chạy sau tính).
+        /// Sửa tỉ số đặt lại mốc hết hạn và chờ tính lại. Giải đã hủy không tính Elo
+        /// </summary>
+        public async Task<int> ProcessPendingRatingsAsync(DateTimeOffset now)
+        {
+            var candidates = await _context.BracketMatches.Include(m => m.Tournament)
+                .Where(m => !m.IsDeleted && m.Status == "FINISHED" && m.RatingAppliedAt == null && m.FinishedAt != null && m.FinishedAt <= now
+                    && m.Tournament.Status != TournamentStatus.CANCELLED
+                    && !_context.SystemReports.Any(r => r.TargetType == ReportTargetType.MATCH && r.TargetObjectId == m.Id && !r.IsDeleted
+                        && (r.Status == ReportStatus.PENDING || r.Status == ReportStatus.OWNER_RESPONDED)))
+                .OrderBy(m => m.FinishedAt).Take(200).ToListAsync();
+            int done = 0;
+            foreach (var m in candidates.Where(m => m.FinishedAt!.Value.AddMinutes(m.Tournament.MatchComplaintMinutes ?? 15) <= now))
+            {
+                await SportRatingHelper.ApplyMatchAsync(_context, m);
+                m.RatingAppliedAt = now;
+                await _context.SaveChangesAsync();
+                done++;
+            }
             return done;
         }
 

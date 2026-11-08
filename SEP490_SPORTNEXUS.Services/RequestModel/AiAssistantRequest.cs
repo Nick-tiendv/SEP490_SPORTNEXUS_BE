@@ -17,4 +17,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     {
         public Guid CourtSlotId { get; set; }
     }
+
+    /// <summary>Mở kèo LFG ở 1 ca trợ lý AI gợi ý</summary>
+    public class AiConfirmLfgRequest
+    {
+        public Guid CourtSlotId { get; set; }
+        /// <summary>Số người cần tìm thêm (1 - 30); để trống = lấy theo câu hỏi người dùng</summary>
+        public int? SlotsNeeded { get; set; }
+        /// <summary>BEGINNER | INTERMEDIATE | ADVANCED | PROFESSIONAL (không bắt buộc)</summary>
+        public string? SkillLevelTag { get; set; }
+        public string? Description { get; set; }
+    }
 }

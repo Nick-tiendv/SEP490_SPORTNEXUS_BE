@@ -158,7 +158,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // 2. Chuẩn hóa ý định và tra dữ liệu thật
             var intent = NormalizeIntent(ai, sports.Select(s => (s.Id, s.Name)).ToList());
             // Câu hỏi thiếu môn / vị trí: lấy mặc định từ khảo sát người chơi (môn duy nhất hay chơi, khu vực hay chơi)
-            if (intent.Intent is "SEARCH_COURT" or "SEARCH_LFG" or "SEARCH_TOURNAMENT" && intent.Sport == null)
+            if (intent.Intent is "SEARCH_COURT" or "SEARCH_LFG" or "SEARCH_TOURNAMENT" or "CREATE_LFG" && intent.Sport == null)
             {
                 var mySports = await _context.UserSportProfiles.AsNoTracking().Where(p => p.UserId == userId && !p.IsDeleted)
                     .Select(p => new { p.SportCategoryId, p.SportCategory.Name }).Take(2).ToListAsync();
@@ -172,14 +172,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var tournaments = new List<AiTournamentSuggestion>();
             var unsupportedSport = intent.Sport != null && intent.SportCategoryId == null;
             // Giờ người dùng nhập sai (vd 24:00-26:00, 25h): không tìm, báo lại thay vì bỏ qua khung giờ và gợi ý ca khác
-            var invalidClock = intent.Intent is ("SEARCH_COURT" or "SEARCH_LFG") ? FindInvalidClock(text) : null;
+            var invalidClock = intent.Intent is ("SEARCH_COURT" or "SEARCH_LFG" or "CREATE_LFG") ? FindInvalidClock(text) : null;
             if (invalidClock == null && !unsupportedSport && intent.Intent == "SEARCH_COURT") facilities = await SearchCourtsAsync(intent, lat, lng);
+            else if (invalidClock == null && !unsupportedSport && intent.Intent == "CREATE_LFG") facilities = LfgSlotsOnly(await SearchCourtsAsync(intent, lat, lng));
             else if (invalidClock == null && !unsupportedSport && intent.Intent == "SEARCH_LFG") lfgCards = await SearchLfgAsync(intent, lat, lng, userId);
             else if (!unsupportedSport && intent.Intent == "SEARCH_TOURNAMENT") tournaments = await SearchTournamentsAsync(intent);
 
             var replyText = invalidClock != null
                 ? $"Khung giờ \"{invalidClock}\" không hợp lệ. Giờ chơi chỉ từ 00:00 đến 24:00 và giờ kết thúc phải sau giờ bắt đầu, bạn nhập lại giúp mình nhé."
-                : unsupportedSport && intent.Intent is ("SEARCH_COURT" or "SEARCH_LFG" or "SEARCH_TOURNAMENT")
+                : unsupportedSport && intent.Intent is ("SEARCH_COURT" or "SEARCH_LFG" or "SEARCH_TOURNAMENT" or "CREATE_LFG")
                 ? $"Hiện SportNexus chưa có sân / kèo cho môn {intent.Sport}. Bạn thử tìm môn khác nhé."
                 : ComposeReply(ai.Reply, intent, facilities, lfgCards, tournaments);
 
@@ -218,7 +219,9 @@ Các môn thể thao có trên hệ thống: {(sports.Any() ? string.Join(", ", 
 Nhiệm vụ: đọc câu hỏi (và lịch sử trò chuyện) rồi trả về JSON theo schema.
 - intent:
   + SEARCH_COURT: người dùng muốn tìm / đặt sân trống.
-  + SEARCH_LFG: muốn tìm kèo, tìm người chơi cùng, ghép đội, ""đánh vãng lai"".
+  + SEARCH_LFG: muốn tìm kèo có sẵn để tham gia, ""đánh vãng lai"".
+  + CREATE_LFG: muốn tự mở / tạo kèo để tìm thêm người chơi cùng (vd ""tạo kèo cầu lông thứ 7, cần thêm 3 người"").
+- slotsNeeded: số người cần tìm thêm khi CREATE_LFG (vd ""cần thêm 3 người"" = 3); null nếu không nói.
   + SEARCH_TOURNAMENT: muốn tìm giải đấu để tham gia.
   + APP_HELP: hỏi cách dùng ứng dụng (đặt sân, hủy, hoàn tiền, ví, nạp / rút tiền, ghép kèo, giải đấu, Fair Play, tài khoản...).
   + OTHER: chào hỏi hoặc câu hỏi khác.
@@ -229,7 +232,7 @@ Nhiệm vụ: đọc câu hỏi (và lịch sử trò chuyện) rồi trả về
 - maxPrice: giá tối đa mỗi giờ (với sân) hoặc mỗi người (với kèo), đơn vị đồng (""100k"" = 100000); null nếu không nói.
 - Nếu người dùng nói tiếp ý trước (vd ""còn tối mai thì sao?"") thì giữ các điều kiện cũ trong lịch sử và chỉ đổi phần được nhắc.
 - reply: câu trả lời tiếng Việt, thân thiện, ngắn gọn, xưng ""mình"", gọi người dùng là ""bạn"".
-  + Với SEARCH_COURT / SEARCH_LFG / SEARCH_TOURNAMENT: chỉ viết 1 câu dẫn nhắc lại điều kiện tìm. TUYỆT ĐỐI không tự liệt kê tên sân, giá hay giờ trống (hệ thống sẽ tự gắn kết quả thật).
+  + Với SEARCH_COURT / SEARCH_LFG / SEARCH_TOURNAMENT / CREATE_LFG: chỉ viết 1 câu dẫn nhắc lại điều kiện tìm. TUYỆT ĐỐI không tự liệt kê tên sân, giá hay giờ trống (hệ thống sẽ tự gắn kết quả thật).
   + Với APP_HELP: trả lời dựa trên kiến thức dưới đây, không bịa thêm chính sách.
   + Câu hỏi ngoài thể thao / ứng dụng: lịch sự từ chối và gợi ý những gì bạn giúp được.
 
@@ -238,7 +241,7 @@ Kiến thức về SportNexus:
 - Chia tiền: người đặt trả phần của mình, mời bạn bè góp phần còn lại trong 30 phút; quá hạn chưa đủ thì đơn tự hủy và hoàn tiền.
 - Hủy đặt sân: trước giờ chơi từ 24 giờ trở lên hoàn 100%, dưới 24 giờ không hoàn tiền. Tiền được giữ an toàn tới 24 giờ sau khi chơi xong (hạn khiếu nại) mới chuyển cho chủ sân.
 - Ví: nạp tiền qua chuyển khoản / quét mã VietQR (PayOS), tối thiểu 10.000đ. Số dư của người chơi chỉ dùng để thanh toán trong SportNexus, không rút ra ngân hàng; chỉ chủ sân rút doanh thu (tối thiểu 50.000đ, Admin duyệt).
-- Ghép kèo (LFG): chủ kèo đặt sân rồi mở kèo tìm người; người chơi nhận suất, tiền phần mình được giữ và tính vào tiền sân. Kèo chốt người 48 giờ trước giờ chơi: chưa đủ thì tự hủy và hoàn tiền; rời kèo trước mốc chốt được hoàn 100%, sau mốc chốt không hoàn. Hệ thống gợi ý kèo hợp với trình độ, lịch rảnh và khu vực bạn khai trong khảo sát.
+- Ghép kèo (LFG): chủ kèo đặt sân rồi mở kèo tìm người (trợ lý có thể gợi ý ca trống và mở kèo giúp khi người dùng xác nhận; kèo phải mở trước giờ chơi ít nhất 2 ngày); người chơi nhận suất, tiền phần mình được giữ và tính vào tiền sân. Kèo chốt người 48 giờ trước giờ chơi: chưa đủ thì tự hủy và hoàn tiền; rời kèo trước mốc chốt được hoàn 100%, sau mốc chốt không hoàn. Hệ thống gợi ý kèo hợp với trình độ, lịch rảnh và khu vực bạn khai trong khảo sát.
 - Fair Play: sau trận người chơi chấm nhau 1-5 sao; vắng mặt / đến trễ / hủy sát giờ bị trừ điểm; điểm quá thấp sẽ không nhận được suất ghép kèo.
 - Giải đấu: chủ sân tổ chức tại sân mình, hoặc người chơi gửi yêu cầu tổ chức để Admin duyệt. Giải có cấp Ao làng (không xét Elo), Bán chuyên và Chuyên nghiệp (xét Elo). Đánh đơn đăng ký cá nhân; môn đồng đội và đánh đôi phải có đội. Lệ phí được giữ tới khi giải kết thúc. Elo chỉ thay đổi qua trận giải.
 - Có vấn đề với sân / đơn đặt: gửi khiếu nại trong mục Khiếu nại, chủ sân và Admin sẽ xử lý, có thể được hoàn tiền.";
@@ -249,7 +252,8 @@ Kiến thức về SportNexus:
             type = "OBJECT",
             properties = new Dictionary<string, object>
             {
-                ["intent"] = new { type = "STRING", @enum = new[] { "SEARCH_COURT", "SEARCH_LFG", "SEARCH_TOURNAMENT", "APP_HELP", "OTHER" } },
+                ["intent"] = new { type = "STRING", @enum = new[] { "SEARCH_COURT", "SEARCH_LFG", "SEARCH_TOURNAMENT", "CREATE_LFG", "APP_HELP", "OTHER" } },
+                ["slotsNeeded"] = new { type = "NUMBER", nullable = true },
                 ["sport"] = new { type = "STRING", nullable = true },
                 ["location"] = new { type = "STRING", nullable = true },
                 ["date"] = new { type = "STRING", nullable = true },
@@ -270,6 +274,7 @@ Kiến thức về SportNexus:
             public string? TimeFrom { get; set; }
             public string? TimeTo { get; set; }
             public decimal? MaxPrice { get; set; }
+            public decimal? SlotsNeeded { get; set; }
             public string? Reply { get; set; }
         }
 
@@ -284,8 +289,12 @@ Kiến thức về SportNexus:
         private static AiIntent NormalizeIntent(GeminiResult ai, List<(Guid Id, string Name)> sports)
         {
             var intent = (ai.Intent ?? "OTHER").Trim().ToUpperInvariant();
-            if (intent is not ("SEARCH_COURT" or "SEARCH_LFG" or "SEARCH_TOURNAMENT" or "APP_HELP" or "OTHER")) intent = "OTHER";
-            var result = new AiIntent { Intent = intent, Location = Clean(ai.Location), MaxPrice = ai.MaxPrice > 0 ? ai.MaxPrice : null };
+            if (intent is not ("SEARCH_COURT" or "SEARCH_LFG" or "SEARCH_TOURNAMENT" or "CREATE_LFG" or "APP_HELP" or "OTHER")) intent = "OTHER";
+            var result = new AiIntent
+            {
+                Intent = intent, Location = Clean(ai.Location), MaxPrice = ai.MaxPrice > 0 ? ai.MaxPrice : null,
+                SlotsNeeded = intent == "CREATE_LFG" && ai.SlotsNeeded is >= 1 and <= 30 ? (int)ai.SlotsNeeded.Value : null
+            };
 
             if (!string.IsNullOrWhiteSpace(ai.Sport))
             {
@@ -445,7 +454,26 @@ Kiến thức về SportNexus:
             if (intent.Intent is "APP_HELP" or "OTHER") return intro;
 
             var sb = new StringBuilder(intro);
-            if (intent.Intent == "SEARCH_COURT")
+            if (intent.Intent == "CREATE_LFG")
+            {
+                if (facilities.Count == 0)
+                {
+                    sb.Append("\n\nHiện chưa có ca trống phù hợp để mở kèo (kèo phải mở trước giờ chơi ít nhất 2 ngày). Bạn thử ngày xa hơn, khung giờ hoặc khu vực khác nhé.");
+                    return sb.ToString();
+                }
+                sb.Append($"\n\nMình tìm được {facilities.Count} cơ sở còn ca trống để mở kèo:");
+                var i = 0;
+                foreach (var f in facilities)
+                {
+                    sb.Append($"\n{++i}. {f.FacilityName}{(string.IsNullOrWhiteSpace(f.Address) ? "" : " - " + f.Address)} ({f.SportName})");
+                    foreach (var s in f.Slots.Take(3))
+                        sb.Append($"\n   • {s.CourtName}: {VietnamTime.Format(s.StartTime, "HH:mm")}-{VietnamTime.Format(s.EndTime, "HH:mm dd/MM")} - {Money(s.Price)}");
+                }
+                sb.Append(intent.SlotsNeeded.HasValue
+                    ? $"\n\nBạn chọn ca bên dưới, mình sẽ đặt sân và mở kèo tìm thêm {intent.SlotsNeeded} người nhé."
+                    : "\n\nBạn chọn ca và số người cần tìm thêm, mình sẽ đặt sân và mở kèo nhé.");
+            }
+            else if (intent.Intent == "SEARCH_COURT")
             {
                 if (facilities.Count == 0)
                 {
@@ -523,16 +551,49 @@ Kiến thức về SportNexus:
         /// Đặt sân theo gợi ý của AI: ca phải nằm trong danh sách AI vừa trả lời trong chính cuộc trò chuyện của người dùng.
         /// AI chỉ gợi ý; việc giữ tiền / xác nhận đơn đi qua luồng đặt sân chuẩn (số dư, luật hủy, QR)
         /// </summary>
-        public async Task<ApiResponse<object?>> ConfirmBookingAsync(Guid userId, Guid messageId, Guid courtSlotId)
+        /// <summary>Chỉ giữ các ca mở kèo được (bắt đầu sau mốc chốt người 2 ngày)</summary>
+        private static List<AiFacilitySuggestion> LfgSlotsOnly(List<AiFacilitySuggestion> facilities)
+        {
+            var earliest = DateTimeOffset.UtcNow + BookingSettlementService.LfgFillDeadline;
+            foreach (var f in facilities) f.Slots = f.Slots.Where(s => s.StartTime > earliest).ToList();
+            return facilities.Where(f => f.Slots.Count > 0).ToList();
+        }
+
+        /// <summary>
+        /// Người dùng xác nhận mở kèo ở 1 ca trong danh sách AI vừa gợi ý: đi qua luồng tạo kèo chuẩn (đặt sân, giữ tiền, thông báo người phù hợp).
+        /// Số người cần tìm lấy từ yêu cầu, không có thì lấy theo câu hỏi người dùng
+        /// </summary>
+        public async Task<ApiResponse<object?>> ConfirmLfgAsync(Guid userId, Guid messageId, AiConfirmLfgRequest request)
+        {
+            var (payload, error) = await LoadSuggestionAsync(userId, messageId, request?.CourtSlotId ?? Guid.Empty);
+            if (error != null) return error;
+            int? slots = request!.SlotsNeeded ?? payload!.Intent?.SlotsNeeded;
+            if (slots == null) return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn số người cần tìm thêm cho kèo (slotsNeeded)." };
+            var res = await _lfgService.CreateAsync(userId, new CreateLfgRequest
+            {
+                CourtSlotId = request.CourtSlotId, SlotsNeeded = slots.Value, SkillLevelTag = request.SkillLevelTag, Description = request.Description
+            });
+            return new ApiResponse<object?> { StatusCode = res.StatusCode, Message = res.Message, Data = res.Data };
+        }
+
+        /// <summary>Gợi ý của AI thuộc cuộc trò chuyện của người dùng và có ca courtSlotId; trả về lỗi nếu không</summary>
+        private async Task<(StoredPayload? Payload, ApiResponse<object?>? Error)> LoadSuggestionAsync(Guid userId, Guid messageId, Guid courtSlotId)
         {
             var log = await _context.AiPromptLogs.AsNoTracking()
                 .FirstOrDefaultAsync(l => l.Id == messageId && l.Sender == "BOT" && !l.IsDeleted && l.Session.UserId == userId && !l.Session.IsDeleted);
-            if (log == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy gợi ý của trợ lý AI" };
+            if (log == null) return (null, new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy gợi ý của trợ lý AI" });
             StoredPayload? payload = null;
             try { payload = string.IsNullOrWhiteSpace(log.IntentExtracted) ? null : JsonSerializer.Deserialize<StoredPayload>(log.IntentExtracted, Json); }
             catch (JsonException) { }
             if (payload?.Facilities.Any(f => f.Slots.Any(s => s.CourtSlotId == courtSlotId)) != true)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân này không có trong danh sách trợ lý AI đã gợi ý" };
+                return (null, new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân này không có trong danh sách trợ lý AI đã gợi ý" });
+            return (payload, null);
+        }
+
+        public async Task<ApiResponse<object?>> ConfirmBookingAsync(Guid userId, Guid messageId, Guid courtSlotId)
+        {
+            var (_, error) = await LoadSuggestionAsync(userId, messageId, courtSlotId);
+            if (error != null) return error;
             return await _bookingService.CreateBookingAsync(userId, new CreateBookingRequest { CourtSlotId = courtSlotId });
         }
 

@@ -161,6 +161,19 @@ public class CloudinaryStorageServiceTests
 
     [Fact, UT("UploadImageAsync", 'B', "Có CloudName, ApiKey nhưng thiếu ApiSecret", "stream ảnh", "", "Chưa cấu hình Cloudinary ...", "InvalidOperationException")]
     public async Task UploadImageAsync_02() => await Assert.ThrowsAsync<InvalidOperationException>(() => new CloudinaryStorageService(Cfg.Of(("Cloudinary:CloudName", "c"), ("Cloudinary:ApiKey", "k"))).UploadImageAsync(new MemoryStream(new byte[] { 1 }), "a.png", "x"));
+
+    [Fact, UT("ResolveUrl", 'N', "Đã cấu hình Cloudinary", "Mã ảnh riêng tư auth:kyc/abc.jpg", "Link tải có chữ ký, type=authenticated, hết hạn sau 10 phút")]
+    public void ResolveUrl_private()
+    {
+        var url = new CloudinaryStorageService(Cfg.Of(("Cloudinary:CloudName", "c"), ("Cloudinary:ApiKey", "k"), ("Cloudinary:ApiSecret", "s"))).ResolveUrl("auth:kyc/abc.jpg");
+        var q = System.Web.HttpUtility.ParseQueryString(new Uri(url).Query);
+        Assert.Equal("authenticated", q["type"]); Assert.Equal("kyc/abc", q["public_id"]); Assert.False(string.IsNullOrEmpty(q["signature"]));
+        long expires = long.Parse(q["expires_at"]!);
+        Assert.InRange(expires - DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 590, 600);
+    }
+
+    [Fact, UT("ResolveUrl", 'B', "", "Link công khai cũ https://...", "Trả nguyên link")]
+    public void ResolveUrl_public() => Assert.Equal("https://x.vn/a.jpg", new CloudinaryStorageService(Cfg.Of()).ResolveUrl("https://x.vn/a.jpg"));
 }
 
 /// <summary>Khóa RSA + chứng chỉ tự ký dùng chung cho các test Firebase / FCM.</summary>

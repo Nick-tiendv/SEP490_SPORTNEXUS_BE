@@ -73,10 +73,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return $"{PrivatePrefix}{result.PublicId}.{result.Format}";
         }
 
+        /// <summary>Link xem ảnh riêng tư hết hạn sau khoảng này (link tải có chữ ký qua API Cloudinary, có expires_at)</summary>
+        public static readonly TimeSpan PrivateUrlLifetime = TimeSpan.FromMinutes(10);
+
         public string ResolveUrl(string stored)
         {
             if (string.IsNullOrEmpty(stored) || !stored.StartsWith(PrivatePrefix, StringComparison.Ordinal)) return stored;
-            return Client().Api.UrlImgUp.Type("authenticated").Signed(true).Secure(true).BuildUrl(stored[PrivatePrefix.Length..]);
+            var asset = stored[PrivatePrefix.Length..];
+            int dot = asset.LastIndexOf('.');
+            var (publicId, format) = dot > 0 ? (asset[..dot], asset[(dot + 1)..]) : (asset, "");
+            long expiresAt = DateTimeOffset.UtcNow.Add(PrivateUrlLifetime).ToUnixTimeSeconds();
+            return Client().DownloadPrivate(publicId, attachment: false, format: format, type: "authenticated", expiresAt: expiresAt);
         }
     }
 }

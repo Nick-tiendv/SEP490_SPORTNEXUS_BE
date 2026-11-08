@@ -167,10 +167,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return matches;
         }
 
-        internal record StandingRow(Guid ParticipantId, string Name, int Played, int Won, int Lost, int Points, int Diff, int Scored);
+        internal record StandingRow(Guid ParticipantId, string Name, int Played, int Won, int Drawn, int Lost, int Points, int Diff, int Scored);
 
         /// <summary>
-        /// Bảng xếp hạng vòng bảng: điểm (thắng 3 với bóng đá, 2 với bóng rổ, 1 với môn khác; không có hòa) → đối đầu (nếu 2 bên bằng điểm)
+        /// Bảng xếp hạng vòng bảng: điểm (thắng 3 với bóng đá, 2 với bóng rổ, 1 với môn khác; hòa 1 - chỉ bóng đá) → đối đầu (nếu 2 bên bằng điểm)
         /// → hiệu số ván / bàn → số điểm / bàn ghi được → tên
         /// </summary>
         private async Task<Dictionary<string, List<StandingRow>>> ComputeStandingsAsync(Guid tournamentId)
@@ -201,15 +201,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var result = new Dictionary<string, List<StandingRow>>();
             foreach (var group in matches.GroupBy(m => m.GroupName ?? "A").OrderBy(g => g.Key))
             {
-                var stats = new Dictionary<Guid, (string Name, int P, int W, int L, int Diff, int Scored)>();
+                var stats = new Dictionary<Guid, (string Name, int P, int W, int D, int L, int Diff, int Scored)>();
                 void Ensure(Guid id, TournamentParticipant? p)
                 {
-                    if (!stats.ContainsKey(id)) stats[id] = (p?.Team?.Name ?? p?.User?.FullName ?? "", 0, 0, 0, 0, 0);
+                    if (!stats.ContainsKey(id)) stats[id] = (p?.Team?.Name ?? p?.User?.FullName ?? "", 0, 0, 0, 0, 0, 0);
                 }
                 foreach (var m in group)
                 {
                     Ensure(m.Participant1Id!.Value, m.Participant1); Ensure(m.Participant2Id!.Value, m.Participant2);
-                    if (m.Status != "FINISHED" || m.WinnerId == null) continue;
+                    if (m.Status != "FINISHED") continue;
                     var periods = m.Scores.Where(s => s.SetNumber != SportScoringRules.TiebreakSetNumber).ToList();
                     int a, b, ptsA = periods.Sum(s => s.ScoreP1), ptsB = periods.Sum(s => s.ScoreP2);
                     if (rules.Mode == SportScoringRules.ScoringMode.Sets) { a = periods.Count(s => s.ScoreP1 > s.ScoreP2); b = periods.Count(s => s.ScoreP2 > s.ScoreP1); }
@@ -217,12 +217,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     foreach (var (id, mine, theirs, scored) in new[] { (m.Participant1Id.Value, a, b, ptsA), (m.Participant2Id.Value, b, a, ptsB) })
                     {
                         var s = stats[id];
-                        bool won = m.WinnerId == id;
-                        stats[id] = (s.Name, s.P + 1, s.W + (won ? 1 : 0), s.L + (won ? 0 : 1), s.Diff + mine - theirs, s.Scored + scored);
+                        bool won = m.WinnerId == id, drawn = m.WinnerId == null;
+                        stats[id] = (s.Name, s.P + 1, s.W + (won ? 1 : 0), s.D + (drawn ? 1 : 0), s.L + (won || drawn ? 0 : 1), s.Diff + mine - theirs, s.Scored + scored);
                     }
                 }
 
-                var rows = stats.Select(kv => new StandingRow(kv.Key, kv.Value.Name, kv.Value.P, kv.Value.W, kv.Value.L, kv.Value.W * winPoints, kv.Value.Diff, kv.Value.Scored)).ToList();
+                var rows = stats.Select(kv => new StandingRow(kv.Key, kv.Value.Name, kv.Value.P, kv.Value.W, kv.Value.D, kv.Value.L, kv.Value.W * winPoints + kv.Value.D, kv.Value.Diff, kv.Value.Scored)).ToList();
                 var ordered = new List<StandingRow>();
                 foreach (var bucket in rows.GroupBy(r => r.Points).OrderByDescending(g => g.Key))
                 {
@@ -287,7 +287,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var data = standings.Select(g => new
             {
                 group = g.Key,
-                rows = g.Value.Select((r, i) => new { rank = i + 1, r.ParticipantId, r.Name, r.Played, r.Won, r.Lost, r.Points, r.Diff, r.Scored })
+                rows = g.Value.Select((r, i) => new { rank = i + 1, r.ParticipantId, r.Name, r.Played, r.Won, r.Drawn, r.Lost, r.Points, r.Diff, r.Scored })
             }).ToList();
             return new ApiResponse<object?> { StatusCode = 200, Message = data.Count == 0 ? "Giải không có vòng bảng" : "Success", Data = data };
         }
