@@ -33,6 +33,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var accounts = await _context.Accounts
                 .Include(a => a.Role)
+                .Where(a => !a.IsDeleted)
                 .Select(a => new AccountReponse
                 {
                     Id = a.Id,

@@ -49,9 +49,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             bool InFreeTime(DateTimeOffset start, DateTimeOffset end)
             {
                 if (free.Count == 0) return true;
-                var s = VietnamTime.ToVietnam(start); var e = VietnamTime.ToVietnam(end);
-                var st = TimeOnly.FromTimeSpan(s.TimeOfDay); var et = e.Date > s.Date ? TimeOnly.MaxValue : TimeOnly.FromTimeSpan(e.TimeOfDay);
-                return free.Any(f => f.DayOfWeek == (int)s.DayOfWeek && f.StartTime <= st && et <= f.EndTime);
+                return free.Any(f => LfgMatchScore.FitsFreeTime(start, end, f.DayOfWeek, f.StartTime, f.EndTime));
             }
             double? Distance(double? lat, double? lng) => lat.HasValue && lng.HasValue && pref?.Latitude != null && pref.Longitude != null
                 ? LfgMatchScore.DistanceKm(pref.Latitude.Value, pref.Longitude.Value, lat.Value, lng.Value) : null;

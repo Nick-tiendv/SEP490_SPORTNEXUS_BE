@@ -561,6 +561,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     EntryFee = p.Tournament.EntryFee
                 })
                 .ToListAsync();
+            // Đội đăng ký 1 bảng có 1 dòng cho mỗi thành viên: chỉ trả 1 dòng / bảng đấu
+            items = items.GroupBy(i => i.TournamentId).Select(g => g.First()).ToList();
 
             return new ApiResponse<IEnumerable<TeamTournamentHistoryResponse>>
             {

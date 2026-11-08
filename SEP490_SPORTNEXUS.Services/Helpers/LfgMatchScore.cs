@@ -36,10 +36,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
 
             // Khung giờ rảnh (giờ Việt Nam)
             var start = VietnamTime.ToVietnam(card.Start);
-            var end = VietnamTime.ToVietnam(card.End);
-            var startTime = TimeOnly.FromTimeSpan(start.TimeOfDay);
-            var endTime = end.Date > start.Date ? TimeOnly.MaxValue : TimeOnly.FromTimeSpan(end.TimeOfDay);
-            if (player.FreeTimes.Any(f => f.Day == (int)start.DayOfWeek && f.Start <= startTime && endTime <= f.End))
+            if (player.FreeTimes.Any(f => FitsFreeTime(card.Start, card.End, f.Day, f.Start, f.End)))
             { score += 25; reasons.Add($"Đúng khung giờ bạn rảnh ({DayNames[(int)start.DayOfWeek]} {start:HH:mm})"); }
 
             // Khoảng cách tới khu vực hay chơi
@@ -68,6 +65,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             if (player.FacilitiesPlayed.Contains(card.FacilityId)) { score += 5; reasons.Add("Sân bạn từng chơi"); }
 
             return (Math.Min(score, 100), reasons);
+        }
+
+        /// <summary>
+        /// Ca (giờ UTC) nằm trọn trong khung rảnh (thứ + giờ Việt Nam). Ca kết thúc sang ngày hôm sau (vd 23:00 - 00:00) thì khung rảnh
+        /// phải kéo tới cuối ngày (từ 23:59; Postgres lưu giờ tới micro giây nên 23:59:59.9999999 bị làm tròn)
+        /// </summary>
+        public static bool FitsFreeTime(DateTimeOffset startUtc, DateTimeOffset endUtc, int day, TimeOnly freeStart, TimeOnly freeEnd)
+        {
+            var s = VietnamTime.ToVietnam(startUtc); var e = VietnamTime.ToVietnam(endUtc);
+            if ((int)s.DayOfWeek != day || freeStart > TimeOnly.FromTimeSpan(s.TimeOfDay)) return false;
+            return e.Date > s.Date ? freeEnd >= new TimeOnly(23, 59) : TimeOnly.FromTimeSpan(e.TimeOfDay) <= freeEnd;
         }
 
         public static double DistanceKm(double lat1, double lng1, double lat2, double lng2)

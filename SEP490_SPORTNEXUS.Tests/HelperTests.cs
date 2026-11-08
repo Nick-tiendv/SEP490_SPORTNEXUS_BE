@@ -524,3 +524,18 @@ public class LfgMatchScoreTests
     [Fact, UT("DistanceKm", 'N', "", "Hai điểm cách nhau 0.01 độ kinh tuyến ở vĩ độ 21", "≈ 1.04 km")]
     public void DistanceKm_01() { Assert.Equal(1.04, LfgMatchScore.DistanceKm(21.03, 105.85, 21.03, 105.86), 1); }
 }
+
+public class LfgFreeTimeTests
+{
+    // 16:00 UTC = 23:00 giờ Việt Nam
+    static readonly DateTimeOffset Start = new(2026, 11, 11, 16, 0, 0, TimeSpan.Zero);
+
+    [Fact, UT("FitsFreeTime", 'B', "Rảnh cả ngày thứ 4 (giờ kết thúc lưu trong Postgres là 23:59:59.999999)", "Ca thứ 4 23:00 - 00:00", "true")]
+    public void FitsFreeTime_midnight() => Assert.True(LfgMatchScore.FitsFreeTime(Start, Start.AddHours(1), 3, new TimeOnly(0, 0), new TimeOnly(23, 59, 59, 999, 999)));
+
+    [Fact, UT("FitsFreeTime", 'A', "Rảnh thứ 4 tới 22:00", "Ca thứ 4 23:00 - 00:00", "false")]
+    public void FitsFreeTime_tooLate() => Assert.False(LfgMatchScore.FitsFreeTime(Start, Start.AddHours(1), 3, new TimeOnly(0, 0), new TimeOnly(22, 0)));
+
+    [Fact, UT("FitsFreeTime", 'N', "Rảnh thứ 4 18:00 - 23:30", "Ca thứ 4 22:00 - 23:00", "true")]
+    public void FitsFreeTime_01() => Assert.True(LfgMatchScore.FitsFreeTime(Start.AddHours(-1), Start, 3, new TimeOnly(18, 0), new TimeOnly(23, 30)));
+}
