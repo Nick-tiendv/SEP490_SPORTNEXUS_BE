@@ -155,6 +155,7 @@ public static class TestHost
         s.AddScoped<ITournamentCourtService, TournamentCourtService>();
         s.AddScoped<ITeamService, TeamService>();
         s.AddScoped<IRatingService, RatingService>();
+        s.AddScoped<IRecommendationService, RecommendationService>();
         s.AddScoped<IAdminTeamService, AdminTeamService>();
         s.AddScoped<ICheckInService, CheckInService>();
         s.AddScoped<IFairPlayService, FairPlayService>();

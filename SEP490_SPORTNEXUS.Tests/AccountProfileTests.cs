@@ -475,3 +475,54 @@ public static class ScopeExt
         return Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<T>(sp);
     }
 }
+
+public class RecommendationServiceTests(DbFixture fx) : TestBase(fx)
+{
+    IRecommendationService S => Svc<IRecommendationService>();
+
+    async Task<Account> Player(Guid sport, string level, int? freeDay)
+    {
+        var u = await User();
+        await using var db = Db();
+        db.Add(new UserSportProfile { Id = Guid.NewGuid(), UserId = u.Id, SportCategoryId = sport, SkillLevel = level });
+        if (freeDay.HasValue) db.Add(new UserAvailability { Id = Guid.NewGuid(), UserId = u.Id, DayOfWeek = freeDay.Value, StartTime = new TimeOnly(0, 0), EndTime = TimeOnly.MaxValue });
+        await db.SaveChangesAsync();
+        return u;
+    }
+
+    static int VnDay(DateTimeOffset t) => (int)SEP490_SPORTNEXUS_BE.Services.Helpers.VietnamTime.ToVietnam(t).DayOfWeek;
+
+    [Fact, UT("GetCourtSuggestionsAsync", 'N', "Ca trống sau 30 giờ đúng môn, người chơi rảnh cả ngày hôm đó", "userId", "200 + cơ sở đó với ca gợi ý")]
+    public async Task GetCourtSuggestionsAsync_01()
+    {
+        var (_, f, c, _) = await Venue(); var sl = await Slot(c, Hour(30));
+        var u = await Player(c.CategoryId, "BEGINNER", VnDay(sl.StartTime));
+        var r = await S.GetCourtSuggestionsAsync(u.Id); Is(r, 200);
+        Assert.Contains(r.Data!, x => x.FacilityId == f.Id && x.CourtSlotId == sl.Id);
+    }
+
+    [Fact, UT("GetCourtSuggestionsAsync", 'B', "Ca trống sau 30 giờ nhưng người chơi chỉ rảnh ngày khác", "userId", "200 + không có ca đó")]
+    public async Task GetCourtSuggestionsAsync_02()
+    {
+        var (_, _, c, _) = await Venue(); var sl = await Slot(c, Hour(30));
+        var u = await Player(c.CategoryId, "BEGINNER", (VnDay(sl.StartTime) + 3) % 7);
+        var r = await S.GetCourtSuggestionsAsync(u.Id); Is(r, 200); Assert.DoesNotContain(r.Data!, x => x.CourtSlotId == sl.Id);
+    }
+
+    [Fact, UT("GetTournamentSuggestionsAsync", 'N', "Có giải ao làng và giải bán chuyên (Elo ≥ 1200) cùng môn; người chơi BEGINNER (Elo 1000)", "userId", "200; chỉ gợi ý giải ao làng")]
+    public async Task GetTournamentSuggestionsAsync_01()
+    {
+        var o = await Owner(); var f = await Facility(o); var sp = await Sport();
+        async Task<string> Create(string tier)
+        {
+            var name = Uniq("Giải ");
+            Is(await Svc<ITournamentService>().CreateTournamentAsync(o.Id, new() { FacilityId = f.Id, CategoryId = sp.Id, Name = name, StartDate = Now.AddDays(7), Tier = tier, MinRatedMatches = 0,
+                Children = { new() { Name = "Bảng A", CategoryType = SEP490_SPORTNEXUS_BE.Repositories.Enums.TournamentCategoryType.SINGLES, MaxParticipants = 4 } } }), 201);
+            return name;
+        }
+        var amateur = await Create("AMATEUR"); var semi = await Create("SEMI_PRO");
+        var u = await Player(sp.Id, "BEGINNER", null);
+        var r = await S.GetTournamentSuggestionsAsync(u.Id); Is(r, 200);
+        Assert.Contains(r.Data!, t => t.Name == amateur); Assert.DoesNotContain(r.Data!, t => t.Name == semi);
+    }
+}
