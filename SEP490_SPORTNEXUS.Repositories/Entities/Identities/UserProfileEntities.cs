@@ -77,9 +77,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         /// <summary>Họ tên đúng như trên CCCD</summary>
         [Required, MaxLength(100)]
         public string FullName { get; set; } = null!;
-        /// <summary>Số CCCD (12 chữ số)</summary>
-        [Required, MaxLength(20)]
+        /// <summary>Số CCCD (12 chữ số), lưu đã mã hóa (PiiProtector); hồ sơ cũ có thể còn dạng thường</summary>
+        [Required, MaxLength(200)]
         public string IdNumber { get; set; } = null!;
+        /// <summary>HMAC của số CCCD để kiểm tra trùng mà không giải mã</summary>
+        [MaxLength(64)]
+        public string? IdNumberHash { get; set; }
         public DateTime DateOfBirth { get; set; }
         [MaxLength(300)]
         public string? Address { get; set; }

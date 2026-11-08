@@ -10,5 +10,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         /// squareCrop = true: cắt vuông 512x512 (avatar, logo); false: giữ tỉ lệ, thu nhỏ tối đa 1600px (ảnh bài viết)
         /// </summary>
         Task<string> UploadImageAsync(Stream stream, string fileName, string folder, string? publicId = null, bool squareCrop = true);
+
+        /// <summary>
+        /// Upload ảnh riêng tư (giấy tờ eKYC): không có link công khai. Trả về mã lưu dạng "auth:{publicId}",
+        /// dùng ResolveUrl để lấy link có chữ ký khi cần xem
+        /// </summary>
+        Task<string> UploadPrivateImageAsync(Stream stream, string fileName, string folder);
+
+        /// <summary>Link xem ảnh: mã "auth:..." thành link có chữ ký; link công khai (dữ liệu cũ) trả nguyên</summary>
+        string ResolveUrl(string stored);
     }
 }

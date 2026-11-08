@@ -188,6 +188,32 @@ public class UserProfileServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("SubmitVerificationAsync", 'N', "Chủ sân chưa nộp hồ sơ", "Họ tên, CCCD 12 số, ngày sinh đủ 18 tuổi, 3 ảnh", "201, trạng thái PENDING", "Đã gửi hồ sơ xác minh, vui lòng chờ Quản trị viên duyệt")]
     public async Task SubmitVerificationAsync_01() { var o = await Owner(verified: false); var r = await S.SubmitVerificationAsync(o.Id, Kyc()); Is(r, 201); Assert.Equal("PENDING", r.Data!.Status); }
 
+    [Fact, UT("SubmitVerificationAsync", 'N', "Chủ sân upload ảnh CCCD (ảnh riêng tư) rồi nộp hồ sơ", "CCCD 012345678901", "Số CCCD lưu đã mã hóa + hash; Admin xem chi tiết thấy đủ số, link ảnh có chữ ký, mỗi lần xem ghi AuditLogs")]
+    public async Task SubmitVerificationAsync_encrypted()
+    {
+        var o = await Owner(verified: false); var a = await User("Admin");
+        var img = (await S.UploadVerificationImageAsync(o.Id, new MemoryStream(new byte[2048]), "id.jpg", "image/jpeg", 2048)).Data!.Url;
+        Assert.StartsWith("auth:", img);
+        var req = Kyc("012345678901"); req.IdFrontImageUrl = img; req.IdBackImageUrl = img; req.SelfieImageUrl = img;
+        var r = await S.SubmitVerificationAsync(o.Id, req); Is(r, 201);
+        await using (var db = Db())
+        {
+            var v = await db.OwnerVerifications.FindAsync(r.Data!.Id);
+            Assert.StartsWith("enc:v1:", v!.IdNumber); Assert.NotNull(v.IdNumberHash); Assert.DoesNotContain("012345678901", v.IdNumber);
+        }
+        var d = await S.GetVerificationDetailAsync(r.Data!.Id, a.Id); Is(d, 200);
+        Assert.Equal("012345678901", d.Data!.IdNumber); Assert.Contains("/authenticated/", d.Data.IdFrontImageUrl);
+        await using var db2 = Db(); Assert.True(await db2.AuditLogs.AnyAsync(x => x.UserId == a.Id && x.Action == "VIEW_KYC"));
+    }
+
+    [Fact, UT("SubmitVerificationAsync", 'A', "CCCD 012345678902 đã được duyệt (lưu mã hóa) cho tài khoản khác", "Nộp hồ sơ cùng số CCCD", "409 (tìm trùng bằng hash)")]
+    public async Task SubmitVerificationAsync_duplicateEncrypted()
+    {
+        var o1 = await Owner(verified: false); var r = await S.SubmitVerificationAsync(o1.Id, Kyc("012345678902")); Is(r, 201);
+        Is(await S.ReviewVerificationAsync((await User("Admin")).Id, r.Data!.Id, true, null), 200);
+        Is(await S.SubmitVerificationAsync((await Owner(verified: false)).Id, Kyc("012345678902")), 409);
+    }
+
     [Fact, UT("SubmitVerificationAsync", 'N', "Hồ sơ trước bị từ chối", "Nộp lại hồ sơ hợp lệ", "201", "Đã gửi hồ sơ xác minh, vui lòng chờ Quản trị viên duyệt")]
     public async Task SubmitVerificationAsync_02() { var o = await Owner(verified: false); await Verify(o, "REJECTED"); Is(await S.SubmitVerificationAsync(o.Id, Kyc()), 201); }
 

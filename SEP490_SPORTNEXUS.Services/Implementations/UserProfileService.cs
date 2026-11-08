@@ -1,3 +1,4 @@
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
@@ -33,9 +34,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly IFileStorageService _fileStorage;
         private readonly INotificationService _notificationService;
         private readonly ILogger<UserProfileService> _logger;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
 
-        public UserProfileService(ApplicationDbContext context, IFileStorageService fileStorage, INotificationService notificationService, ILogger<UserProfileService> logger)
+        public UserProfileService(ApplicationDbContext context, IFileStorageService fileStorage, INotificationService notificationService, ILogger<UserProfileService> logger,
+            Microsoft.Extensions.Configuration.IConfiguration configuration)
         {
+            _configuration = configuration;
             _context = context;
             _fileStorage = fileStorage;
             _notificationService = notificationService;
@@ -243,7 +247,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!AllowedImageTypes.Contains(contentType ?? "")) return Fail<UploadImageResponse?>(400, "Chỉ hỗ trợ ảnh JPG, PNG hoặc WEBP");
             try
             {
-                var url = await _fileStorage.UploadImageAsync(stream, fileName, $"sportnexus/kyc/{userId}", squareCrop: false);
+                // Giấy tờ eKYC: ảnh riêng tư, không có link công khai
+                var url = await _fileStorage.UploadPrivateImageAsync(stream, fileName, $"sportnexus/kyc/{userId}");
                 return new() { StatusCode = 201, Message = "Tải ảnh lên thành công", Data = new UploadImageResponse { Url = url } };
             }
             catch (Exception ex)
@@ -264,19 +269,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.DateOfBirth == default || age < 18 || age > 100) return Fail<OwnerVerificationResponse?>(400, "Chủ sân phải từ 18 tuổi trở lên");
             if (request.Address != null && request.Address.Length > 300) return Fail<OwnerVerificationResponse?>(400, "Địa chỉ tối đa 300 ký tự");
             foreach (var (url, label) in new[] { (request.IdFrontImageUrl, "ảnh mặt trước CCCD"), (request.IdBackImageUrl, "ảnh mặt sau CCCD"), (request.SelfieImageUrl, "ảnh chân dung cầm CCCD") })
-                if (!IsHttpUrl(url)) return Fail<OwnerVerificationResponse?>(400, $"Vui lòng tải lên {label}");
-            if (!string.IsNullOrWhiteSpace(request.BusinessLicenseUrl) && !IsHttpUrl(request.BusinessLicenseUrl))
+                if (!IsImageRef(url)) return Fail<OwnerVerificationResponse?>(400, $"Vui lòng tải lên {label}");
+            if (!string.IsNullOrWhiteSpace(request.BusinessLicenseUrl) && !IsImageRef(request.BusinessLicenseUrl))
                 return Fail<OwnerVerificationResponse?>(400, "Link giấy phép kinh doanh không hợp lệ");
 
             var status = await GetVerificationStatusAsync(userId);
             if (status == Pending) return Fail<OwnerVerificationResponse?>(400, "Hồ sơ của bạn đang chờ Quản trị viên duyệt");
             if (status == Approved) return Fail<OwnerVerificationResponse?>(400, "Tài khoản đã được xác minh");
-            if (await _context.OwnerVerifications.AnyAsync(v => v.IdNumber == idNumber && v.UserId != userId && v.Status == Approved && !v.IsDeleted))
+            var idHash = PiiProtector.Hash(idNumber, _configuration);
+            if (await _context.OwnerVerifications.AnyAsync(v => (v.IdNumberHash == idHash || v.IdNumber == idNumber) && v.UserId != userId && v.Status == Approved && !v.IsDeleted))
                 return Fail<OwnerVerificationResponse?>(409, "Số CCCD này đã được dùng để xác minh tài khoản khác");
 
             var v = new OwnerVerification
             {
-                Id = Guid.NewGuid(), UserId = userId, FullName = fullName.ToUpperInvariant(), IdNumber = idNumber, DateOfBirth = DateTime.SpecifyKind(request.DateOfBirth.Date, DateTimeKind.Utc),
+                Id = Guid.NewGuid(), UserId = userId, FullName = fullName.ToUpperInvariant(), IdNumber = PiiProtector.Encrypt(idNumber, _configuration), IdNumberHash = idHash, DateOfBirth = DateTime.SpecifyKind(request.DateOfBirth.Date, DateTimeKind.Utc),
                 Address = string.IsNullOrWhiteSpace(request.Address) ? null : request.Address.Trim(),
                 IdFrontImageUrl = request.IdFrontImageUrl!.Trim(), IdBackImageUrl = request.IdBackImageUrl!.Trim(), SelfieImageUrl = request.SelfieImageUrl!.Trim(),
                 BusinessLicenseUrl = string.IsNullOrWhiteSpace(request.BusinessLicenseUrl) ? null : request.BusinessLicenseUrl.Trim(),
@@ -325,12 +331,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        public async Task<ApiResponse<OwnerVerificationResponse?>> GetVerificationDetailAsync(Guid id)
+        /// <summary>Chi tiết hồ sơ (đủ số CCCD, link ảnh có chữ ký); mỗi lần Admin mở được ghi AuditLogs</summary>
+        public async Task<ApiResponse<OwnerVerificationResponse?>> GetVerificationDetailAsync(Guid id, Guid? viewerId = null)
         {
             var row = await _context.OwnerVerifications.AsNoTracking().Where(v => v.Id == id && !v.IsDeleted)
                 .Select(v => new { V = v, v.User.FullName, v.User.Email, v.User.Phone }).FirstOrDefaultAsync();
             if (row == null) return Fail<OwnerVerificationResponse?>(404, "Không tìm thấy hồ sơ xác minh");
             var m = Map(row.V, row.FullName, maskId: false);
+            if (viewerId.HasValue)
+            {
+                _context.AuditLogs.Add(new Repositories.Entities.System.AuditLog
+                {
+                    Id = Guid.NewGuid(), UserId = viewerId, Action = "VIEW_KYC", TableName = "OwnerVerifications",
+                    NewValues = System.Text.Json.JsonSerializer.Serialize(new { VerificationId = id, row.V.UserId })
+                });
+                await _context.SaveChangesAsync();
+            }
             m.AccountEmail = row.Email;
             m.AccountPhone = row.Phone;
             return new() { StatusCode = 200, Message = "Success", Data = m };
@@ -344,7 +360,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var v = await _context.OwnerVerifications.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
             if (v == null) return Fail<OwnerVerificationResponse?>(404, "Không tìm thấy hồ sơ xác minh");
             if (v.Status != Pending) return Fail<OwnerVerificationResponse?>(400, "Hồ sơ đã được xử lý trước đó");
-            if (approve && await _context.OwnerVerifications.AnyAsync(x => x.IdNumber == v.IdNumber && x.UserId != v.UserId && x.Status == Approved && !x.IsDeleted))
+            var plainId = PiiProtector.Decrypt(v.IdNumber, _configuration);
+            var vHash = v.IdNumberHash ?? PiiProtector.Hash(plainId, _configuration);
+            if (approve && await _context.OwnerVerifications.AnyAsync(x => (x.IdNumberHash == vHash || x.IdNumber == plainId) && x.UserId != v.UserId && x.Status == Approved && !x.IsDeleted))
                 return Fail<OwnerVerificationResponse?>(409, "Số CCCD này đã được dùng để xác minh tài khoản khác");
 
             v.Status = approve ? Approved : Rejected;
@@ -368,16 +386,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new() { StatusCode = 200, Message = approve ? "Đã duyệt hồ sơ" : "Đã từ chối hồ sơ", Data = Map(v, null, maskId: false) };
         }
 
-        private static OwnerVerificationResponse Map(OwnerVerification v, string? accountName, bool maskId) => new()
+        private OwnerVerificationResponse Map(OwnerVerification v, string? accountName, bool maskId)
         {
-            Id = v.Id, UserId = v.UserId, AccountName = accountName, FullName = v.FullName,
-            // Danh sách chỉ hiện 4 số cuối CCCD; chi tiết mới hiện đủ
-            IdNumber = maskId ? new string('*', Math.Max(0, v.IdNumber.Length - 4)) + v.IdNumber[^4..] : v.IdNumber,
-            DateOfBirth = v.DateOfBirth, Address = v.Address,
-            IdFrontImageUrl = maskId ? null : v.IdFrontImageUrl, IdBackImageUrl = maskId ? null : v.IdBackImageUrl,
-            SelfieImageUrl = maskId ? null : v.SelfieImageUrl, BusinessLicenseUrl = maskId ? null : v.BusinessLicenseUrl,
-            Status = v.Status, RejectReason = v.RejectReason, ReviewedAt = v.ReviewedAt, CreatedAt = v.CreatedAt
-        };
+            var idNumber = PiiProtector.Decrypt(v.IdNumber, _configuration);
+            string? Url(string? stored) => maskId || stored == null ? null : _fileStorage.ResolveUrl(stored);
+            return new()
+            {
+                Id = v.Id, UserId = v.UserId, AccountName = accountName, FullName = v.FullName,
+                // Danh sách chỉ hiện 4 số cuối CCCD; chi tiết mới hiện đủ
+                IdNumber = maskId ? new string('*', Math.Max(0, idNumber.Length - 4)) + idNumber[^4..] : idNumber,
+                DateOfBirth = v.DateOfBirth, Address = v.Address,
+                IdFrontImageUrl = Url(v.IdFrontImageUrl), IdBackImageUrl = Url(v.IdBackImageUrl),
+                SelfieImageUrl = Url(v.SelfieImageUrl), BusinessLicenseUrl = Url(v.BusinessLicenseUrl),
+                Status = v.Status, RejectReason = v.RejectReason, ReviewedAt = v.ReviewedAt, CreatedAt = v.CreatedAt
+            };
+        }
+
+        /// <summary>Ảnh giấy tờ: mã ảnh riêng tư "auth:..." (upload qua API) hoặc link http(s)</summary>
+        private static bool IsImageRef(string? url) =>
+            (url?.Trim().StartsWith("auth:", StringComparison.Ordinal) == true && url.Length <= 1000) || IsHttpUrl(url);
 
         private static bool IsHttpUrl(string? url) =>
             !string.IsNullOrWhiteSpace(url) && url.Length <= 1000 && Uri.TryCreate(url.Trim(), UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp);

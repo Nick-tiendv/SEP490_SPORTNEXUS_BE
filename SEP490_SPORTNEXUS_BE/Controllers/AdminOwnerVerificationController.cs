@@ -29,7 +29,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpGet("{id:guid}")]
         public async Task<IActionResult> GetDetail(Guid id)
         {
-            var res = await _service.GetVerificationDetailAsync(id);
+            Guid.TryParse(User.FindFirstValue(System.Security.Claims.ClaimTypes.NameIdentifier), out var adminId);
+            var res = await _service.GetVerificationDetailAsync(id, adminId == Guid.Empty ? null : adminId);
             return StatusCode(res.StatusCode, res);
         }
 

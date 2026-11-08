@@ -218,6 +218,13 @@ public sealed class FakeStorage : IFileStorageService
         Interlocked.Increment(ref Uploads);
         return Task.FromResult($"https://res.cloudinary.com/ut/{folder}/{Guid.NewGuid():N}.jpg");
     }
+    public Task<string> UploadPrivateImageAsync(Stream stream, string fileName, string folder)
+    {
+        if (Fail) throw new InvalidOperationException("Cloudinary unavailable");
+        Interlocked.Increment(ref Uploads);
+        return Task.FromResult($"auth:{folder}/{Guid.NewGuid():N}.jpg");
+    }
+    public string ResolveUrl(string stored) => stored.StartsWith("auth:") ? $"https://res.cloudinary.com/ut/image/authenticated/s--sig--/{stored[5..]}" : stored;
 }
 
 public sealed class FakeEmail : IEmailSender
