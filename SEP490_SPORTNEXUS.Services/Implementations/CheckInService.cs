@@ -90,12 +90,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         _context.Bookings.Update(bp.Booking);
                     }
 
-                    _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, BookingParticipantId = bp.Id });
+                    _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, BookingParticipantId = bp.Id, ScannedById = ownerId });
                     var hostCard = await _context.LfgCards.AsNoTracking().Where(c => c.BookingId == bp.BookingId && c.HostId == bp.UserId && c.Status != Repositories.Enums.LfgCardStatus.CANCELLED && !c.IsDeleted)
                         .Select(c => new { c.Id, c.SideSize }).FirstOrDefaultAsync();
                     var hostLateNote = hostCard == null ? "" : await PenalizeLateAsync(bp.UserId, hostCard.Id, hostCard.SideSize, null, bp.Booking.CourtSlot.StartTime);
                     await _context.SaveChangesAsync(); await tx.CommitAsync();
-                    return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in Booking thành công!" + hostLateNote };
+                    return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in Booking thành công!" + hostLateNote, Data = await TicketHolderAsync(bp.UserId, "BOOKING") };
                 }
 
                 // 2. Check LfgParticipants
@@ -118,24 +118,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Vé LFG này không thuộc cụm sân hiện tại!" };
 
                     if (lp.IsCheckedIn) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
-                    // Check-in kèo chuyển tiền tạm giữ cho chủ kèo nên chỉ cho phép khi đã gần giờ chơi
+                    // Check-in kèo gắn tiền tạm giữ vào đơn sân nên chỉ cho phép khi đã gần giờ chơi
                     var lfgTimeError = CheckTimeWindow(lp.LfgCard.Booking.CourtSlot.StartTime, lp.LfgCard.Booking.CourtSlot.EndTime);
                     if (lfgTimeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = lfgTimeError };
                     if (await IsSessionEndedAsync(_context, lp.LfgCard.BookingId)) return new ApiResponse<object?> { StatusCode = 400, Message = SessionEndedMessage };
                     lp.IsCheckedIn = true;
                     _context.LfgParticipants.Update(lp);
-                    _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, LfgParticipantId = lp.Id });
+                    _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, LfgParticipantId = lp.Id, ScannedById = ownerId });
                     var lateNote = await PenalizeLateAsync(lp.UserId!.Value, lp.LfgCardId, lp.LfgCard.SideSize, lp.InvitedById, lp.LfgCard.Booking.CourtSlot.StartTime);
 
-                    // Người chơi đã có mặt -> chuyển tiền đang tạm giữ cho chủ kèo
+                    // Người chơi đã có mặt -> tiền đang tạm giữ thành phần góp tiền sân của người chơi (chủ kèo được hoàn phần đó)
                     bool released = await LfgEscrowHelper.ReleaseAsync(_context, _walletRepo, _logger, lp, lp.LfgCard);
                     await _context.SaveChangesAsync(); await tx.CommitAsync();
                     return new ApiResponse<object?>
                     {
                         StatusCode = 200,
                         Message = (released && lp.AmountPaid > 0
-                            ? $"Check-in LFG thành công! Đã chuyển {lp.AmountPaid:N0}đ tạm giữ cho chủ kèo."
-                            : "Check-in LFG thành công!") + lateNote
+                            ? $"Check-in LFG thành công! {lp.AmountPaid:N0}đ tạm giữ đã được tính vào tiền sân."
+                            : "Check-in LFG thành công!") + lateNote,
+                        Data = await TicketHolderAsync(lp.UserId, "LFG")
                     };
                 }
 
@@ -145,12 +146,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     if (tp.Tournament.FacilityId != facilityId)
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Vé giải đấu này không thuộc cụm sân hiện tại!" };
                     if (tp.IsCheckedIn || tp.PaymentStatus == Repositories.Enums.PaymentStatus.CHECKED_IN) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
+                    // Đã xếp lịch trận: chỉ mở check-in từ 45 phút trước trận sắp tới của đấu thủ / đội
+                    var sideIds = await _context.TournamentParticipants.Where(x => x.TournamentId == tp.TournamentId && !x.IsDeleted
+                        && (x.Id == tp.Id || (tp.TeamId != null && x.TeamId == tp.TeamId))).Select(x => x.Id).ToListAsync();
+                    var nextStart = await _context.BracketMatches.Where(m => m.TournamentId == tp.TournamentId && !m.IsDeleted && m.Status != "FINISHED" && m.CourtSlot != null
+                            && ((m.Participant1Id != null && sideIds.Contains(m.Participant1Id.Value)) || (m.Participant2Id != null && sideIds.Contains(m.Participant2Id.Value))))
+                        .OrderBy(m => m.CourtSlot!.StartTime).Select(m => (DateTimeOffset?)m.CourtSlot!.StartTime).FirstOrDefaultAsync();
+                    if (nextStart.HasValue && DateTimeOffset.UtcNow < nextStart.Value.AddMinutes(-45))
+                        return new ApiResponse<object?> { StatusCode = 400, Message = $"Chưa tới giờ check-in: mở từ 45 phút trước trận ({VietnamTime.Format(nextStart.Value)})." };
                     tp.IsCheckedIn = true;
                     tp.PaymentStatus = Repositories.Enums.PaymentStatus.CHECKED_IN;
                     _context.TournamentParticipants.Update(tp);
-                    _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, TournamentParticipantId = tp.Id });
+                    _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, TournamentParticipantId = tp.Id, ScannedById = ownerId });
                     await _context.SaveChangesAsync(); await tx.CommitAsync();
-                    return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in Giải đấu thành công!" };
+                    return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in Giải đấu thành công!", Data = await TicketHolderAsync(tp.UserId, "TOURNAMENT") };
                 }
 
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy mã QR hợp lệ." };
@@ -212,6 +221,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// eliminatedId = đấu thủ bị loại ở trận này (null = giải kết thúc / bị hủy: check-out mọi lượt còn mở).
         /// Khi sửa tỉ số làm đổi đội thắng, lượt của đội nay thắng (đã bị check-out ở lần nhập trước) được mở lại
         /// </summary>
+        /// <summary>Chủ vé để người quét đối chiếu đúng người: họ tên, ảnh đại diện, loại vé</summary>
+        private async Task<object?> TicketHolderAsync(Guid? userId, string ticketType)
+        {
+            if (!userId.HasValue) return new { ticketType };
+            var u = await _context.Accounts.AsNoTracking().Where(a => a.Id == userId.Value).Select(a => new { a.FullName, a.AvatarUrl }).FirstOrDefaultAsync();
+            return new { ticketType, userId, fullName = u?.FullName, avatarUrl = u?.AvatarUrl };
+        }
+
         internal static async Task CheckOutTournamentAsync(ApplicationDbContext context, Guid tournamentId, Guid? eliminatedId, Guid? winnerId, DateTimeOffset now)
         {
             var logs = await context.CheckInLogs

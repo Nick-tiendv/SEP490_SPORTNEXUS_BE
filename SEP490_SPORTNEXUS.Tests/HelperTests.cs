@@ -398,8 +398,8 @@ public class SportTeamFormatsTests
     [Fact, UT("AllowedTeamSizes", 'N', "", "rule = FOOTBALL", "[5, 7, 11]")]
     public void AllowedTeamSizes_01() { Assert.Equal(new[] { 5, 7, 11 }, SportTeamFormats.AllowedTeamSizes("FOOTBALL", "Bóng đá")); }
 
-    [Fact, UT("AllowedTeamSizes", 'N', "", "rule = BADMINTON", "null (không giới hạn thể thức)")]
-    public void AllowedTeamSizes_02() { Assert.Null(SportTeamFormats.AllowedTeamSizes("BADMINTON", "Cầu lông")); }
+    [Fact, UT("AllowedTeamSizes", 'N', "", "rule = BADMINTON", "[1, 2] (đơn / đôi)")]
+    public void AllowedTeamSizes_02() { Assert.Equal(new[] { 1, 2 }, SportTeamFormats.AllowedTeamSizes("BADMINTON", "Cầu lông")); }
 
     [Fact, UT("Validate", 'N', "", "teamSize = 7, Bóng đá", "null (hợp lệ)")]
     public void Validate_01() { Assert.Null(SportTeamFormats.Validate(7, "FOOTBALL", "Bóng đá")); }
@@ -410,14 +410,17 @@ public class SportTeamFormatsTests
     [Fact, UT("Validate", 'N', "", "teamSize = 3, Bóng rổ", "null (hợp lệ)")]
     public void Validate_03() { Assert.Null(SportTeamFormats.Validate(3, "BASKETBALL", "Bóng rổ")); }
 
-    [Fact, UT("Validate", 'B', "", "teamSize = 15, Cầu lông", "null (hợp lệ)")]
-    public void Validate_04() { Assert.Null(SportTeamFormats.Validate(15, "BADMINTON", "Cầu lông")); }
+    [Fact, UT("Validate", 'N', "", "teamSize = 2, Cầu lông", "null (hợp lệ)")]
+    public void Validate_04() { Assert.Null(SportTeamFormats.Validate(2, "BADMINTON", "Cầu lông")); }
 
-    [Fact, UT("Validate", 'B', "", "teamSize = 16, Cầu lông", "Thông báo lỗi")]
-    public void Validate_05() { Assert.NotNull(SportTeamFormats.Validate(16, "BADMINTON", "Cầu lông")); }
+    [Fact, UT("Validate", 'A', "", "teamSize = 3, Cầu lông", "Thông báo lỗi")]
+    public void Validate_05() { Assert.NotNull(SportTeamFormats.Validate(3, "BADMINTON", "Cầu lông")); }
 
-    [Fact, UT("Validate", 'B', "", "teamSize = 0, Cầu lông", "Thông báo lỗi")]
-    public void Validate_06() { Assert.NotNull(SportTeamFormats.Validate(0, "BADMINTON", "Cầu lông")); }
+    [Fact, UT("Validate", 'A', "", "teamSize = 7, Bóng rổ", "Thông báo lỗi (bỏ 7x7)")]
+    public void Validate_06() { Assert.NotNull(SportTeamFormats.Validate(7, "BASKETBALL", "Bóng rổ")); }
+
+    [Fact, UT("Validate", 'B', "", "teamSize = 16, môn không có thể thức", "Thông báo lỗi")]
+    public void Validate_07() { Assert.NotNull(SportTeamFormats.Validate(16, null, "Môn khác")); }
 }
 
 public class VietnamTimeTests
@@ -472,4 +475,67 @@ public class WalletTransactionDisplayTests
 
     [Fact, UT("Describe", 'A', "", "type = \"ABC\", status = \"XYZ\" (không có trong bảng)", "Chuỗi mô tả mặc định (không rỗng)")]
     public void Describe_03() { Assert.False(string.IsNullOrEmpty(WalletTransactionDisplay.Describe("ABC", "XYZ"))); }
+}
+
+public class EloRulesTests
+{
+    [Fact, UT("StartingRating", 'N', "", "skillLevel = INTERMEDIATE", "1200")]
+    public void StartingRating_01() { Assert.Equal(1200, EloRules.StartingRating("intermediate")); }
+
+    [Fact, UT("StartingRating", 'B', "", "skillLevel = null (chưa khai)", "1000")]
+    public void StartingRating_02() { Assert.Equal(1000, EloRules.StartingRating(null)); }
+
+    [Fact, UT("Expected", 'N', "", "1300 vs 1200", "≈ 0.64")]
+    public void Expected_01() { Assert.Equal(0.64, EloRules.Expected(1300, 1200), 2); }
+
+    [Fact, UT("KFactor", 'N', "", "Chung kết, đã 10 trận", "40")]
+    public void KFactor_01() { Assert.Equal(40, EloRules.KFactor(true, 10)); }
+
+    [Fact, UT("KFactor", 'B', "", "Trận thường, 9 trận (Elo tạm tính)", "35 × 1.5 làm tròn = 52")]
+    public void KFactor_02() { Assert.Equal(52, EloRules.KFactor(false, 9)); }
+
+    [Fact, UT("Delta", 'N', "", "K = 30, kỳ vọng thắng 0.64", "11")]
+    public void Delta_01() { Assert.Equal(11, EloRules.Delta(30, 0.64)); }
+
+    [Fact, UT("Rank", 'B', "", "1099 / 1100 / 1700", "Đồng / Bạc / Kim cương")]
+    public void Rank_01() { Assert.Equal("Đồng", EloRules.Rank(1099)); Assert.Equal("Bạc", EloRules.Rank(1100)); Assert.Equal("Kim cương", EloRules.Rank(1700)); }
+}
+
+public class LfgMatchScoreTests
+{
+    static readonly Guid Sport = Guid.NewGuid(), Fac = Guid.NewGuid();
+    // Thứ 3 19:00 giờ Việt Nam = 12:00 UTC
+    static readonly DateTimeOffset Start = new(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
+    static LfgMatchScore.CardInfo Card(string? tag = "INTERMEDIATE", int? side = 2) => new(Sport, tag, Start, Start.AddHours(1), 21.03, 105.85, side, 100m, Fac);
+    static LfgMatchScore.PlayerInfo Player(string skill = "INTERMEDIATE", bool free = true, Guid? sport = null) => new(
+        new() { [sport ?? Sport] = (skill, "DOUBLES") },
+        free ? new() { (2, new TimeOnly(18, 0), new TimeOnly(22, 0)) } : new(),
+        21.03, 105.86, 5, new() { Fac });
+
+    [Fact, UT("Score", 'N', "", "Cùng trình độ, rảnh đúng giờ, cách ~1 km, đúng nội dung đôi, chủ kèo 100 FP, sân từng chơi", "≥ 90 điểm, có lý do khung giờ")]
+    public void Score_01() { var (s, r) = LfgMatchScore.Score(Card(), Player()); Assert.True(s >= 90); Assert.Contains(r, x => x.Contains("khung giờ")); }
+
+    [Fact, UT("Score", 'A', "", "Người chơi không chơi môn của kèo", "0, không lý do")]
+    public void Score_02() { var (s, r) = LfgMatchScore.Score(Card(), Player(sport: Guid.NewGuid())); Assert.Equal(0, s); Assert.Empty(r); }
+
+    [Fact, UT("Score", 'B', "", "Lệch 2 bậc trình độ, không rảnh giờ đó", "Điểm thấp hơn trường hợp phù hợp và < 50")]
+    public void Score_03() { var (s, _) = LfgMatchScore.Score(Card("ADVANCED"), Player("BEGINNER", free: false)); Assert.True(s < 50); }
+
+    [Fact, UT("DistanceKm", 'N', "", "Hai điểm cách nhau 0.01 độ kinh tuyến ở vĩ độ 21", "≈ 1.04 km")]
+    public void DistanceKm_01() { Assert.Equal(1.04, LfgMatchScore.DistanceKm(21.03, 105.85, 21.03, 105.86), 1); }
+}
+
+public class LfgFreeTimeTests
+{
+    // 16:00 UTC = 23:00 giờ Việt Nam
+    static readonly DateTimeOffset Start = new(2026, 11, 11, 16, 0, 0, TimeSpan.Zero);
+
+    [Fact, UT("FitsFreeTime", 'B', "Rảnh cả ngày thứ 4 (giờ kết thúc lưu trong Postgres là 23:59:59.999999)", "Ca thứ 4 23:00 - 00:00", "true")]
+    public void FitsFreeTime_midnight() => Assert.True(LfgMatchScore.FitsFreeTime(Start, Start.AddHours(1), 3, new TimeOnly(0, 0), new TimeOnly(23, 59, 59, 999, 999)));
+
+    [Fact, UT("FitsFreeTime", 'A', "Rảnh thứ 4 tới 22:00", "Ca thứ 4 23:00 - 00:00", "false")]
+    public void FitsFreeTime_tooLate() => Assert.False(LfgMatchScore.FitsFreeTime(Start, Start.AddHours(1), 3, new TimeOnly(0, 0), new TimeOnly(22, 0)));
+
+    [Fact, UT("FitsFreeTime", 'N', "Rảnh thứ 4 18:00 - 23:30", "Ca thứ 4 22:00 - 23:00", "true")]
+    public void FitsFreeTime_01() => Assert.True(LfgMatchScore.FitsFreeTime(Start.AddHours(-1), Start, 3, new TimeOnly(18, 0), new TimeOnly(23, 30)));
 }

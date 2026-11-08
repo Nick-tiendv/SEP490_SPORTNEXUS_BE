@@ -39,6 +39,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// <summary>
         /// Kèo tôi tạo. status: OPEN | FILLED | CANCELLED (bỏ trống = tất cả)
         /// </summary>
+        /// <summary>Kèo đang mở phù hợp nhất với tôi (theo khảo sát: môn, trình độ, lịch rảnh, khu vực, nội dung hay chơi; và hành vi), kèm lý do</summary>
+        [HttpGet("recommended")]
+        [Authorize]
+        public async Task<IActionResult> Recommended([FromQuery] int limit = 20)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.GetRecommendedAsync(userId, limit);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpGet("my-cards")]
         [Authorize]
         public async Task<IActionResult> GetMyCards([FromQuery] string? status)

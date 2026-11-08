@@ -82,6 +82,70 @@ public class UserProfileServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("UpdateSportsAsync", 'A', "Tài khoản tồn tại", "Môn không tồn tại", "400", "Có môn thể thao không tồn tại hoặc đã ngừng sử dụng")]
     public async Task UpdateSportsAsync_04() { var u = await User(); Is(await S.UpdateSportsAsync(u.Id, new() { Sports = new() { Item(Guid.NewGuid()) } }), 400, "không tồn tại"); }
 
+    // ---------------- GetOnboardingAsync / SaveOnboardingAsync
+    static OnboardingRequest Survey(Guid sportId) => new()
+    {
+        Gender = "female",
+        Sports = new() { new() { SportCategoryId = sportId, SkillLevel = "intermediate", PreferredFormats = new() { "doubles", "SINGLES" } } },
+        Availability = new() { new() { DayOfWeek = 2, StartTime = "18:00", EndTime = "21:00" }, new() { DayOfWeek = 6, StartTime = "07:00", EndTime = "10:00" } },
+        Latitude = 21.03, Longitude = 105.85, RadiusKm = 5, MaxPricePerHour = 150_000, Goal = "exchange", Frequency = "WEEKLY_1_2"
+    };
+
+    async Task<Account> NewPlayer() { var u = await User(); await using var db = Db(); (await db.Accounts.FindAsync(u.Id))!.OnboardingCompletedAt = null; await db.SaveChangesAsync(); return u; }
+
+    [Fact, UT("GetOnboardingAsync", 'N', "Người chơi chưa làm khảo sát", "userId", "200; IsCompleted = false", "Bạn chưa hoàn thành khảo sát người chơi")]
+    public async Task GetOnboardingAsync_01() { var u = await NewPlayer(); var r = await S.GetOnboardingAsync(u.Id); Is(r, 200, "chưa hoàn thành"); Assert.False(r.Data!.IsCompleted); }
+
+    [Fact, UT("GetOnboardingAsync", 'A', "", "userId không tồn tại", "404", "Không tìm thấy tài khoản")]
+    public async Task GetOnboardingAsync_02() => Is(await S.GetOnboardingAsync(Guid.NewGuid()), 404);
+
+    [Fact, UT("SaveOnboardingAsync", 'N', "Người chơi chưa làm khảo sát", "1 môn (2 nội dung), 2 khung giờ rảnh, khu vực, mục tiêu", "200; IsCompleted = true; lưu đúng dữ liệu (chuẩn hóa chữ hoa)", "Đã lưu khảo sát người chơi")]
+    public async Task SaveOnboardingAsync_01()
+    {
+        var u = await NewPlayer(); var s = await Sport();
+        var r = await S.SaveOnboardingAsync(u.Id, Survey(s.Id)); Is(r, 200, "Đã lưu");
+        var d = r.Data!;
+        Assert.True(d.IsCompleted); Assert.Equal("FEMALE", d.Gender); Assert.Equal("EXCHANGE", d.Goal);
+        Assert.Equal(new[] { "DOUBLES", "SINGLES" }, d.Sports.Single().PreferredFormats); Assert.Equal("INTERMEDIATE", d.Sports.Single().SkillLevel);
+        Assert.Equal(2, d.Availability.Count); Assert.Equal("18:00", d.Availability[0].StartTime);
+    }
+
+    [Fact, UT("SaveOnboardingAsync", 'N', "Đã làm khảo sát", "Gửi lại với 1 khung giờ khác", "200; lịch rảnh được thay toàn bộ")]
+    public async Task SaveOnboardingAsync_02()
+    {
+        var u = await NewPlayer(); var s = await Sport(); await S.SaveOnboardingAsync(u.Id, Survey(s.Id));
+        var req = Survey(s.Id); req.Availability = new() { new() { DayOfWeek = 0, StartTime = "08:00", EndTime = "09:00" } };
+        var r = await S.SaveOnboardingAsync(u.Id, req); Is(r, 200);
+        Assert.Equal(0, r.Data!.Availability.Single().DayOfWeek);
+    }
+
+    [Fact, UT("SaveOnboardingAsync", 'A', "", "Không chọn môn nào", "400", "Vui lòng chọn ít nhất 1 môn hay chơi")]
+    public async Task SaveOnboardingAsync_03() { var u = await NewPlayer(); var s = await Sport(); var req = Survey(s.Id); req.Sports = new(); Is(await S.SaveOnboardingAsync(u.Id, req), 400, "ít nhất 1 môn"); }
+
+    [Fact, UT("SaveOnboardingAsync", 'A', "", "Không có khung giờ rảnh", "400", "Vui lòng chọn ít nhất 1 khung giờ rảnh")]
+    public async Task SaveOnboardingAsync_04() { var u = await NewPlayer(); var s = await Sport(); var req = Survey(s.Id); req.Availability = new(); Is(await S.SaveOnboardingAsync(u.Id, req), 400, "khung giờ rảnh"); }
+
+    [Fact, UT("SaveOnboardingAsync", 'A', "", "Khung giờ kết thúc trước giờ bắt đầu (21:00 - 18:00)", "400", "Giờ kết thúc phải sau giờ bắt đầu")]
+    public async Task SaveOnboardingAsync_05() { var u = await NewPlayer(); var s = await Sport(); var req = Survey(s.Id); req.Availability[0].StartTime = "21:00"; req.Availability[0].EndTime = "18:00"; Is(await S.SaveOnboardingAsync(u.Id, req), 400, "sau giờ bắt đầu"); }
+
+    [Fact, UT("SaveOnboardingAsync", 'A', "", "2 khung giờ trùng nhau cùng thứ 3 (18:00-21:00 và 20:00-22:00)", "400", "Các khung giờ rảnh trong cùng 1 ngày không được trùng nhau")]
+    public async Task SaveOnboardingAsync_06() { var u = await NewPlayer(); var s = await Sport(); var req = Survey(s.Id); req.Availability.Add(new() { DayOfWeek = 2, StartTime = "20:00", EndTime = "22:00" }); Is(await S.SaveOnboardingAsync(u.Id, req), 400, "không được trùng"); }
+
+    [Fact, UT("SaveOnboardingAsync", 'B', "", "DayOfWeek = 7", "400", "Thứ trong tuần chỉ nhận 0 (Chủ nhật) đến 6 (Thứ bảy)")]
+    public async Task SaveOnboardingAsync_07() { var u = await NewPlayer(); var s = await Sport(); var req = Survey(s.Id); req.Availability[0].DayOfWeek = 7; Is(await S.SaveOnboardingAsync(u.Id, req), 400, "Thứ trong tuần"); }
+
+    [Fact, UT("SaveOnboardingAsync", 'A', "", "Gender = \"OTHER\"", "400", "Giới tính chỉ nhận: MALE, FEMALE")]
+    public async Task SaveOnboardingAsync_08() { var u = await NewPlayer(); var s = await Sport(); var req = Survey(s.Id); req.Gender = "OTHER"; Is(await S.SaveOnboardingAsync(u.Id, req), 400, "Giới tính"); }
+
+    [Fact, UT("SaveOnboardingAsync", 'A', "", "Nội dung hay chơi = \"TRIPLES\"", "400", "Nội dung hay chơi chỉ nhận SINGLES, DOUBLES hoặc số người mỗi đội (1 - 15)")]
+    public async Task SaveOnboardingAsync_09() { var u = await NewPlayer(); var s = await Sport(); var req = Survey(s.Id); req.Sports[0].PreferredFormats = new() { "TRIPLES" }; Is(await S.SaveOnboardingAsync(u.Id, req), 400, "Nội dung hay chơi"); }
+
+    [Fact, UT("SaveOnboardingAsync", 'B', "", "RadiusKm = 51", "400", "Bán kính di chuyển phải từ 1 đến 50 km")]
+    public async Task SaveOnboardingAsync_10() { var u = await NewPlayer(); var s = await Sport(); var req = Survey(s.Id); req.RadiusKm = 51; Is(await S.SaveOnboardingAsync(u.Id, req), 400, "Bán kính"); }
+
+    [Fact, UT("SaveOnboardingAsync", 'A', "", "Chỉ có vĩ độ, thiếu kinh độ", "400", "Vị trí phải có cả vĩ độ và kinh độ")]
+    public async Task SaveOnboardingAsync_11() { var u = await NewPlayer(); var s = await Sport(); var req = Survey(s.Id); req.Longitude = null; Is(await S.SaveOnboardingAsync(u.Id, req), 400, "vĩ độ và kinh độ"); }
+
     // ---------------- GetVerificationStatusAsync
     [Fact, UT("GetVerificationStatusAsync", 'N', "Chủ sân có hồ sơ đã duyệt", "userId", "\"APPROVED\"")]
     public async Task GetVerificationStatusAsync_01() { var o = await Owner(); Assert.Equal("APPROVED", await S.GetVerificationStatusAsync(o.Id)); }
@@ -123,6 +187,32 @@ public class UserProfileServiceTests(DbFixture fx) : TestBase(fx)
 
     [Fact, UT("SubmitVerificationAsync", 'N', "Chủ sân chưa nộp hồ sơ", "Họ tên, CCCD 12 số, ngày sinh đủ 18 tuổi, 3 ảnh", "201, trạng thái PENDING", "Đã gửi hồ sơ xác minh, vui lòng chờ Quản trị viên duyệt")]
     public async Task SubmitVerificationAsync_01() { var o = await Owner(verified: false); var r = await S.SubmitVerificationAsync(o.Id, Kyc()); Is(r, 201); Assert.Equal("PENDING", r.Data!.Status); }
+
+    [Fact, UT("SubmitVerificationAsync", 'N', "Chủ sân upload ảnh CCCD (ảnh riêng tư) rồi nộp hồ sơ", "CCCD 012345678901", "Số CCCD lưu đã mã hóa + hash; Admin xem chi tiết thấy đủ số, link ảnh có chữ ký, mỗi lần xem ghi AuditLogs")]
+    public async Task SubmitVerificationAsync_encrypted()
+    {
+        var o = await Owner(verified: false); var a = await User("Admin");
+        var img = (await S.UploadVerificationImageAsync(o.Id, new MemoryStream(new byte[2048]), "id.jpg", "image/jpeg", 2048)).Data!.Url;
+        Assert.StartsWith("auth:", img);
+        var req = Kyc("012345678901"); req.IdFrontImageUrl = img; req.IdBackImageUrl = img; req.SelfieImageUrl = img;
+        var r = await S.SubmitVerificationAsync(o.Id, req); Is(r, 201);
+        await using (var db = Db())
+        {
+            var v = await db.OwnerVerifications.FindAsync(r.Data!.Id);
+            Assert.StartsWith("enc:v1:", v!.IdNumber); Assert.NotNull(v.IdNumberHash); Assert.DoesNotContain("012345678901", v.IdNumber);
+        }
+        var d = await S.GetVerificationDetailAsync(r.Data!.Id, a.Id); Is(d, 200);
+        Assert.Equal("012345678901", d.Data!.IdNumber); Assert.Contains("/authenticated/", d.Data.IdFrontImageUrl);
+        await using var db2 = Db(); Assert.True(await db2.AuditLogs.AnyAsync(x => x.UserId == a.Id && x.Action == "VIEW_KYC"));
+    }
+
+    [Fact, UT("SubmitVerificationAsync", 'A', "CCCD 012345678902 đã được duyệt (lưu mã hóa) cho tài khoản khác", "Nộp hồ sơ cùng số CCCD", "409 (tìm trùng bằng hash)")]
+    public async Task SubmitVerificationAsync_duplicateEncrypted()
+    {
+        var o1 = await Owner(verified: false); var r = await S.SubmitVerificationAsync(o1.Id, Kyc("012345678902")); Is(r, 201);
+        Is(await S.ReviewVerificationAsync((await User("Admin")).Id, r.Data!.Id, true, null), 200);
+        Is(await S.SubmitVerificationAsync((await Owner(verified: false)).Id, Kyc("012345678902")), 409);
+    }
 
     [Fact, UT("SubmitVerificationAsync", 'N', "Hồ sơ trước bị từ chối", "Nộp lại hồ sơ hợp lệ", "201", "Đã gửi hồ sơ xác minh, vui lòng chờ Quản trị viên duyệt")]
     public async Task SubmitVerificationAsync_02() { var o = await Owner(verified: false); await Verify(o, "REJECTED"); Is(await S.SubmitVerificationAsync(o.Id, Kyc()), 201); }
@@ -383,5 +473,56 @@ public static class ScopeExt
         var sp = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.CreateScope(p).ServiceProvider;
         db = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<SEP490_SPORTNEXUS_BE.Repositories.ApplicationDbContext>(sp);
         return Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<T>(sp);
+    }
+}
+
+public class RecommendationServiceTests(DbFixture fx) : TestBase(fx)
+{
+    IRecommendationService S => Svc<IRecommendationService>();
+
+    async Task<Account> Player(Guid sport, string level, int? freeDay)
+    {
+        var u = await User();
+        await using var db = Db();
+        db.Add(new UserSportProfile { Id = Guid.NewGuid(), UserId = u.Id, SportCategoryId = sport, SkillLevel = level });
+        if (freeDay.HasValue) db.Add(new UserAvailability { Id = Guid.NewGuid(), UserId = u.Id, DayOfWeek = freeDay.Value, StartTime = new TimeOnly(0, 0), EndTime = TimeOnly.MaxValue });
+        await db.SaveChangesAsync();
+        return u;
+    }
+
+    static int VnDay(DateTimeOffset t) => (int)SEP490_SPORTNEXUS_BE.Services.Helpers.VietnamTime.ToVietnam(t).DayOfWeek;
+
+    [Fact, UT("GetCourtSuggestionsAsync", 'N', "Ca trống sau 30 giờ đúng môn, người chơi rảnh cả ngày hôm đó", "userId", "200 + cơ sở đó với ca gợi ý")]
+    public async Task GetCourtSuggestionsAsync_01()
+    {
+        var (_, f, c, _) = await Venue(); var sl = await Slot(c, Hour(30));
+        var u = await Player(c.CategoryId, "BEGINNER", VnDay(sl.StartTime));
+        var r = await S.GetCourtSuggestionsAsync(u.Id); Is(r, 200);
+        Assert.Contains(r.Data!, x => x.FacilityId == f.Id && x.CourtSlotId == sl.Id);
+    }
+
+    [Fact, UT("GetCourtSuggestionsAsync", 'B', "Ca trống sau 30 giờ nhưng người chơi chỉ rảnh ngày khác", "userId", "200 + không có ca đó")]
+    public async Task GetCourtSuggestionsAsync_02()
+    {
+        var (_, _, c, _) = await Venue(); var sl = await Slot(c, Hour(30));
+        var u = await Player(c.CategoryId, "BEGINNER", (VnDay(sl.StartTime) + 3) % 7);
+        var r = await S.GetCourtSuggestionsAsync(u.Id); Is(r, 200); Assert.DoesNotContain(r.Data!, x => x.CourtSlotId == sl.Id);
+    }
+
+    [Fact, UT("GetTournamentSuggestionsAsync", 'N', "Có giải ao làng và giải bán chuyên (Elo ≥ 1200) cùng môn; người chơi BEGINNER (Elo 1000)", "userId", "200; chỉ gợi ý giải ao làng")]
+    public async Task GetTournamentSuggestionsAsync_01()
+    {
+        var o = await Owner(); var f = await Facility(o); var sp = await Sport();
+        async Task<string> Create(string tier)
+        {
+            var name = Uniq("Giải ");
+            Is(await Svc<ITournamentService>().CreateTournamentAsync(o.Id, new() { FacilityId = f.Id, CategoryId = sp.Id, Name = name, StartDate = Now.AddDays(7), Tier = tier, MinRatedMatches = 0,
+                Children = { new() { Name = "Bảng A", CategoryType = SEP490_SPORTNEXUS_BE.Repositories.Enums.TournamentCategoryType.SINGLES, MaxParticipants = 4 } } }), 201);
+            return name;
+        }
+        var amateur = await Create("AMATEUR"); var semi = await Create("SEMI_PRO");
+        var u = await Player(sp.Id, "BEGINNER", null);
+        var r = await S.GetTournamentSuggestionsAsync(u.Id); Is(r, 200);
+        Assert.Contains(r.Data!, t => t.Name == amateur); Assert.DoesNotContain(r.Data!, t => t.Name == semi);
     }
 }

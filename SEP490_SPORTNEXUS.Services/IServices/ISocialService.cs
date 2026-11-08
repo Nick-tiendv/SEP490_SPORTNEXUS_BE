@@ -9,6 +9,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     public interface ILfgService
     {
         Task<ApiResponse<PagedResponse<LfgCardSummaryResponse>?>> SearchAsync(LfgSearchRequest request, Guid? viewerId = null);
+        Task<ApiResponse<List<LfgRecommendationResponse>?>> GetRecommendedAsync(Guid userId, int limit = 20);
         Task<ApiResponse<LfgCardDetailResponse?>> GetDetailAsync(Guid cardId, Guid? currentUserId);
         Task<ApiResponse<IEnumerable<LfgCardSummaryResponse>>> GetMyCardsAsync(Guid hostId, string? status);
         Task<ApiResponse<IEnumerable<LfgJoinedCardResponse>>> GetJoinedCardsAsync(Guid userId, string? status);

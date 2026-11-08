@@ -1,3 +1,4 @@
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
@@ -33,9 +34,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly IFileStorageService _fileStorage;
         private readonly INotificationService _notificationService;
         private readonly ILogger<UserProfileService> _logger;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
 
-        public UserProfileService(ApplicationDbContext context, IFileStorageService fileStorage, INotificationService notificationService, ILogger<UserProfileService> logger)
+        public UserProfileService(ApplicationDbContext context, IFileStorageService fileStorage, INotificationService notificationService, ILogger<UserProfileService> logger,
+            Microsoft.Extensions.Configuration.IConfiguration configuration)
         {
+            _configuration = configuration;
             _context = context;
             _fileStorage = fileStorage;
             _notificationService = notificationService;
@@ -105,6 +109,126 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         // =========================================================================
+        // KHẢO SÁT NGƯỜI CHƠI (môn, trình độ, nội dung hay chơi, lịch rảnh, sở thích)
+        // =========================================================================
+
+        public static readonly string[] Genders = { "MALE", "FEMALE" };
+        public static readonly string[] Goals = { "EXCHANGE", "TRAINING", "COMPETITION" };
+        public static readonly string[] Frequencies = { "RARELY", "WEEKLY_1_2", "WEEKLY_3_PLUS" };
+        private const int MaxAvailabilitySlots = 28;
+        private const int MaxFormatsPerSport = 5;
+
+        public async Task<ApiResponse<OnboardingResponse?>> GetOnboardingAsync(Guid userId)
+        {
+            var account = await _context.Accounts.AsNoTracking().Where(a => a.Id == userId)
+                .Select(a => new { a.Gender, a.OnboardingCompletedAt }).FirstOrDefaultAsync();
+            if (account == null) return Fail<OnboardingResponse?>(404, "Không tìm thấy tài khoản");
+
+            var sports = await _context.UserSportProfiles.AsNoTracking()
+                .Where(p => p.UserId == userId && !p.IsDeleted)
+                .OrderBy(p => p.SportCategory.Name)
+                .Select(p => new { p.SportCategoryId, SportName = p.SportCategory.Name, p.SkillLevel, p.PreferredFormats })
+                .ToListAsync();
+            var slots = await _context.UserAvailabilities.AsNoTracking()
+                .Where(a => a.UserId == userId && !a.IsDeleted)
+                .OrderBy(a => a.DayOfWeek).ThenBy(a => a.StartTime)
+                .ToListAsync();
+            var pref = await _context.UserPreferences.AsNoTracking().FirstOrDefaultAsync(p => p.UserId == userId && !p.IsDeleted);
+
+            var data = new OnboardingResponse
+            {
+                IsCompleted = account.OnboardingCompletedAt != null,
+                CompletedAt = account.OnboardingCompletedAt,
+                Gender = account.Gender,
+                Sports = sports.Select(s => new OnboardingSportResponse
+                {
+                    SportCategoryId = s.SportCategoryId, SportName = s.SportName, SkillLevel = s.SkillLevel,
+                    PreferredFormats = string.IsNullOrEmpty(s.PreferredFormats) ? new() : s.PreferredFormats.Split(',').ToList()
+                }).ToList(),
+                Availability = slots.Select(a => new AvailabilityItem { DayOfWeek = a.DayOfWeek, StartTime = a.StartTime.ToString("HH:mm"), EndTime = a.EndTime.ToString("HH:mm") }).ToList(),
+                Latitude = pref?.Latitude, Longitude = pref?.Longitude, RadiusKm = pref?.RadiusKm,
+                MaxPricePerHour = pref?.MaxPricePerHour, Goal = pref?.Goal, Frequency = pref?.Frequency
+            };
+            return new() { StatusCode = 200, Message = data.IsCompleted ? "Success" : "Bạn chưa hoàn thành khảo sát người chơi", Data = data };
+        }
+
+        public async Task<ApiResponse<OnboardingResponse?>> SaveOnboardingAsync(Guid userId, OnboardingRequest request)
+        {
+            if (request == null) return Fail<OnboardingResponse?>(400, "Dữ liệu khảo sát không hợp lệ");
+            var gender = string.IsNullOrWhiteSpace(request.Gender) ? null : request.Gender.Trim().ToUpperInvariant();
+            if (gender != null && !Genders.Contains(gender)) return Fail<OnboardingResponse?>(400, $"Giới tính chỉ nhận: {string.Join(", ", Genders)}");
+
+            var sports = request.Sports ?? new();
+            if (sports.Count == 0) return Fail<OnboardingResponse?>(400, "Vui lòng chọn ít nhất 1 môn hay chơi");
+            var sportError = await ValidateSportsAsync(sports.Select(s => new SportProfileItem { SportCategoryId = s.SportCategoryId, SkillLevel = s.SkillLevel }).ToList());
+            if (sportError != null) return Fail<OnboardingResponse?>(400, sportError);
+            var formats = new Dictionary<Guid, string?>();
+            foreach (var s in sports)
+            {
+                var list = (s.PreferredFormats ?? new()).Select(f => (f ?? "").Trim().ToUpperInvariant()).Where(f => f.Length > 0).Distinct().ToList();
+                if (list.Count > MaxFormatsPerSport) return Fail<OnboardingResponse?>(400, $"Mỗi môn chọn tối đa {MaxFormatsPerSport} nội dung hay chơi");
+                if (list.Any(f => f is not ("SINGLES" or "DOUBLES") && !(int.TryParse(f, out var n) && n >= 1 && n <= Helpers.SportTeamFormats.MaxTeamSize)))
+                    return Fail<OnboardingResponse?>(400, $"Nội dung hay chơi chỉ nhận SINGLES, DOUBLES hoặc số người mỗi đội (1 - {Helpers.SportTeamFormats.MaxTeamSize})");
+                formats[s.SportCategoryId] = list.Count == 0 ? null : string.Join(",", list);
+            }
+
+            var availability = request.Availability ?? new();
+            if (availability.Count == 0) return Fail<OnboardingResponse?>(400, "Vui lòng chọn ít nhất 1 khung giờ rảnh");
+            if (availability.Count > MaxAvailabilitySlots) return Fail<OnboardingResponse?>(400, $"Chỉ chọn tối đa {MaxAvailabilitySlots} khung giờ rảnh");
+            var slots = new List<(int Day, TimeOnly Start, TimeOnly End)>();
+            foreach (var a in availability)
+            {
+                if (a.DayOfWeek < 0 || a.DayOfWeek > 6) return Fail<OnboardingResponse?>(400, "Thứ trong tuần chỉ nhận 0 (Chủ nhật) đến 6 (Thứ bảy)");
+                if (!TimeOnly.TryParseExact(a.StartTime ?? "", "HH:mm", out var start) || !TimeOnly.TryParseExact(a.EndTime ?? "", "HH:mm", out var end))
+                    return Fail<OnboardingResponse?>(400, "Giờ rảnh phải theo định dạng HH:mm");
+                if (end <= start) return Fail<OnboardingResponse?>(400, "Giờ kết thúc phải sau giờ bắt đầu");
+                if (slots.Any(x => x.Day == a.DayOfWeek && start < x.End && x.Start < end)) return Fail<OnboardingResponse?>(400, "Các khung giờ rảnh trong cùng 1 ngày không được trùng nhau");
+                slots.Add((a.DayOfWeek, start, end));
+            }
+
+            if (request.Latitude.HasValue != request.Longitude.HasValue) return Fail<OnboardingResponse?>(400, "Vị trí phải có cả vĩ độ và kinh độ");
+            if (request.Latitude is < -90 or > 90 || request.Longitude is < -180 or > 180) return Fail<OnboardingResponse?>(400, "Vị trí không hợp lệ");
+            if (request.RadiusKm is < 1 or > 50) return Fail<OnboardingResponse?>(400, "Bán kính di chuyển phải từ 1 đến 50 km");
+            if (request.MaxPricePerHour is <= 0 or > 10_000_000) return Fail<OnboardingResponse?>(400, "Mức giá mỗi giờ phải lớn hơn 0 và không quá 10.000.000đ");
+            var goal = string.IsNullOrWhiteSpace(request.Goal) ? null : request.Goal.Trim().ToUpperInvariant();
+            if (goal != null && !Goals.Contains(goal)) return Fail<OnboardingResponse?>(400, $"Mục tiêu chỉ nhận: {string.Join(", ", Goals)}");
+            var frequency = string.IsNullOrWhiteSpace(request.Frequency) ? null : request.Frequency.Trim().ToUpperInvariant();
+            if (frequency != null && !Frequencies.Contains(frequency)) return Fail<OnboardingResponse?>(400, $"Tần suất chơi chỉ nhận: {string.Join(", ", Frequencies)}");
+
+            var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == userId);
+            if (account == null) return Fail<OnboardingResponse?>(404, "Không tìm thấy tài khoản");
+
+            await ReplaceSportsAsync(userId, sports.Select(s => new SportProfileItem { SportCategoryId = s.SportCategoryId, SkillLevel = s.SkillLevel }).ToList());
+            foreach (var profile in _context.UserSportProfiles.Local.Where(p => p.UserId == userId && _context.Entry(p).State != EntityState.Deleted))
+                profile.PreferredFormats = formats.GetValueOrDefault(profile.SportCategoryId);
+
+            _context.UserAvailabilities.RemoveRange(await _context.UserAvailabilities.Where(a => a.UserId == userId).ToListAsync());
+            _context.UserAvailabilities.AddRange(slots.Select(x => new UserAvailability { Id = Guid.NewGuid(), UserId = userId, DayOfWeek = x.Day, StartTime = x.Start, EndTime = x.End }));
+
+            var pref = await _context.UserPreferences.FirstOrDefaultAsync(p => p.UserId == userId);
+            if (pref == null)
+            {
+                pref = new UserPreference { Id = Guid.NewGuid(), UserId = userId };
+                _context.UserPreferences.Add(pref);
+            }
+            pref.Latitude = request.Latitude;
+            pref.Longitude = request.Longitude;
+            pref.RadiusKm = request.RadiusKm;
+            pref.MaxPricePerHour = request.MaxPricePerHour;
+            pref.Goal = goal;
+            pref.Frequency = frequency;
+            pref.UpdatedAt = DateTimeOffset.UtcNow;
+
+            account.Gender = gender;
+            account.OnboardingCompletedAt ??= DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+
+            var res = await GetOnboardingAsync(userId);
+            res.Message = "Đã lưu khảo sát người chơi";
+            return res;
+        }
+
+        // =========================================================================
         // eKYC CHỦ SÂN
         // =========================================================================
 
@@ -123,7 +247,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!AllowedImageTypes.Contains(contentType ?? "")) return Fail<UploadImageResponse?>(400, "Chỉ hỗ trợ ảnh JPG, PNG hoặc WEBP");
             try
             {
-                var url = await _fileStorage.UploadImageAsync(stream, fileName, $"sportnexus/kyc/{userId}", squareCrop: false);
+                // Giấy tờ eKYC: ảnh riêng tư, không có link công khai
+                var url = await _fileStorage.UploadPrivateImageAsync(stream, fileName, $"sportnexus/kyc/{userId}");
                 return new() { StatusCode = 201, Message = "Tải ảnh lên thành công", Data = new UploadImageResponse { Url = url } };
             }
             catch (Exception ex)
@@ -144,19 +269,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.DateOfBirth == default || age < 18 || age > 100) return Fail<OwnerVerificationResponse?>(400, "Chủ sân phải từ 18 tuổi trở lên");
             if (request.Address != null && request.Address.Length > 300) return Fail<OwnerVerificationResponse?>(400, "Địa chỉ tối đa 300 ký tự");
             foreach (var (url, label) in new[] { (request.IdFrontImageUrl, "ảnh mặt trước CCCD"), (request.IdBackImageUrl, "ảnh mặt sau CCCD"), (request.SelfieImageUrl, "ảnh chân dung cầm CCCD") })
-                if (!IsHttpUrl(url)) return Fail<OwnerVerificationResponse?>(400, $"Vui lòng tải lên {label}");
-            if (!string.IsNullOrWhiteSpace(request.BusinessLicenseUrl) && !IsHttpUrl(request.BusinessLicenseUrl))
+                if (!IsImageRef(url)) return Fail<OwnerVerificationResponse?>(400, $"Vui lòng tải lên {label}");
+            if (!string.IsNullOrWhiteSpace(request.BusinessLicenseUrl) && !IsImageRef(request.BusinessLicenseUrl))
                 return Fail<OwnerVerificationResponse?>(400, "Link giấy phép kinh doanh không hợp lệ");
 
             var status = await GetVerificationStatusAsync(userId);
             if (status == Pending) return Fail<OwnerVerificationResponse?>(400, "Hồ sơ của bạn đang chờ Quản trị viên duyệt");
             if (status == Approved) return Fail<OwnerVerificationResponse?>(400, "Tài khoản đã được xác minh");
-            if (await _context.OwnerVerifications.AnyAsync(v => v.IdNumber == idNumber && v.UserId != userId && v.Status == Approved && !v.IsDeleted))
+            var idHash = PiiProtector.Hash(idNumber, _configuration);
+            if (await _context.OwnerVerifications.AnyAsync(v => (v.IdNumberHash == idHash || v.IdNumber == idNumber) && v.UserId != userId && v.Status == Approved && !v.IsDeleted))
                 return Fail<OwnerVerificationResponse?>(409, "Số CCCD này đã được dùng để xác minh tài khoản khác");
 
             var v = new OwnerVerification
             {
-                Id = Guid.NewGuid(), UserId = userId, FullName = fullName.ToUpperInvariant(), IdNumber = idNumber, DateOfBirth = DateTime.SpecifyKind(request.DateOfBirth.Date, DateTimeKind.Utc),
+                Id = Guid.NewGuid(), UserId = userId, FullName = fullName.ToUpperInvariant(), IdNumber = PiiProtector.Encrypt(idNumber, _configuration), IdNumberHash = idHash, DateOfBirth = DateTime.SpecifyKind(request.DateOfBirth.Date, DateTimeKind.Utc),
                 Address = string.IsNullOrWhiteSpace(request.Address) ? null : request.Address.Trim(),
                 IdFrontImageUrl = request.IdFrontImageUrl!.Trim(), IdBackImageUrl = request.IdBackImageUrl!.Trim(), SelfieImageUrl = request.SelfieImageUrl!.Trim(),
                 BusinessLicenseUrl = string.IsNullOrWhiteSpace(request.BusinessLicenseUrl) ? null : request.BusinessLicenseUrl.Trim(),
@@ -205,12 +331,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        public async Task<ApiResponse<OwnerVerificationResponse?>> GetVerificationDetailAsync(Guid id)
+        /// <summary>Chi tiết hồ sơ (đủ số CCCD, link ảnh có chữ ký); mỗi lần Admin mở được ghi AuditLogs</summary>
+        public async Task<ApiResponse<OwnerVerificationResponse?>> GetVerificationDetailAsync(Guid id, Guid? viewerId = null)
         {
             var row = await _context.OwnerVerifications.AsNoTracking().Where(v => v.Id == id && !v.IsDeleted)
                 .Select(v => new { V = v, v.User.FullName, v.User.Email, v.User.Phone }).FirstOrDefaultAsync();
             if (row == null) return Fail<OwnerVerificationResponse?>(404, "Không tìm thấy hồ sơ xác minh");
             var m = Map(row.V, row.FullName, maskId: false);
+            if (viewerId.HasValue)
+            {
+                _context.AuditLogs.Add(new Repositories.Entities.System.AuditLog
+                {
+                    Id = Guid.NewGuid(), UserId = viewerId, Action = "VIEW_KYC", TableName = "OwnerVerifications",
+                    NewValues = System.Text.Json.JsonSerializer.Serialize(new { VerificationId = id, row.V.UserId })
+                });
+                await _context.SaveChangesAsync();
+            }
             m.AccountEmail = row.Email;
             m.AccountPhone = row.Phone;
             return new() { StatusCode = 200, Message = "Success", Data = m };
@@ -224,7 +360,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var v = await _context.OwnerVerifications.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
             if (v == null) return Fail<OwnerVerificationResponse?>(404, "Không tìm thấy hồ sơ xác minh");
             if (v.Status != Pending) return Fail<OwnerVerificationResponse?>(400, "Hồ sơ đã được xử lý trước đó");
-            if (approve && await _context.OwnerVerifications.AnyAsync(x => x.IdNumber == v.IdNumber && x.UserId != v.UserId && x.Status == Approved && !x.IsDeleted))
+            var plainId = PiiProtector.Decrypt(v.IdNumber, _configuration);
+            var vHash = v.IdNumberHash ?? PiiProtector.Hash(plainId, _configuration);
+            if (approve && await _context.OwnerVerifications.AnyAsync(x => (x.IdNumberHash == vHash || x.IdNumber == plainId) && x.UserId != v.UserId && x.Status == Approved && !x.IsDeleted))
                 return Fail<OwnerVerificationResponse?>(409, "Số CCCD này đã được dùng để xác minh tài khoản khác");
 
             v.Status = approve ? Approved : Rejected;
@@ -248,16 +386,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new() { StatusCode = 200, Message = approve ? "Đã duyệt hồ sơ" : "Đã từ chối hồ sơ", Data = Map(v, null, maskId: false) };
         }
 
-        private static OwnerVerificationResponse Map(OwnerVerification v, string? accountName, bool maskId) => new()
+        private OwnerVerificationResponse Map(OwnerVerification v, string? accountName, bool maskId)
         {
-            Id = v.Id, UserId = v.UserId, AccountName = accountName, FullName = v.FullName,
-            // Danh sách chỉ hiện 4 số cuối CCCD; chi tiết mới hiện đủ
-            IdNumber = maskId ? new string('*', Math.Max(0, v.IdNumber.Length - 4)) + v.IdNumber[^4..] : v.IdNumber,
-            DateOfBirth = v.DateOfBirth, Address = v.Address,
-            IdFrontImageUrl = maskId ? null : v.IdFrontImageUrl, IdBackImageUrl = maskId ? null : v.IdBackImageUrl,
-            SelfieImageUrl = maskId ? null : v.SelfieImageUrl, BusinessLicenseUrl = maskId ? null : v.BusinessLicenseUrl,
-            Status = v.Status, RejectReason = v.RejectReason, ReviewedAt = v.ReviewedAt, CreatedAt = v.CreatedAt
-        };
+            var idNumber = PiiProtector.Decrypt(v.IdNumber, _configuration);
+            string? Url(string? stored) => maskId || stored == null ? null : _fileStorage.ResolveUrl(stored);
+            return new()
+            {
+                Id = v.Id, UserId = v.UserId, AccountName = accountName, FullName = v.FullName,
+                // Danh sách chỉ hiện 4 số cuối CCCD; chi tiết mới hiện đủ
+                IdNumber = maskId ? new string('*', Math.Max(0, idNumber.Length - 4)) + idNumber[^4..] : idNumber,
+                DateOfBirth = v.DateOfBirth, Address = v.Address,
+                IdFrontImageUrl = Url(v.IdFrontImageUrl), IdBackImageUrl = Url(v.IdBackImageUrl),
+                SelfieImageUrl = Url(v.SelfieImageUrl), BusinessLicenseUrl = Url(v.BusinessLicenseUrl),
+                Status = v.Status, RejectReason = v.RejectReason, ReviewedAt = v.ReviewedAt, CreatedAt = v.CreatedAt
+            };
+        }
+
+        /// <summary>Ảnh giấy tờ: mã ảnh riêng tư "auth:..." (upload qua API) hoặc link http(s)</summary>
+        private static bool IsImageRef(string? url) =>
+            (url?.Trim().StartsWith("auth:", StringComparison.Ordinal) == true && url.Length <= 1000) || IsHttpUrl(url);
 
         private static bool IsHttpUrl(string? url) =>
             !string.IsNullOrWhiteSpace(url) && url.Length <= 1000 && Uri.TryCreate(url.Trim(), UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp);

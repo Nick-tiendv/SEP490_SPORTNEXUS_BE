@@ -3,6 +3,8 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NetTopologySuite.Geometries;
@@ -154,6 +156,10 @@ public static class TestHost
         s.AddScoped<ITournamentService, TournamentService>();
         s.AddScoped<ITournamentCourtService, TournamentCourtService>();
         s.AddScoped<ITeamService, TeamService>();
+        s.AddScoped<IRatingService, RatingService>();
+        s.AddScoped<ISkillRatingService, SkillRatingService>();
+        s.AddScoped<IRecommendationService, RecommendationService>();
+        s.AddScoped<IShopService, ShopService>();
         s.AddScoped<IAdminTeamService, AdminTeamService>();
         s.AddScoped<ICheckInService, CheckInService>();
         s.AddScoped<IFairPlayService, FairPlayService>();
@@ -217,6 +223,13 @@ public sealed class FakeStorage : IFileStorageService
         Interlocked.Increment(ref Uploads);
         return Task.FromResult($"https://res.cloudinary.com/ut/{folder}/{Guid.NewGuid():N}.jpg");
     }
+    public Task<string> UploadPrivateImageAsync(Stream stream, string fileName, string folder)
+    {
+        if (Fail) throw new InvalidOperationException("Cloudinary unavailable");
+        Interlocked.Increment(ref Uploads);
+        return Task.FromResult($"auth:{folder}/{Guid.NewGuid():N}.jpg");
+    }
+    public string ResolveUrl(string stored) => stored.StartsWith("auth:") ? $"https://res.cloudinary.com/ut/image/authenticated/s--sig--/{stored[5..]}" : stored;
 }
 
 public sealed class FakeEmail : IEmailSender
@@ -331,7 +344,7 @@ public abstract class TestBase(DbFixture fx) : IClassFixture<DbFixture>
         return e;
     }
 
-    protected async Task<Account> User(string role = "Player", decimal balance = 0, decimal frozen = 0, bool active = true, decimal fairPlay = 100m, string? password = Password)
+    protected async Task<Account> User(string role = "Player", decimal balance = 0, decimal frozen = 0, bool active = true, decimal fairPlay = 100m, string? password = Password, bool rated = true)
     {
         var acc = new Account
         {
@@ -339,12 +352,41 @@ public abstract class TestBase(DbFixture fx) : IClassFixture<DbFixture>
             PasswordHash = password == null ? "" : Sha(password), HasPassword = password != null,
             RoleId = role == "Owner" ? OwnerRole : role == "Admin" ? AdminRole : PlayerRole,
             IsActive = active, FairPlayScore = fairPlay, IsPhoneVerified = true,
+            // Người chơi trong test mặc định đã làm khảo sát (bắt buộc trước khi tạo / nhận kèo, đăng ký giải)
+            OnboardingCompletedAt = DateTimeOffset.UtcNow,
         };
         await using var db = Db();
         db.Add(acc);
         db.Add(new Wallet { Id = Guid.NewGuid(), UserId = acc.Id, Balance = balance, FrozenBalance = frozen });
+        // Mặc định đã làm khảo sát toàn diện mọi môn: Elo cá nhân 1000 (bắt buộc trước khi vào đội, đăng ký giải)
+        if (rated)
+            foreach (var sportId in await db.SportCategories.Select(c => c.Id).ToListAsync())
+                db.Add(PersonalRating(acc.Id, sportId));
         await db.SaveChangesAsync();
         return acc;
+    }
+
+    protected static SportRating PersonalRating(Guid userId, Guid sportId, int rating = 1000) => new()
+    {
+        Id = Guid.NewGuid(), OwnerType = EloRules.OwnerUser, OwnerId = userId, SportCategoryId = sportId, RatingType = EloRules.Personal, Rating = rating
+    };
+
+    /// <summary>Chạy job tính Elo như lúc đã hết hạn khiếu nại kết quả trận (16 phút sau)</summary>
+    protected Task<int> ApplyRatings() => Svc<ITournamentService>().ProcessPendingRatingsAsync(DateTimeOffset.UtcNow.AddMinutes(16));
+
+    /// <summary>Đặt Elo cá nhân của 1 môn</summary>
+    protected async Task SetElo(Guid userId, Guid sportId, int rating, int matches = 0)
+    {
+        await using var db = Db();
+        await db.SportRatings.Where(r => r.OwnerType == EloRules.OwnerUser && r.OwnerId == userId && r.SportCategoryId == sportId)
+            .ExecuteUpdateAsync(x => x.SetProperty(r => r.Rating, rating).SetProperty(r => r.RatedMatches, matches));
+    }
+
+    /// <summary>Bỏ Elo cá nhân của 1 môn (người chưa làm khảo sát toàn diện môn đó)</summary>
+    protected async Task Unrate(Guid userId, Guid sportId)
+    {
+        await using var db = Db();
+        await db.SportRatings.Where(r => r.OwnerType == EloRules.OwnerUser && r.OwnerId == userId && r.SportCategoryId == sportId).ExecuteDeleteAsync();
     }
 
     protected async Task<Account> Owner(decimal balance = 0, bool verified = true)
@@ -361,8 +403,16 @@ public abstract class TestBase(DbFixture fx) : IClassFixture<DbFixture>
         SelfieImageUrl = "https://img/selfie.jpg", Status = status, CreatedAt = DateTimeOffset.UtcNow,
     });
 
-    protected Task<SportCategory> Sport(string? name = null, int slotMinutes = 60, string? scoring = null) =>
-        Add(new SportCategory { Id = Guid.NewGuid(), Name = name ?? Uniq("Môn "), DefaultSlotMinutes = slotMinutes, ScoringRule = scoring, MinTeamSize = 1, MaxTeamSize = 11 });
+    protected async Task<SportCategory> Sport(string? name = null, int slotMinutes = 60, string? scoring = null)
+    {
+        var sport = await Add(new SportCategory { Id = Guid.NewGuid(), Name = name ?? Uniq("Môn "), DefaultSlotMinutes = slotMinutes, ScoringRule = scoring, MinTeamSize = 1, MaxTeamSize = 11 });
+        // Người dùng tạo trước môn này cũng mặc định đã có Elo cá nhân của môn
+        await using var db = Db();
+        foreach (var userId in await db.Accounts.Where(a => !db.SportRatings.Any(r => r.OwnerId == a.Id && r.SportCategoryId == sport.Id)).Select(a => a.Id).ToListAsync())
+            db.Add(PersonalRating(userId, sport.Id));
+        await db.SaveChangesAsync();
+        return sport;
+    }
 
     protected Task<Facility> Facility(Account owner, bool approved = true, bool locked = false, double lng = 105.85, double lat = 21.03) => Add(new Facility
     {

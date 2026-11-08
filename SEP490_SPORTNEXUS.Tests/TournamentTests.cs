@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
@@ -15,11 +16,17 @@ public abstract class TeamBase(DbFixture fx) : TestBase(fx)
     protected ITeamService Teams => Svc<ITeamService>();
     protected ITournamentService Tours => Svc<ITournamentService>();
 
+    SportCategory? _sport;
+    /// <summary>Môn dùng chung trong 1 test cho đội và giải (đội chỉ đăng ký được giải cùng môn)</summary>
+    protected async Task<SportCategory> TeamSport() => _sport ??= await Sport();
+    /// <summary>Dùng môn s cho đội và giải trong test (vd môn bóng đá)</summary>
+    protected void UseSport(SportCategory s) => _sport = s;
+
     /// <summary>Đội do cap làm đội trưởng; mỗi người trong members được mời và đã chấp nhận.</summary>
     protected async Task<(Account cap, Guid team)> Team(params Account[] members)
     {
         var cap = await User(balance: 500_000);
-        var r = await Teams.CreateTeamAsync(cap.Id, new() { Name = Uniq("Đội ") });
+        var r = await Teams.CreateTeamAsync(cap.Id, new() { Name = Uniq("Đội "), SportCategoryId = (await TeamSport()).Id, SkillLevel = "INTERMEDIATE" });
         Is(r, 201);
         foreach (var m in members)
         {
@@ -39,7 +46,7 @@ public abstract class TeamBase(DbFixture fx) : TestBase(fx)
     protected async Task<(Account owner, Facility fac, SportCategory sport, Guid parent, Guid child)> Tour(
         TournamentCategoryType type = TournamentCategoryType.SINGLES, int max = 4, decimal fee = 0, decimal prize = 0, int? minTeam = null)
     {
-        var o = await Owner(balance: 1_000_000); var f = await Facility(o); var s = await Sport(); var name = Uniq("Giải ");
+        var o = await Owner(balance: 1_000_000); var f = await Facility(o); var s = await TeamSport(); var name = Uniq("Giải ");
         var r = await Tours.CreateTournamentAsync(o.Id, new()
         {
             FacilityId = f.Id, CategoryId = s.Id, Name = name, StartDate = Now.AddDays(7),
@@ -64,8 +71,9 @@ public abstract class TeamBase(DbFixture fx) : TestBase(fx)
         Is(await Tours.RegisterTournamentAsync(b.Id, child, null), 200);
         Is(await Tours.GenerateBracketAsync(child, o.Id), 200);
         await using var db = Db();
-        var m = await db.BracketMatches.Where(x => x.TournamentId == child).Select(x => x.Id).FirstAsync();
-        return (o, f, s, child, m, a, b);
+        var match = await db.BracketMatches.Include(x => x.Participant1).FirstAsync(x => x.TournamentId == child);
+        // Bốc thăm ngẫu nhiên: trả về 2 người theo thứ tự trong trận (p1 = đấu thủ 1)
+        return match.Participant1!.UserId == a.Id ? (o, f, s, child, match.Id, a, b) : (o, f, s, child, match.Id, b, a);
     }
 
     protected async Task SetStatus(Guid tour, TournamentStatus st) { await using var db = Db(); (await db.Tournaments.FindAsync(tour))!.Status = st; await db.SaveChangesAsync(); }
@@ -76,13 +84,13 @@ public class TeamServiceTests(DbFixture fx) : TeamBase(fx)
     ITeamService S => Teams;
 
     [Fact, UT("CreateTeamAsync", 'N', "Người chơi đăng nhập", "Name hợp lệ, không mời ai", "201; người tạo là đội trưởng, đội có 1 thành viên", "Tạo đội thành công")]
-    public async Task CreateTeamAsync_01() { var u = await User(); var r = await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội ") }); Is(r, 201); Assert.Single((await S.GetTeamMembersAsync(r.Data!.Id, u.Id)).Data!); }
+    public async Task CreateTeamAsync_01() { var u = await User(); var r = await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SportCategoryId = (await TeamSport()).Id, SkillLevel = "BEGINNER" }); Is(r, 201); Assert.Single((await S.GetTeamMembersAsync(r.Data!.Id, u.Id)).Data!); }
 
     [Fact, UT("CreateTeamAsync", 'N', "Có người chơi B (SĐT 0388888888)", "Name, MemberAccountIds = [A], MemberPhones = [SĐT của B]", "201; gửi 2 lời mời (chưa thêm thẳng vào đội)")]
     public async Task CreateTeamAsync_02()
     {
         var u = await User(); var a = await User(); var b = await User();
-        var r = await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), MemberAccountIds = new() { a.Id }, MemberPhones = new() { b.Phone } });
+        var r = await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SportCategoryId = (await TeamSport()).Id, SkillLevel = "BEGINNER", MemberAccountIds = new() { a.Id }, MemberPhones = new() { b.Phone } });
         Is(r, 201); Is(await S.GetTeamInvitationsAsync(u.Id, r.Data!.Id, "PENDING"), 200);
         Assert.Equal(2, (await S.GetTeamInvitationsAsync(u.Id, r.Data!.Id, "PENDING")).Data!.Count());
     }
@@ -91,13 +99,60 @@ public class TeamServiceTests(DbFixture fx) : TeamBase(fx)
     public async Task CreateTeamAsync_03() { var u = await User(); Is(await S.CreateTeamAsync(u.Id, new() { Name = "   " }), 400, "Tên đội"); }
 
     [Fact, UT("CreateTeamAsync", 'A', "", "creatorUserId không tồn tại", "404", "Người dùng không tồn tại.")]
-    public async Task CreateTeamAsync_04() => Is(await S.CreateTeamAsync(Guid.NewGuid(), new() { Name = "Đội X" }), 404);
+    public async Task CreateTeamAsync_04() => Is(await S.CreateTeamAsync(Guid.NewGuid(), new() { Name = "Đội X", SportCategoryId = (await TeamSport()).Id, SkillLevel = "BEGINNER" }), 404);
 
     [Fact, UT("CreateTeamAsync", 'B', "Có 20 người chơi", "MemberAccountIds = 20 người (+ đội trưởng = 21)", "400", "Đội chỉ được tối đa 20 thành viên (bao gồm đội trưởng).")]
     public async Task CreateTeamAsync_05()
     {
         var u = await User(); var ids = new List<Guid>(); for (int i = 0; i < 20; i++) ids.Add((await User()).Id);
-        Is(await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), MemberAccountIds = ids }), 400, "tối đa 20");
+        Is(await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SportCategoryId = (await TeamSport()).Id, SkillLevel = "BEGINNER", MemberAccountIds = ids }), 400, "tối đa 20");
+    }
+
+    [Fact, UT("CreateTeamAsync", 'A', "", "Không chọn môn của đội", "400", "Vui lòng chọn môn thể thao của đội.")]
+    public async Task CreateTeamAsync_06() { var u = await User(); Is(await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SkillLevel = "BEGINNER" }), 400, "môn thể thao"); }
+
+    [Fact, UT("CreateTeamAsync", 'A', "Người tạo chưa làm khảo sát toàn diện môn của đội", "Tạo đội", "403", "Bạn chưa có Elo môn này. Vui lòng làm khảo sát toàn diện ...")]
+    public async Task CreateTeamAsync_07() { var u = await User(); var s = await TeamSport(); await Unrate(u.Id, s.Id); Is(await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SportCategoryId = s.Id }), 403, "khảo sát toàn diện"); }
+
+    [Fact, UT("CreateTeamAsync", 'N', "Người tạo có Elo cá nhân 1300", "Tạo đội", "201; Elo đội = 1300, 0 trận, trình độ đội ADVANCED")]
+    public async Task CreateTeamAsync_elo()
+    {
+        var u = await User(); var s = await TeamSport(); await SetElo(u.Id, s.Id, 1300);
+        var r = await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SportCategoryId = s.Id }); Is(r, 201);
+        await using var db = Db(); var t = await db.SportRatings.FirstAsync(x => x.OwnerId == r.Data!.Id);
+        Assert.Equal(1300, t.Rating); Assert.Equal(0, t.RatedMatches); Assert.Equal("ADVANCED", (await db.Teams.FindAsync(r.Data!.Id))!.SkillLevel);
+    }
+
+    [Fact, UT("AcceptInvitationAsync", 'N', "Đội trưởng Elo 1300, Elo đội đã có 3 trận; người được mời Elo 1100", "Chấp nhận lời mời", "200; Elo đội tính lại = 1200, về 0 trận")]
+    public async Task AcceptInvitationAsync_recalculates()
+    {
+        var m = await User(); var s = await TeamSport(); await SetElo(m.Id, s.Id, 1100);
+        var cap = await User(); await SetElo(cap.Id, s.Id, 1300);
+        var t = await S.CreateTeamAsync(cap.Id, new() { Name = Uniq("Đội "), SportCategoryId = s.Id }); Is(t, 201);
+        await using (var db = Db()) await db.SportRatings.Where(x => x.OwnerId == t.Data!.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.RatedMatches, 3));
+        var inv = await S.InviteMemberAsync(cap.Id, t.Data!.Id, new() { AccountId = m.Id }); Is(inv, 201);
+        Is(await S.AcceptInvitationAsync(m.Id, inv.Data!.Id), 200);
+        await using var db2 = Db(); var rt = await db2.SportRatings.FirstAsync(x => x.OwnerId == t.Data!.Id);
+        Assert.Equal(1200, rt.Rating); Assert.Equal(0, rt.RatedMatches);
+    }
+
+    [Fact, UT("AcceptInvitationAsync", 'A', "Người được mời chưa làm khảo sát toàn diện môn của đội", "Chấp nhận lời mời", "403", "Bạn chưa có Elo môn của đội. ...")]
+    public async Task AcceptInvitationAsync_noElo()
+    {
+        var m = await User(); var (cap, t) = await Team(); await Unrate(m.Id, (await TeamSport()).Id);
+        var inv = await S.InviteMemberAsync(cap.Id, t, new() { AccountId = m.Id }); Is(inv, 201);
+        Is(await S.AcceptInvitationAsync(m.Id, inv.Data!.Id), 403, "khảo sát toàn diện");
+    }
+
+    [Fact, UT("LeaveTeamAsync", 'N', "Đội 2 người Elo 1300 + 1100 (Elo đội 1200)", "Người Elo 1100 rời đội", "200; Elo đội tính lại = 1300")]
+    public async Task LeaveTeamAsync_recalculates()
+    {
+        var m = await User(); var s = await TeamSport(); await SetElo(m.Id, s.Id, 1100);
+        var cap = await User(); await SetElo(cap.Id, s.Id, 1300);
+        var t = await S.CreateTeamAsync(cap.Id, new() { Name = Uniq("Đội "), SportCategoryId = s.Id });
+        var inv = await S.InviteMemberAsync(cap.Id, t.Data!.Id, new() { AccountId = m.Id }); await S.AcceptInvitationAsync(m.Id, inv.Data!.Id);
+        Is(await S.LeaveTeamAsync(m.Id, t.Data!.Id), 200);
+        await using var db = Db(); Assert.Equal(1300, (await db.SportRatings.FirstAsync(x => x.OwnerId == t.Data!.Id)).Rating);
     }
 
     [Fact, UT("GetMyTeamsAsync", 'N', "Người chơi là đội trưởng 1 đội", "userId", "200 + 1 đội", "Success")]
@@ -402,17 +457,75 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("CreateTournamentAsync", 'N', "Chủ sân có cơ sở đã duyệt, ví 1.000.000đ", "1 bảng đơn 4 người, phí 0, không giải thưởng, bắt đầu sau 7 ngày", "201", "Tạo Giải đấu thành công.")]
     public async Task CreateTournamentAsync_01() { var o = await Owner(balance: 1_000_000); var f = await Facility(o); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id)), 201, "thành công"); }
 
-    [Fact, UT("CreateTournamentAsync", 'N', "Chủ sân ví 1.000.000đ", "Giải nhất 300.000đ", "201; giữ 300.000đ làm quỹ thưởng (Frozen)", "Tạo Giải đấu thành công. Đã giữ 300,000đ trong ví làm quỹ giải thưởng.")]
-    public async Task CreateTournamentAsync_02() { var o = await Owner(balance: 1_000_000); var f = await Facility(o); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id, prize: 300_000)), 201, "quỹ giải thưởng"); Assert.Equal(new[] { 700_000m, 300_000m }, await WalletOf(o.Id)); }
+    [Fact, UT("CreateTournamentAsync", 'N', "Chủ sân ví 1.000.000đ", "Giải nhất 300.000đ", "201; giải thưởng chỉ lưu để hiển thị, ví không bị giữ tiền", "Tạo Giải đấu thành công.")]
+    public async Task CreateTournamentAsync_02() { var o = await Owner(balance: 1_000_000); var f = await Facility(o); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id, prize: 300_000)), 201, "thành công"); Assert.Equal(new[] { 1_000_000m, 0m }, await WalletOf(o.Id)); }
 
-    [Fact, UT("CreateTournamentAsync", 'B', "Chủ sân ví 100.000đ", "Giải nhất 300.000đ", "400", "Số dư ví không đủ để đặt quỹ giải thưởng. Cần 300,000đ, số dư hiện tại 100,000đ.")]
-    public async Task CreateTournamentAsync_03() { var o = await Owner(balance: 100_000); var f = await Facility(o); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id, prize: 300_000)), 400, "Số dư ví không đủ"); }
+    [Fact, UT("CreateTournamentAsync", 'B', "Chủ sân ví 0đ", "Giải nhất 300.000đ", "201 (không cần số dư cho giải thưởng)", "Tạo Giải đấu thành công.")]
+    public async Task CreateTournamentAsync_03() { var o = await Owner(balance: 0); var f = await Facility(o); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id, prize: 300_000)), 201, "thành công"); }
 
     [Fact, UT("CreateTournamentAsync", 'A', "", "FacilityId không tồn tại", "404", "Cơ sở thể thao không tồn tại.")]
     public async Task CreateTournamentAsync_04() { var o = await Owner(); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(Guid.NewGuid(), s.Id)), 404); }
 
-    [Fact, UT("CreateTournamentAsync", 'A', "Cơ sở của chủ sân khác", "FacilityId đó", "403", "Bạn không có quyền tạo giải đấu cho cơ sở này.")]
-    public async Task CreateTournamentAsync_05() { var o = await Owner(); var o2 = await Owner(); var f = await Facility(o2); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id)), 403); }
+    [Fact, UT("CreateTournamentAsync", 'N', "Người chơi, cơ sở của chủ sân khác đã duyệt", "FacilityId đó", "201; giải ở trạng thái PENDING (chờ Admin duyệt), người chơi là Ban tổ chức", "Đã gửi yêu cầu tổ chức giải, chờ Quản trị viên duyệt.")]
+    public async Task CreateTournamentAsync_05()
+    {
+        var u = await User(); var o2 = await Owner(); var f = await Facility(o2); var s = await Sport(); var req = Req(f.Id, s.Id);
+        Is(await S.CreateTournamentAsync(u.Id, req), 201, "chờ Quản trị viên duyệt");
+        await using var db = Db(); var t = await db.Tournaments.FirstAsync(x => x.Name == req.Name && x.ParentTournamentId == null);
+        Assert.Equal(TournamentApprovalStatuses.Pending, t.ApprovalStatus); Assert.Equal(u.Id, t.OrganizerId);
+    }
+
+    /// <summary>Người chơi gửi yêu cầu tổ chức giải đơn (phí 100.000đ) ở cơ sở của chủ sân khác. Trả về (người tổ chức, cơ sở, id giải tổng, id bảng)</summary>
+    async Task<(Account organizer, Facility fac, Guid parent, Guid child)> PlayerTour(decimal fee = 100_000)
+    {
+        var u = await User(); var o = await Owner(); var f = await Facility(o); var s = await Sport(); var req = Req(f.Id, s.Id, fee: fee);
+        Is(await S.CreateTournamentAsync(u.Id, req), 201);
+        await using var db = Db();
+        var parent = await db.Tournaments.Where(t => t.Name == req.Name && t.ParentTournamentId == null).Select(t => t.Id).FirstAsync();
+        var child = await db.Tournaments.Where(t => t.ParentTournamentId == parent).Select(t => t.Id).FirstAsync();
+        return (u, f, parent, child);
+    }
+
+    [Fact, UT("CreateTournamentAsync", 'A', "Giải người chơi tạo đang chờ duyệt", "Người khác đăng ký bảng đấu", "400; giải không hiện ở danh sách công khai", "Giải đấu đang chờ Quản trị viên duyệt, chưa nhận đăng ký.")]
+    public async Task CreateTournamentAsync_05b()
+    {
+        var (_, f, _, child) = await PlayerTour(fee: 0);
+        Is(await S.RegisterTournamentAsync((await User()).Id, child, null), 400, "chờ Quản trị viên duyệt");
+        var list = await S.GetTournamentsAsync(f.Id, null, null); Is(list, 200);
+        Assert.Empty((System.Collections.IEnumerable)list.Data!);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Giải do người chơi tổ chức (Admin đã duyệt), 2 người đóng phí 100.000đ, phí nền tảng 5%", "Người tổ chức nhập tỉ số chung kết", "200; người tổ chức nhận 190.000đ lệ phí, chủ sân không nhận")]
+    public async Task UpdateScoreAndAdvanceAsync_organizer()
+    {
+        var (u, f, parent, child) = await PlayerTour();
+        Is(await Svc<IAdminTournamentService>().ReviewRequestAsync((await User("Admin")).Id, parent, true, null), 200, "Đã duyệt");
+        var a = await User(balance: 500_000); var b = await User(balance: 500_000);
+        Is(await S.RegisterTournamentAsync(a.Id, child, null), 200); Is(await S.RegisterTournamentAsync(b.Id, child, null), 200);
+        Is(await S.GenerateBracketAsync(child, u.Id), 200);
+        Guid m; await using (var db = Db()) m = await db.BracketMatches.Where(x => x.TournamentId == child).Select(x => x.Id).FirstAsync();
+        Is(await S.UpdateScoreAndAdvanceAsync(u.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        Assert.Equal(190_000m, (await WalletOf(u.Id))[0]);
+        Assert.Equal(0m, (await WalletOf(f.OwnerId))[0]);
+    }
+
+    [Fact, UT("AssignMatchCourtAsync", 'A', "Giải do người chơi tổ chức, ca sân trống người tổ chức chưa đặt", "Xếp trận vào ca đó", "400", "Ban tổ chức chỉ được xếp trận vào ca sân mình đã đặt tại cơ sở này. Hãy đặt sân trước rồi xếp trận.")]
+    public async Task AssignMatchCourtAsync_organizer()
+    {
+        var (u, f, parent, child) = await PlayerTour(fee: 0);
+        Is(await Svc<IAdminTournamentService>().ReviewRequestAsync((await User("Admin")).Id, parent, true, null), 200);
+        Is(await S.RegisterTournamentAsync((await User()).Id, child, null), 200); Is(await S.RegisterTournamentAsync((await User()).Id, child, null), 200);
+        Is(await S.GenerateBracketAsync(child, u.Id), 200);
+        Guid m; await using (var db = Db()) m = await db.BracketMatches.Where(x => x.TournamentId == child).Select(x => x.Id).FirstAsync();
+        var court = await Court(f, await Sport());
+        var sl = await Slot(court, Hour(48));
+        Is(await S.AssignMatchCourtAsync(u.Id, m, sl.Id), 400, "đã đặt");
+
+        // Người tổ chức đặt ca đó (trả tiền thuê sân qua hệ thống) rồi xếp trận: được
+        await using (var db = Db()) { var acc = await db.Wallets.FirstAsync(w => w.UserId == u.Id); acc.Balance = 500_000; await db.SaveChangesAsync(); }
+        Is(await Svc<IBookingService>().CreateBookingAsync(u.Id, new() { CourtSlotId = sl.Id }), 201);
+        Is(await S.AssignMatchCourtAsync(u.Id, m, sl.Id), 200, "thành công");
+    }
 
     [Fact, UT("CreateTournamentAsync", 'A', "Cơ sở chưa được duyệt", "FacilityId đó", "400", "Cơ sở chưa được Quản trị viên duyệt, không thể tạo giải đấu.")]
     public async Task CreateTournamentAsync_06() { var o = await Owner(); var f = await Facility(o, approved: false); var s = await Sport(); Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id)), 400, "chưa được"); }
@@ -557,6 +670,107 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
 
     [Fact, UT("RegisterTournamentAsync", 'A', "", "tournamentId không tồn tại", "404", "Giải đấu không tồn tại.")]
     public async Task RegisterTournamentAsync_16() => Is(await S.RegisterTournamentAsync((await User()).Id, Guid.NewGuid(), null), 404);
+
+    [Fact, UT("RegisterTournamentAsync", 'A', "Người chơi chưa làm khảo sát người chơi, bảng đơn đang mở", "Đăng ký", "403", "Vui lòng hoàn thành khảo sát người chơi (môn, trình độ, lịch rảnh) trước khi tham gia.")]
+    public async Task RegisterTournamentAsync_17()
+    {
+        var (_, _, _, _, c) = await Tour(); var u = await User();
+        await using (var db = Db()) { (await db.Accounts.FindAsync(u.Id))!.OnboardingCompletedAt = null; await db.SaveChangesAsync(); }
+        Is(await S.RegisterTournamentAsync(u.Id, c, null), 403, "khảo sát");
+    }
+
+    [Fact, UT("RegisterTournamentAsync", 'A', "Đội môn khác với giải (bảng đội)", "teamId", "400", "Đội không cùng môn với giải đấu này.")]
+    public async Task RegisterTournamentAsync_18()
+    {
+        var (cap, t) = await Team(); _ = cap;
+        var o = await Owner(); var f = await Facility(o); var other = await Sport(); var name = Uniq("Giải ");
+        Is(await S.CreateTournamentAsync(o.Id, new() { FacilityId = f.Id, CategoryId = other.Id, Name = name, StartDate = Now.AddDays(7),
+            Children = { new() { Name = "Bảng đội", CategoryType = TournamentCategoryType.PREMADE_TEAMS, MaxParticipants = 4 } } }), 201);
+        Guid child; await using (var db = Db()) child = await db.Tournaments.Where(x => x.ParentTournament!.Name == name).Select(x => x.Id).FirstAsync();
+        Is(await S.RegisterTournamentAsync(cap.Id, child, t), 400, "không cùng môn");
+    }
+
+    [Fact, UT("CreateTournamentAsync", 'A', "Môn bóng đá (ScoringRule FOOTBALL)", "Bảng SINGLES", "400", "Bảng đấu '...': ... là môn đồng đội, chỉ thi đấu theo đội (PREMADE_TEAMS).")]
+    public async Task CreateTournamentAsync_teamSport()
+    {
+        var o = await Owner(); var f = await Facility(o); var s = await Sport(scoring: "FOOTBALL");
+        Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id)), 400, "môn đồng đội");
+    }
+
+    [Fact, UT("CreateTournamentAsync", 'A', "Môn cầu lông (ScoringRule BADMINTON)", "Bảng đôi PREMADE_TEAMS, MaxTeamSize = 3", "400", "Bảng đấu '...': nội dung đôi của ... mỗi đội đúng 2 người.")]
+    public async Task CreateTournamentAsync_doubles()
+    {
+        var o = await Owner(); var f = await Facility(o); var s = await Sport(scoring: "BADMINTON");
+        Is(await S.CreateTournamentAsync(o.Id, new() { FacilityId = f.Id, CategoryId = s.Id, Name = Uniq("Giải "), StartDate = Now.AddDays(7),
+            Children = { new() { Name = "Đôi nam", CategoryType = TournamentCategoryType.PREMADE_TEAMS, MaxParticipants = 4, MaxTeamSize = 3 } } }), 400, "đúng 2 người");
+    }
+
+    /// <summary>Giải đơn cấp độ tier của chủ sân; trả về id bảng con</summary>
+    async Task<(SportCategory sport, Guid child)> TierTour(string tier, int? minMatches = null)
+    {
+        var o = await Owner(); var f = await Facility(o); var s = await Sport(); var req = Req(f.Id, s.Id); req.Tier = tier; req.MinRatedMatches = minMatches;
+        Is(await S.CreateTournamentAsync(o.Id, req), 201);
+        await using var db = Db(); return (s, await db.Tournaments.Where(t => t.ParentTournament!.Name == req.Name).Select(t => t.Id).FirstAsync());
+    }
+
+    /// <summary>Người chơi khai trình độ và có Elo cá nhân tương ứng (như sau khảo sát toàn diện)</summary>
+    async Task Level(Account u, SportCategory s, string level)
+    {
+        await using var db = Db();
+        db.Add(new UserSportProfile { Id = Guid.NewGuid(), UserId = u.Id, SportCategoryId = s.Id, SkillLevel = level });
+        await db.SportRatings.Where(r => r.OwnerId == u.Id && r.SportCategoryId == s.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.Rating, EloRules.StartingRating(level)));
+        await db.SaveChangesAsync();
+    }
+
+    [Fact, UT("CreateTournamentAsync", 'N', "", "Tier = SEMI_PRO, không nhập điều kiện", "201; lưu mặc định Elo ≥ 1200, ≥ 3 trận giải")]
+    public async Task CreateTournamentAsync_tier()
+    {
+        var (_, c) = await TierTour("semi_pro");
+        await using var db = Db(); var t = await db.Tournaments.FindAsync(c);
+        Assert.Equal(TournamentTiers.SemiPro, t!.Tier); Assert.Equal(1200, t.MinRating); Assert.Equal(3, t.MinRatedMatches);
+    }
+
+    [Fact, UT("CreateTournamentAsync", 'A', "", "Tier = AMATEUR, Purpose = DEVELOPMENT", "400", "Giải phát triển chuyên môn phải từ cấp Bán chuyên (SEMI_PRO) trở lên.")]
+    public async Task CreateTournamentAsync_purpose()
+    {
+        var o = await Owner(); var f = await Facility(o); var s = await Sport(); var req = Req(f.Id, s.Id); req.Purpose = "DEVELOPMENT";
+        Is(await S.CreateTournamentAsync(o.Id, req), 400, "phát triển chuyên môn");
+    }
+
+    [Fact, UT("CreateTournamentAsync", 'A', "", "Tier = \"LEGEND\"", "400", "Cấp độ giải chỉ nhận: AMATEUR, SEMI_PRO, PRO.")]
+    public async Task CreateTournamentAsync_badTier()
+    {
+        var o = await Owner(); var f = await Facility(o); var s = await Sport(); var req = Req(f.Id, s.Id); req.Tier = "LEGEND";
+        Is(await S.CreateTournamentAsync(o.Id, req), 400, "Cấp độ giải");
+    }
+
+    [Fact, UT("RegisterTournamentAsync", 'A', "Giải SEMI_PRO (Elo ≥ 1200), người chơi có Elo cá nhân 1000", "Đăng ký bảng đơn", "400", "Giải yêu cầu Elo cá nhân từ 1200 ... Hiện tại: 1000 (0 trận giải).")]
+    public async Task RegisterTournamentAsync_elo()
+    {
+        var (s, c) = await TierTour("SEMI_PRO", 0); var u = await User(); await Level(u, s, "BEGINNER");
+        Is(await S.RegisterTournamentAsync(u.Id, c, null), 400, "Hiện tại: 1000");
+    }
+
+    [Fact, UT("RegisterTournamentAsync", 'N', "Giải SEMI_PRO, không yêu cầu số trận, người chơi có Elo cá nhân 1400", "Đăng ký bảng đơn", "200")]
+    public async Task RegisterTournamentAsync_eloOk()
+    {
+        var (s, c) = await TierTour("SEMI_PRO", 0); var u = await User(); await Level(u, s, "ADVANCED");
+        Is(await S.RegisterTournamentAsync(u.Id, c, null), 200);
+    }
+
+    [Fact, UT("RegisterTournamentAsync", 'B', "Giải SEMI_PRO mặc định (≥ 3 trận giải), người chơi Elo 1400 nhưng chưa thi đấu giải nào", "Đăng ký bảng đơn", "400", "... đã thi đấu ít nhất 3 trận giải ...")]
+    public async Task RegisterTournamentAsync_eloMatches()
+    {
+        var (s, c) = await TierTour("SEMI_PRO"); var u = await User(); await Level(u, s, "ADVANCED");
+        Is(await S.RegisterTournamentAsync(u.Id, c, null), 400, "ít nhất 3 trận");
+    }
+
+    [Fact, UT("RegisterTournamentAsync", 'A', "Người chơi chưa làm khảo sát toàn diện môn của giải (chưa có Elo)", "Đăng ký bảng đơn ao làng", "403", "Bạn chưa có Elo môn này. Vui lòng làm khảo sát toàn diện ...")]
+    public async Task RegisterTournamentAsync_noElo()
+    {
+        var (_, _, s, _, c) = await Tour(); var u = await User(); await Unrate(u.Id, s.Id);
+        Is(await S.RegisterTournamentAsync(u.Id, c, null), 403, "khảo sát toàn diện");
+    }
 
     // ---------------- GetTournamentParticipantsAsync / GetQrTicketAsync / CancelRegistrationAsync / GetMyRegistrationsAsync
     [Fact, UT("GetTournamentParticipantsAsync", 'N', "Bảng có 1 người đăng ký", "childId", "200 + danh sách người tham gia", "Success")]
@@ -722,12 +936,13 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     public async Task GetMyMatchesAsync_02() { var u = await User(); Is(await S.GetMyMatchesAsync(u.Id, DateTime.Today, DateTime.Today.AddDays(7)), 200, "chưa có trận"); }
 
     // ---------------- UpdateScoreAndAdvanceAsync
-    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Trận chung kết, giải nhất 200.000đ", "ScoreP1 = 3, ScoreP2 = 1", "200; trận FINISHED, bảng FINISHED, trao 200.000đ cho người thắng", "Cập nhật tỉ số thành công. '...' chiến thắng với tỉ số 3-1.")]
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Trận chung kết, giải nhất 200.000đ (chỉ hiển thị)", "ScoreP1 = 3, ScoreP2 = 1", "200; trận FINISHED, bảng FINISHED, không trả thưởng qua ví", "Cập nhật tỉ số thành công. '...' chiến thắng với tỉ số 3-1.")]
     public async Task UpdateScoreAndAdvanceAsync_01()
     {
         var (o, _, _, c, m, _, _) = await Bracket(prize: 200_000);
         Is(await S.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200, "chiến thắng");
         await using var db = Db(); Assert.Equal(TournamentStatus.FINISHED, (await db.Tournaments.FindAsync(c))!.Status);
+        Assert.False(await db.Transactions.AnyAsync(t => t.ReferenceId == c && t.Status.StartsWith("PRIZE_")));
     }
 
     [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Trận sẵn sàng", "Không nhập điểm", "400", "Vui lòng nhập điểm số các hiệp đấu (Sets hoặc ScoreP1, ScoreP2).")]
@@ -810,8 +1025,8 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("CancelTournamentAsync", 'A', "", "tournamentId không tồn tại", "404", "Giải đấu không tồn tại.")]
     public async Task CancelTournamentAsync_08() => Is(await S.CancelTournamentAsync((await Owner()).Id, Guid.NewGuid(), "x"), 404);
 
-    [Fact, UT("DeleteTournamentAsync", 'N', "Giải chưa có ai đăng ký, quỹ thưởng 300.000đ", "Chủ sân xóa", "200; trả 300.000đ quỹ thưởng về ví", "Đã xóa giải đấu và trả 300,000đ quỹ thưởng về ví.")]
-    public async Task DeleteTournamentAsync_01() { var (o, _, _, p, _) = await Tour(prize: 300_000); Is(await S.DeleteTournamentAsync(o.Id, p), 200, "300,000"); Assert.Equal(new[] { 1_000_000m, 0m }, await WalletOf(o.Id)); }
+    [Fact, UT("DeleteTournamentAsync", 'N', "Giải chưa có ai đăng ký, giải thưởng 300.000đ (chỉ hiển thị)", "Chủ sân xóa", "200; ví chủ sân không đổi", "Đã xóa giải đấu.")]
+    public async Task DeleteTournamentAsync_01() { var (o, _, _, p, _) = await Tour(prize: 300_000); Is(await S.DeleteTournamentAsync(o.Id, p), 200, "Đã xóa giải đấu"); Assert.Equal(new[] { 1_000_000m, 0m }, await WalletOf(o.Id)); }
 
     [Fact, UT("DeleteTournamentAsync", 'A', "Giải đã có người đăng ký", "Chủ sân xóa", "400", "Giải đã có người đăng ký. Hãy hủy giải (hoàn lệ phí cho người chơi) trước khi xóa.")]
     public async Task DeleteTournamentAsync_02() { var (o, _, _, p, c) = await Tour(); await S.RegisterTournamentAsync((await User()).Id, c, null); Is(await S.DeleteTournamentAsync(o.Id, p), 400, "có người đăng ký"); }
@@ -947,4 +1162,424 @@ public class AdminTournamentServiceTests(DbFixture fx) : TeamBase(fx)
 
     [Fact, UT("SetLockAsync", 'A', "", "tournamentId không tồn tại", "404", "Giải đấu không tồn tại")]
     public async Task SetLockAsync_08() => Is(await S.SetLockAsync((await User("Admin")).Id, Guid.NewGuid(), true, "x"), 404);
+
+    // ---------------- ReviewRequestAsync
+    async Task<Guid> Pending()
+    {
+        var u = await User(); var o = await Owner(); var f = await Facility(o); var s = await Sport(); var name = Uniq("Giải ");
+        Is(await Tours.CreateTournamentAsync(u.Id, new() { FacilityId = f.Id, CategoryId = s.Id, Name = name, StartDate = Now.AddDays(7),
+            Children = { new() { Name = "Bảng A", CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 } } }), 201);
+        await using var db = Db(); return await db.Tournaments.Where(t => t.Name == name && t.ParentTournamentId == null).Select(t => t.Id).FirstAsync();
+    }
+
+    [Fact, UT("ReviewRequestAsync", 'N', "Yêu cầu tổ chức giải đang chờ duyệt (1 bảng con)", "approve = true", "200; giải tổng và bảng con APPROVED", "Đã duyệt yêu cầu tổ chức giải")]
+    public async Task ReviewRequestAsync_01()
+    {
+        var p = await Pending(); var r = await S.ReviewRequestAsync((await User("Admin")).Id, p, true, null); Is(r, 200, "Đã duyệt");
+        await using var db = Db(); Assert.All(await db.Tournaments.Where(t => t.Id == p || t.ParentTournamentId == p).ToListAsync(), t => Assert.Equal(TournamentApprovalStatuses.Approved, t.ApprovalStatus));
+    }
+
+    [Fact, UT("ReviewRequestAsync", 'N', "Yêu cầu đang chờ duyệt", "approve = false, reason = \"Thiếu thông tin\"", "200; REJECTED, lưu lý do", "Đã từ chối yêu cầu tổ chức giải")]
+    public async Task ReviewRequestAsync_02() { var p = await Pending(); var r = await S.ReviewRequestAsync((await User("Admin")).Id, p, false, "Thiếu thông tin"); Is(r, 200, "từ chối"); Assert.Equal("Thiếu thông tin", r.Data!.ApprovalNote); }
+
+    [Fact, UT("ReviewRequestAsync", 'A', "Yêu cầu đang chờ duyệt", "approve = false, reason rỗng", "400", "Vui lòng nhập lý do từ chối")]
+    public async Task ReviewRequestAsync_03() { var p = await Pending(); Is(await S.ReviewRequestAsync((await User("Admin")).Id, p, false, " "), 400, "lý do"); }
+
+    [Fact, UT("ReviewRequestAsync", 'A', "Giải chủ sân tạo (đã APPROVED)", "approve = true", "400", "Giải đấu không ở trạng thái chờ duyệt")]
+    public async Task ReviewRequestAsync_04() { var (_, _, _, p, _) = await Tour(); Is(await S.ReviewRequestAsync((await User("Admin")).Id, p, true, null), 400, "chờ duyệt"); }
+
+    [Fact, UT("ReviewRequestAsync", 'A', "", "tournamentId không tồn tại", "404", "Giải đấu không tồn tại")]
+    public async Task ReviewRequestAsync_05() => Is(await S.ReviewRequestAsync((await User("Admin")).Id, Guid.NewGuid(), true, null), 404);
+}
+
+public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
+{
+    IRatingService S => Svc<IRatingService>();
+
+    async Task<SportRating?> RatingOf(Guid ownerId, Guid sportId, string type)
+    {
+        await using var db = Db();
+        return await db.SportRatings.AsNoTracking().FirstOrDefaultAsync(r => r.OwnerId == ownerId && r.SportCategoryId == sportId && r.RatingType == type);
+    }
+
+    [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'N', "Chung kết đơn, 2 người Elo cá nhân 1000, chưa đánh trận nào", "Người 1 thắng 3-1", "Người 1: 1040, người 2: 960 (K = 40 × 2 cho 5 trận đầu, kỳ vọng 0.5); mỗi người 1 trận")]
+    public async Task ApplyMatch_01()
+    {
+        var (o, _, s, _, m, a, b) = await Bracket();
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        Assert.Equal(1000, (await RatingOf(a.Id, s.Id, EloRules.Personal))!.Rating);
+        await ApplyRatings();
+        var ra = await RatingOf(a.Id, s.Id, EloRules.Personal); var rb = await RatingOf(b.Id, s.Id, EloRules.Personal);
+        Assert.Equal(1040, ra!.Rating); Assert.Equal(960, rb!.Rating); Assert.Equal(1, ra.RatedMatches);
+    }
+
+    [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'B', "Chung kết đơn: người 1 Elo 1000 (tạm tính) gặp người 2 Elo 1400", "Người 1 thắng", "Người 1 được cộng K × 1.5 và bị gắn cờ \"thắng đối thủ hơn 400 Elo\"")]
+    public async Task ApplyMatch_upsetFlag()
+    {
+        var (o, _, s, _, m, a, b) = await Bracket(); await SetElo(b.Id, s.Id, 1400);
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 0 }), 200);
+        await ApplyRatings();
+        var ra = await RatingOf(a.Id, s.Id, EloRules.Personal);
+        Assert.True(ra!.IsFlagged); Assert.Contains("400", ra.FlagReason); Assert.Equal(1000 + EloRules.Delta(120, EloRules.Expected(1000, 1400)), ra.Rating);
+    }
+
+    [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'N', "Bán kết đơn 4 người đã nhập người 1 thắng, chung kết chưa đá", "Sửa tỉ số: người 2 thắng", "Elo lần cũ được hoàn lại: người 2 > 1000, người 1 < 1000, mỗi người vẫn chỉ 1 trận")]
+    public async Task ApplyMatch_02()
+    {
+        var (o, _, s, _, child) = await Tour(max: 4);
+        for (int i = 0; i < 4; i++) Is(await Tours.RegisterTournamentAsync((await User()).Id, child, null), 200);
+        Is(await Tours.GenerateBracketAsync(child, o.Id), 200);
+        Guid m, p1, p2;
+        await using (var db = Db())
+        {
+            var semi = await db.BracketMatches.Include(x => x.Participant1).Include(x => x.Participant2).FirstAsync(x => x.TournamentId == child && x.MatchIndex == 2);
+            m = semi.Id; p1 = semi.Participant1!.UserId!.Value; p2 = semi.Participant2!.UserId!.Value;
+        }
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        await ApplyRatings();
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 1, ScoreP2 = 3 }), 200);
+        await ApplyRatings();
+        var r1 = await RatingOf(p1, s.Id, EloRules.Personal); var r2 = await RatingOf(p2, s.Id, EloRules.Personal);
+        Assert.True(r2!.Rating > 1000); Assert.True(r1!.Rating < 1000); Assert.Equal(1, r1.RatedMatches); Assert.Equal(2000, r1.Rating + r2.Rating);
+    }
+
+    [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'N', "Chung kết 2 đội 2 người, mọi người Elo cá nhân 1000", "Đội 1 thắng", "Elo đội thắng 1040 (đủ K); Elo cá nhân 2 thành viên đội thắng 1020 (nửa K)")]
+    public async Task ApplyMatch_03()
+    {
+        var (o, _, s, _, child) = await Tour(TournamentCategoryType.PREMADE_TEAMS, max: 2);
+        var m1 = await User(); var (c1, t1) = await Team(m1); var m2 = await User(); var (c2, t2) = await Team(m2);
+        Is(await Tours.RegisterTournamentAsync(c1.Id, child, t1), 200); Is(await Tours.RegisterTournamentAsync(c2.Id, child, t2), 200);
+        Is(await Tours.GenerateBracketAsync(child, o.Id), 200);
+        Guid m; Guid winnerTeam; await using (var db = Db()) { var mt = await db.BracketMatches.Include(x => x.Participant1).FirstAsync(x => x.TournamentId == child); m = mt.Id; winnerTeam = mt.Participant1!.TeamId!.Value; }
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 0 }), 200);
+        await ApplyRatings();
+        var (winCap, winMember) = winnerTeam == t1 ? (c1, m1) : (c2, m2);
+        Assert.Equal(1040, (await RatingOf(winnerTeam, s.Id, EloRules.Team))!.Rating);
+        Assert.Equal(1020, (await RatingOf(winCap.Id, s.Id, EloRules.Personal))!.Rating);
+        Assert.Equal(1020, (await RatingOf(winMember.Id, s.Id, EloRules.Personal))!.Rating);
+    }
+
+    [Fact, UT("GetMyRatingsAsync", 'N', "Người chơi đã thắng 1 chung kết", "userId", "200 + dòng PERSONAL của môn đó, 1040 = hạng Đồng, Elo tạm tính", "Success")]
+    public async Task GetMyRatingsAsync_01()
+    {
+        var (o, _, s, _, m, a, _) = await Bracket(); await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }); await ApplyRatings();
+        var r = await S.GetMyRatingsAsync(a.Id); Is(r, 200, "Success");
+        var row = Assert.Single(r.Data!, x => x.SportCategoryId == s.Id); Assert.Equal(EloRules.Personal, row.RatingType); Assert.Equal("Đồng", row.Rank); Assert.True(row.IsProvisional);
+    }
+
+    [Fact, UT("GetMyRatingsAsync", 'B', "Chưa làm khảo sát toàn diện môn nào", "userId", "200 + rỗng", "Bạn chưa có Elo, hãy làm khảo sát toàn diện của môn bạn chơi")]
+    public async Task GetMyRatingsAsync_02() { var r = await S.GetMyRatingsAsync((await User(rated: false)).Id); Is(r, 200, "chưa có Elo"); Assert.Empty(r.Data!); }
+
+    [Fact, UT("GetLeaderboardAsync", 'N', "1 chung kết đơn đã đá", "sportCategoryId, PERSONAL", "200; người thắng đứng đầu")]
+    public async Task GetLeaderboardAsync_01()
+    {
+        var (o, _, s, _, m, a, _) = await Bracket(); await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }); await ApplyRatings();
+        var r = await S.GetLeaderboardAsync(s.Id, "personal", 1, 20); Is(r, 200);
+        Assert.Equal(a.Id, r.Data!.Items.First().OwnerId); Assert.Equal(2, r.Data.TotalItems);
+    }
+
+    [Fact, UT("GetLeaderboardAsync", 'A', "", "ratingType = \"MIXED\"", "400", "ratingType chỉ nhận: PERSONAL, TEAM")]
+    public async Task GetLeaderboardAsync_02() => Is(await S.GetLeaderboardAsync(Guid.NewGuid(), "MIXED", 1, 20), 400);
+}
+
+public class TournamentFormatTests(DbFixture fx) : TeamBase(fx)
+{
+    ITournamentService S => Tours;
+
+    /// <summary>Bảng đơn n người đã đăng ký (giải ao làng). Trả về (BTC, id bảng)</summary>
+    async Task<(Account owner, Guid child)> Registered(int n)
+    {
+        var (o, _, _, _, child) = await Tour(max: 16);
+        for (int i = 0; i < n; i++) Is(await S.RegisterTournamentAsync((await User()).Id, child, null), 200);
+        return (o, child);
+    }
+
+    async Task<List<SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.BracketMatch>> Matches(Guid child)
+    {
+        await using var db = Db(); return await db.BracketMatches.AsNoTracking().Where(m => m.TournamentId == child).ToListAsync();
+    }
+
+    /// <summary>Nhập tỉ số mọi trận đang chờ (đấu thủ 1 thắng 3-1) tới khi không còn trận nào sẵn sàng</summary>
+    async Task PlayAll(Account o, Guid child, string stage)
+    {
+        while (true)
+        {
+            var next = (await Matches(child)).FirstOrDefault(m => m.Stage == stage && m.Status == "SCHEDULED" && m.Participant1Id != null && m.Participant2Id != null);
+            if (next == null) return;
+            Is(await S.UpdateScoreAndAdvanceAsync(o.Id, next.Id, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        }
+    }
+
+    [Fact, UT("GenerateBracketAsync", 'N', "5 người đăng ký, không chọn thể thức", "format = null", "200; loại trực tiếp khung 8: 7 trận, 3 trận miễn đấu đã có người thắng")]
+    public async Task GenerateBracketAsync_byes()
+    {
+        var (o, c) = await Registered(5);
+        Is(await S.GenerateBracketAsync(c, o.Id), 200, "Knockout");
+        var ms = await Matches(c);
+        Assert.Equal(7, ms.Count); Assert.Equal(3, ms.Count(m => m.Status == "FINISHED" && m.WinnerId != null));
+        Assert.Contains(ms, m => m.MatchIndex == 1 && m.RoundName == "Chung kết");
+    }
+
+    [Fact, UT("GenerateBracketAsync", 'N', "3 người, loại trực tiếp", "Đá hết các trận", "Giải FINISHED sau chung kết (1 người miễn đấu vòng 1)")]
+    public async Task GenerateBracketAsync_byeFinal()
+    {
+        var (o, c) = await Registered(3);
+        Is(await S.GenerateBracketAsync(c, o.Id, false, "KNOCKOUT"), 200);
+        await PlayAll(o, c, "KNOCKOUT");
+        await using var db = Db(); Assert.Equal(TournamentStatus.FINISHED, (await db.Tournaments.FindAsync(c))!.Status);
+    }
+
+    [Fact, UT("GenerateBracketAsync", 'N', "4 người, ROUND_ROBIN", "Đá hết 6 trận vòng tròn", "6 trận GROUP; giải FINISHED; bảng xếp hạng 4 dòng, nhất bảng 3 thắng hoặc theo hiệu số")]
+    public async Task GenerateBracketAsync_roundRobin()
+    {
+        var (o, c) = await Registered(4);
+        Is(await S.GenerateBracketAsync(c, o.Id, false, "round_robin"), 200, "RoundRobin");
+        Assert.Equal(6, (await Matches(c)).Count(m => m.Stage == "GROUP"));
+        await PlayAll(o, c, "GROUP");
+        await using (var db = Db()) Assert.Equal(TournamentStatus.FINISHED, (await db.Tournaments.FindAsync(c))!.Status);
+        var st = await S.GetStandingsAsync(c); Is(st, 200, "Success");
+    }
+
+    [Fact, UT("GenerateBracketAsync", 'N', "6 người, GROUP_KNOCKOUT", "Đá hết vòng bảng", "2 bảng × 3 trận; hết vòng bảng sinh 3 trận loại trực tiếp cho 4 người (nhất + nhì 2 bảng); đá tiếp tới chung kết thì giải FINISHED")]
+    public async Task GenerateBracketAsync_groupKnockout()
+    {
+        var (o, c) = await Registered(6);
+        Is(await S.GenerateBracketAsync(c, o.Id, false, "GROUP_KNOCKOUT"), 200);
+        Assert.Equal(6, (await Matches(c)).Count(m => m.Stage == "GROUP"));
+        await PlayAll(o, c, "GROUP");
+        Assert.Equal(3, (await Matches(c)).Count(m => m.Stage == "KNOCKOUT"));
+        await PlayAll(o, c, "KNOCKOUT");
+        await using var db = Db(); Assert.Equal(TournamentStatus.FINISHED, (await db.Tournaments.FindAsync(c))!.Status);
+    }
+
+    [Fact, UT("GenerateBracketAsync", 'A', "2 người", "format = ROUND_ROBIN", "400", "Thể thức vòng tròn cần từ 3 đến 8 đấu thủ / đội.")]
+    public async Task GenerateBracketAsync_rrTooFew() { var (o, c) = await Registered(2); Is(await S.GenerateBracketAsync(c, o.Id, false, "ROUND_ROBIN"), 400, "vòng tròn"); }
+
+    [Fact, UT("GenerateBracketAsync", 'A', "4 người", "format = \"SWISS\"", "400", "Thể thức chỉ nhận: KNOCKOUT, ROUND_ROBIN, GROUP_KNOCKOUT.")]
+    public async Task GenerateBracketAsync_badFormat() { var (o, c) = await Registered(4); Is(await S.GenerateBracketAsync(c, o.Id, false, "SWISS"), 400, "Thể thức chỉ nhận"); }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Vòng bảng đã xong, đã sinh vòng loại trực tiếp", "Sửa tỉ số 1 trận vòng bảng", "400", "Vòng bảng đã kết thúc, không thể sửa tỉ số.")]
+    public async Task UpdateScore_groupLocked()
+    {
+        var (o, c) = await Registered(6);
+        Is(await S.GenerateBracketAsync(c, o.Id, false, "GROUP_KNOCKOUT"), 200);
+        await PlayAll(o, c, "GROUP");
+        var g = (await Matches(c)).First(m => m.Stage == "GROUP");
+        Is(await S.UpdateScoreAndAdvanceAsync(o.Id, g.Id, new() { ScoreP1 = 1, ScoreP2 = 3 }), 400, "Vòng bảng đã kết thúc");
+    }
+
+    async Task<(Account o, Guid child, SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.BracketMatch final, SportCategory sport)> Final2()
+    {
+        var (o, _, sport, _, child) = await Tour(max: 4);
+        for (int i = 0; i < 2; i++) Is(await S.RegisterTournamentAsync((await User()).Id, child, null), 200);
+        Is(await S.GenerateBracketAsync(child, o.Id), 200);
+        return (o, child, (await Matches(child)).Single(), sport);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Chung kết 2 người", "ResultType = WALKOVER, WinnerId = đấu thủ 1, không nhập tỉ số", "200; giải kết thúc; bên bị xử thua bị trừ Elo, bên thắng không được cộng", "... thắng do đối thủ không ra sân")]
+    public async Task UpdateScore_walkover()
+    {
+        var (o, c, m, sport) = await Final2();
+        Is(await S.UpdateScoreAndAdvanceAsync(o.Id, m.Id, new() { ResultType = "walkover", WinnerId = m.Participant1Id }), 200, "không ra sân");
+        await ApplyRatings();
+        await using var db = Db();
+        var p1 = await db.TournamentParticipants.FindAsync(m.Participant1Id); var p2 = await db.TournamentParticipants.FindAsync(m.Participant2Id);
+        var w = await db.SportRatings.FirstAsync(r => r.OwnerId == p1!.UserId && r.SportCategoryId == sport.Id); Assert.Equal(1000, w.Rating); Assert.Equal(0, w.RatedMatches);
+        Assert.True((await db.SportRatings.FirstAsync(r => r.OwnerId == p2!.UserId && r.SportCategoryId == sport.Id)).Rating < 1000);
+        Assert.Equal("WALKOVER", (await db.BracketMatches.FindAsync(m.Id))!.ResultType);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Chung kết 2 người", "ResultType = RETIRED, WinnerId = đấu thủ 2, tỉ số dở dang 5 - 3", "200; đấu thủ 2 thắng dù đang thua điểm", "... thắng do đối thủ bỏ cuộc")]
+    public async Task UpdateScore_retired()
+    {
+        var (o, _, m, _) = await Final2();
+        var r = await S.UpdateScoreAndAdvanceAsync(o.Id, m.Id, new() { ResultType = "RETIRED", WinnerId = m.Participant2Id, ScoreP1 = 5, ScoreP2 = 3 });
+        Is(r, 200, "bỏ cuộc");
+        await using var db = Db(); Assert.Equal(m.Participant2Id, (await db.BracketMatches.FindAsync(m.Id))!.WinnerId);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Chung kết 2 người", "ResultType = WALKOVER, không có WinnerId", "400", "Kết quả không ra sân / bỏ cuộc phải chỉ định đấu thủ thắng ...")]
+    public async Task UpdateScore_walkoverNoWinner() { var (o, _, m, _) = await Final2(); Is(await S.UpdateScoreAndAdvanceAsync(o.Id, m.Id, new() { ResultType = "WALKOVER" }), 400, "chỉ định đấu thủ thắng"); }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Chung kết 2 người", "ResultType = \"DRAW\"", "400", "Loại kết quả chỉ nhận: NORMAL, WALKOVER, RETIRED.")]
+    public async Task UpdateScore_badResultType() { var (o, _, m, _) = await Final2(); Is(await S.UpdateScoreAndAdvanceAsync(o.Id, m.Id, new() { ResultType = "DRAW", ScoreP1 = 1, ScoreP2 = 0 }), 400, "Loại kết quả"); }
+}
+
+public class TournamentStaffTests(DbFixture fx) : TeamBase(fx)
+{
+    ITournamentService S => Tours;
+    static AddTournamentStaffRequest Ref(Guid? account = null, string role = "REFEREE") => new() { FullName = "Trọng tài A", Phone = "0912345678", Role = role, AccountId = account };
+
+    [Fact, UT("AddStaffAsync", 'N', "Giải đang mở", "Trọng tài có tài khoản", "201", "Đã thêm nhân sự giải.")]
+    public async Task AddStaffAsync_01() { var (o, _, _, p, _) = await Tour(); Is(await S.AddStaffAsync(o.Id, p, Ref((await User()).Id)), 201, "Đã thêm"); }
+
+    [Fact, UT("AddStaffAsync", 'A', "", "Role = \"COACH\"", "400", "Vai trò chỉ nhận: REFEREE, SCORER, OTHER.")]
+    public async Task AddStaffAsync_02() { var (o, _, _, p, _) = await Tour(); Is(await S.AddStaffAsync(o.Id, p, Ref(role: "COACH")), 400, "Vai trò"); }
+
+    [Fact, UT("AddStaffAsync", 'A', "Người không phải Ban tổ chức", "Thêm nhân sự", "403")]
+    public async Task AddStaffAsync_03() { var (_, _, _, p, _) = await Tour(); Is(await S.AddStaffAsync((await User()).Id, p, Ref()), 403); }
+
+    [Fact, UT("AddStaffAsync", 'A', "Tài khoản đã có trong danh sách nhân sự", "Thêm lại", "400", "Tài khoản này đã có trong danh sách nhân sự của giải.")]
+    public async Task AddStaffAsync_04() { var (o, _, _, p, _) = await Tour(); var u = await User(); await S.AddStaffAsync(o.Id, p, Ref(u.Id)); Is(await S.AddStaffAsync(o.Id, p, Ref(u.Id)), 400, "đã có"); }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Người nhập điểm (SCORER có tài khoản) của giải", "Nhập tỉ số chung kết", "200")]
+    public async Task UpdateScore_scorer()
+    {
+        var (o, _, _, c, m, _, _) = await Bracket(); var scorer = await User();
+        Guid parent; await using (var db = Db()) parent = (await db.Tournaments.FindAsync(c))!.ParentTournamentId!.Value;
+        Is(await S.AddStaffAsync(o.Id, parent, Ref(scorer.Id, "SCORER")), 201);
+        Is(await S.UpdateScoreAndAdvanceAsync(scorer.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Người chơi không thuộc nhân sự giải", "Nhập tỉ số", "403")]
+    public async Task UpdateScore_stranger() { var (_, _, _, _, m, _, _) = await Bracket(); Is(await S.UpdateScoreAndAdvanceAsync((await User()).Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 403); }
+
+    [Fact, UT("AutoScheduleAsync", 'N', "Bảng 4 người đã sinh nhánh (2 trận bán kết), 2 ca sân giữ cho giải, 2 trọng tài", "Xếp lịch tự động", "200; 2 trận có ca, mỗi trận 1 trọng tài", "Đã xếp lịch 2 trận.")]
+    public async Task AutoScheduleAsync_01()
+    {
+        var (o, f, s, p, c) = await Tour(max: 4);
+        for (int i = 0; i < 4; i++) Is(await S.RegisterTournamentAsync((await User()).Id, c, null), 200);
+        Is(await S.GenerateBracketAsync(c, o.Id), 200);
+        var court = await Court(f, s);
+        foreach (var h in new[] { 48, 50 })
+        {
+            var sl = await Slot(court, Hour(h), status: CourtSlotStatus.Reserved);
+            await using var db = Db(); (await db.CourtSlots.FindAsync(sl.Id))!.TournamentId = p; await db.SaveChangesAsync();
+        }
+        Is(await S.AddStaffAsync(o.Id, p, Ref()), 201); Is(await S.AddStaffAsync(o.Id, p, new() { FullName = "Trọng tài B", Phone = "0912345679", Role = "REFEREE" }), 201);
+        Is(await S.AutoScheduleAsync(o.Id, c), 200, "Đã xếp lịch 2 trận");
+        await using var db2 = Db();
+        var semis = await db2.BracketMatches.Where(m => m.TournamentId == c && m.MatchIndex > 1).ToListAsync();
+        Assert.All(semis, m => Assert.NotNull(m.CourtSlotId));
+        Assert.Equal(2, await db2.MatchOfficials.CountAsync(x => semis.Select(m => m.Id).Contains(x.BracketMatchId)));
+    }
+
+    [Fact, UT("AutoScheduleAsync", 'B', "2 trận bán kết, chỉ 1 ca sân", "Xếp lịch tự động", "200; 1 trận có ca, 1 trận chờ", "... còn 1 trận chưa có ca phù hợp ...")]
+    public async Task AutoScheduleAsync_02()
+    {
+        var (o, f, s, p, c) = await Tour(max: 4);
+        for (int i = 0; i < 4; i++) Is(await S.RegisterTournamentAsync((await User()).Id, c, null), 200);
+        Is(await S.GenerateBracketAsync(c, o.Id), 200);
+        var sl = await Slot(await Court(f, s), Hour(48), status: CourtSlotStatus.Reserved);
+        await using (var db = Db()) { (await db.CourtSlots.FindAsync(sl.Id))!.TournamentId = c; await db.SaveChangesAsync(); }
+        Is(await S.AutoScheduleAsync(o.Id, c), 200, "còn 1 trận");
+    }
+
+    [Fact, UT("SetMatchOfficialsAsync", 'A', "Nhân sự vai trò SCORER", "Phân công làm trọng tài trận", "400", "Chỉ phân công được trọng tài (vai trò REFEREE) ...")]
+    public async Task SetMatchOfficialsAsync_01()
+    {
+        var (o, _, _, c, m, _, _) = await Bracket();
+        Guid parent; await using (var db = Db()) parent = (await db.Tournaments.FindAsync(c))!.ParentTournamentId!.Value;
+        Is(await S.AddStaffAsync(o.Id, parent, Ref(role: "SCORER")), 201);
+        Guid staffId; await using (var db = Db()) staffId = await db.TournamentStaffs.Where(x => x.TournamentId == parent).Select(x => x.Id).FirstAsync();
+        Is(await S.SetMatchOfficialsAsync(o.Id, m, new() { StaffIds = new() { staffId } }), 400, "REFEREE");
+    }
+}
+
+public class TournamentJobTests(DbFixture fx) : TeamBase(fx)
+{
+    ITournamentService S => Tours;
+
+    /// <summary>Bảng đơn phí 50.000đ, 1 người đã đăng ký, hạn đăng ký đã qua</summary>
+    async Task<(Account owner, Guid child, Account player)> Short()
+    {
+        var (o, _, _, _, c) = await Tour(fee: 50_000); var u = await User(balance: 500_000);
+        Is(await S.RegisterTournamentAsync(u.Id, c, null), 200);
+        await using var db = Db(); (await db.Tournaments.FindAsync(c))!.RegistrationDeadline = Now.AddMinutes(-1); await db.SaveChangesAsync();
+        return (o, c, u);
+    }
+
+    [Fact, UT("ProcessDueAsync", 'N', "Bảng hết hạn đăng ký, 1/2 đấu thủ", "Chạy job", "Bảng chờ Ban tổ chức quyết định (hạn 24 giờ), chưa hủy")]
+    public async Task ProcessDue_shortfall()
+    {
+        var (_, c, _) = await Short();
+        Assert.True(await S.ProcessDueAsync(Now) >= 1);
+        await using var db = Db(); var t = await db.Tournaments.FindAsync(c);
+        Assert.NotNull(t!.CloseDecisionDueAt); Assert.Equal(TournamentStatus.OPEN, t.Status);
+    }
+
+    [Fact, UT("ProcessDueAsync", 'N', "Bảng thiếu người, đã quá hạn quyết định 24 giờ", "Chạy job", "Bảng tự hủy, người đã đăng ký được hoàn 100% lệ phí")]
+    public async Task ProcessDue_autoCancel()
+    {
+        var (_, c, u) = await Short();
+        await S.ProcessDueAsync(Now);
+        await using (var db = Db()) { (await db.Tournaments.FindAsync(c))!.CloseDecisionDueAt = Now.AddMinutes(-1); await db.SaveChangesAsync(); }
+        await S.ProcessDueAsync(Now);
+        await using var db2 = Db(); Assert.Equal(TournamentStatus.CANCELLED, (await db2.Tournaments.FindAsync(c))!.Status);
+        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id));
+    }
+
+    [Fact, UT("DecideRegistrationAsync", 'A', "Bảng thiếu người chờ quyết định, mới 1 đấu thủ", "Decision = CONTINUE", "400", "Cần ít nhất 2 đấu thủ / đội để thi đấu.")]
+    public async Task DecideRegistration_continueTooFew() { var (o, c, _) = await Short(); await S.ProcessDueAsync(Now); Is(await S.DecideRegistrationAsync(o.Id, c, new() { Decision = "CONTINUE" }), 400, "ít nhất 2"); }
+
+    [Fact, UT("DecideRegistrationAsync", 'N', "Bảng thiếu người chờ quyết định", "Decision = EXTEND, NewDeadline = 2 ngày sau", "200; nhận đăng ký tiếp", "Đã gia hạn đăng ký tới ...")]
+    public async Task DecideRegistration_extend()
+    {
+        var (o, c, _) = await Short(); await S.ProcessDueAsync(Now);
+        Is(await S.DecideRegistrationAsync(o.Id, c, new() { Decision = "EXTEND", NewDeadline = Now.AddDays(2) }), 200, "gia hạn");
+        Is(await S.RegisterTournamentAsync((await User(balance: 500_000)).Id, c, null), 200);
+    }
+
+    [Fact, UT("DecideRegistrationAsync", 'A', "Bảng chưa hết hạn đăng ký", "Decision = CANCEL", "400", "Bảng đấu không ở trạng thái chờ quyết định ...")]
+    public async Task DecideRegistration_notPending() { var (o, _, _, _, c) = await Tour(); Is(await S.DecideRegistrationAsync(o.Id, c, new() { Decision = "CANCEL" }), 400, "chờ quyết định"); }
+
+    [Fact, UT("ProcessDueAsync", 'N', "Chung kết đã xếp ca bắt đầu 20 phút trước, chỉ đấu thủ 1 đã check-in", "Chạy job", "Đấu thủ 2 bị xử thua (WALKOVER), trừ 10 Fair Play; giải kết thúc")]
+    public async Task ProcessDue_walkover()
+    {
+        var (o, f, s, c, m, p1, p2) = await Bracket();
+        var sl = await Slot(await Court(f, s), DateTimeOffset.UtcNow.AddMinutes(-20), status: CourtSlotStatus.Reserved);
+        await using (var db = Db())
+        {
+            (await db.BracketMatches.FindAsync(m))!.CourtSlotId = sl.Id;
+            var tp = await db.TournamentParticipants.FirstAsync(x => x.TournamentId == c && x.UserId == p1.Id); tp.IsCheckedIn = true;
+            await db.SaveChangesAsync();
+        }
+        Assert.True(await S.ProcessDueAsync(Now) >= 1);
+        await using var db2 = Db();
+        var match = await db2.BracketMatches.FindAsync(m);
+        Assert.Equal("WALKOVER", match!.ResultType); Assert.Equal(TournamentStatus.FINISHED, (await db2.Tournaments.FindAsync(c))!.Status);
+        Assert.Equal(90m, (await db2.Accounts.FindAsync(p2.Id))!.FairPlayScore);
+    }
+
+    [Fact, UT("ScanQrCodeAsync", 'A', "Vé giải, trận của người này xếp ca sau 3 giờ", "Chủ sân quét vé", "400", "Chưa tới giờ check-in: mở từ 45 phút trước trận (...).")]
+    public async Task Scan_tooEarly()
+    {
+        var (o, f, s, c, m, p1, _) = await Bracket();
+        var sl = await Slot(await Court(f, s), Hour(3), status: CourtSlotStatus.Reserved);
+        string qr;
+        await using (var db = Db())
+        {
+            (await db.BracketMatches.FindAsync(m))!.CourtSlotId = sl.Id; await db.SaveChangesAsync();
+            qr = (await db.TournamentParticipants.FirstAsync(x => x.TournamentId == c && x.UserId == p1.Id)).QrCode!;
+        }
+        Is(await Svc<ICheckInService>().ScanQrCodeAsync(o.Id, f.Id, qr), 400, "Chưa tới giờ check-in");
+    }
+}
+
+public class MatchReportTests(DbFixture fx) : TeamBase(fx)
+{
+    IReportService R => Svc<IReportService>();
+
+    async Task<(Guid match, Account p1, Account p2)> Played()
+    {
+        var (o, _, _, _, m, p1, p2) = await Bracket();
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        return (m, p1, p2);
+    }
+
+    static CreateReportRequest Req(Guid match) => new() { TargetType = "MATCH", TargetObjectId = match, Reason = "WRONG_MATCH_RESULT", Description = "Nhập ngược tỉ số" };
+
+    [Fact, UT("CreateReportAsync", 'N', "Trận chung kết vừa có kết quả", "Người thua khiếu nại (TargetType = MATCH)", "201", "Gửi đơn báo cáo / khiếu nại thành công.")]
+    public async Task CreateReport_match() { var (m, _, p2) = await Played(); Is(await R.CreateReportAsync(p2.Id, Req(m)), 201); }
+
+    [Fact, UT("CreateReportAsync", 'A', "Trận đã có kết quả", "Người không thi đấu trận đó khiếu nại", "403", "Chỉ người thi đấu trận này mới được khiếu nại kết quả.")]
+    public async Task CreateReport_matchStranger() { var (m, _, _) = await Played(); Is(await R.CreateReportAsync((await User()).Id, Req(m)), 403, "Chỉ người thi đấu"); }
+
+    [Fact, UT("CreateReportAsync", 'B', "Trận kết thúc 16 phút trước (hạn 15 phút)", "Người thua khiếu nại", "400", "Đã quá hạn khiếu nại kết quả trận (15 phút sau khi trận kết thúc).")]
+    public async Task CreateReport_matchLate()
+    {
+        var (m, _, p2) = await Played();
+        await using (var db = Db()) { (await db.BracketMatches.FindAsync(m))!.FinishedAt = DateTimeOffset.UtcNow.AddMinutes(-16); await db.SaveChangesAsync(); }
+        Is(await R.CreateReportAsync(p2.Id, Req(m)), 400, "quá hạn");
+    }
 }

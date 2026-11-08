@@ -14,5 +14,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> DeleteSessionAsync(Guid userId, Guid sessionId);
         /// <summary>sessionId = null: tạo phiên mới</summary>
         Task<ApiResponse<AiChatResponse?>> ChatAsync(Guid userId, Guid? sessionId, AiChatRequest request);
+        /// <summary>Người dùng xác nhận đặt 1 ca trong danh sách AI vừa gợi ý (AI không tự đặt / trừ tiền)</summary>
+        Task<ApiResponse<object?>> ConfirmBookingAsync(Guid userId, Guid messageId, Guid courtSlotId);
+        Task<ApiResponse<object?>> ConfirmLfgAsync(Guid userId, Guid messageId, AiConfirmLfgRequest request);
     }
 }

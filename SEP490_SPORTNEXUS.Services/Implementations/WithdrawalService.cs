@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
@@ -88,6 +89,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var account = await _context.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == userId);
             if (account == null) return Fail<WithdrawalResponse?>(404, "Không tìm thấy tài khoản");
+            // Ví người chơi chỉ dùng để thanh toán trong hệ thống, không rút ra ngoài; chỉ chủ sân rút doanh thu
+            if (account.RoleId != RoleIds.Owner)
+                return Fail<WithdrawalResponse?>(403, "Chỉ chủ sân được rút tiền. Số dư ví người chơi chỉ dùng để thanh toán trong SportNexus");
             if (string.IsNullOrWhiteSpace(account.BankAccountNumber))
                 return Fail<WithdrawalResponse?>(400, "Vui lòng lưu tài khoản ngân hàng trước khi rút tiền");
             if (await _context.WithdrawalRequests.AnyAsync(w => w.UserId == userId && w.Status == Pending && !w.IsDeleted))

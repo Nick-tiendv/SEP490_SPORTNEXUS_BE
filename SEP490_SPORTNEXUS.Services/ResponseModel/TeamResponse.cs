@@ -9,6 +9,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Name { get; set; } = null!;
         public string? Description { get; set; }
         public string? LogoUrl { get; set; }
+        public Guid? SportCategoryId { get; set; }
+        public string? SportName { get; set; }
+        public string? SkillLevel { get; set; }
         public Guid CreatedById { get; set; }
         public string? CreatedByName { get; set; }
         public DateTimeOffset CreateAt { get; set; }

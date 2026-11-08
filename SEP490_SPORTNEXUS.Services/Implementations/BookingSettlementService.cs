@@ -10,7 +10,6 @@ using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,10 +18,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     /// <summary>
     /// Việc tiền nền định kỳ của đặt sân:
-    /// - Hết giờ ca: chuyển tiền đang giữ (FrozenBalance) của người chơi sang ví chủ sân. Có khiếu nại sau đó thì
-    ///   chủ sân / Admin hoàn tiền, hệ thống trừ lại ví chủ sân
+    /// - Hết giờ ca + hạn khiếu nại (mặc định 24 giờ) mà không có khiếu nại đang mở: chuyển tiền đang giữ (FrozenBalance)
+    ///   của người chơi sang ví chủ sân. Đơn đang bị khiếu nại thì giữ tiền tới khi Admin xử lý xong
     /// - Kèo LFG chưa đủ người khi còn 2 ngày tới giờ chơi: hủy kèo và hủy đơn sân, hoàn 100% cho mọi người đã trả
-    /// Wallet:BookingSettlementHoldHours (mặc định 0) để giữ tiền thêm sau giờ chơi nếu cần.
+    /// Wallet:BookingSettlementHoldHours (mặc định 24) là hạn khiếu nại sau giờ chơi.
     /// </summary>
     public class BookingSettlementService : IBookingSettlementService
     {
@@ -44,8 +43,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _logger = logger;
         }
 
-        public TimeSpan HoldTime =>
-            TimeSpan.FromHours(double.TryParse(_configuration["Wallet:BookingSettlementHoldHours"], NumberStyles.Number, CultureInfo.InvariantCulture, out var h) && h >= 0 ? h : 0);
+        public TimeSpan HoldTime => PlatformSettings.BookingComplaintWindow(_configuration);
 
         public async Task<int> SettleDueAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
         {
@@ -54,7 +52,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Where(b => !b.IsDeleted && b.SettledAt == null
                     && (b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN)
                     && b.CourtSlot.EndTime <= cutoff
-                    && (b.DynamicQRCode == null || !b.DynamicQRCode.StartsWith("WALKIN|")))
+                    && (b.DynamicQRCode == null || !b.DynamicQRCode.StartsWith("WALKIN|"))
+                    && !_context.SystemReports.Any(r => !r.IsDeleted && r.BookingId == b.Id
+                        && (r.Status == ReportStatus.PENDING || r.Status == ReportStatus.OWNER_RESPONDED)))
                 .OrderBy(b => b.CourtSlot.EndTime)
                 .Select(b => b.Id)
                 .Take(200)
@@ -81,6 +81,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         }
 
                         credited = await BookingPayoutHelper.SettleAsync(_context, _walletRepo, _configuration, booking);
+                        // Không ai check-in: cả vé đơn lẫn vé kèo LFG gắn với đơn (check-in kèo không đổi trạng thái đơn)
+                        booking.IsNoShow = !booking.Participants.Any(p => p.IsCheckedIn)
+                            && !await _context.LfgParticipants.AnyAsync(lp => lp.LfgCard.BookingId == booking.Id && lp.IsCheckedIn, cancellationToken);
                         await _context.SaveChangesAsync(cancellationToken);
                         await tx.CommitAsync(cancellationToken);
                     }

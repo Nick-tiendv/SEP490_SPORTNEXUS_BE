@@ -1,5 +1,6 @@
 using SEP490_SPORTNEXUS_BE.Repositories.Abstraction;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using System;
 using System.Collections.Generic;
@@ -13,6 +14,37 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         public Guid FacilityId { get; set; }
         [ForeignKey(nameof(FacilityId))]
         public Facility Facility { get; set; } = null!;
+
+        /// <summary>Ban tổ chức (người quản lý giải, nhận lệ phí): chủ sân của cơ sở, hoặc người chơi được Admin duyệt yêu cầu tổ chức</summary>
+        public Guid OrganizerId { get; set; }
+        [ForeignKey(nameof(OrganizerId))]
+        public Account Organizer { get; set; } = null!;
+
+        /// <summary>APPROVED | PENDING | REJECTED (xem TournamentApprovalStatuses). Giải người chơi tạo phải chờ Admin duyệt</summary>
+        [MaxLength(20)]
+        public string ApprovalStatus { get; set; } = TournamentApprovalStatuses.Approved;
+        /// <summary>Lý do Admin từ chối yêu cầu tổ chức</summary>
+        [MaxLength(500)]
+        public string? ApprovalNote { get; set; }
+
+        /// <summary>Cấp độ: AMATEUR (ao làng, không xét Elo, bốc thăm ngẫu nhiên) | SEMI_PRO | PRO (xét Elo, xếp hạt giống)</summary>
+        [MaxLength(20)]
+        public string Tier { get; set; } = TournamentTiers.Amateur;
+        /// <summary>Mục đích: EXCHANGE (giao lưu) | COMMERCIAL (thương mại) | DEVELOPMENT (phát triển chuyên môn)</summary>
+        [MaxLength(20)]
+        public string Purpose { get; set; } = TournamentPurposes.Exchange;
+        /// <summary>Điều kiện Elo khi đăng ký (null = không giới hạn); Elo theo loại của bảng đấu (đơn / đôi / đội)</summary>
+        public int? MinRating { get; set; }
+        public int? MaxRating { get; set; }
+        /// <summary>Số trận giải tối thiểu đã thi đấu (chống tạo tài khoản mới để vào giải hạng thấp)</summary>
+        public int? MinRatedMatches { get; set; }
+
+        /// <summary>Số đấu thủ / đội tối thiểu để thi đấu (null = 2); hết hạn đăng ký mà thiếu thì Ban tổ chức quyết định</summary>
+        public int? MinParticipants { get; set; }
+        /// <summary>Hạn Ban tổ chức chọn hủy / gia hạn / vẫn thi đấu khi thiếu người; quá hạn hệ thống tự hủy</summary>
+        public DateTimeOffset? CloseDecisionDueAt { get; set; }
+        /// <summary>Số phút sau khi trận kết thúc được khiếu nại kết quả (null = 15)</summary>
+        public int? MatchComplaintMinutes { get; set; }
 
         public Guid CategoryId { get; set; }
 
@@ -65,8 +97,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [Column(TypeName = "decimal(18,2)")]
         public decimal PrizePaidAmount { get; set; }
 
-        /// <summary>Thời điểm đã chuyển phí tham gia cho chủ sân và trả lại phần quỹ thưởng chưa dùng</summary>
+        /// <summary>Thời điểm đã chuyển phí tham gia cho Ban tổ chức và trả lại phần quỹ thưởng chưa dùng</summary>
         public DateTimeOffset? SettledAt { get; set; }
+
+        /// <summary>Phí nền tảng đã trừ trên lệ phí khi quyết toán (cùng % với đặt sân)</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal PlatformFee { get; set; }
 
         /// <summary>Bảng đấu đội: số thành viên tối thiểu / tối đa của mỗi đội (null = theo cấu hình môn)</summary>
         public int? MinTeamSize { get; set; }
@@ -83,5 +119,27 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
 
         public ICollection<TournamentPrize> Prizes { get; set; } = new List<TournamentPrize>();
         public ICollection<TournamentParticipant> Participants { get; set; } = new List<TournamentParticipant>();
+    }
+
+    public static class TournamentTiers
+    {
+        public const string Amateur = "AMATEUR";
+        public const string SemiPro = "SEMI_PRO";
+        public const string Pro = "PRO";
+    }
+
+    public static class TournamentPurposes
+    {
+        public const string Exchange = "EXCHANGE";
+        public const string Commercial = "COMMERCIAL";
+        public const string Development = "DEVELOPMENT";
+    }
+
+    /// <summary>Trạng thái duyệt yêu cầu tổ chức giải</summary>
+    public static class TournamentApprovalStatuses
+    {
+        public const string Approved = "APPROVED";
+        public const string Pending = "PENDING";
+        public const string Rejected = "REJECTED";
     }
 }

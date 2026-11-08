@@ -103,6 +103,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Description = "Có lời lẽ xúc phạm, bạo lực trên sân hoặc gian lận kết quả thi đấu.",
                 SuggestedRefundPercentage = null
             },
+            new ReportReasonOptionResponse
+            {
+                Code = "SKILL_MISREPRESENTATION",
+                TargetType = "USER",
+                Title = "Khai gian trình độ / Elo",
+                Description = "Trình độ thật khác hẳn Elo / khảo sát đã khai (khai thấp để đánh giải dưới cấp hoặc khai cao). Admin xác nhận sẽ đặt lại Elo, trừ 20 điểm Fair Play và khóa khảo sát môn đó.",
+                SuggestedRefundPercentage = null
+            },
             // COMMUNITY_POST reasons
             new ReportReasonOptionResponse
             {
@@ -110,6 +118,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 TargetType = "COMMUNITY_POST",
                 Title = "Bài viết spam / quảng cáo trái phép / nội dung phản cảm",
                 Description = "Bài đăng cộng đồng vi phạm tiêu chuẩn cộng đồng, lừa đảo hoặc spam.",
+                SuggestedRefundPercentage = null
+            },
+            // MATCH reasons
+            new ReportReasonOptionResponse
+            {
+                Code = "WRONG_MATCH_RESULT",
+                TargetType = "MATCH",
+                Title = "Kết quả trận bị nhập sai",
+                Description = "Tỉ số / bên thắng được nhập không đúng với diễn biến trận đấu.",
+                SuggestedRefundPercentage = null
+            },
+            new ReportReasonOptionResponse
+            {
+                Code = "MATCH_MISCONDUCT",
+                TargetType = "MATCH",
+                Title = "Đối thủ / trọng tài vi phạm trong trận",
+                Description = "Đánh thay người, gian lận, xử ép hoặc hành vi phi thể thao trong trận đấu.",
                 SuggestedRefundPercentage = null
             },
             // OTHER
@@ -215,6 +240,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     };
                 }
 
+                // Đơn đã chơi: chỉ khiếu nại trong hạn sau khi hết ca; quá hạn thì tiền đã chuyển cho chủ sân
+                var complaintWindow = PlatformSettings.BookingComplaintWindow(_configuration);
+                if (booking.Status != BookingStatus.CANCELLED && booking.CourtSlot != null
+                    && booking.CourtSlot.EndTime + complaintWindow <= DateTimeOffset.UtcNow)
+                {
+                    return new ApiResponse<ReportDetailResponse?>
+                    {
+                        StatusCode = 400,
+                        Message = $"Đã quá hạn khiếu nại đơn đặt sân ({complaintWindow.TotalHours:0} giờ sau khi hết giờ chơi)."
+                    };
+                }
+
                 resolvedFacilityId = booking.CourtSlot?.Court?.FacilityId;
                 ownerUserIdToNotify = booking.CourtSlot?.Court?.Facility?.OwnerId;
 
@@ -316,6 +353,35 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 requestedRefundPct = null;
             }
 
+            else if (parsedTargetType == ReportTargetType.MATCH)
+            {
+                if (!request.TargetObjectId.HasValue)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "TargetObjectId (id trận đấu) là bắt buộc khi khiếu nại kết quả trận." };
+                var match = await _context.BracketMatches.Include(m => m.Tournament)
+                    .FirstOrDefaultAsync(m => m.Id == request.TargetObjectId.Value && !m.IsDeleted);
+                if (match == null)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy trận đấu." };
+                if (match.Status != "FINISHED" || match.FinishedAt == null)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "Trận đấu chưa có kết quả." };
+
+                // Chỉ người thi đấu trận đó (đấu thủ đơn hoặc thành viên đội) được khiếu nại
+                var sides = await _context.TournamentParticipants.AsNoTracking()
+                    .Where(p => p.Id == match.Participant1Id || p.Id == match.Participant2Id).Select(p => new { p.UserId, p.TeamId }).ToListAsync();
+                var teamIds = sides.Where(x => x.TeamId.HasValue).Select(x => x.TeamId!.Value).ToList();
+                bool isPlayer = sides.Any(x => x.UserId == reporterId)
+                    || await _context.TeamMembers.AnyAsync(m => teamIds.Contains(m.TeamId) && m.AccountId == reporterId && !m.IsDeleted);
+                if (!isPlayer)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 403, Message = "Chỉ người thi đấu trận này mới được khiếu nại kết quả." };
+
+                int minutes = match.Tournament.MatchComplaintMinutes ?? 15;
+                if (match.FinishedAt.Value.AddMinutes(minutes) <= DateTimeOffset.UtcNow)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = $"Đã quá hạn khiếu nại kết quả trận ({minutes} phút sau khi trận kết thúc)." };
+
+                resolvedFacilityId = match.Tournament.FacilityId;
+                ownerUserIdToNotify = match.Tournament.OrganizerId;
+                requestedRefundPct = null;
+            }
+
             var cleanEvidenceUrls = request.EvidenceImageUrls?
                 .Where(u => !string.IsNullOrWhiteSpace(u))
                 .Select(u => u.Trim())
@@ -348,7 +414,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Id = Guid.NewGuid(),
                     UserId = ownerUserIdToNotify.Value,
                     Title = "Có khiếu nại / báo cáo mới từ người chơi",
-                    Body = $"Cụm sân của bạn vừa nhận được một báo cáo mới (Mã: {report.Id}, Lý do: {report.Reason}). Vui lòng kiểm tra và gửi phản hồi giải trình.",
+                    Body = parsedTargetType == ReportTargetType.MATCH
+                        ? $"Có khiếu nại kết quả trận đấu trong giải bạn tổ chức (Mã: {report.Id}, Lý do: {report.Reason}). Hãy kiểm tra và sửa tỉ số nếu cần."
+                        : $"Cụm sân của bạn vừa nhận được một báo cáo mới (Mã: {report.Id}, Lý do: {report.Reason}). Vui lòng kiểm tra và gửi phản hồi giải trình.",
                     Type = "REPORT",
                     ReferenceType = "REPORT",
                     ReferenceId = report.Id,

@@ -19,6 +19,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? ImageUrl { get; set; }
         /// <summary>Điều lệ riêng của giải (tối đa 8000 ký tự)</summary>
         public string? Rules { get; set; }
+        /// <summary>AMATEUR (mặc định, ao làng: không xét Elo) | SEMI_PRO (mặc định Elo ≥ 1200, ≥ 3 trận giải) | PRO (mặc định Elo ≥ 1500, ≥ 10 trận giải)</summary>
+        public string? Tier { get; set; }
+        /// <summary>EXCHANGE (giao lưu, mặc định) | COMMERCIAL (thương mại) | DEVELOPMENT (phát triển chuyên môn, phải từ SEMI_PRO)</summary>
+        public string? Purpose { get; set; }
+        /// <summary>Ghi đè điều kiện Elo mặc định của cấp độ (không áp dụng cho AMATEUR)</summary>
+        public int? MinRating { get; set; }
+        public int? MaxRating { get; set; }
+        public int? MinRatedMatches { get; set; }
         public List<TournamentChildDto> Children { get; set; } = new List<TournamentChildDto>();
     }
 
@@ -57,11 +65,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string Name { get; set; } = null!;
         public TournamentCategoryType CategoryType { get; set; }
         public int MaxParticipants { get; set; }
+        /// <summary>Số đấu thủ / đội tối thiểu để thi đấu (mặc định 2, không quá MaxParticipants)</summary>
+        public int? MinParticipants { get; set; }
         public decimal EntryFee { get; set; }
         public List<PrizeDto> Prizes { get; set; } = new List<PrizeDto>();
         /// <summary>Chỉ dùng cho bảng đấu đội (categoryType = 1): số thành viên tối thiểu / tối đa mỗi đội. Bỏ trống = theo cấu hình môn</summary>
         public int? MinTeamSize { get; set; }
         public int? MaxTeamSize { get; set; }
+    }
+
+    public class RegistrationDecisionRequest
+    {
+        /// <summary>CANCEL (hủy, hoàn 100% lệ phí) | EXTEND (gia hạn đăng ký tới NewDeadline) | CONTINUE (vẫn thi đấu với số người hiện có, cần ≥ 2)</summary>
+        public string Decision { get; set; } = null!;
+        public DateTimeOffset? NewDeadline { get; set; }
+        public string? Reason { get; set; }
     }
 
     public class PrizeDto
@@ -94,6 +112,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// </summary>
         public int? TiebreakP1 { get; set; }
         public int? TiebreakP2 { get; set; }
+
+        /// <summary>
+        /// NORMAL (mặc định) | WALKOVER (bên thua không ra sân: không cần tỉ số) | RETIRED (bỏ cuộc giữa trận: tỉ số dở dang, không kiểm tra luật).
+        /// WALKOVER / RETIRED bắt buộc truyền WinnerId
+        /// </summary>
+        public string? ResultType { get; set; }
     }
 
     public class MatchSetScoreDto

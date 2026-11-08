@@ -26,7 +26,14 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         public string FullName { get; set; } = null!;
 
         public string? AvatarUrl { get; set; }
-        
+
+        /// <summary>MALE | FEMALE; null = chưa khai (dùng cho nội dung giải nam / nữ / đôi nam nữ)</summary>
+        [MaxLength(10)]
+        public string? Gender { get; set; }
+
+        /// <summary>Thời điểm hoàn thành khảo sát người chơi (môn, trình độ, lịch rảnh); null = chưa làm</summary>
+        public DateTimeOffset? OnboardingCompletedAt { get; set; }
+
         [Column(TypeName = "decimal(5,2)")]
         public decimal FairPlayScore { get; set; } = 100.0m;
 

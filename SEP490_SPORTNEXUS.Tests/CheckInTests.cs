@@ -39,12 +39,15 @@ public class CheckInServiceTests(DbFixture fx) : CheckInBase(fx)
 {
     ICheckInService S => Svc<ICheckInService>();
 
-    [Fact, UT("ScanQrCodeAsync", 'N', "Đơn PAID, ca bắt đầu sau 20 phút (trong khung check-in)", "QR động hợp lệ của host", "200; người chơi được check-in, ghi CheckInLog", "Check-in Booking thành công!")]
+    [Fact, UT("ScanQrCodeAsync", 'N', "Đơn PAID, ca bắt đầu sau 20 phút (trong khung check-in)", "QR động hợp lệ của host", "200; người chơi được check-in, ghi CheckInLog kèm người quét; trả họ tên người chơi để đối chiếu", "Check-in Booking thành công!")]
     public async Task ScanQrCodeAsync_01()
     {
         var (o, f, h, _, _, b) = await Ready();
         var qr = (await Booking.GetDynamicQrTicketAsync(h.Id, b)).Data!;
-        Is(await S.ScanQrCodeAsync(o.Id, f.Id, qr), 200, "Check-in Booking thành công");
+        var r = await S.ScanQrCodeAsync(o.Id, f.Id, qr);
+        Is(r, 200, "Check-in Booking thành công");
+        Assert.Equal(h.FullName, r.Data!.GetType().GetProperty("fullName")!.GetValue(r.Data));
+        await using var db = Db(); Assert.True(await db.CheckInLogs.AnyAsync(l => l.ScannedById == o.Id));
     }
 
     [Fact, UT("ScanQrCodeAsync", 'A', "Host đã được check-in", "Quét lại cùng QR", "400", "Vé cá nhân này đã được điểm danh!")]

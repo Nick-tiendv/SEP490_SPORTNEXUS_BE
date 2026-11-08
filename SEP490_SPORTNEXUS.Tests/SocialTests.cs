@@ -367,6 +367,73 @@ public class AiAssistantServiceTests(DbFixture fx) : TestBase(fx)
 {
     IAiAssistantService S => Svc<IAiAssistantService>();
 
+    /// <summary>Tin trả lời của AI (lưu sẵn) gợi ý 1 ca sân; trả về (người dùng, id tin, ca được gợi ý)</summary>
+    async Task<(Account user, Guid message, Guid slot)> Suggested()
+    {
+        var u = await User(balance: 500_000); var (_, _, c, _) = await Venue(); var sl = await Slot(c, Hour(30));
+        var session = new SEP490_SPORTNEXUS_BE.Repositories.Entities.AiAssistant.AiChatSession { Id = Guid.NewGuid(), UserId = u.Id, SessionTitle = "Tìm sân" };
+        var msg = new SEP490_SPORTNEXUS_BE.Repositories.Entities.AiAssistant.AiPromptLog
+        {
+            Id = Guid.NewGuid(), SessionId = session.Id, Sender = "BOT", Message = "Gợi ý",
+            IntentExtracted = "{\"facilities\":[{\"slots\":[{\"courtSlotId\":\"" + sl.Id + "\"}]}]}"
+        };
+        await using var db = Db(); db.Add(session); db.Add(msg); await db.SaveChangesAsync();
+        return (u, msg.Id, sl.Id);
+    }
+
+    [Fact, UT("ConfirmBookingAsync", 'N', "AI vừa gợi ý ca S trong cuộc trò chuyện của người dùng, ví 500.000đ", "Xác nhận đặt ca S", "201; đặt sân qua luồng chuẩn, giữ 100.000đ")]
+    public async Task ConfirmBookingAsync_01() { var (u, m, sl) = await Suggested(); Is(await S.ConfirmBookingAsync(u.Id, m, sl), 201); Assert.Equal(new[] { 400_000m, 100_000m }, await WalletOf(u.Id)); }
+
+    [Fact, UT("ConfirmBookingAsync", 'A', "AI đã gợi ý ca S", "Xác nhận đặt 1 ca khác không có trong gợi ý", "400", "Ca sân này không có trong danh sách trợ lý AI đã gợi ý")]
+    public async Task ConfirmBookingAsync_02() { var (u, m, _) = await Suggested(); Is(await S.ConfirmBookingAsync(u.Id, m, Guid.NewGuid()), 400, "không có trong danh sách"); }
+
+    [Fact, UT("ConfirmBookingAsync", 'A', "Gợi ý thuộc cuộc trò chuyện của người khác", "Người dùng khác xác nhận", "404", "Không tìm thấy gợi ý của trợ lý AI")]
+    public async Task ConfirmBookingAsync_03() { var (_, m, sl) = await Suggested(); Is(await S.ConfirmBookingAsync((await User()).Id, m, sl), 404); }
+
+    /// <summary>AI vừa gợi ý ca 3 ngày tới để mở kèo (ý định CREATE_LFG, số người cần tìm = slotsNeeded)</summary>
+    async Task<(Account user, Guid message, Guid slot)> SuggestedLfg(int? slotsNeeded)
+    {
+        var u = await User(balance: 1_000_000); var (_, _, c, _) = await Venue(); var sl = await Slot(c, Hour(72), price: 150_000);
+        var session = new SEP490_SPORTNEXUS_BE.Repositories.Entities.AiAssistant.AiChatSession { Id = Guid.NewGuid(), UserId = u.Id, SessionTitle = "Tạo kèo" };
+        var msg = new SEP490_SPORTNEXUS_BE.Repositories.Entities.AiAssistant.AiPromptLog
+        {
+            Id = Guid.NewGuid(), SessionId = session.Id, Sender = "BOT", Message = "Gợi ý",
+            IntentExtracted = "{\"intent\":{\"intent\":\"CREATE_LFG\"" + (slotsNeeded.HasValue ? ",\"slotsNeeded\":" + slotsNeeded : "") + "},\"facilities\":[{\"slots\":[{\"courtSlotId\":\"" + sl.Id + "\"}]}]}"
+        };
+        await using var db = Db(); db.Add(session); db.Add(msg); await db.SaveChangesAsync();
+        return (u, msg.Id, sl.Id);
+    }
+
+    [Fact, UT("ConfirmLfgAsync", 'N', "AI gợi ý ca S để mở kèo, người dùng hỏi \"cần thêm 2 người\"", "Xác nhận mở kèo ở ca S", "201; kèo mới cần 2 người, chủ kèo đặt sân ca S")]
+    public async Task ConfirmLfgAsync_01()
+    {
+        var (u, m, sl) = await SuggestedLfg(2);
+        Is(await S.ConfirmLfgAsync(u.Id, m, new() { CourtSlotId = sl }), 201);
+        await using var db = Db(); var card = await db.LfgCards.Include(c => c.Booking).FirstAsync(c => c.HostId == u.Id);
+        Assert.Equal(2, card.SlotsNeeded); Assert.Equal(sl, card.Booking.CourtSlotId);
+    }
+
+    [Fact, UT("ConfirmLfgAsync", 'A', "AI gợi ý ca S, người dùng không nói số người cần tìm", "Xác nhận không gửi slotsNeeded", "400", "Vui lòng chọn số người cần tìm thêm cho kèo (slotsNeeded).")]
+    public async Task ConfirmLfgAsync_noSlots() { var (u, m, sl) = await SuggestedLfg(null); Is(await S.ConfirmLfgAsync(u.Id, m, new() { CourtSlotId = sl }), 400, "số người"); }
+
+    [Fact, UT("ConfirmLfgAsync", 'A', "AI đã gợi ý ca S", "Mở kèo ở ca khác", "400", "Ca sân này không có trong danh sách trợ lý AI đã gợi ý")]
+    public async Task ConfirmLfgAsync_otherSlot() { var (u, m, _) = await SuggestedLfg(2); Is(await S.ConfirmLfgAsync(u.Id, m, new() { CourtSlotId = Guid.NewGuid(), SlotsNeeded = 2 }), 400, "không có trong danh sách"); }
+
+    [Fact, UT("ChatAsync", 'N', "Có 1 giải đang mở đăng ký đã duyệt", "AI hiểu ý định SEARCH_TOURNAMENT", "200; câu trả lời liệt kê giải đang mở")]
+    public async Task ChatAsync_tournament()
+    {
+        var o = await Owner(); var f = await Facility(o); var sp = await Sport(); var name = Uniq("Giải ");
+        Is(await Svc<ITournamentService>().CreateTournamentAsync(o.Id, new() { FacilityId = f.Id, CategoryId = sp.Id, Name = name, StartDate = Now.AddDays(7),
+            Children = { new() { Name = "Bảng A", CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 } } }), 201);
+        Fakes.Gemini.Reply = () => "{\"intent\":\"SEARCH_TOURNAMENT\",\"sport\":\"" + sp.Name + "\",\"reply\":\"Các giải đang mở\"}";
+        try
+        {
+            var r = await S.ChatAsync((await User()).Id, null, new() { Message = "có giải nào không" }); Is(r, 200);
+            Assert.Contains(r.Data!.Reply.Tournaments, t => t.Name == name);
+        }
+        finally { Fakes.Gemini.Reply = null; }
+    }
+
     [Fact, UT("CreateSessionAsync", 'N', "Người chơi đăng nhập", "userId", "201 / 200 + phiên mới \"Cuộc trò chuyện mới\"")]
     public async Task CreateSessionAsync_01() { var r = await S.CreateSessionAsync((await User()).Id); Assert.True(r.StatusCode is 200 or 201); Assert.Equal("Cuộc trò chuyện mới", r.Data!.Title); }
 

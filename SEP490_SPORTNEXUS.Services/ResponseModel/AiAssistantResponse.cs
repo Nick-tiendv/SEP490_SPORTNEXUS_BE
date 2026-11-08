@@ -17,7 +17,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     /// <summary>Ý định AI hiểu được từ câu hỏi</summary>
     public class AiIntent
     {
-        /// <summary>SEARCH_COURT (tìm sân trống) | SEARCH_LFG (tìm kèo ghép) | APP_HELP (hỏi cách dùng ứng dụng) | OTHER</summary>
+        /// <summary>SEARCH_COURT (tìm sân trống) | SEARCH_LFG (tìm kèo ghép) | SEARCH_TOURNAMENT | CREATE_LFG (mở kèo mới) | APP_HELP (hỏi cách dùng ứng dụng) | OTHER</summary>
         public string Intent { get; set; } = "OTHER";
         public Guid? SportCategoryId { get; set; }
         public string? Sport { get; set; }
@@ -30,6 +30,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Giờ bắt đầu muộn nhất HH:mm</summary>
         public string? TimeTo { get; set; }
         public decimal? MaxPrice { get; set; }
+        /// <summary>CREATE_LFG: số người cần tìm thêm</summary>
+        public int? SlotsNeeded { get; set; }
     }
 
     public class AiSlotSuggestion
@@ -68,6 +70,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     }
 
     /// <summary>Một tin nhắn trong phiên. Tin của BOT có thể kèm intent và gợi ý sân / kèo thật từ hệ thống</summary>
+    public class AiTournamentSuggestion
+    {
+        public Guid TournamentId { get; set; }
+        public string Name { get; set; } = null!;
+        public string? SportName { get; set; }
+        public string? FacilityName { get; set; }
+        public DateTimeOffset? StartDate { get; set; }
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+        /// <summary>AMATEUR | SEMI_PRO | PRO</summary>
+        public string Tier { get; set; } = null!;
+        /// <summary>Lệ phí thấp nhất trong các bảng đấu</summary>
+        public decimal MinEntryFee { get; set; }
+    }
+
     public class AiMessageResponse
     {
         public Guid Id { get; set; }
@@ -78,6 +94,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public AiIntent? Intent { get; set; }
         public List<AiFacilitySuggestion> Facilities { get; set; } = new();
         public List<AiLfgSuggestion> LfgCards { get; set; } = new();
+        public List<AiTournamentSuggestion> Tournaments { get; set; } = new();
         public DateTimeOffset CreatedAt { get; set; }
     }
 

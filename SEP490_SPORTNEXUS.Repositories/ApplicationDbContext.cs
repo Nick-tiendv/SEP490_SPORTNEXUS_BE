@@ -50,6 +50,17 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<PaymentGatewayLog> PaymentGatewayLogs { get; set; }
         public DbSet<SystemSetting> SystemSettings { get; set; }
         public DbSet<UserSportProfile> UserSportProfiles { get; set; }
+        public DbSet<UserAvailability> UserAvailabilities { get; set; }
+        public DbSet<UserPreference> UserPreferences { get; set; }
+        public DbSet<SportRating> SportRatings { get; set; }
+        public DbSet<SportRatingHistory> SportRatingHistories { get; set; }
+        public DbSet<SkillAssessment> SkillAssessments { get; set; }
+        public DbSet<SkillFeedback> SkillFeedbacks { get; set; }
+        public DbSet<TournamentStaff> TournamentStaffs { get; set; }
+        public DbSet<MatchOfficial> MatchOfficials { get; set; }
+        public DbSet<UserActivityLog> UserActivityLogs { get; set; }
+        public DbSet<Product> Products { get; set; }
+        public DbSet<ProductOrder> ProductOrders { get; set; }
         public DbSet<OwnerVerification> OwnerVerifications { get; set; }
         public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
         public DbSet<PromotionPackage> PromotionPackages { get; set; }
@@ -247,6 +258,31 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasIndex(p => new { p.UserId, p.SportCategoryId })
                 .IsUnique()
                 .HasFilter("\"IsDeleted\" = false");
+
+            modelBuilder.Entity<UserAvailability>()
+                .HasIndex(a => a.UserId);
+
+            modelBuilder.Entity<UserPreference>()
+                .HasIndex(p => p.UserId)
+                .IsUnique();
+
+            modelBuilder.Entity<SportRating>()
+                .HasIndex(r => new { r.OwnerType, r.OwnerId, r.SportCategoryId, r.RatingType })
+                .IsUnique();
+            modelBuilder.Entity<SportRating>()
+                .HasIndex(r => new { r.SportCategoryId, r.RatingType, r.Rating });
+            modelBuilder.Entity<SkillAssessment>()
+                .HasIndex(a => new { a.UserId, a.SportCategoryId, a.CreatedAt });
+            modelBuilder.Entity<SkillAssessment>()
+                .HasIndex(a => a.EvidenceStatus);
+            modelBuilder.Entity<SkillFeedback>()
+                .HasIndex(f => new { f.ReviewerId, f.RevieweeId, f.ContextId })
+                .IsUnique();
+            modelBuilder.Entity<SkillFeedback>()
+                .HasIndex(f => new { f.RevieweeId, f.SportCategoryId, f.AppliedAt });
+
+            modelBuilder.Entity<UserActivityLog>()
+                .HasIndex(l => new { l.UserId, l.CreatedAt });
 
             modelBuilder.Entity<OwnerVerification>()
                 .HasIndex(v => new { v.UserId, v.CreatedAt });

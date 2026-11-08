@@ -32,6 +32,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset CreatedAt { get; set; }
     }
 
+    /// <summary>Kèo được gợi ý cho người chơi: điểm phù hợp 0 - 100 và lý do</summary>
+    public class LfgRecommendationResponse
+    {
+        public LfgCardSummaryResponse Card { get; set; } = null!;
+        public int Score { get; set; }
+        public List<string> Reasons { get; set; } = new();
+    }
+
     public class LfgCardSummaryResponse
     {
         public Guid Id { get; set; }

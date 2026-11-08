@@ -293,6 +293,16 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
     [Fact, UT("CreateReportAsync", 'A', "", "TargetObjectId không tồn tại", "404", "Không tìm thấy bài viết cộng đồng (Community post not found).")]
     public async Task CreateReportAsync_19() => Is(await S.CreateReportAsync((await User()).Id, new() { TargetType = "COMMUNITY_POST", TargetObjectId = Guid.NewGuid(), Reason = "x", Description = "x" }), 404);
 
+    [Fact, UT("CreateReportAsync", 'B', "Đơn đã chơi, hết ca 25 giờ trước (hạn khiếu nại 24 giờ)", "TargetType = BOOKING", "400", "Đã quá hạn khiếu nại đơn đặt sân (24 giờ sau khi hết giờ chơi).")]
+    public async Task CreateReportAsync_20()
+    {
+        var (_, _, c, _) = await Venue(); var p = await User(balance: 500_000); var sl = await Slot(c, Hour(48));
+        Is(await Svc<IBookingService>().CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id }), 201);
+        Guid b;
+        await using (var db = Db()) { var s = await db.CourtSlots.FindAsync(sl.Id); s!.StartTime = Now.AddHours(-26); s.EndTime = Now.AddHours(-25); await db.SaveChangesAsync(); b = await db.Bookings.Where(x => x.CourtSlotId == sl.Id).Select(x => x.Id).FirstAsync(); }
+        Is(await S.CreateReportAsync(p.Id, new() { TargetType = "BOOKING", BookingId = b, Reason = "Sân hỏng", Description = "x" }), 400, "quá hạn khiếu nại");
+    }
+
     // ---------------- GetMyReportsAsync / GetReportDetailAsync / UpdateReportAsync / WithdrawReportAsync
     [Fact, UT("GetMyReportsAsync", 'N', "Người chơi có 1 khiếu nại PENDING", "status = PENDING, targetType = BOOKING", "200 + 1 đơn")]
     public async Task GetMyReportsAsync_01() { var (_, _, p, _, _) = await BookingReport(); Assert.Single((await S.GetMyReportsAsync(p.Id, "PENDING", "BOOKING")).Data!); }

@@ -25,12 +25,15 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
         private bool TryGetAdminId(out Guid adminId) => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out adminId);
 
-        /// <summary>Danh sách giải tổng (kể cả giải bị khóa / đã hủy). Lọc: keyword, status, facilityId, ownerId, isLocked</summary>
+        /// <summary>
+        /// Danh sách giải tổng (kể cả giải bị khóa / đã hủy). Lọc: keyword, status, facilityId, ownerId, isLocked,
+        /// approvalStatus (PENDING = yêu cầu tổ chức của người chơi đang chờ duyệt)
+        /// </summary>
         [HttpGet]
         public async Task<IActionResult> GetAll([FromQuery] string? keyword, [FromQuery] string? status, [FromQuery] Guid? facilityId,
-            [FromQuery] Guid? ownerId, [FromQuery] bool? isLocked, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+            [FromQuery] Guid? ownerId, [FromQuery] bool? isLocked, [FromQuery] string? approvalStatus, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
         {
-            var res = await _service.GetTournamentsAsync(keyword, status, facilityId, ownerId, isLocked, page, pageSize);
+            var res = await _service.GetTournamentsAsync(keyword, status, facilityId, ownerId, isLocked, page, pageSize, approvalStatus);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -55,6 +58,24 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         {
             if (!TryGetAdminId(out var adminId)) return Unauthorized();
             var res = await _service.SetLockAsync(adminId, id, false, null);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Duyệt yêu cầu tổ chức giải của người chơi</summary>
+        [HttpPatch("{id:guid}/approve")]
+        public async Task<IActionResult> Approve(Guid id)
+        {
+            if (!TryGetAdminId(out var adminId)) return Unauthorized();
+            var res = await _service.ReviewRequestAsync(adminId, id, true, null);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Từ chối yêu cầu tổ chức giải (bắt buộc lý do)</summary>
+        [HttpPatch("{id:guid}/reject")]
+        public async Task<IActionResult> Reject(Guid id, [FromBody] ReasonRequest request)
+        {
+            if (!TryGetAdminId(out var adminId)) return Unauthorized();
+            var res = await _service.ReviewRequestAsync(adminId, id, false, request?.Reason);
             return StatusCode(res.StatusCode, res);
         }
 

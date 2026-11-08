@@ -54,7 +54,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>
         /// Hoàn "amount" cho người đã trả (chia theo tỷ lệ góp). Nếu tiền còn đang giữ thì phần còn lại chuyển luôn cho chủ sân
-        /// (đơn được chốt tiền). Gọi khi hủy đơn / xử lý khiếu nại. Trả về số tiền đã hoàn thực tế
+        /// (đơn được chốt tiền). Đơn của kèo LFG: người nhận suất (phần đã gắn vào đơn khi check-in) luôn được hoàn đủ, phần thiếu
+        /// trừ vào phần hoàn của chủ kèo, không đủ thì chủ sân chịu. Gọi khi hủy đơn / xử lý khiếu nại. Trả về số tiền đã hoàn thực tế
         /// </summary>
         public static async Task<decimal> RefundAsync(ApplicationDbContext context, IWalletRepository walletRepo, IConfiguration configuration,
             Booking booking, decimal amount, string refundStatus)
@@ -62,7 +63,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (IsWalkIn(booking.DynamicQRCode)) return 0;
             await LoadParticipantsAsync(context, booking);
             return booking.SettledAt == null
-                ? await SettleHeldAsync(context, walletRepo, configuration, booking, amount, refundStatus)
+                ? await SettleHeldAsync(context, walletRepo, configuration, booking, amount, refundStatus, lfgFull: true)
                 : await RefundAfterSettlementAsync(context, walletRepo, configuration, booking, amount, refundStatus);
         }
 
@@ -76,12 +77,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         private static async Task<decimal> SettleHeldAsync(ApplicationDbContext context, IWalletRepository walletRepo, IConfiguration configuration,
-            Booking booking, decimal refundAmount, string refundStatus)
+            Booking booking, decimal refundAmount, string refundStatus, bool lfgFull = false)
         {
             var held = booking.Participants.Where(p => !p.IsDeleted && p.PaymentStatus == PaymentStatus.HELD && p.AmountContributed > 0).ToList();
             decimal paid = held.Sum(p => p.AmountContributed);
             refundAmount = Math.Clamp(refundAmount, 0, paid);
-            var refunds = Split(refundAmount, held.Select(p => p.AmountContributed).ToList());
+            var refunds = lfgFull
+                ? await AllocateAsync(context, booking, held, refundAmount, paid)
+                : Split(refundAmount, held.Select(p => p.AmountContributed).ToList());
 
             var ownerId = await OwnerIdAsync(context, booking.Id);
             var wallets = await walletRepo.GetOrCreateWalletsForUpdateAsync(held.Select(p => p.UserId).Append(ownerId));
@@ -124,12 +127,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             Booking booking, decimal amount, string refundStatus)
         {
             amount = Math.Clamp(amount, 0, booking.PaidAmount - booking.RefundedAmount);
-            if (amount == 0) return 0;
+            // Đơn kèo LFG vẫn hoàn đủ cho người nhận suất kể cả khi Admin chọn hoàn 0%
+            if (booking.PaidAmount - booking.RefundedAmount <= 0) return 0;
 
             var payers = booking.Participants.Where(p => !p.IsDeleted && p.AmountContributed > 0
                 && (p.PaymentStatus == PaymentStatus.RELEASED || p.PaymentStatus == PaymentStatus.REFUNDED)).ToList();
             if (payers.Count == 0) return 0;
-            var refunds = Split(amount, payers.Select(p => p.AmountContributed).ToList());
+            var refunds = await AllocateAsync(context, booking, payers, amount, booking.PaidAmount - booking.RefundedAmount, settled: true);
+            if (refunds.Sum() == 0) return 0;
 
             var ownerId = await OwnerIdAsync(context, booking.Id);
             var wallets = await walletRepo.GetOrCreateWalletsForUpdateAsync(payers.Select(p => p.UserId).Append(ownerId));
@@ -170,6 +175,35 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>Chia "amount" theo tỷ lệ các phần góp; phần lẻ dồn cho người cuối</summary>
+        /// <summary>
+        /// Chia tiền hoàn: đơn thường chia theo tỷ lệ góp. Đơn của kèo LFG: người nhận suất được hoàn đủ phần của mình trước
+        /// (tổng hoàn tăng lên nếu cần, không quá cap), phần còn lại chia cho chủ kèo / người góp khác
+        /// </summary>
+        private static async Task<List<decimal>> AllocateAsync(ApplicationDbContext context, Booking booking, List<BookingParticipant> payers, decimal amount, decimal cap, bool settled = false)
+        {
+            var hostId = await context.LfgCards.AsNoTracking().Where(c => c.BookingId == booking.Id && !c.IsDeleted).Select(c => (Guid?)c.HostId).FirstOrDefaultAsync();
+            if (hostId == null) return Split(amount, payers.Select(p => p.AmountContributed).ToList());
+
+            bool IsLfgPlayer(BookingParticipant p) => p.UserId != hostId.Value;
+            // Đơn đã chốt và từng được hoàn: người nhận suất chỉ còn được hoàn phần chưa nhận
+            var refunded = new Dictionary<Guid, decimal>();
+            if (settled)
+            {
+                var ids = payers.Where(IsLfgPlayer).Select(p => p.UserId).ToList();
+                refunded = await context.Transactions.AsNoTracking()
+                    .Where(t => t.ReferenceId == booking.Id && t.Type == TransactionType.REFUND && ids.Contains(t.Wallet.UserId))
+                    .GroupBy(t => t.Wallet.UserId).Select(g => new { g.Key, Sum = g.Sum(t => t.Amount) })
+                    .ToDictionaryAsync(x => x.Key, x => x.Sum);
+            }
+            decimal Due(BookingParticipant p) => Math.Max(0, p.AmountContributed - refunded.GetValueOrDefault(p.UserId));
+
+            decimal lfgTotal = payers.Where(IsLfgPlayer).Sum(Due);
+            amount = Math.Min(Math.Max(amount, lfgTotal), cap);
+            var others = payers.Where(p => !IsLfgPlayer(p)).ToList();
+            var otherRefunds = Split(Math.Max(0, amount - lfgTotal), others.Select(p => p.AmountContributed).ToList());
+            return payers.Select(p => IsLfgPlayer(p) ? Due(p) : otherRefunds[others.IndexOf(p)]).ToList();
+        }
+
         private static List<decimal> Split(decimal amount, List<decimal> weights)
         {
             var result = new List<decimal>();

@@ -16,12 +16,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<List<UserSportResponse>?>> GetSportsAsync(Guid userId);
         Task<ApiResponse<List<UserSportResponse>?>> UpdateSportsAsync(Guid userId, UpdateUserSportsRequest request);
 
+        Task<ApiResponse<OnboardingResponse?>> GetOnboardingAsync(Guid userId);
+        Task<ApiResponse<OnboardingResponse?>> SaveOnboardingAsync(Guid userId, OnboardingRequest request);
+
         Task<string?> GetVerificationStatusAsync(Guid userId);
         Task<ApiResponse<UploadImageResponse?>> UploadVerificationImageAsync(Guid userId, Stream stream, string fileName, string? contentType, long length);
         Task<ApiResponse<OwnerVerificationResponse?>> SubmitVerificationAsync(Guid userId, SubmitOwnerVerificationRequest request);
         Task<ApiResponse<OwnerVerificationResponse?>> GetMyVerificationAsync(Guid userId);
         Task<ApiResponse<PagedResponse<OwnerVerificationResponse>?>> GetVerificationsAsync(string? status, string? keyword, int page, int pageSize);
-        Task<ApiResponse<OwnerVerificationResponse?>> GetVerificationDetailAsync(Guid id);
+        Task<ApiResponse<OwnerVerificationResponse?>> GetVerificationDetailAsync(Guid id, Guid? viewerId = null);
         Task<ApiResponse<OwnerVerificationResponse?>> ReviewVerificationAsync(Guid adminId, Guid id, bool approve, string? reason);
     }
 }

@@ -339,3 +339,54 @@ public class FacilityServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("UpdateAmenitiesAsync", 'A', "Cơ sở của chủ sân khác", "AmenityIds rỗng", "403", "Bạn không có quyền quản lý cơ sở này")]
     public async Task UpdateAmenitiesAsync_04() { var (_, f, _, _) = await Venue(); var other = await Owner(); Is(await S.UpdateAmenitiesAsync(f.Id, other.Id, new()), 403); }
 }
+
+public class ShopServiceTests(DbFixture fx) : TestBase(fx)
+{
+    IShopService S => Svc<IShopService>();
+
+    async Task<(Account owner, Guid facility, Guid product)> Stocked(int stock = 5)
+    {
+        var o = await Owner(); var f = await Facility(o);
+        var r = await S.CreateProductAsync(o.Id, f.Id, new() { Name = "Nước suối", Price = 10_000, Stock = stock });
+        Is(r, 201);
+        await using var db = Db(); return (o, f.Id, await db.Products.Where(p => p.FacilityId == f.Id).Select(p => p.Id).FirstAsync());
+    }
+
+    async Task<int> StockOf(Guid product) { await using var db = Db(); return (await db.Products.FindAsync(product))!.Stock; }
+
+    [Fact, UT("CreateProductAsync", 'A', "Chủ sân khác", "Thêm sản phẩm vào cơ sở không phải của mình", "403")]
+    public async Task CreateProductAsync_notOwner() { var (_, f, _) = await Stocked(); Is(await S.CreateProductAsync((await Owner()).Id, f, new() { Name = "X", Price = 1000, Stock = 1 }), 403); }
+
+    [Fact, UT("CreateProductAsync", 'B', "", "Price = 0", "400", "Giá phải lớn hơn 0 ...")]
+    public async Task CreateProductAsync_badPrice() { var o = await Owner(); var f = await Facility(o); Is(await S.CreateProductAsync(o.Id, f.Id, new() { Name = "X", Price = 0, Stock = 1 }), 400, "Giá"); }
+
+    [Fact, UT("CreateOrderAsync", 'N', "Sản phẩm 10.000đ, tồn 5", "Đặt 2", "201; tổng 20.000đ, tồn còn 3, ví không đổi")]
+    public async Task CreateOrderAsync_01()
+    {
+        var (_, _, p) = await Stocked(); var u = await User(balance: 100_000);
+        Is(await S.CreateOrderAsync(u.Id, new() { ProductId = p, Quantity = 2 }), 201, "20,000");
+        Assert.Equal(3, await StockOf(p)); Assert.Equal(new[] { 100_000m, 0m }, await WalletOf(u.Id));
+    }
+
+    [Fact, UT("CreateOrderAsync", 'B', "Tồn 1", "Đặt 2", "400", "Sản phẩm không đủ số lượng.")]
+    public async Task CreateOrderAsync_noStock() { var (_, _, p) = await Stocked(1); Is(await S.CreateOrderAsync((await User()).Id, new() { ProductId = p, Quantity = 2 }), 400, "không đủ"); }
+
+    [Fact, UT("CancelMyOrderAsync", 'N', "Đơn 2 sản phẩm đang chờ", "Người đặt hủy", "200; tồn kho trả lại 5")]
+    public async Task CancelMyOrderAsync_01()
+    {
+        var (_, _, p) = await Stocked(); var u = await User();
+        Is(await S.CreateOrderAsync(u.Id, new() { ProductId = p, Quantity = 2 }), 201);
+        Guid id; await using (var db = Db()) id = await db.ProductOrders.Where(o => o.UserId == u.Id).Select(o => o.Id).FirstAsync();
+        Is(await S.CancelMyOrderAsync(u.Id, id), 200); Assert.Equal(5, await StockOf(p));
+    }
+
+    [Fact, UT("UpdateOrderStatusAsync", 'N', "Đơn đang chờ", "READY rồi PICKED_UP", "200; đơn PICKED_UP")]
+    public async Task UpdateOrderStatusAsync_01()
+    {
+        var (o, _, p) = await Stocked(); var u = await User(); await S.CreateOrderAsync(u.Id, new() { ProductId = p, Quantity = 1 });
+        Guid id; await using (var db = Db()) id = await db.ProductOrders.Where(x => x.UserId == u.Id).Select(x => x.Id).FirstAsync();
+        Is(await S.UpdateOrderStatusAsync(o.Id, id, new() { Status = "READY" }), 200);
+        Is(await S.UpdateOrderStatusAsync(o.Id, id, new() { Status = "PICKED_UP" }), 200);
+        Is(await S.UpdateOrderStatusAsync(o.Id, id, new() { Status = "CANCELLED" }), 400, "Không chuyển được");
+    }
+}

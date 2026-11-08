@@ -204,6 +204,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     IsPhoneVerified = account.IsPhoneVerified,
                     IsEmailVerified = account.IsEmailVerified,
                     NeedsPhone = string.IsNullOrEmpty(account.Phone),
+                    NeedsOnboarding = account.RoleId == RoleIds.Player && account.OnboardingCompletedAt == null,
                     HasPassword = account.HasPassword
                 }
             };

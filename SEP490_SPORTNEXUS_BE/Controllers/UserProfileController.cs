@@ -37,6 +37,39 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
     }
 
     /// <summary>
+    /// Khảo sát người chơi hiện ở lần đăng nhập đầu (LoginResponse.NeedsOnboarding = true), sửa lại được trong hồ sơ.
+    /// Bắt buộc hoàn thành trước khi tạo / nhận kèo LFG và đăng ký giải
+    /// </summary>
+    [Route("api/auth/me/onboarding")]
+    [ApiController]
+    [Authorize(Roles = "Player")]
+    public class OnboardingController : ControllerBase
+    {
+        private readonly IUserProfileService _service;
+        public OnboardingController(IUserProfileService service) { _service = service; }
+
+        [HttpGet]
+        public async Task<IActionResult> Get()
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.GetOnboardingAsync(userId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Lưu (thay toàn bộ) khảo sát: giới tính, môn + trình độ + nội dung hay chơi, khung giờ rảnh (thứ 0-6, HH:mm),
+        /// khu vực + bán kính, mức giá, mục tiêu (EXCHANGE | TRAINING | COMPETITION), tần suất (RARELY | WEEKLY_1_2 | WEEKLY_3_PLUS)
+        /// </summary>
+        [HttpPut]
+        public async Task<IActionResult> Save([FromBody] OnboardingRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.SaveOnboardingAsync(userId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+    }
+
+    /// <summary>
     /// Chủ sân gửi hồ sơ xác minh danh tính (eKYC): ảnh CCCD 2 mặt, ảnh chân dung cầm CCCD.
     /// Phải được Admin duyệt mới tạo được cơ sở
     /// </summary>
