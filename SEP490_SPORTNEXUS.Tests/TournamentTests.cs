@@ -109,8 +109,49 @@ public class TeamServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("CreateTeamAsync", 'A', "", "Không chọn môn của đội", "400", "Vui lòng chọn môn thể thao của đội.")]
     public async Task CreateTeamAsync_06() { var u = await User(); Is(await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SkillLevel = "BEGINNER" }), 400, "môn thể thao"); }
 
-    [Fact, UT("CreateTeamAsync", 'A', "", "SkillLevel = \"PRO\"", "400", "Trình độ đội chỉ nhận: BEGINNER, INTERMEDIATE, ADVANCED, PROFESSIONAL.")]
-    public async Task CreateTeamAsync_07() { var u = await User(); Is(await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SportCategoryId = (await TeamSport()).Id, SkillLevel = "PRO" }), 400, "Trình độ"); }
+    [Fact, UT("CreateTeamAsync", 'A', "Người tạo chưa làm khảo sát toàn diện môn của đội", "Tạo đội", "403", "Bạn chưa có Elo môn này. Vui lòng làm khảo sát toàn diện ...")]
+    public async Task CreateTeamAsync_07() { var u = await User(); var s = await TeamSport(); await Unrate(u.Id, s.Id); Is(await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SportCategoryId = s.Id }), 403, "khảo sát toàn diện"); }
+
+    [Fact, UT("CreateTeamAsync", 'N', "Người tạo có Elo cá nhân 1300", "Tạo đội", "201; Elo đội = 1300, 0 trận, trình độ đội ADVANCED")]
+    public async Task CreateTeamAsync_elo()
+    {
+        var u = await User(); var s = await TeamSport(); await SetElo(u.Id, s.Id, 1300);
+        var r = await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SportCategoryId = s.Id }); Is(r, 201);
+        await using var db = Db(); var t = await db.SportRatings.FirstAsync(x => x.OwnerId == r.Data!.Id);
+        Assert.Equal(1300, t.Rating); Assert.Equal(0, t.RatedMatches); Assert.Equal("ADVANCED", (await db.Teams.FindAsync(r.Data!.Id))!.SkillLevel);
+    }
+
+    [Fact, UT("AcceptInvitationAsync", 'N', "Đội trưởng Elo 1300, Elo đội đã có 3 trận; người được mời Elo 1100", "Chấp nhận lời mời", "200; Elo đội tính lại = 1200, về 0 trận")]
+    public async Task AcceptInvitationAsync_recalculates()
+    {
+        var m = await User(); var s = await TeamSport(); await SetElo(m.Id, s.Id, 1100);
+        var cap = await User(); await SetElo(cap.Id, s.Id, 1300);
+        var t = await S.CreateTeamAsync(cap.Id, new() { Name = Uniq("Đội "), SportCategoryId = s.Id }); Is(t, 201);
+        await using (var db = Db()) await db.SportRatings.Where(x => x.OwnerId == t.Data!.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.RatedMatches, 3));
+        var inv = await S.InviteMemberAsync(cap.Id, t.Data!.Id, new() { AccountId = m.Id }); Is(inv, 201);
+        Is(await S.AcceptInvitationAsync(m.Id, inv.Data!.Id), 200);
+        await using var db2 = Db(); var rt = await db2.SportRatings.FirstAsync(x => x.OwnerId == t.Data!.Id);
+        Assert.Equal(1200, rt.Rating); Assert.Equal(0, rt.RatedMatches);
+    }
+
+    [Fact, UT("AcceptInvitationAsync", 'A', "Người được mời chưa làm khảo sát toàn diện môn của đội", "Chấp nhận lời mời", "403", "Bạn chưa có Elo môn của đội. ...")]
+    public async Task AcceptInvitationAsync_noElo()
+    {
+        var m = await User(); var (cap, t) = await Team(); await Unrate(m.Id, (await TeamSport()).Id);
+        var inv = await S.InviteMemberAsync(cap.Id, t, new() { AccountId = m.Id }); Is(inv, 201);
+        Is(await S.AcceptInvitationAsync(m.Id, inv.Data!.Id), 403, "khảo sát toàn diện");
+    }
+
+    [Fact, UT("LeaveTeamAsync", 'N', "Đội 2 người Elo 1300 + 1100 (Elo đội 1200)", "Người Elo 1100 rời đội", "200; Elo đội tính lại = 1300")]
+    public async Task LeaveTeamAsync_recalculates()
+    {
+        var m = await User(); var s = await TeamSport(); await SetElo(m.Id, s.Id, 1100);
+        var cap = await User(); await SetElo(cap.Id, s.Id, 1300);
+        var t = await S.CreateTeamAsync(cap.Id, new() { Name = Uniq("Đội "), SportCategoryId = s.Id });
+        var inv = await S.InviteMemberAsync(cap.Id, t.Data!.Id, new() { AccountId = m.Id }); await S.AcceptInvitationAsync(m.Id, inv.Data!.Id);
+        Is(await S.LeaveTeamAsync(m.Id, t.Data!.Id), 200);
+        await using var db = Db(); Assert.Equal(1300, (await db.SportRatings.FirstAsync(x => x.OwnerId == t.Data!.Id)).Rating);
+    }
 
     [Fact, UT("GetMyTeamsAsync", 'N', "Người chơi là đội trưởng 1 đội", "userId", "200 + 1 đội", "Success")]
     public async Task GetMyTeamsAsync_01() { var (cap, _) = await Team(); Assert.Single((await S.GetMyTeamsAsync(cap.Id)).Data!); }
@@ -670,7 +711,14 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
         await using var db = Db(); return (s, await db.Tournaments.Where(t => t.ParentTournament!.Name == req.Name).Select(t => t.Id).FirstAsync());
     }
 
-    async Task Level(Account u, SportCategory s, string level) { await using var db = Db(); db.Add(new UserSportProfile { Id = Guid.NewGuid(), UserId = u.Id, SportCategoryId = s.Id, SkillLevel = level }); await db.SaveChangesAsync(); }
+    /// <summary>Người chơi khai trình độ và có Elo cá nhân tương ứng (như sau khảo sát toàn diện)</summary>
+    async Task Level(Account u, SportCategory s, string level)
+    {
+        await using var db = Db();
+        db.Add(new UserSportProfile { Id = Guid.NewGuid(), UserId = u.Id, SportCategoryId = s.Id, SkillLevel = level });
+        await db.SportRatings.Where(r => r.OwnerId == u.Id && r.SportCategoryId == s.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.Rating, EloRules.StartingRating(level)));
+        await db.SaveChangesAsync();
+    }
 
     [Fact, UT("CreateTournamentAsync", 'N', "", "Tier = SEMI_PRO, không nhập điều kiện", "201; lưu mặc định Elo ≥ 1200, ≥ 3 trận giải")]
     public async Task CreateTournamentAsync_tier()
@@ -694,25 +742,32 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
         Is(await S.CreateTournamentAsync(o.Id, req), 400, "Cấp độ giải");
     }
 
-    [Fact, UT("RegisterTournamentAsync", 'A', "Giải SEMI_PRO (Elo ≥ 1200), người chơi khai trình độ BEGINNER (Elo khởi đầu 1000)", "Đăng ký bảng đơn", "400", "Giải yêu cầu Elo Đơn từ 1200 ... Hiện tại: 1000 (0 trận giải).")]
+    [Fact, UT("RegisterTournamentAsync", 'A', "Giải SEMI_PRO (Elo ≥ 1200), người chơi có Elo cá nhân 1000", "Đăng ký bảng đơn", "400", "Giải yêu cầu Elo cá nhân từ 1200 ... Hiện tại: 1000 (0 trận giải).")]
     public async Task RegisterTournamentAsync_elo()
     {
         var (s, c) = await TierTour("SEMI_PRO", 0); var u = await User(); await Level(u, s, "BEGINNER");
         Is(await S.RegisterTournamentAsync(u.Id, c, null), 400, "Hiện tại: 1000");
     }
 
-    [Fact, UT("RegisterTournamentAsync", 'N', "Giải SEMI_PRO, không yêu cầu số trận, người chơi khai ADVANCED (Elo khởi đầu 1400)", "Đăng ký bảng đơn", "200")]
+    [Fact, UT("RegisterTournamentAsync", 'N', "Giải SEMI_PRO, không yêu cầu số trận, người chơi có Elo cá nhân 1400", "Đăng ký bảng đơn", "200")]
     public async Task RegisterTournamentAsync_eloOk()
     {
         var (s, c) = await TierTour("SEMI_PRO", 0); var u = await User(); await Level(u, s, "ADVANCED");
         Is(await S.RegisterTournamentAsync(u.Id, c, null), 200);
     }
 
-    [Fact, UT("RegisterTournamentAsync", 'B', "Giải SEMI_PRO mặc định (≥ 3 trận giải), người chơi ADVANCED nhưng chưa thi đấu giải nào", "Đăng ký bảng đơn", "400", "... đã thi đấu ít nhất 3 trận giải ...")]
+    [Fact, UT("RegisterTournamentAsync", 'B', "Giải SEMI_PRO mặc định (≥ 3 trận giải), người chơi Elo 1400 nhưng chưa thi đấu giải nào", "Đăng ký bảng đơn", "400", "... đã thi đấu ít nhất 3 trận giải ...")]
     public async Task RegisterTournamentAsync_eloMatches()
     {
         var (s, c) = await TierTour("SEMI_PRO"); var u = await User(); await Level(u, s, "ADVANCED");
         Is(await S.RegisterTournamentAsync(u.Id, c, null), 400, "ít nhất 3 trận");
+    }
+
+    [Fact, UT("RegisterTournamentAsync", 'A', "Người chơi chưa làm khảo sát toàn diện môn của giải (chưa có Elo)", "Đăng ký bảng đơn ao làng", "403", "Bạn chưa có Elo môn này. Vui lòng làm khảo sát toàn diện ...")]
+    public async Task RegisterTournamentAsync_noElo()
+    {
+        var (_, _, s, _, c) = await Tour(); var u = await User(); await Unrate(u.Id, s.Id);
+        Is(await S.RegisterTournamentAsync(u.Id, c, null), 403, "khảo sát toàn diện");
     }
 
     // ---------------- GetTournamentParticipantsAsync / GetQrTicketAsync / CancelRegistrationAsync / GetMyRegistrationsAsync
@@ -1145,13 +1200,22 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
         return await db.SportRatings.AsNoTracking().FirstOrDefaultAsync(r => r.OwnerId == ownerId && r.SportCategoryId == sportId && r.RatingType == type);
     }
 
-    [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'N', "Chung kết đơn, 2 người chưa có Elo, chưa khai trình độ (1000)", "Người 1 thắng 3-1", "Người 1: 1030, người 2: 970 (K = 40 × 1.5 tạm tính, kỳ vọng 0.5); mỗi người 1 trận")]
+    [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'N', "Chung kết đơn, 2 người Elo cá nhân 1000, chưa đánh trận nào", "Người 1 thắng 3-1", "Người 1: 1040, người 2: 960 (K = 40 × 2 cho 5 trận đầu, kỳ vọng 0.5); mỗi người 1 trận")]
     public async Task ApplyMatch_01()
     {
         var (o, _, s, _, m, a, b) = await Bracket();
         Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
-        var ra = await RatingOf(a.Id, s.Id, EloRules.Singles); var rb = await RatingOf(b.Id, s.Id, EloRules.Singles);
-        Assert.Equal(1030, ra!.Rating); Assert.Equal(970, rb!.Rating); Assert.Equal(1, ra.RatedMatches);
+        var ra = await RatingOf(a.Id, s.Id, EloRules.Personal); var rb = await RatingOf(b.Id, s.Id, EloRules.Personal);
+        Assert.Equal(1040, ra!.Rating); Assert.Equal(960, rb!.Rating); Assert.Equal(1, ra.RatedMatches);
+    }
+
+    [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'B', "Chung kết đơn: người 1 Elo 1000 (tạm tính) gặp người 2 Elo 1400", "Người 1 thắng", "Người 1 được cộng K × 1.5 và bị gắn cờ \"thắng đối thủ hơn 400 Elo\"")]
+    public async Task ApplyMatch_upsetFlag()
+    {
+        var (o, _, s, _, m, a, b) = await Bracket(); await SetElo(b.Id, s.Id, 1400);
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 0 }), 200);
+        var ra = await RatingOf(a.Id, s.Id, EloRules.Personal);
+        Assert.True(ra!.IsFlagged); Assert.Contains("400", ra.FlagReason); Assert.Equal(1000 + EloRules.Delta(120, EloRules.Expected(1000, 1400)), ra.Rating);
     }
 
     [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'N', "Bán kết đơn 4 người đã nhập người 1 thắng, chung kết chưa đá", "Sửa tỉ số: người 2 thắng", "Elo lần cũ được hoàn lại: người 2 > 1000, người 1 < 1000, mỗi người vẫn chỉ 1 trận")]
@@ -1168,11 +1232,11 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
         }
         Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
         Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 1, ScoreP2 = 3 }), 200);
-        var r1 = await RatingOf(p1, s.Id, EloRules.Singles); var r2 = await RatingOf(p2, s.Id, EloRules.Singles);
+        var r1 = await RatingOf(p1, s.Id, EloRules.Personal); var r2 = await RatingOf(p2, s.Id, EloRules.Personal);
         Assert.True(r2!.Rating > 1000); Assert.True(r1!.Rating < 1000); Assert.Equal(1, r1.RatedMatches); Assert.Equal(2000, r1.Rating + r2.Rating);
     }
 
-    [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'N', "Chung kết bảng đội 2 người (môn không phải đồng đội), đội trình độ đã khai", "Đội 1 thắng", "Mỗi thành viên đội thắng có Elo Đôi (DOUBLES) tăng; không tạo Elo đội")]
+    [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'N', "Chung kết 2 đội 2 người, mọi người Elo cá nhân 1000", "Đội 1 thắng", "Elo đội thắng 1040 (đủ K); Elo cá nhân 2 thành viên đội thắng 1020 (nửa K)")]
     public async Task ApplyMatch_03()
     {
         var (o, _, s, _, child) = await Tour(TournamentCategoryType.PREMADE_TEAMS, max: 2);
@@ -1182,31 +1246,31 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
         Guid m; Guid winnerTeam; await using (var db = Db()) { var mt = await db.BracketMatches.Include(x => x.Participant1).FirstAsync(x => x.TournamentId == child); m = mt.Id; winnerTeam = mt.Participant1!.TeamId!.Value; }
         Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 0 }), 200);
         var (winCap, winMember) = winnerTeam == t1 ? (c1, m1) : (c2, m2);
-        Assert.True((await RatingOf(winCap.Id, s.Id, EloRules.Doubles))!.Rating > 1000);
-        Assert.True((await RatingOf(winMember.Id, s.Id, EloRules.Doubles))!.Rating > 1000);
-        Assert.Null(await RatingOf(winnerTeam, s.Id, EloRules.Team));
+        Assert.Equal(1040, (await RatingOf(winnerTeam, s.Id, EloRules.Team))!.Rating);
+        Assert.Equal(1020, (await RatingOf(winCap.Id, s.Id, EloRules.Personal))!.Rating);
+        Assert.Equal(1020, (await RatingOf(winMember.Id, s.Id, EloRules.Personal))!.Rating);
     }
 
-    [Fact, UT("GetMyRatingsAsync", 'N', "Người chơi đã thắng 1 chung kết", "userId", "200 + 1 dòng SINGLES, 1030 = hạng Đồng, Elo tạm tính", "Success")]
+    [Fact, UT("GetMyRatingsAsync", 'N', "Người chơi đã thắng 1 chung kết", "userId", "200 + dòng PERSONAL của môn đó, 1040 = hạng Đồng, Elo tạm tính", "Success")]
     public async Task GetMyRatingsAsync_01()
     {
-        var (o, _, _, _, m, a, _) = await Bracket(); await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 });
+        var (o, _, s, _, m, a, _) = await Bracket(); await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 });
         var r = await S.GetMyRatingsAsync(a.Id); Is(r, 200, "Success");
-        var row = Assert.Single(r.Data!); Assert.Equal("Đồng", row.Rank); Assert.True(row.IsProvisional);
+        var row = Assert.Single(r.Data!, x => x.SportCategoryId == s.Id); Assert.Equal(EloRules.Personal, row.RatingType); Assert.Equal("Đồng", row.Rank); Assert.True(row.IsProvisional);
     }
 
-    [Fact, UT("GetMyRatingsAsync", 'B', "Chưa thi đấu giải nào", "userId", "200 + rỗng", "Bạn chưa có Elo (Elo chỉ tính khi thi đấu giải)")]
-    public async Task GetMyRatingsAsync_02() { var r = await S.GetMyRatingsAsync((await User()).Id); Is(r, 200, "chưa có Elo"); Assert.Empty(r.Data!); }
+    [Fact, UT("GetMyRatingsAsync", 'B', "Chưa làm khảo sát toàn diện môn nào", "userId", "200 + rỗng", "Bạn chưa có Elo, hãy làm khảo sát toàn diện của môn bạn chơi")]
+    public async Task GetMyRatingsAsync_02() { var r = await S.GetMyRatingsAsync((await User(rated: false)).Id); Is(r, 200, "chưa có Elo"); Assert.Empty(r.Data!); }
 
-    [Fact, UT("GetLeaderboardAsync", 'N', "1 chung kết đơn đã đá", "sportCategoryId, SINGLES", "200; người thắng đứng đầu")]
+    [Fact, UT("GetLeaderboardAsync", 'N', "1 chung kết đơn đã đá", "sportCategoryId, PERSONAL", "200; người thắng đứng đầu")]
     public async Task GetLeaderboardAsync_01()
     {
         var (o, _, s, _, m, a, _) = await Bracket(); await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 });
-        var r = await S.GetLeaderboardAsync(s.Id, "singles", 1, 20); Is(r, 200);
+        var r = await S.GetLeaderboardAsync(s.Id, "personal", 1, 20); Is(r, 200);
         Assert.Equal(a.Id, r.Data!.Items.First().OwnerId); Assert.Equal(2, r.Data.TotalItems);
     }
 
-    [Fact, UT("GetLeaderboardAsync", 'A', "", "ratingType = \"MIXED\"", "400", "ratingType chỉ nhận: SINGLES, DOUBLES, TEAM")]
+    [Fact, UT("GetLeaderboardAsync", 'A', "", "ratingType = \"MIXED\"", "400", "ratingType chỉ nhận: PERSONAL, TEAM")]
     public async Task GetLeaderboardAsync_02() => Is(await S.GetLeaderboardAsync(Guid.NewGuid(), "MIXED", 1, 20), 400);
 }
 

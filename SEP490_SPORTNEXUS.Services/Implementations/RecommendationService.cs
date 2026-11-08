@@ -81,7 +81,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .ToDictionaryAsync(p => p.SportCategoryId, p => p.SkillLevel);
             if (profiles.Count == 0) return new() { StatusCode = 200, Message = OnboardingRules.NotCompletedMessage, Data = new() };
             var ratings = await _context.SportRatings.AsNoTracking()
-                .Where(r => r.OwnerType == EloRules.OwnerUser && r.OwnerId == userId && r.RatingType == EloRules.Singles)
+                .Where(r => r.OwnerType == EloRules.OwnerUser && r.OwnerId == userId && r.RatingType == EloRules.Personal)
                 .ToDictionaryAsync(r => r.SportCategoryId, r => (r.Rating, r.RatedMatches));
 
             var now = DateTimeOffset.UtcNow;

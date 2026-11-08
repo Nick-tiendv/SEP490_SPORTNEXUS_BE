@@ -16,24 +16,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly ApplicationDbContext _context;
         public RatingService(ApplicationDbContext context) { _context = context; }
 
-        /// <summary>Elo của tôi (Đơn / Đôi theo môn) và Elo các đội tôi đang là thành viên</summary>
+        /// <summary>Elo cá nhân của tôi theo môn và Elo các đội tôi đang là thành viên</summary>
         public async Task<ApiResponse<List<RatingResponse>?>> GetMyRatingsAsync(Guid userId)
         {
             var teamIds = await _context.TeamMembers.AsNoTracking().Where(m => m.AccountId == userId && !m.IsDeleted).Select(m => m.TeamId).ToListAsync();
             var rows = await Project(_context.SportRatings.AsNoTracking()
-                    .Where(r => (r.OwnerType == EloRules.OwnerUser && r.OwnerId == userId) || (r.OwnerType == EloRules.OwnerTeam && teamIds.Contains(r.OwnerId))))
+                    .Where(r => (r.OwnerType == EloRules.OwnerUser && r.OwnerId == userId && r.RatingType == EloRules.Personal) || (r.OwnerType == EloRules.OwnerTeam && teamIds.Contains(r.OwnerId))))
                 .ToListAsync();
             var data = rows.Select(Finish).OrderBy(r => r.SportName).ThenBy(r => r.RatingType).ToList();
-            return new() { StatusCode = 200, Message = data.Count == 0 ? "Bạn chưa có Elo (Elo chỉ tính khi thi đấu giải)" : "Success", Data = data };
+            return new() { StatusCode = 200, Message = data.Count == 0 ? "Bạn chưa có Elo, hãy làm khảo sát toàn diện của môn bạn chơi" : "Success", Data = data };
         }
 
         public async Task<ApiResponse<PagedResponse<RatingResponse>?>> GetLeaderboardAsync(Guid sportCategoryId, string? ratingType, int page, int pageSize)
         {
             page = Math.Max(1, page);
             pageSize = pageSize < 1 ? 20 : Math.Min(pageSize, 100);
-            var type = string.IsNullOrWhiteSpace(ratingType) ? EloRules.Singles : ratingType.Trim().ToUpperInvariant();
-            if (type is not (EloRules.Singles or EloRules.Doubles or EloRules.Team))
-                return new() { StatusCode = 400, Message = "ratingType chỉ nhận: SINGLES, DOUBLES, TEAM" };
+            var type = string.IsNullOrWhiteSpace(ratingType) ? EloRules.Personal : ratingType.Trim().ToUpperInvariant();
+            if (type is not (EloRules.Personal or EloRules.Team))
+                return new() { StatusCode = 400, Message = "ratingType chỉ nhận: PERSONAL, TEAM" };
 
             var query = _context.SportRatings.AsNoTracking().Where(r => r.SportCategoryId == sportCategoryId && r.RatingType == type && r.RatedMatches > 0);
             var total = await query.CountAsync();

@@ -451,7 +451,7 @@ Code: `TournamentService.cs` (+ `.Formats.cs` thể thức / bốc thăm / xếp
 - **Bảng đấu** (giải con): kiểu đăng ký (`SINGLES` cá nhân / `PREMADE_TEAMS` theo đội / `RANDOM_DOUBLES` ghép đôi ngẫu nhiên), số tối thiểu (`MinParticipants`, mặc định 2) / tối đa, lệ phí, giải thưởng (chỉ hiển thị). Người chơi đăng ký vào **bảng**.
 - **Ban tổ chức** (`OrganizerId`): chủ sân tạo giải ở cơ sở mình thì duyệt ngay; người khác (người chơi) tạo giải là **gửi yêu cầu tổ chức**, `ApprovalStatus = PENDING`, Admin duyệt / từ chối (`PATCH /api/v1/admin/tournaments/{id}/approve|reject`). Giải chưa duyệt không hiện công khai, không nhận đăng ký. Mọi API quản lý giải kiểm tra theo Ban tổ chức (không phải chủ cơ sở).
 - **Cấp độ** (`Tier`): `AMATEUR` ao làng (không xét Elo, bốc thăm ngẫu nhiên) / `SEMI_PRO` (mặc định Elo ≥ 1200, ≥ 3 trận giải) / `PRO` (mặc định Elo ≥ 1500, ≥ 10 trận). BTC ghi đè `MinRating`, `MaxRating`, `MinRatedMatches`. **Mục đích** (`Purpose`): `EXCHANGE` / `COMMERCIAL` / `DEVELOPMENT` (phải từ SEMI_PRO).
-- **Luật Team theo môn**: bóng đá, bóng rổ chỉ thi đấu theo đội; nội dung đôi môn vợt (cầu lông, tennis, pickleball) là đội đúng 2 người; đánh đơn đăng ký cá nhân. Đội khai môn + trình độ khi tạo và chỉ đăng ký giải đúng môn.
+- **Luật Team theo môn**: bóng đá, bóng rổ chỉ thi đấu theo đội; nội dung đôi môn vợt (cầu lông, tennis, pickleball) là đội đúng 2 người; đánh đơn đăng ký cá nhân (ghép đôi ngẫu nhiên: đăng ký cá nhân, hệ thống tạo đội 2 người khi bốc thăm). Đội khai môn khi tạo và chỉ đăng ký giải đúng môn; Elo đội = trung bình Elo cá nhân thành viên (mục 22.2).
 
 ### 12.2 Thể thức (`GenerateBracketAsync`, tham số `format`)
 
@@ -468,7 +468,7 @@ Trận vòng bảng: `Stage = GROUP`, `GroupName`, `MatchIndex` từ 1000. Bốc
 1. Ban tổ chức tạo giải mẹ + các bảng (người chơi: chờ Admin duyệt).
 2. Giữ sân: chủ sân giữ khung giờ ca của cơ sở cho giải (`TournamentCourtService`, ca → `Reserved`). BTC không phải chủ sân thì **đặt ca qua luồng đặt sân** (tiền thuê sân đi qua hệ thống) và chỉ xếp trận vào ca mình đã đặt.
 3. Khai nhân sự (`/tournaments/{id}/staff`): trọng tài / người nhập điểm / khác. Người có tài khoản (REFEREE, SCORER) được nhập tỉ số tới khi giải kết thúc.
-4. Người chơi / đội đăng ký: kiểm tra khảo sát người chơi, đúng môn, điều kiện Elo; lệ phí giữ trong ví người đăng ký (`FREEZE`), vé QR `TN-`.
+4. Người chơi / đội đăng ký: kiểm tra khảo sát người chơi, **mọi người thi đấu đã có Elo cá nhân của môn** (khảo sát toàn diện), đúng môn, điều kiện Elo (cá nhân: Elo cá nhân; đội: Elo đội); lệ phí giữ trong ví người đăng ký (`FREEZE`), vé QR `TN-`.
 5. Hết hạn đăng ký: thiếu người → Ban tổ chức chọn trong 24 giờ `CANCEL` / `EXTEND` / `CONTINUE` (`/registration-decision`), quá hạn hệ thống tự hủy, hoàn 100%.
 6. Sinh sơ đồ theo thể thức (bảng → `IN_PROGRESS`), xếp lịch tự động (`/auto-schedule`: ca của giải, đấu thủ nghỉ ≥ 20 phút, đề xuất trọng tài rảnh ít trận nhất; BTC sửa ca / trọng tài, `PUT /matches/{id}/officials`).
 7. Check-in bằng QR từ 45 phút trước trận. Quá giờ 15 phút mà chỉ 1 bên có mặt: xử thua bên vắng, trừ 10 Fair Play.
@@ -643,9 +643,15 @@ Những điểm người mới hay hiểu nhầm, hoặc hành vi hiện tại c
 
 Lần đăng nhập đầu `LoginResponse.NeedsOnboarding = true` (người chơi chưa khảo sát). Khảo sát lưu: giới tính (`Account.Gender`), môn + trình độ + nội dung hay chơi (`UserSportProfiles.PreferredFormats`), khung giờ rảnh (`UserAvailabilities`, thứ 0–6 + giờ VN), khu vực / bán kính / mức giá / mục tiêu / tần suất (`UserPreferences`). **Bắt buộc** trước khi tạo / nhận kèo LFG và đăng ký giải (`OnboardingRules`, 403).
 
-### 22.2 Elo (`SportRatingHelper`, `EloRules`, `GET /api/v1/ratings/me|leaderboard`)
+### 22.2 Elo (`SportRatingHelper`, `EloRules`, `GET /api/v1/ratings/me|leaderboard?ratingType=PERSONAL|TEAM`)
 
-Chỉ tính qua **trận giải** (LFG không tính). Bảng `SportRatings` (USER / TEAM × môn × SINGLES / DOUBLES / TEAM) và `SportRatingHistories` (theo trận, hoàn lại được). Bóng đá / bóng rổ: Elo đội (khởi đầu từ `Team.SkillLevel`); môn khác: Elo Đơn của người, hoặc Elo Đôi của từng thành viên khi bên thi đấu là đội (Elo cặp = trung bình). Khởi đầu theo trình độ: 1000 / 1200 / 1400 / 1600. K: vòng bảng 30, loại trực tiếp 35, chung kết 40, × 1.5 khi dưới 10 trận. Walkover: bên vắng bị trừ, bên thắng không được cộng. Hạng: Đồng < 1100 ≤ Bạc < 1300 ≤ Vàng < 1500 ≤ Bạch kim < 1700 ≤ Kim cương.
+Chỉ thay đổi qua **trận giải** (LFG không tính), đánh giá trình độ (mục 22.7) và Admin. Bảng `SportRatings`, `SportRatingHistories` (`Source`: MATCH / FEEDBACK / ADMIN / ASSESSMENT; theo trận thì hoàn lại được).
+
+- **Elo cá nhân** (`USER`, `PERSONAL`): mỗi người 1 Elo / môn, khởi đầu từ **khảo sát toàn diện** (mục 22.7). "Có Elo" = đã làm khảo sát, kể cả chưa đánh trận nào. **Bắt buộc** để tạo / vào đội và đăng ký giải môn đó (403 kèm hướng dẫn làm khảo sát). Dữ liệu cũ: Elo Đơn được chuyển thành Elo cá nhân; Elo Đôi theo người không dùng nữa.
+- **Elo đội** (`TEAM`, `TEAM`): mọi đội (bóng đá, bóng rổ, đôi môn vợt). Tạo đội: Elo đội = trung bình Elo cá nhân thành viên. **Đổi thành viên** (vào / rời / bị xóa) → tính lại trung bình, số trận về 0 (Elo tạm tính lại); chỉ đổi được khi đội không còn giải đang mở / đang đấu. 1 người ở 2 đội thì 2 đội có Elo khác nhau. `Team.SkillLevel` hiển thị theo Elo đội (không còn tự khai).
+- **Tính điểm**: K vòng bảng 30, loại trực tiếp 35, chung kết 40; Elo tạm tính: 5 trận đầu × 2, trận 6–10 × 1.5. Đấu cá nhân: Elo cá nhân đủ K. Đấu đội: Elo đội đủ K, Elo cá nhân từng thành viên **nửa K** (kỳ vọng tính theo Elo cá nhân 2 bên). Walkover: bên vắng bị trừ, bên thắng không được cộng.
+- **Gắn cờ tự động** (`SportRatings.IsFlagged`): còn Elo tạm tính mà thắng đối thủ cao hơn ≥ 300 Elo (bên thắng được K × 1.5), hoặc vô địch giải ao làng khi còn Elo tạm tính.
+- Hạng: Đồng < 1100 ≤ Bạc < 1300 ≤ Vàng < 1500 ≤ Bạch kim < 1700 ≤ Kim cương. Trình độ theo Elo: < 1100 BEGINNER, < 1300 INTERMEDIATE, < 1500 ADVANCED, còn lại PROFESSIONAL.
 
 ### 22.3 Gợi ý (`LfgService.Recommend.cs`, `RecommendationService`)
 
@@ -665,6 +671,29 @@ Số CCCD lưu mã hóa AES-256-GCM (`PiiProtector`, khóa `Security:PiiKey` bas
 
 Quét QR thành công trả `ticketType`, họ tên, ảnh đại diện để đối chiếu; `CheckInLogs.ScannedById` lưu người quét.
 
-### 22.7 Shop (`ShopService`, `/api/v1/shop`)
+### 22.7 Khảo sát toàn diện và chống khai gian trình độ (`SkillRatingService`, `Helpers/SkillAssessmentRules.cs`)
+
+**Khảo sát** (`GET /api/v1/ratings/assessments/questions/{sportId}`, `POST /api/v1/ratings/assessments/{sportId}`, `GET /api/v1/ratings/assessments/me`): 9 câu chung + 5 kỹ thuật riêng của môn (tự chấm 1–5), tổng 100 điểm, Elo = 1000 + điểm × 6.
+
+| Nhóm | Điểm tối đa |
+|---|---|
+| Số năm chơi | 15 |
+| Số buổi / tuần, thời lượng mỗi buổi | 8 + 3 |
+| Môi trường chơi, học bài bản với HLV | 5 + 4 |
+| Cấp giải cao nhất, thành tích tốt nhất, số giải 12 tháng | 20 + 5 + 5 |
+| Tự đánh giá trình độ | 10 |
+| 5 kỹ thuật của môn | 25 |
+
+Kiểm soát lúc khai:
+- Câu trả lời mâu thuẫn trực tiếp (chưa đánh giải nhưng có thành tích) → 400.
+- Mâu thuẫn mềm → trừ điểm phần liên quan + gắn cờ hồ sơ Elo: kỹ thuật ≥ 4 nhưng chơi < 1 năm hoặc < 1 buổi / tuần (kỹ thuật ÷ 2); chấm 5 mọi kỹ thuật (× 0.8); tự nhận khá / giỏi nhưng chưa đánh giải, tự nhận giỏi nhưng chơi < 1 năm (tự đánh giá tối đa 3); khai thành tích cấp tỉnh trở lên nhưng chơi < 1 năm.
+- **Giới hạn 1400**: điểm khảo sát trên 1400 chỉ được giữ 1400 cho tới khi Admin duyệt ảnh bằng chứng thành tích (`EvidenceStatus` PENDING → APPROVED / REJECTED).
+- Làm lại sau 90 ngày; không làm lại khi đã có trận giải tính Elo, đang chờ duyệt bằng chứng hoặc bị khóa.
+
+**Đánh giá trình độ sau trận** (`POST /api/v1/ratings/feedback`, `SkillFeedbacks`): người cùng chơi (cùng check-in kèo LFG / đơn sân, hoặc cùng trận giải đã có kết quả) trong 72 giờ chọn `LOWER` / `ACCURATE` / `HIGHER`. Người đánh giá Fair Play < 50 bị từ chối. Từ 3 người khác nhau cùng 1 ý và nhiều hơn tổng 2 ý còn lại → ±50 Elo 1 lần, gắn cờ.
+
+**Admin** (`/api/v1/admin/ratings`): `GET assessments?evidenceStatus=PENDING`, `POST assessments/{id}/review`, `GET flagged`, `POST {ratingId}/clear-flag`, `POST {ratingId}/penalize` (đặt lại Elo, trừ 20 Fair Play, khóa khảo sát môn, ghi `AuditLogs`). Người chơi báo cáo bằng lý do `SKILL_MISREPRESENTATION` (đối tượng USER).
+
+### 22.8 Shop (`ShopService`, `/api/v1/shop`)
 
 Chủ sân quản lý sản phẩm (`Products`) theo cơ sở; người chơi đặt trước (`ProductOrders`, giữ tồn kho), nhận và **trả tiền tại quầy** (không qua ví). Trạng thái: `PENDING` → `READY` → `PICKED_UP`, hoặc `CANCELLED` (trả lại tồn kho).

@@ -115,8 +115,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Điều kiện Elo của giải: đơn xét Elo Đơn của người đăng ký; đôi ngẫu nhiên xét Elo Đôi; đội môn đồng đội xét Elo đội;
-        /// đôi cố định xét trung bình Elo Đôi 2 người (số trận lấy người ít nhất). Trả về thông báo lỗi hoặc null
+        /// Điều kiện Elo của giải: đăng ký cá nhân (đơn, đôi ngẫu nhiên) xét Elo cá nhân của người đăng ký; đăng ký theo đội xét Elo đội.
+        /// Trả về thông báo lỗi hoặc null
         /// </summary>
         private async Task<string?> CheckRatingLimitAsync(Tournament tour, Guid userId, Guid? teamId)
         {
@@ -138,39 +138,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private sealed class RatingValues : List<(int Rating, int Matches)> { public string Label { get; set; } = ""; }
 
-        /// <summary>
-        /// Elo đại diện cho 1 đấu thủ: đội môn đồng đội → Elo đội; đội / cặp môn khác → Elo Đôi từng thành viên;
-        /// cá nhân → Elo Đơn (bảng đơn) hoặc Elo Đôi (bảng đôi ngẫu nhiên)
-        /// </summary>
+        /// <summary>Elo đại diện cho 1 đấu thủ: đội → Elo đội (chưa có thì = trung bình Elo cá nhân thành viên); cá nhân → Elo cá nhân</summary>
         private async Task<RatingValues> CompetitorRatingsAsync(Tournament tour, Guid userId, Guid? teamId)
         {
             var values = new RatingValues();
             if (teamId.HasValue)
             {
-                var sport = await _context.SportCategories.AsNoTracking().Where(c => c.Id == tour.CategoryId).Select(c => new { c.Name, c.ScoringRule }).FirstOrDefaultAsync();
-                if (SportScoringRules.EffectiveRule(sport?.ScoringRule, sport?.Name) is "FOOTBALL" or "BASKETBALL")
-                {
-                    var level = await _context.Teams.Where(t => t.Id == teamId.Value).Select(t => t.SkillLevel).FirstOrDefaultAsync();
-                    values.Add(await SportRatingHelper.CurrentAsync(_context, EloRules.OwnerTeam, teamId.Value, tour.CategoryId, EloRules.Team, level));
-                    values.Label = "Elo đội";
-                    return values;
-                }
-                var memberIds = await _context.TeamMembers.AsNoTracking().Where(m => m.TeamId == teamId.Value && !m.IsDeleted).Select(m => m.AccountId).ToListAsync();
-                foreach (var id in memberIds) values.Add(await UserRatingAsync(id, tour.CategoryId, EloRules.Doubles));
-                values.Label = "Elo Đôi trung bình của cặp";
+                values.Add(await SportRatingHelper.TeamAsync(_context, teamId.Value, tour.CategoryId));
+                values.Label = "Elo đội";
                 return values;
             }
-            var type = tour.CategoryType == TournamentCategoryType.RANDOM_DOUBLES ? EloRules.Doubles : EloRules.Singles;
-            if (userId != Guid.Empty) values.Add(await UserRatingAsync(userId, tour.CategoryId, type));
-            values.Label = type == EloRules.Doubles ? "Elo Đôi" : "Elo Đơn";
+            if (userId != Guid.Empty) values.Add(await SportRatingHelper.PersonalAsync(_context, userId, tour.CategoryId));
+            values.Label = "Elo cá nhân";
             return values;
-        }
-
-        private async Task<(int Rating, int Matches)> UserRatingAsync(Guid userId, Guid sportId, string type)
-        {
-            var level = await _context.UserSportProfiles.AsNoTracking().Where(p => p.UserId == userId && p.SportCategoryId == sportId && !p.IsDeleted)
-                .Select(p => p.SkillLevel).FirstOrDefaultAsync();
-            return await SportRatingHelper.CurrentAsync(_context, EloRules.OwnerUser, userId, sportId, type, level);
         }
 
         private static string GetRegistrationGuide(TournamentCategoryType type) => type switch
@@ -1362,6 +1342,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .AnyAsync(p => p.TournamentId == tournamentId && p.UserId == userId && !p.IsDeleted);
                 if (alreadyJoined)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Bạn đã đăng ký tham gia bảng đấu này rồi!" };
+            }
+
+            // Mọi người thi đấu phải có Elo cá nhân của môn (đã làm khảo sát toàn diện): đăng ký theo đội thì cả đội
+            var competitorIds = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS && teamId.HasValue
+                ? await _context.TeamMembers.AsNoTracking().Where(m => m.TeamId == teamId.Value && !m.IsDeleted).Select(m => m.AccountId).ToListAsync()
+                : new List<Guid> { userId };
+            var missing = await SportRatingHelper.MissingPersonalAsync(_context, competitorIds, tour.CategoryId);
+            if (missing.Count > 0)
+            {
+                var names = await _context.Accounts.AsNoTracking().Where(a => missing.Contains(a.Id)).Select(a => a.FullName).ToListAsync();
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 403,
+                    Message = (missing.Contains(userId) && missing.Count == 1 ? "Bạn chưa có Elo môn này. " : $"Chưa có Elo môn này: {string.Join(", ", names)}. ") + SportRatingHelper.MissingRatingMessage
+                };
             }
 
             // Bán chuyên / Chuyên nghiệp: kiểm tra điều kiện Elo (ao làng không xét)

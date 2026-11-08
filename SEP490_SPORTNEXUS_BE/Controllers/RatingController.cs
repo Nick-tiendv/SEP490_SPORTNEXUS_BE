@@ -15,7 +15,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         private readonly IRatingService _service;
         public RatingController(IRatingService service) { _service = service; }
 
-        /// <summary>Elo của tôi (Đơn / Đôi theo môn) và Elo các đội tôi tham gia, kèm hạng</summary>
+        /// <summary>Elo cá nhân của tôi theo môn và Elo các đội tôi tham gia, kèm hạng</summary>
         [HttpGet("me")]
         [Authorize]
         public async Task<IActionResult> GetMine()
@@ -25,7 +25,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Bảng xếp hạng Elo của 1 môn. ratingType: SINGLES (mặc định) | DOUBLES | TEAM</summary>
+        /// <summary>Bảng xếp hạng Elo của 1 môn. ratingType: PERSONAL (mặc định) | TEAM</summary>
         [HttpGet("leaderboard")]
         public async Task<IActionResult> Leaderboard([FromQuery] Guid sportCategoryId, [FromQuery] string? ratingType, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
         {

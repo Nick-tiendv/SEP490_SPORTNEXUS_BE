@@ -103,6 +103,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Description = "Có lời lẽ xúc phạm, bạo lực trên sân hoặc gian lận kết quả thi đấu.",
                 SuggestedRefundPercentage = null
             },
+            new ReportReasonOptionResponse
+            {
+                Code = "SKILL_MISREPRESENTATION",
+                TargetType = "USER",
+                Title = "Khai gian trình độ / Elo",
+                Description = "Trình độ thật khác hẳn Elo / khảo sát đã khai (khai thấp để đánh giải dưới cấp hoặc khai cao). Admin xác nhận sẽ đặt lại Elo, trừ 20 điểm Fair Play và khóa khảo sát môn đó.",
+                SuggestedRefundPercentage = null
+            },
             // COMMUNITY_POST reasons
             new ReportReasonOptionResponse
             {

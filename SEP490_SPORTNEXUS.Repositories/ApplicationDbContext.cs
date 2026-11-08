@@ -54,6 +54,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<UserPreference> UserPreferences { get; set; }
         public DbSet<SportRating> SportRatings { get; set; }
         public DbSet<SportRatingHistory> SportRatingHistories { get; set; }
+        public DbSet<SkillAssessment> SkillAssessments { get; set; }
+        public DbSet<SkillFeedback> SkillFeedbacks { get; set; }
         public DbSet<TournamentStaff> TournamentStaffs { get; set; }
         public DbSet<MatchOfficial> MatchOfficials { get; set; }
         public DbSet<UserActivityLog> UserActivityLogs { get; set; }
@@ -269,6 +271,15 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .IsUnique();
             modelBuilder.Entity<SportRating>()
                 .HasIndex(r => new { r.SportCategoryId, r.RatingType, r.Rating });
+            modelBuilder.Entity<SkillAssessment>()
+                .HasIndex(a => new { a.UserId, a.SportCategoryId, a.CreatedAt });
+            modelBuilder.Entity<SkillAssessment>()
+                .HasIndex(a => a.EvidenceStatus);
+            modelBuilder.Entity<SkillFeedback>()
+                .HasIndex(f => new { f.ReviewerId, f.RevieweeId, f.ContextId })
+                .IsUnique();
+            modelBuilder.Entity<SkillFeedback>()
+                .HasIndex(f => new { f.RevieweeId, f.SportCategoryId, f.AppliedAt });
 
             modelBuilder.Entity<UserActivityLog>()
                 .HasIndex(l => new { l.UserId, l.CreatedAt });

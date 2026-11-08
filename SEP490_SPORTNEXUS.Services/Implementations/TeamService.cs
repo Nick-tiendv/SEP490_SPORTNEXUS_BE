@@ -39,12 +39,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             if (string.IsNullOrWhiteSpace(request.Name))
                 return new ApiResponse<TeamResponse> { StatusCode = 400, Message = "Tên đội không được để trống." };
-            var sportError = await ValidateTeamSportAsync(request.SportCategoryId, request.SkillLevel);
+            var sportError = await ValidateTeamSportAsync(request.SportCategoryId);
             if (sportError != null) return new ApiResponse<TeamResponse> { StatusCode = 400, Message = sportError };
 
             var creator = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == creatorUserId && !a.IsDeleted);
             if (creator == null)
                 return new ApiResponse<TeamResponse> { StatusCode = 404, Message = "Người dùng không tồn tại." };
+            // Elo đội khởi đầu = trung bình Elo cá nhân thành viên: người tạo phải có Elo môn này (đã làm khảo sát toàn diện)
+            if ((await SportRatingHelper.MissingPersonalAsync(_context, new[] { creatorUserId }, request.SportCategoryId)).Count > 0)
+                return new ApiResponse<TeamResponse> { StatusCode = 403, Message = "Bạn chưa có Elo môn này. " + SportRatingHelper.MissingRatingMessage };
 
             using var tx = await _context.Database.BeginTransactionAsync();
             try
@@ -56,7 +59,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Description = request.Description,
                     LogoUrl = request.LogoUrl,
                     SportCategoryId = request.SportCategoryId,
-                    SkillLevel = request.SkillLevel.Trim().ToUpperInvariant(),
                     CreatedById = creatorUserId,
                     CreateAt = DateTimeOffset.UtcNow
                 };
@@ -108,6 +110,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     });
                 }
 
+                await _context.SaveChangesAsync();
+                await SportRatingHelper.RecalculateTeamAsync(_context, team.Id);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
@@ -294,6 +298,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             member.IsDeleted = true;
             await _context.SaveChangesAsync();
+            await RecalculateRatingAsync(teamId);
 
             await NotifySafelyAsync(accountId, "Bạn đã bị xóa khỏi đội", $"Đội trưởng đã xóa bạn khỏi đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
             return new ApiResponse<object?> { StatusCode = 200, Message = "Xóa thành viên khỏi đội thành công." };
@@ -317,6 +322,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             member.IsDeleted = true;
             await _context.SaveChangesAsync();
+            await RecalculateRatingAsync(teamId);
 
             var leaverName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
             await NotifySafelyAsync(team.CreatedById, "Thành viên rời đội", $"{leaverName} đã rời khỏi đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
@@ -327,14 +333,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         // QUẢN LÝ ĐỘI (ĐỘI TRƯỞNG)
         // =========================================================================
 
-        /// <summary>Môn của đội phải tồn tại, trình độ thuộc 4 mức; trả về thông báo lỗi hoặc null</summary>
-        private async Task<string?> ValidateTeamSportAsync(Guid sportCategoryId, string? skillLevel)
+        /// <summary>Môn của đội phải tồn tại; trả về thông báo lỗi hoặc null</summary>
+        private async Task<string?> ValidateTeamSportAsync(Guid sportCategoryId)
         {
             if (sportCategoryId == Guid.Empty || !await _context.SportCategories.AnyAsync(c => c.Id == sportCategoryId && !c.IsDeleted))
                 return "Vui lòng chọn môn thể thao của đội.";
-            if (!UserProfileService.SkillLevels.Contains((skillLevel ?? "").Trim().ToUpperInvariant()))
-                return $"Trình độ đội chỉ nhận: {string.Join(", ", UserProfileService.SkillLevels)}.";
             return null;
+        }
+
+        /// <summary>Đổi thành viên: Elo đội tính lại = trung bình Elo cá nhân thành viên hiện tại (về Elo tạm tính)</summary>
+        private async Task RecalculateRatingAsync(Guid teamId)
+        {
+            await SportRatingHelper.RecalculateTeamAsync(_context, teamId);
+            await _context.SaveChangesAsync();
         }
 
         public async Task<ApiResponse<TeamResponse>> UpdateTeamAsync(Guid captainUserId, Guid teamId, UpdateTeamRequest request)
@@ -349,18 +360,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (team.IsLocked)
                 return Fail<TeamResponse>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Không thể sửa thông tin đội.");
 
-            if (request.Name == null && request.Description == null && request.LogoUrl == null && request.SportCategoryId == null && request.SkillLevel == null)
+            if (request.Name == null && request.Description == null && request.LogoUrl == null && request.SportCategoryId == null)
                 return Fail<TeamResponse>(400, "Vui lòng nhập thông tin cần sửa.");
 
-            // Đội cũ chưa khai môn: khai môn + trình độ 1 lần. Đội đã có môn thì không đổi được môn (Elo gắn theo môn)
-            if (request.SportCategoryId.HasValue || request.SkillLevel != null)
+            // Đội cũ chưa khai môn: khai môn 1 lần (Elo đội tính từ Elo cá nhân thành viên). Đội đã có môn thì không đổi được môn
+            bool sportDeclared = false;
+            if (request.SportCategoryId.HasValue)
             {
-                if (team.SportCategoryId.HasValue && request.SportCategoryId.HasValue && request.SportCategoryId != team.SportCategoryId)
+                if (team.SportCategoryId.HasValue && request.SportCategoryId != team.SportCategoryId)
                     return Fail<TeamResponse>(400, "Đội đã khai môn, không thể đổi sang môn khác.");
-                var sportError = await ValidateTeamSportAsync(request.SportCategoryId ?? team.SportCategoryId ?? Guid.Empty, request.SkillLevel ?? team.SkillLevel);
+                var sportError = await ValidateTeamSportAsync(request.SportCategoryId.Value);
                 if (sportError != null) return Fail<TeamResponse>(400, sportError);
-                team.SportCategoryId = request.SportCategoryId ?? team.SportCategoryId;
-                team.SkillLevel = (request.SkillLevel ?? team.SkillLevel)!.Trim().ToUpperInvariant();
+                sportDeclared = !team.SportCategoryId.HasValue;
+                team.SportCategoryId = request.SportCategoryId;
             }
 
             if (request.Name != null)
@@ -374,6 +386,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             team.ModifiedAt = DateTimeOffset.UtcNow;
 
             await _context.SaveChangesAsync();
+            if (sportDeclared) await RecalculateRatingAsync(teamId);
 
             var res = await GetTeamDetailAsync(teamId, captainUserId);
             res.Message = "Cập nhật thông tin đội thành công.";
@@ -656,6 +669,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 if (await CountMembersAsync(team.Id) >= MaxTeamMembers)
                     return Fail<TeamResponse>(400, $"Đội đã đủ tối đa {MaxTeamMembers} thành viên.");
+                // Đổi thành viên làm Elo đội tính lại: không cho vào đội khi đội đang thi đấu giải
+                if (await HasActiveTournamentAsync(team.Id))
+                    return Fail<TeamResponse>(400, "Đội đang tham gia giải đấu chưa kết thúc, chưa thể nhận thêm thành viên.");
+                if (team.SportCategoryId.HasValue && (await SportRatingHelper.MissingPersonalAsync(_context, new[] { userId }, team.SportCategoryId.Value)).Count > 0)
+                    return Fail<TeamResponse>(403, "Bạn chưa có Elo môn của đội. " + SportRatingHelper.MissingRatingMessage);
 
                 _context.TeamMembers.Add(new TeamMember { Id = Guid.NewGuid(), TeamId = team.Id, AccountId = userId, JoinedAt = now });
             }
@@ -663,6 +681,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             invitation.Status = TeamInvitationStatus.ACCEPTED;
             invitation.RespondedAt = now;
             await _context.SaveChangesAsync();
+            if (!alreadyMember) await RecalculateRatingAsync(team.Id);
 
             var inviteeName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
             await NotifySafelyAsync(team.CreatedById, "Lời mời đã được chấp nhận", $"{inviteeName} đã tham gia đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
