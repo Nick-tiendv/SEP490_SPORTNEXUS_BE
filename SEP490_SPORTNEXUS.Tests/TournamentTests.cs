@@ -1,3 +1,4 @@
+﻿using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
@@ -112,7 +113,7 @@ public class TeamServiceTests(DbFixture fx) : TeamBase(fx)
     public async Task CreateTeamAsync_06() { var u = await User(); Is(await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SkillLevel = "BEGINNER" }), 400, "môn thể thao"); }
 
     [Fact, UT("CreateTeamAsync", 'A', "Người tạo chưa làm khảo sát toàn diện môn của đội", "Tạo đội", "403", "Bạn chưa có Elo môn này. Vui lòng làm khảo sát toàn diện ...")]
-    public async Task CreateTeamAsync_07() { var u = await User(); var s = await TeamSport(); await Unrate(u.Id, s.Id); Is(await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SportCategoryId = s.Id }), 403, "khảo sát toàn diện"); }
+    public async Task CreateTeamAsync_07() { var u = await User(); var s = await TeamSport(); await Unrate(u.Id, s.Id); var r = await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SportCategoryId = s.Id }); Is(r, 403, "khảo sát toàn diện"); Assert.Equal(ErrorCodes.RatingRequired, r.ErrorCode); }
 
     [Fact, UT("CreateTeamAsync", 'N', "Người tạo có Elo cá nhân 1300", "Tạo đội", "201; Elo đội = 1300, 0 trận, trình độ đội ADVANCED")]
     public async Task CreateTeamAsync_elo()
@@ -141,7 +142,7 @@ public class TeamServiceTests(DbFixture fx) : TeamBase(fx)
     {
         var m = await User(); var (cap, t) = await Team(); await Unrate(m.Id, (await TeamSport()).Id);
         var inv = await S.InviteMemberAsync(cap.Id, t, new() { AccountId = m.Id }); Is(inv, 201);
-        Is(await S.AcceptInvitationAsync(m.Id, inv.Data!.Id), 403, "khảo sát toàn diện");
+        var r = await S.AcceptInvitationAsync(m.Id, inv.Data!.Id); Is(r, 403, "khảo sát toàn diện"); Assert.Equal(ErrorCodes.RatingRequired, r.ErrorCode);
     }
 
     [Fact, UT("LeaveTeamAsync", 'N', "Đội 2 người Elo 1300 + 1100 (Elo đội 1200)", "Người Elo 1100 rời đội", "200; Elo đội tính lại = 1300")]
@@ -676,7 +677,7 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     {
         var (_, _, _, _, c) = await Tour(); var u = await User();
         await using (var db = Db()) { (await db.Accounts.FindAsync(u.Id))!.OnboardingCompletedAt = null; await db.SaveChangesAsync(); }
-        Is(await S.RegisterTournamentAsync(u.Id, c, null), 403, "khảo sát");
+        var r = await S.RegisterTournamentAsync(u.Id, c, null); Is(r, 403, "khảo sát"); Assert.Equal(ErrorCodes.OnboardingRequired, r.ErrorCode);
     }
 
     [Fact, UT("RegisterTournamentAsync", 'A', "Đội môn khác với giải (bảng đội)", "teamId", "400", "Đội không cùng môn với giải đấu này.")]
@@ -688,6 +689,19 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
             Children = { new() { Name = "Bảng đội", CategoryType = TournamentCategoryType.PREMADE_TEAMS, MaxParticipants = 4 } } }), 201);
         Guid child; await using (var db = Db()) child = await db.Tournaments.Where(x => x.ParentTournament!.Name == name).Select(x => x.Id).FirstAsync();
         Is(await S.RegisterTournamentAsync(cap.Id, child, t), 400, "không cùng môn");
+    }
+
+    [Fact, UT("RegisterTournamentAsync", 'A', "Đội cũ chưa khai môn (bảng đội)", "teamId", "400", "Đội chưa khai môn và trình độ... (ErrorCode TEAM_SPORT_REQUIRED)")]
+    public async Task RegisterTournamentAsync_teamNoSport()
+    {
+        var (cap, t) = await Team();
+        await using (var db = Db()) { (await db.Teams.FindAsync(t))!.SportCategoryId = null; await db.SaveChangesAsync(); }
+        var o = await Owner(); var f = await Facility(o); var name = Uniq("Giải ");
+        Is(await S.CreateTournamentAsync(o.Id, new() { FacilityId = f.Id, CategoryId = (await TeamSport()).Id, Name = name, StartDate = Now.AddDays(7),
+            Children = { new() { Name = "Bảng đội", CategoryType = TournamentCategoryType.PREMADE_TEAMS, MaxParticipants = 4 } } }), 201);
+        Guid child; await using (var db = Db()) child = await db.Tournaments.Where(x => x.ParentTournament!.Name == name).Select(x => x.Id).FirstAsync();
+        var r = await S.RegisterTournamentAsync(cap.Id, child, t); Is(r, 400, "chưa khai môn");
+        Assert.Equal(ErrorCodes.TeamSportRequired, r.ErrorCode);
     }
 
     [Fact, UT("CreateTournamentAsync", 'A', "Môn bóng đá (ScoringRule FOOTBALL)", "Bảng SINGLES", "400", "Bảng đấu '...': ... là môn đồng đội, chỉ thi đấu theo đội (PREMADE_TEAMS).")]
@@ -769,7 +783,9 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     public async Task RegisterTournamentAsync_noElo()
     {
         var (_, _, s, _, c) = await Tour(); var u = await User(); await Unrate(u.Id, s.Id);
-        Is(await S.RegisterTournamentAsync(u.Id, c, null), 403, "khảo sát toàn diện");
+        var r = await S.RegisterTournamentAsync(u.Id, c, null); Is(r, 403, "khảo sát toàn diện");
+        Assert.Equal(ErrorCodes.RatingRequired, r.ErrorCode);
+        Assert.Contains(u.Id, (IEnumerable<Guid>)r.ErrorDetail!.GetType().GetProperty("missingUserIds")!.GetValue(r.ErrorDetail)!);
     }
 
     // ---------------- GetTournamentParticipantsAsync / GetQrTicketAsync / CancelRegistrationAsync / GetMyRegistrationsAsync
