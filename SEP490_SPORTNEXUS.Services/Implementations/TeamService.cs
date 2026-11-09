@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
@@ -47,7 +47,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<TeamResponse> { StatusCode = 404, Message = "Người dùng không tồn tại." };
             // Elo đội khởi đầu = trung bình Elo cá nhân thành viên: người tạo phải có Elo môn này (đã làm khảo sát toàn diện)
             if ((await SportRatingHelper.MissingPersonalAsync(_context, new[] { creatorUserId }, request.SportCategoryId)).Count > 0)
-                return new ApiResponse<TeamResponse> { StatusCode = 403, Message = "Bạn chưa có Elo môn này. " + SportRatingHelper.MissingRatingMessage };
+                return new ApiResponse<TeamResponse> { StatusCode = 403, Message = "Bạn chưa có Elo môn này. " + SportRatingHelper.MissingRatingMessage }
+                    .WithError(ErrorCodes.RatingRequired, new { sportCategoryId = request.SportCategoryId, missingUserIds = new[] { creatorUserId } });
 
             using var tx = await _context.Database.BeginTransactionAsync();
             try
@@ -675,7 +676,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (await HasActiveTournamentAsync(team.Id))
                     return Fail<TeamResponse>(400, "Đội đang tham gia giải đấu chưa kết thúc, chưa thể nhận thêm thành viên.");
                 if (team.SportCategoryId.HasValue && (await SportRatingHelper.MissingPersonalAsync(_context, new[] { userId }, team.SportCategoryId.Value)).Count > 0)
-                    return Fail<TeamResponse>(403, "Bạn chưa có Elo môn của đội. " + SportRatingHelper.MissingRatingMessage);
+                    return Fail<TeamResponse>(403, "Bạn chưa có Elo môn của đội. " + SportRatingHelper.MissingRatingMessage)
+                        .WithError(ErrorCodes.RatingRequired, new { sportCategoryId = team.SportCategoryId.Value, missingUserIds = new[] { userId } });
 
                 _context.TeamMembers.Add(new TeamMember { Id = Guid.NewGuid(), TeamId = team.Id, AccountId = userId, JoinedAt = now });
             }

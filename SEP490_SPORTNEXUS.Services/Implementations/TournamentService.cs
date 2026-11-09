@@ -1259,7 +1259,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour.ApprovalStatus != TournamentApprovalStatuses.Approved)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đang chờ Quản trị viên duyệt, chưa nhận đăng ký." };
             if (await OnboardingRules.IsMissingAsync(_context, userId))
-                return new ApiResponse<object?> { StatusCode = 403, Message = OnboardingRules.NotCompletedMessage };
+                return new ApiResponse<object?> { StatusCode = 403, Message = OnboardingRules.NotCompletedMessage }.WithError(ErrorCodes.OnboardingRequired);
 
             // 2. Kiểm tra trạng thái giải đấu
             if (tour.Status != TournamentStatus.OPEN)
@@ -1309,7 +1309,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 // Đội chỉ đăng ký giải đúng môn đã khai khi tạo đội
                 if (team.SportCategoryId == null)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đội chưa khai môn và trình độ. Đội trưởng hãy cập nhật thông tin đội trước khi đăng ký giải." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đội chưa khai môn và trình độ. Đội trưởng hãy cập nhật thông tin đội trước khi đăng ký giải." }
+                        .WithError(ErrorCodes.TeamSportRequired, new { teamId = team.Id });
                 if (team.SportCategoryId != tour.CategoryId)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Đội không cùng môn với giải đấu này." };
 
@@ -1356,7 +1357,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     StatusCode = 403,
                     Message = (missing.Contains(userId) && missing.Count == 1 ? "Bạn chưa có Elo môn này. " : $"Chưa có Elo môn này: {string.Join(", ", names)}. ") + SportRatingHelper.MissingRatingMessage
-                };
+                }.WithError(ErrorCodes.RatingRequired, new { sportCategoryId = tour.CategoryId, missingUserIds = missing });
             }
 
             // Bán chuyên / Chuyên nghiệp: kiểm tra điều kiện Elo (ao làng không xét)

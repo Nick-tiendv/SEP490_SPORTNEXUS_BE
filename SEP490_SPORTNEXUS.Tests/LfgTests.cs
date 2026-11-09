@@ -1,3 +1,4 @@
+﻿using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
@@ -208,7 +209,7 @@ public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
     {
         var (_, card, _) = await Card(); var p = await User(balance: 500_000);
         await using (var db = Db()) { (await db.Accounts.FindAsync(p.Id))!.OnboardingCompletedAt = null; await db.SaveChangesAsync(); }
-        Is(await S.ClaimSlotAsync(p.Id, card), 403, "khảo sát"); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
+        var r = await S.ClaimSlotAsync(p.Id, card); Is(r, 403, "khảo sát"); Assert.Equal(ErrorCodes.OnboardingRequired, r.ErrorCode); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
     }
 
     // ---------------- ApproveAsync / RejectAsync

@@ -1,7 +1,24 @@
-# Lưu ý cho FE – thay đổi BE sau Review 2
+﻿# Lưu ý cho FE – thay đổi BE sau Review 2
 
 Nhánh BE: `feature/review2-changes`. Chi tiết nghiệp vụ: `docs/SYSTEM_OVERVIEW.md` (mục 12, 21, 22).
 Ký hiệu: **[BREAKING]** = code FE hiện tại sẽ lỗi / sai nếu không sửa.
+
+---
+
+## 0. Mã lỗi (`errorCode`) và tài khoản / đội cũ
+
+Mọi phản hồi có thêm `errorCode` (string, null khi không có) và `errorDetail` (object, null khi không có). FE xử lý theo `errorCode`, **không so chuỗi `message`**.
+
+| `errorCode` | HTTP | Khi nào | `errorDetail` | FE làm gì |
+|---|---|---|---|---|
+| `ONBOARDING_REQUIRED` | 403 | Chưa làm khảo sát người chơi mà tạo / nhận kèo, đăng ký giải, làm khảo sát toàn diện | null | Mở màn khảo sát người chơi (mục 1.1) |
+| `RATING_REQUIRED` | 403 | Chưa có Elo môn (chưa làm khảo sát toàn diện) khi tạo đội, nhận lời mời vào đội, đăng ký giải | `{ sportCategoryId, missingUserIds[] }` | `missingUserIds` có chính mình → mở khảo sát toàn diện môn `sportCategoryId` (mục 1.2); chỉ có người khác → báo đội trưởng thành viên nào chưa làm |
+| `TEAM_SPORT_REQUIRED` | 400 | Đội cũ chưa khai môn đăng ký giải | `{ teamId }` | Đội trưởng mở form sửa đội để chọn môn (mục 2) |
+
+Tài khoản / đội có từ trước Review 2:
+- **Khảo sát người chơi**: bị bắt làm ngay khi đăng nhập (`NeedsOnboarding = true`).
+- **Khảo sát toàn diện theo môn**: không bắt lúc đăng nhập. FE nên chủ động gọi `GET /api/v1/ratings/assessments/me` ở màn tạo đội / đội / đăng ký giải; môn chưa có khảo sát thì hiện nút "Làm khảo sát để có Elo môn này". Nếu người dùng vẫn bấm thì bắt `RATING_REQUIRED`.
+- **Đội chưa khai môn** (`sportCategoryId = null`): ở trang đội, nếu người xem là đội trưởng thì hiện "Đội chưa khai môn, cập nhật ngay". Khai môn xong, BE tự tính Elo đội.
 
 ---
 
@@ -15,11 +32,11 @@ Ký hiệu: **[BREAKING]** = code FE hiện tại sẽ lỗi / sai nếu không 
   - `availability[]` (1–28): `{ dayOfWeek: 0 (CN)..6 (T7), startTime: "HH:mm", endTime: "HH:mm" }`
   - `latitude`, `longitude` (cùng có hoặc cùng trống), `radiusKm` (1–50), `maxPricePerHour`
   - `goal`: `EXCHANGE | TRAINING | COMPETITION`, `frequency`: `RARELY | WEEKLY_1_2 | WEEKLY_3_PLUS`
-- Chưa làm khảo sát mà tạo / nhận kèo LFG hoặc đăng ký giải → **403** kèm thông báo; FE dẫn người dùng sang màn khảo sát.
+- Chưa làm khảo sát mà tạo / nhận kèo LFG hoặc đăng ký giải → **403**, `errorCode = ONBOARDING_REQUIRED`; FE dẫn người dùng sang màn khảo sát.
 - Người chơi cũ cũng phải làm một lần.
 
 ### 1.2 Khảo sát toàn diện theo môn (Elo khởi đầu) – **[BREAKING]**
-- Chưa làm khảo sát toàn diện của môn đó thì **không tạo / vào đội, không đăng ký giải** môn đó (403, thông báo có đường dẫn khảo sát). FE bắt lỗi này và mở màn khảo sát của đúng môn.
+- Chưa làm khảo sát toàn diện của môn đó thì **không tạo / vào đội, không đăng ký giải** môn đó (403, `errorCode = RATING_REQUIRED`, `errorDetail.sportCategoryId`). FE bắt lỗi này và mở màn khảo sát của đúng môn.
 - `GET /api/v1/ratings/assessments/questions/{sportId}` → `questions[]` (`code`, `question`, `type`: `SINGLE_CHOICE` | `SCALE_1_5`, `options[]`), `current` (khảo sát gần nhất, có thể null), `blockedReason` (khác null = không làm lại được, hiện lý do và khóa nút gửi).
 - `POST /api/v1/ratings/assessments/{sportId}`:
   ```json

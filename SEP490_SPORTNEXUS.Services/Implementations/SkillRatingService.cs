@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
@@ -85,7 +85,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var sport = await _context.SportCategories.AsNoTracking().Where(c => c.Id == sportCategoryId && !c.IsDeleted)
                 .Select(c => new { c.Name, c.ScoringRule }).FirstOrDefaultAsync();
             if (sport == null) return Res<SkillAssessmentResponse?>(404, "Môn thể thao không tồn tại.", null);
-            if (await OnboardingRules.IsMissingAsync(_context, userId)) return Res<SkillAssessmentResponse?>(403, OnboardingRules.NotCompletedMessage, null);
+            if (await OnboardingRules.IsMissingAsync(_context, userId)) return Res<SkillAssessmentResponse?>(403, OnboardingRules.NotCompletedMessage, null).WithError(ErrorCodes.OnboardingRequired);
 
             var latest = await LatestAsync(userId, sportCategoryId);
             var blocked = await RetakeBlockReasonAsync(userId, sportCategoryId, latest);
