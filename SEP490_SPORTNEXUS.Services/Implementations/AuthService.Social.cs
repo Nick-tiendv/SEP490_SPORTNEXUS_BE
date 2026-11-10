@@ -245,6 +245,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Mã OTP không chính xác hoặc đã hết hạn." };
                 otp.IsUsed = true;
             }
+            Helpers.AuditTrail.Add(_context, userId, Helpers.AuditTrail.ChangePhone, "Accounts",
+                new { AccountId = userId, account.Phone, account.IsPhoneVerified }, new { AccountId = userId, Phone = cleanPhone, IsPhoneVerified = true });
             account.Phone = cleanPhone;
             account.IsPhoneVerified = true;
             account.ModifiedAt = DateTimeOffset.UtcNow;

@@ -190,6 +190,11 @@ public partial class AuthServiceTests(DbFixture fx) : TestBase(fx)
         var u = await User(); var name = "u" + Guid.NewGuid().ToString("N")[..10];
         var r = await S.UpdateProfileAsync(u.Id, new() { Username = "@" + name, Bio = "  Hi  " }); Is(r, 200, "tên đăng nhập mới");
         var me = (await S.GetProfileAsync(u.Id)).Data!; Assert.Equal(name, me.Username); Assert.Equal("Hi", me.Bio);
+        await using (var db = Db())
+        {
+            var log = await db.AuditLogs.SingleAsync(l => l.UserId == u.Id && l.Action == "UPDATE_PROFILE");
+            Assert.Contains(u.Username, log.OldValues); Assert.Contains(name, log.NewValues);
+        }
         Is(await S.UpdateProfileAsync(u.Id, new() { Bio = "" }), 200); Assert.Null((await S.GetProfileAsync(u.Id)).Data!.Bio);
     }
 

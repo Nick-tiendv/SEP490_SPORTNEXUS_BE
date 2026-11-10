@@ -132,7 +132,12 @@ public partial class AuthServiceTests
     static MemoryStream Img(int n = 1024) => new(new byte[n]);
 
     [Fact, UT("UploadAvatarAsync", 'N', "Tài khoản tồn tại", "Ảnh PNG 1KB", "200, AvatarUrl mới", "Cập nhật ảnh đại diện thành công.")]
-    public async Task UploadAvatarAsync_01() { var u = await User(); var r = await S.UploadAvatarAsync(u.Id, Img(), "a.png", "image/png", 1024); Is(r, 200); Assert.StartsWith("https://", r.Data!.AvatarUrl); }
+    public async Task UploadAvatarAsync_01()
+    {
+        var u = await User(); var r = await S.UploadAvatarAsync(u.Id, Img(), "a.png", "image/png", 1024); Is(r, 200); Assert.StartsWith("https://", r.Data!.AvatarUrl);
+        await using var db = Db(); var log = await db.AuditLogs.SingleAsync(l => l.UserId == u.Id && l.Action == "UPDATE_AVATAR");
+        Assert.Contains(r.Data.AvatarUrl!, log.NewValues);
+    }
 
     [Fact, UT("UploadAvatarAsync", 'B', "Tài khoản tồn tại", "length = 0", "400", "Vui lòng chọn ảnh để tải lên.")]
     public async Task UploadAvatarAsync_02() { var u = await User(); Is(await S.UploadAvatarAsync(u.Id, Img(0), "a.png", "image/png", 0), 400); }
@@ -276,6 +281,8 @@ public partial class AuthServiceTests
     {
         var u = await User(); var p = Phone(); Is(await S.AddPhoneAsync(u.Id, new() { Phone = p, FirebaseIdToken = "phone:" + p }), 200, "Đã đổi");
         await using var db = Db(); Assert.Equal(p, (await db.Accounts.FindAsync(u.Id))!.Phone);
+        var log = await db.AuditLogs.SingleAsync(l => l.UserId == u.Id && l.Action == "CHANGE_PHONE");
+        Assert.Contains(u.Phone, log.OldValues); Assert.Contains(p, log.NewValues);
     }
 
     [Fact, UT("AddPhoneAsync", 'A', "Tài khoản đã có SĐT đã xác thực", "Phone = số hiện tại", "400", "Đây đã là số điện thoại hiện tại của bạn.")]

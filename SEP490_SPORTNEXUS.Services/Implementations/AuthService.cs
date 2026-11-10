@@ -842,6 +842,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
+            var before = new { AccountId = userId, account.FullName, account.Username, account.Bio, account.AvatarUrl };
             if (request.FullName != null && AccountRules.ValidateFullName(request.FullName) is string nameError)
             {
                 return new ApiResponse<UserProfileResponse?> { StatusCode = 400, Message = nameError, Data = null };
@@ -874,6 +875,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 account.AvatarUrl = string.IsNullOrWhiteSpace(request.AvatarUrl) ? null : request.AvatarUrl.Trim();
             }
 
+            var after = new { AccountId = userId, account.FullName, account.Username, account.Bio, account.AvatarUrl };
+            if (!before.Equals(after)) AuditTrail.Add(_context, userId, AuditTrail.UpdateProfile, "Accounts", before, after);
             account.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
@@ -933,6 +936,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<UserProfileResponse?> { StatusCode = 404, Message = "Không tìm thấy thông tin tài khoản.", Data = null };
             }
 
+            var oldAvatar = account.AvatarUrl;
             try
             {
                 // Dùng cố định publicId theo userId để ảnh mới ghi đè ảnh cũ, tránh rác trên Cloudinary
@@ -944,6 +948,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<UserProfileResponse?> { StatusCode = 500, Message = "Tải ảnh lên thất bại, vui lòng thử lại sau.", Data = null };
             }
 
+            AuditTrail.Add(_context, userId, AuditTrail.UpdateAvatar, "Accounts",
+                new { AccountId = userId, AvatarUrl = oldAvatar }, new { AccountId = userId, account.AvatarUrl });
             account.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
