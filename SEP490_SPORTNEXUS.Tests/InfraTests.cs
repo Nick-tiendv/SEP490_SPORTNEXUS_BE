@@ -1,4 +1,4 @@
-using System.IdentityModel.Tokens.Jwt;
+﻿using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
@@ -170,6 +170,30 @@ public class CloudinaryStorageServiceTests
         Assert.Equal("authenticated", q["type"]); Assert.Equal("kyc/abc", q["public_id"]); Assert.False(string.IsNullOrEmpty(q["signature"]));
         long expires = long.Parse(q["expires_at"]!);
         Assert.InRange(expires - DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 590, 600);
+    }
+
+    [Fact, UT("ResolveUrl", 'N', "ApiSecret dán vào biến môi trường bị dính ngoặc kép / xuống dòng", "Mã ảnh riêng tư", "Chữ ký giống hệt khi cấu hình sạch (đã bỏ ký tự thừa)")]
+    public void ResolveUrl_trimsSettings()
+    {
+        static string Sig(string url) => System.Web.HttpUtility.ParseQueryString(new Uri(url).Query)["signature"]!;
+        static string Exp(string url) => System.Web.HttpUtility.ParseQueryString(new Uri(url).Query)["expires_at"]!;
+        string clean = "", dirty = "";
+        for (int i = 0; i < 3; i++)
+        {
+            clean = new CloudinaryStorageService(Cfg.Of(("Cloudinary:CloudName", "c"), ("Cloudinary:ApiKey", "k"), ("Cloudinary:ApiSecret", "s"))).ResolveUrl("auth:kyc/abc.jpg");
+            dirty = new CloudinaryStorageService(Cfg.Of(("Cloudinary:CloudName", " c "), ("Cloudinary:ApiKey", "k\n"), ("Cloudinary:ApiSecret", "\"s\"\r\n"))).ResolveUrl("auth:kyc/abc.jpg");
+            if (Exp(clean) == Exp(dirty)) break;
+        }
+        Assert.Equal(Sig(clean), Sig(dirty));
+    }
+
+    [Fact, UT("ResolveUrl", 'N', "Cloudinary:SignatureAlgorithm = SHA256", "Mã ảnh riêng tư", "Chữ ký SHA-256 (64 ký tự hex); mặc định SHA-1 (40 ký tự)")]
+    public void ResolveUrl_sha256()
+    {
+        static string Sig(string url) => System.Web.HttpUtility.ParseQueryString(new Uri(url).Query)["signature"]!;
+        var sha1 = new CloudinaryStorageService(Cfg.Of(("Cloudinary:CloudName", "c"), ("Cloudinary:ApiKey", "k"), ("Cloudinary:ApiSecret", "s"))).ResolveUrl("auth:kyc/abc.jpg");
+        var sha256 = new CloudinaryStorageService(Cfg.Of(("Cloudinary:CloudName", "c"), ("Cloudinary:ApiKey", "k"), ("Cloudinary:ApiSecret", "s"), ("Cloudinary:SignatureAlgorithm", "SHA256"))).ResolveUrl("auth:kyc/abc.jpg");
+        Assert.Equal(40, Sig(sha1).Length); Assert.Equal(64, Sig(sha256).Length);
     }
 
     [Fact, UT("ResolveUrl", 'B', "", "Link công khai cũ https://...", "Trả nguyên link")]
