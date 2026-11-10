@@ -266,7 +266,12 @@ public class TeamServiceTests(DbFixture fx) : TeamBase(fx)
     static Stream Img() => new MemoryStream(new byte[] { 1, 2, 3 });
 
     [Fact, UT("UploadLogoAsync", 'N', "Đội không bị khóa", "logo.png 3 byte, image/png", "200; LogoUrl mới", "Cập nhật logo đội thành công.")]
-    public async Task UploadLogoAsync_01() { var (cap, t) = await Team(); Is(await S.UploadLogoAsync(cap.Id, t, Img(), "logo.png", "image/png", 3), 200, "logo"); }
+    public async Task UploadLogoAsync_01()
+    {
+        var (cap, t) = await Team(); Is(await S.UploadLogoAsync(cap.Id, t, Img(), "logo.png", "image/png", 3), 200, "logo");
+        await using var db = Db(); var log = await db.AuditLogs.SingleAsync(l => l.UserId == cap.Id && l.Action == "UPDATE_TEAM_LOGO");
+        Assert.Contains(t.ToString(), log.NewValues);
+    }
 
     [Fact, UT("UploadLogoAsync", 'B', "", "length = 0", "400", "Vui lòng chọn ảnh để tải lên.")]
     public async Task UploadLogoAsync_02() { var (cap, t) = await Team(); Is(await S.UploadLogoAsync(cap.Id, t, Img(), "logo.png", "image/png", 0), 400, "chọn ảnh"); }

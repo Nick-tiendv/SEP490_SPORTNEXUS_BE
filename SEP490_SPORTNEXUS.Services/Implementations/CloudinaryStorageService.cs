@@ -45,12 +45,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// </summary>
         private async Task<ImageUploadResult> UploadAsync(ImageUploadParams uploadParams, Stream stream)
         {
+            // SDK đóng luồng sau mỗi lần gửi: giữ nội dung file trong bộ nhớ để thử lại được
+            byte[] bytes;
+            using (var buffer = new MemoryStream()) { await stream.CopyToAsync(buffer); bytes = buffer.ToArray(); }
+            var fileName = uploadParams.File.FileName;
+            uploadParams.File = new FileDescription(fileName, new MemoryStream(bytes));
+
             var algorithm = ConfiguredAlgorithm();
             var result = await Client(algorithm).UploadAsync(uploadParams);
-            if (result.Error != null && IsInvalidSignature(result.Error.Message) && algorithm == SignatureAlgorithm.SHA1 && stream.CanSeek)
+            if (result.Error != null && IsInvalidSignature(result.Error.Message) && algorithm == SignatureAlgorithm.SHA1)
             {
                 _logger?.LogWarning("Cloudinary từ chối chữ ký SHA-1 ({Key}), thử lại bằng SHA-256", KeyFingerprint());
-                stream.Position = 0;
+                uploadParams.File = new FileDescription(fileName, new MemoryStream(bytes));
                 result = await Client(SignatureAlgorithm.SHA256).UploadAsync(uploadParams);
                 if (result.Error == null)
                     _logger?.LogWarning("Upload Cloudinary thành công bằng SHA-256: hãy đặt biến Cloudinary__SignatureAlgorithm = SHA256");

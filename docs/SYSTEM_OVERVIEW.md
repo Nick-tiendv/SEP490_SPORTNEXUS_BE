@@ -197,6 +197,8 @@ Code: `AuthService.cs`, `AuthService.Social.cs`, `AccountService.cs`, `UserProfi
 
 **eKYC chủ sân** (`OwnerVerifications`): chủ sân gửi CCCD 2 mặt + ảnh selfie (+ giấy phép kinh doanh) → `PENDING` → Admin `APPROVED` / `REJECTED` (có lý do, gửi lại được). Phải `APPROVED` mới tạo được cơ sở (tắt bằng `Owner:RequireVerification = false`).
 
+- **Lịch sử thay đổi** (`AuditLogs`, `Helpers/AuditTrail`): đổi avatar (`UPDATE_AVATAR`), sửa hồ sơ họ tên / username / bio (`UPDATE_PROFILE`), đổi số điện thoại (`CHANGE_PHONE`), đổi logo đội (`UPDATE_TEAM_LOGO`) đều ghi giá trị cũ → mới. Ảnh trên Cloudinary bị ghi đè theo id nên link cũ trong log có thể không còn mở được.
+
 ---
 
 ## 6. Cơ sở, sân con, ca sân

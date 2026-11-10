@@ -475,6 +475,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (team.IsLocked)
                 return Fail<TeamResponse>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Không thể đổi logo.");
 
+            var oldLogo = team.LogoUrl;
             try
             {
                 // publicId cố định theo teamId để logo mới ghi đè logo cũ
@@ -485,6 +486,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 _logger.LogError(ex, "Upload team logo failed for team {TeamId}", teamId);
                 return Fail<TeamResponse>(500, "Tải logo lên thất bại, vui lòng thử lại sau.");
             }
+            Helpers.AuditTrail.Add(_context, captainUserId, Helpers.AuditTrail.UpdateTeamLogo, "Teams",
+                new { TeamId = teamId, LogoUrl = oldLogo }, new { TeamId = teamId, team.LogoUrl });
 
             team.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
