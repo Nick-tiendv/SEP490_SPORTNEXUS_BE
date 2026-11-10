@@ -1,6 +1,7 @@
-using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+﻿using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.Services.IServices
@@ -9,7 +10,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     {
         // CourtOwner Flow
         Task<ApiResponse<object?>> CreateTournamentAsync(Guid ownerId, CreateTournamentRequest request);
-        Task<ApiResponse<object?>> GetMyTournamentsAsync(Guid ownerId);
+        Task<ApiResponse<object?>> GetMyTournamentsAsync(Guid ownerId, bool atMyFacilities = false);
         Task<ApiResponse<object?>> ExecuteRandomPairingAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false);
         Task<ApiResponse<object?>> GenerateBracketAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false, string? format = null);
         Task<ApiResponse<object?>> GetStandingsAsync(Guid tournamentId);
@@ -24,6 +25,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         /// <summary>Tính Elo cho trận đã hết hạn khiếu nại kết quả (cũng chạy trong ProcessDueAsync)</summary>
         Task<int> ProcessPendingRatingsAsync(DateTimeOffset now);
         Task<ApiResponse<object?>> AddParticipantAsync(Guid ownerId, Guid tournamentId, AddTournamentParticipantRequest request, bool isAdmin = false);
+        Task<ApiResponse<TournamentInvitationResponse?>> InviteAsync(Guid organizerId, Guid tournamentId, AddTournamentParticipantRequest request);
+        Task<ApiResponse<List<TournamentInvitationResponse>?>> GetInvitationsAsync(Guid organizerId, Guid tournamentId);
+        Task<ApiResponse<List<TournamentInvitationResponse>?>> GetMyInvitationsAsync(Guid userId, string? status);
+        Task<ApiResponse<object?>> RespondInvitationAsync(Guid userId, Guid invitationId, bool accept);
+        Task<ApiResponse<object?>> CancelInvitationAsync(Guid organizerId, Guid invitationId);
         Task<ApiResponse<object?>> RemoveParticipantAsync(Guid ownerId, Guid tournamentId, Guid participantId, bool isAdmin = false);
         Task<ApiResponse<object?>> CheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request, bool isAdmin = false);
 

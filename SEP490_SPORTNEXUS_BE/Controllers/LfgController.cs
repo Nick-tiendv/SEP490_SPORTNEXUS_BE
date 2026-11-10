@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -65,12 +65,13 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// </summary>
         [HttpGet("joined")]
         [Authorize]
-        public async Task<IActionResult> GetJoined([FromQuery] string? status)
+        public async Task<IActionResult> GetJoined([FromQuery] string? status, [FromQuery] string? sort)
         {
             var userId = GetCurrentUserId();
             if (!userId.HasValue) return Unauthorized();
 
-            var res = await _service.GetJoinedCardsAsync(userId.Value, status);
+            // sort: play_time (mặc định) | joined | created
+            var res = await _service.GetJoinedCardsAsync(userId.Value, status, sort);
             return StatusCode(res.StatusCode, res);
         }
 

@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -49,6 +49,24 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
         var s1 = await Slot(c, t); await Slot(c, t.AddHours(1)); await Slot(c, t.AddHours(2));
         Is(await S.CreateBookingAsync(p.Id, new() { CourtSlotId = s1.Id, NumberOfSlots = 3 }), 201);
         Assert.Equal(200_000m, (await WalletOf(p.Id))[0]);
+    }
+
+    [Fact, UT("CreateBookingAsync", 'N', "2 sân con cùng môn trong 1 cơ sở, mỗi sân 1 ca", "courtSlotIds = [ca sân 1, ca sân 2], NumberOfSlots = 1", "201; 2 đơn, trừ 200.000đ", "Đặt sân thành công")]
+    public async Task CreateBookingAsync_twoCourtsSameSport()
+    {
+        var (o, f, c1, sport) = await Venue(); var c2 = await Court(f, sport); var p = await User(balance: 500_000); var t = Hour(30);
+        var a = await Slot(c1, t); var b = await Slot(c2, t.AddHours(2));
+        Is(await S.CreateBookingAsync(p.Id, new() { CourtSlotIds = new() { a.Id, b.Id }, NumberOfSlots = 1 }), 201);
+        Assert.Equal(300_000m, (await WalletOf(p.Id))[0]);
+    }
+
+    [Fact, UT("CreateBookingAsync", 'A', "2 sân con khác môn trong 1 cơ sở", "courtSlotIds = [ca cầu lông, ca bóng đá]", "400; không trừ tiền", "Một lần đặt chỉ gồm các sân cùng môn. Sân môn khác vui lòng đặt riêng.")]
+    public async Task CreateBookingAsync_twoSports()
+    {
+        var (_, f, c1, _) = await Venue(); var c2 = await Court(f, await Sport()); var p = await User(balance: 500_000); var t = Hour(30);
+        var a = await Slot(c1, t); var b = await Slot(c2, t);
+        Is(await S.CreateBookingAsync(p.Id, new() { CourtSlotIds = new() { a.Id, b.Id }, NumberOfSlots = 1 }), 400, "cùng môn");
+        Assert.Equal(500_000m, (await WalletOf(p.Id))[0]);
     }
 
     [Fact, UT("CreateBookingAsync", 'N', "Ca trống, host và 1 bạn có ví", "IsSplitPayment = true, ParticipantIds = [bạn]", "201; đơn PENDING chờ góp, host trả 50.000đ; ca Locking", "Đã giữ chỗ ... đơn được xác nhận khi 1 người còn lại góp đủ")]

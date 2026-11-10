@@ -32,6 +32,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         private const int MaxSlots = 30;
         private const int MaxSideSize = 15;
+        /// <summary>Số ca liên tiếp tối đa của 1 kèo (vd 6 ca x 2 tiếng)</summary>
+        private const int MaxLfgCourtSlots = 6;
         private const int MaxFriends = 20;
         /// <summary>Thời gian bạn được mời có để tự xác nhận và trả tiền</summary>
         public static readonly TimeSpan InviteWindow = TimeSpan.FromHours(24);
@@ -90,6 +92,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             IsStarted = c.Booking.CourtSlot.StartTime <= DateTimeOffset.UtcNow,
             LockAt = c.Booking.CourtSlot.StartTime.AddHours(-48),
             IsLocked = c.Booking.CourtSlot.StartTime.AddHours(-48) <= DateTimeOffset.UtcNow,
+            HostCancelUntil = c.Booking.CourtSlot.StartTime.AddHours(-24),
             CreatedAt = c.CreatedAt
         };
 
@@ -251,7 +254,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        public async Task<ApiResponse<IEnumerable<LfgJoinedCardResponse>>> GetJoinedCardsAsync(Guid userId, string? status)
+        /// <param name="sort">play_time (mặc định: giờ chơi mới nhất trước) | joined (vừa tham gia trước) | created (kèo tạo mới nhất trước)</param>
+        public async Task<ApiResponse<IEnumerable<LfgJoinedCardResponse>>> GetJoinedCardsAsync(Guid userId, string? status, string? sort = null)
         {
             LfgParticipantStatus? filter = null;
             if (!string.IsNullOrWhiteSpace(status))
@@ -264,8 +268,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var rows = await _context.LfgParticipants.AsNoTracking()
                 .Where(p => p.UserId == userId && !p.IsDeleted && !p.LfgCard.IsDeleted && (filter == null || p.Status == filter))
                 .OrderByDescending(p => p.LfgCard.Booking.CourtSlot.StartTime)
-                .Select(p => new { p.LfgCardId, p.Status, p.PaymentStatus, p.AmountPaid, p.SettledAt, p.IsCheckedIn })
+                .Select(p => new { p.LfgCardId, p.Status, p.PaymentStatus, p.AmountPaid, p.SettledAt, p.IsCheckedIn, p.JoinedAt, p.LfgCard.CreatedAt })
                 .ToListAsync();
+            rows = (sort?.Trim().ToLowerInvariant()) switch
+            {
+                "joined" => rows.OrderByDescending(r => r.JoinedAt).ToList(),
+                "created" => rows.OrderByDescending(r => r.CreatedAt).ToList(),
+                _ => rows
+            };
 
             var cardIds = rows.Select(r => r.LfgCardId).ToList();
             var cards = await _context.LfgCards.AsNoTracking().Where(c => cardIds.Contains(c.Id)).Select(ToSummary).ToListAsync();
@@ -279,6 +289,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 item.MyAmountPaid = r.AmountPaid;
                 item.MySettledAt = r.SettledAt;
                 item.MyIsCheckedIn = r.IsCheckedIn;
+                item.MyJoinedAt = r.JoinedAt;
                 return item;
             }).ToList();
 
@@ -347,15 +358,34 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (slot.StartTime <= DateTimeOffset.UtcNow + BookingSettlementService.LfgFillDeadline)
                 return Fail<LfgCardDetailResponse?>(400, "Kèo phải được tạo trước giờ chơi ít nhất 2 ngày để kịp gom người.");
 
+            // Buổi chơi nhiều ca liên tiếp: gộp thành 1 ca dài để kèo gắn với đúng 1 đơn sân
+            int numberOfSlots = request.NumberOfSlots <= 0 ? 1 : request.NumberOfSlots;
+            if (numberOfSlots > MaxLfgCourtSlots) return Fail<LfgCardDetailResponse?>(400, $"Số ca liên tiếp phải từ 1 đến {MaxLfgCourtSlots}.");
+            CourtSlotMerger.Undo? mergeUndo = null;
+            if (numberOfSlots > 1)
+            {
+                await using var mergeTx = await _context.Database.BeginTransactionAsync();
+                var (mergedSlot, undo, mergeError) = await CourtSlotMerger.MergeAsync(_context, request.CourtSlotId, numberOfSlots);
+                if (mergeError != null) return Fail<LfgCardDetailResponse?>(400, mergeError);
+                await mergeTx.CommitAsync();
+                _context.ChangeTracker.Clear();
+                mergeUndo = undo;
+                slot = await _context.CourtSlots.AsNoTracking().FirstAsync(s => s.Id == mergedSlot!.Id);
+            }
+
             // Phần mỗi người = tiền sân chia đều cho tất cả người chơi (chủ kèo + bạn mang theo + người cần tìm), làm tròn xuống.
             // Chủ kèo không tự đặt giá (vd ghép 4 người: mỗi người 1/4, ghép 2 người: 1/2)
             int totalPlayers = 1 + friendIds.Count + strangers;
             decimal price = Math.Floor(slot.Price / totalPlayers);
 
             // Đặt sân (trừ 100% tiền sân từ ví chủ kèo) bằng luồng đặt sân chuẩn
-            var bookingRes = await _bookingService.CreateBookingAsync(hostId, new CreateBookingRequest { CourtSlotId = request.CourtSlotId, NumberOfSlots = 1 });
+            var bookingRes = await _bookingService.CreateBookingAsync(hostId, new CreateBookingRequest { CourtSlotId = slot.Id, NumberOfSlots = 1 });
             if (bookingRes.StatusCode != 201)
+            {
+                // Đặt sân thất bại (vd không đủ số dư): tách lại các ca vừa gộp
+                if (mergeUndo != null) { _context.ChangeTracker.Clear(); await CourtSlotMerger.UndoAsync(_context, mergeUndo); }
                 return Fail<LfgCardDetailResponse?>(bookingRes.StatusCode, bookingRes.Message);
+            }
 
             var bookingId = (Guid)bookingRes.Data!.GetType().GetProperty("id")!.GetValue(bookingRes.Data)!;
             var now = DateTimeOffset.UtcNow;
@@ -461,11 +491,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var now = DateTimeOffset.UtcNow;
                 if (booking.Status == BookingStatus.CHECKED_IN || booking.CourtSlot.StartTime <= now)
                     return Fail<object?>(400, "Kèo đã tới giờ chơi hoặc đã check-in, không thể hủy.");
-                // Kèo đã chốt (trong 48 giờ trước giờ chơi): phải được mọi người trong kèo đồng ý
-                if (LfgRules.IsLocked(booking.CourtSlot.StartTime, now))
-                    return Fail<object?>(400, $"Kèo đã chốt từ {VietnamTime.Format(booking.CourtSlot.StartTime - LfgRules.LockBefore)}. Muốn hủy, hãy gửi yêu cầu hủy để mọi người trong kèo đồng ý (POST /api/v1/lfgs/{cardId}/cancel-requests).");
+                // Trong 24 giờ cuối: chủ kèo không tự hủy được, phải được mọi người trong kèo đồng ý
+                if (LfgRules.IsLateCancel(booking.CourtSlot.StartTime, now))
+                    return Fail<object?>(400, $"Chỉ tự hủy kèo được tới {VietnamTime.Format(booking.CourtSlot.StartTime - LfgRules.HostCancelBefore)} (trước giờ chơi 24 giờ). Muốn hủy, hãy gửi yêu cầu hủy để mọi người trong kèo đồng ý (POST /api/v1/lfgs/{cardId}/cancel-requests).");
 
-                // Chưa chốt: hủy kèo, hoàn 100% cho người tham gia và hoàn 100% tiền sân cho chủ kèo; chủ kèo bị trừ điểm Fair Play
+                // Còn hơn 24 giờ: hủy kèo, hoàn 100% cho người tham gia và hoàn 100% tiền sân cho chủ kèo; chủ kèo bị trừ điểm Fair Play
                 var reason = string.IsNullOrWhiteSpace(request?.Reason) ? "Chủ kèo hủy kèo" : request!.Reason!.Trim();
                 var result = await LfgCancellationHelper.CancelAsync(_context, _walletRepo, _logger, card, reason);
                 decimal hostRefund = await CancelBookingWithFullRefundAsync(booking, $"Hủy kèo LFG: {reason}", "LFG_HOST_CANCEL");
@@ -533,8 +563,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var start = await _context.Bookings.Where(b => b.Id == card.BookingId).Select(b => b.CourtSlot.StartTime).FirstAsync();
                 var now = DateTimeOffset.UtcNow;
                 if (start <= now) return Fail<LfgCancelRequestResponse?>(400, "Kèo đã tới giờ chơi, không thể hủy.");
-                if (!LfgRules.IsLocked(start, now))
-                    return Fail<LfgCancelRequestResponse?>(400, "Kèo chưa chốt, bạn có thể tự hủy kèo (POST /api/v1/lfgs/{id}/cancel).");
+                if (!LfgRules.IsLateCancel(start, now))
+                    return Fail<LfgCancelRequestResponse?>(400, "Còn hơn 24 giờ trước giờ chơi, bạn có thể tự hủy kèo (POST /api/v1/lfgs/{id}/cancel).");
                 if (await _context.LfgCancelRequests.AnyAsync(r => r.LfgCardId == cardId && r.Status == "PENDING" && !r.IsDeleted))
                     return Fail<LfgCancelRequestResponse?>(409, "Kèo đang có yêu cầu hủy chờ mọi người bỏ phiếu.");
 
@@ -1499,7 +1529,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             StartTime = s.StartTime, EndTime = s.EndTime, SkillLevelTag = s.SkillLevelTag, Description = s.Description,
             TotalSlots = s.TotalSlots, RemainingSlots = s.RemainingSlots, SideSize = s.SideSize, Format = s.Format,
             PricePerPerson = s.PricePerPerson, RequireApproval = s.RequireApproval, Status = s.Status, IsStarted = s.IsStarted, CreatedAt = s.CreatedAt,
-            LockAt = s.LockAt, IsLocked = s.IsLocked
+            LockAt = s.LockAt, IsLocked = s.IsLocked, HostCancelUntil = s.HostCancelUntil
         };
 
         private static (LfgCardStatus? Status, string? Error) ParseCardStatus(string? status)

@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
@@ -259,7 +259,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 PasswordHash = HashPassword(request.Password ?? Guid.NewGuid().ToString()),
                 FullName = request.FullName.Trim(),
                 RoleId = request.RoleId,
-                WalletBalance = 0, // Số dư chỉ thay đổi qua ví (nạp tiền / điều chỉnh có ghi lý do)
                 Phone = cleanPhone,
                 Email = AccountRules.NormalizeEmail(request.Email),
                 AvatarUrl = request.AvatarUrl,

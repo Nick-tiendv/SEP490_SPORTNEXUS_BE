@@ -1,4 +1,4 @@
-using SEP490_SPORTNEXUS_BE.Repositories.Abstraction;
+﻿using SEP490_SPORTNEXUS_BE.Repositories.Abstraction;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -133,6 +133,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         public const string Exchange = "EXCHANGE";
         public const string Commercial = "COMMERCIAL";
         public const string Development = "DEVELOPMENT";
+        /// <summary>Nội bộ (vd giải công ty): không hiện công khai, chỉ tham gia qua lời mời của Ban tổ chức; Ban tổ chức được tự thi đấu</summary>
+        public const string Internal = "INTERNAL";
     }
 
     /// <summary>Trạng thái duyệt yêu cầu tổ chức giải</summary>

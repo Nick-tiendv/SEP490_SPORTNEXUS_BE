@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
@@ -37,6 +37,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<Tournament> Tournaments { get; set; }
         public DbSet<TournamentPrize> TournamentPrizes { get; set; }
         public DbSet<TournamentParticipant> TournamentParticipants { get; set; }
+        public DbSet<TournamentInvitation> TournamentInvitations { get; set; }
         public DbSet<BracketMatch> BracketMatches { get; set; }
         public DbSet<MatchScoreDetail> MatchScoreDetails { get; set; }
         public DbSet<CheckInLog> CheckInLogs { get; set; }
@@ -56,6 +57,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<SportRatingHistory> SportRatingHistories { get; set; }
         public DbSet<SkillAssessment> SkillAssessments { get; set; }
         public DbSet<SkillFeedback> SkillFeedbacks { get; set; }
+        public DbSet<SkillQuestion> SkillQuestions { get; set; }
+        public DbSet<SkillQuestionOption> SkillQuestionOptions { get; set; }
         public DbSet<TournamentStaff> TournamentStaffs { get; set; }
         public DbSet<MatchOfficial> MatchOfficials { get; set; }
         public DbSet<UserActivityLog> UserActivityLogs { get; set; }
@@ -165,6 +168,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
 
             modelBuilder.Entity<TeamInvitation>()
                 .HasIndex(ti => new { ti.InviteeId, ti.Status });
+
+            modelBuilder.Entity<TournamentInvitation>(e =>
+            {
+                e.HasOne(i => i.Tournament).WithMany().HasForeignKey(i => i.TournamentId).OnDelete(DeleteBehavior.Cascade);
+                e.HasOne(i => i.Invitee).WithMany().HasForeignKey(i => i.InviteeId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne(i => i.InvitedBy).WithMany().HasForeignKey(i => i.InvitedById).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne(i => i.Team).WithMany().HasForeignKey(i => i.TeamId).OnDelete(DeleteBehavior.Restrict);
+                e.HasIndex(i => new { i.InviteeId, i.Status });
+                e.HasIndex(i => new { i.TournamentId, i.Status });
+            });
             modelBuilder.Entity<FacilityAmenity>()
                 .HasKey(fa => new { fa.FacilityId, fa.AmenityId });
 
@@ -280,6 +293,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .IsUnique();
             modelBuilder.Entity<SkillFeedback>()
                 .HasIndex(f => new { f.RevieweeId, f.SportCategoryId, f.AppliedAt });
+            modelBuilder.Entity<SkillQuestion>()
+                .HasIndex(q => new { q.ScoringRule, q.Code });
+            modelBuilder.Entity<SkillQuestionOption>()
+                .HasOne(o => o.Question).WithMany(q => q.Options).HasForeignKey(o => o.QuestionId).OnDelete(DeleteBehavior.Cascade);
 
             modelBuilder.Entity<UserActivityLog>()
                 .HasIndex(l => new { l.UserId, l.CreatedAt });

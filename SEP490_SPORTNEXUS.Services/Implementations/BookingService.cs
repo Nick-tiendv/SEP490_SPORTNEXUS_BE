@@ -136,6 +136,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
             }
 
+            // Một lần đặt được nhiều sân con và nhiều ca, nhưng cùng 1 cơ sở và cùng 1 môn (khác môn phải đặt riêng)
+            var places = await _context.CourtSlots.AsNoTracking().Where(s => targetSlotIds.Contains(s.Id))
+                .Select(s => new { s.Court.FacilityId, s.Court.CategoryId }).Distinct().ToListAsync();
+            if (places.Select(p => p.FacilityId).Distinct().Count() > 1)
+                return (null, new ApiResponse<object?> { StatusCode = 400, Message = "Một lần đặt chỉ gồm các sân trong cùng 1 cơ sở.", Data = null });
+            if (places.Select(p => p.CategoryId).Distinct().Count() > 1)
+                return (null, new ApiResponse<object?> { StatusCode = 400, Message = "Một lần đặt chỉ gồm các sân cùng môn. Sân môn khác vui lòng đặt riêng.", Data = null });
+
             // Sắp xếp theo GUID cố định khi lock để tránh Deadlock khi nhiều người đặt cùng lúc
             var sortedSlotIds = targetSlotIds.Distinct().OrderBy(id => id).ToList();
             return (sortedSlotIds, null);

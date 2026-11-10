@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
@@ -12,6 +12,32 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Dictionary<string, int>? Techniques { get; set; }
         /// <summary>Link ảnh bằng chứng thành tích (tối đa 5); cần có để được Elo khởi đầu trên 1400</summary>
         public List<string>? EvidenceUrls { get; set; }
+    }
+
+    /// <summary>Admin thêm / sửa câu hỏi khảo sát toàn diện</summary>
+    public class SkillQuestionRequest
+    {
+        /// <summary>Mã câu (chữ hoa, số, _), không trùng trong cùng phạm vi; là khóa trong answers / techniques khi trả lời</summary>
+        public string? Code { get; set; }
+        public string? Text { get; set; }
+        /// <summary>SINGLE_CHOICE (chọn 1 đáp án, gửi trong answers) | SCALE_1_5 (tự chấm 1 - 5, gửi trong techniques)</summary>
+        public string? Type { get; set; }
+        /// <summary>Bỏ trống / COMMON = câu chung mọi môn; BADMINTON, TENNIS, PICKLEBALL, ... = câu kỹ thuật của môn; GENERIC = môn chưa có bộ riêng</summary>
+        public string? ScoringRule { get; set; }
+        /// <summary>Điểm tối đa (câu SCALE_1_5): điểm = (tự chấm - 1) / 4 x maxPoints</summary>
+        public int? MaxPoints { get; set; }
+        public int? OrderIndex { get; set; }
+        /// <summary>false = tạm ẩn khỏi khảo sát</summary>
+        public bool? IsActive { get; set; }
+        /// <summary>Đáp án (câu SINGLE_CHOICE, 2 - 10 đáp án)</summary>
+        public List<SkillQuestionOptionRequest>? Options { get; set; }
+    }
+
+    public class SkillQuestionOptionRequest
+    {
+        public string? Value { get; set; }
+        public string? Label { get; set; }
+        public int Points { get; set; }
     }
 
     /// <summary>Đánh giá trình độ thật của người cùng chơi so với Elo hiện tại</summary>

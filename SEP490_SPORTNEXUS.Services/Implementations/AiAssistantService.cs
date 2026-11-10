@@ -531,6 +531,7 @@ Kiến thức về SportNexus:
             var now = DateTimeOffset.UtcNow;
             var query = _context.Tournaments.AsNoTracking().Where(t => t.ParentTournamentId == null && !t.IsDeleted && !t.IsLocked
                 && t.ApprovalStatus == SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentApprovalStatuses.Approved
+                && t.Purpose != SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentPurposes.Internal
                 && _context.Tournaments.Any(c => c.ParentTournamentId == t.Id && !c.IsDeleted && c.Status == TournamentStatus.OPEN
                     && (c.RegistrationDeadline == null || c.RegistrationDeadline > now)));
             if (intent.SportCategoryId.HasValue) query = query.Where(t => t.CategoryId == intent.SportCategoryId);

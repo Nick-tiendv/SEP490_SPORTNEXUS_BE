@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
@@ -163,10 +163,40 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? ImageUrl { get; set; }
     }
 
+    public class TournamentInvitationResponse
+    {
+        public Guid Id { get; set; }
+        /// <summary>Bảng đấu được mời</summary>
+        public Guid TournamentId { get; set; }
+        public string TournamentName { get; set; } = null!;
+        public Guid? ParentTournamentId { get; set; }
+        public string? ParentTournamentName { get; set; }
+        public string CategoryType { get; set; } = null!;
+        public decimal EntryFee { get; set; }
+        public DateTimeOffset? StartDate { get; set; }
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+        public Guid InviteeId { get; set; }
+        public string InviteeName { get; set; } = null!;
+        public Guid? TeamId { get; set; }
+        public string? TeamName { get; set; }
+        public Guid InvitedById { get; set; }
+        public string InvitedByName { get; set; } = null!;
+        public string? Message { get; set; }
+        /// <summary>PENDING | ACCEPTED | DECLINED | CANCELLED</summary>
+        public string Status { get; set; } = null!;
+        public DateTimeOffset CreatedAt { get; set; }
+        public DateTimeOffset? RespondedAt { get; set; }
+    }
+
     public class MyTournamentOwnerResponse
     {
         public Guid Id { get; set; }
         public string Name { get; set; } = null!;
+        /// <summary>Ban tổ chức (người tạo giải)</summary>
+        public Guid OrganizerId { get; set; }
+        public string? OrganizerName { get; set; }
+        /// <summary>true = mình tổ chức; false = giải người khác tổ chức tại cơ sở của mình (chủ sân chỉ xem và giữ sân)</summary>
+        public bool IsOrganizer { get; set; }
         public string Status { get; set; } = null!;
         /// <summary>APPROVED | PENDING (chờ Admin duyệt yêu cầu tổ chức) | REJECTED</summary>
         public string ApprovalStatus { get; set; } = null!;

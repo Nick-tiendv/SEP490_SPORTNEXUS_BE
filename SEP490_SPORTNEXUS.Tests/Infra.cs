@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -104,6 +104,7 @@ public static class TestHost
         ["Auth:Google:ClientId"] = "ut-google-client",
         ["Auth:Facebook:AppId"] = "ut-fb-app",
         ["Auth:Facebook:AppSecret"] = "ut-fb-secret",
+        ["Wallet:AllowAdminCredit"] = "true",
     };
 
     public static ServiceProvider Build(string conn, Fakes fakes)
