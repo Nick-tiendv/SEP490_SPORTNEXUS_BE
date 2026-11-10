@@ -494,6 +494,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         OrganizerId = parent.OrganizerId,
                         OrganizerName = organizerNames.GetValueOrDefault(parent.OrganizerId),
                         IsOrganizer = parent.OrganizerId == ownerId,
+                        Purpose = parent.Purpose,
+                        Tier = parent.Tier,
                         Status = parent.Status.ToString(),
                         ApprovalStatus = parent.ApprovalStatus,
                         ApprovalNote = parent.ApprovalNote,

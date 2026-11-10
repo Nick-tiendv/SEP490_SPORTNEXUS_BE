@@ -197,6 +197,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? OrganizerName { get; set; }
         /// <summary>true = mình tổ chức; false = giải người khác tổ chức tại cơ sở của mình (chủ sân chỉ xem và giữ sân)</summary>
         public bool IsOrganizer { get; set; }
+        /// <summary>EXCHANGE | COMMERCIAL | DEVELOPMENT | INTERNAL (nội bộ: chỉ tham gia qua lời mời)</summary>
+        public string Purpose { get; set; } = null!;
+        /// <summary>AMATEUR | SEMI_PRO | PRO</summary>
+        public string Tier { get; set; } = null!;
         public string Status { get; set; } = null!;
         /// <summary>APPROVED | PENDING (chờ Admin duyệt yêu cầu tổ chức) | REJECTED</summary>
         public string ApprovalStatus { get; set; } = null!;

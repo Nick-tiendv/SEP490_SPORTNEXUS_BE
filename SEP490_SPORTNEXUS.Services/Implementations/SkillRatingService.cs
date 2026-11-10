@@ -177,7 +177,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             Score = a.Score, ComputedRating = a.ComputedRating, AssignedRating = a.AssignedRating, SkillLevel = EloRules.LevelOf(a.AssignedRating),
             Flags = string.IsNullOrEmpty(a.Flags) ? new() : a.Flags.Split(';').ToList(),
             EvidenceUrls = string.IsNullOrEmpty(a.EvidenceUrls) ? new() : JsonSerializer.Deserialize<List<string>>(a.EvidenceUrls) ?? new(),
-            EvidenceStatus = a.EvidenceStatus, ReviewNote = a.ReviewNote, CreatedAt = a.CreatedAt
+            EvidenceStatus = a.EvidenceStatus, ReviewNote = a.ReviewNote, CreatedAt = a.CreatedAt, FormVersion = a.FormVersion
         };
 
         // =========================================================================

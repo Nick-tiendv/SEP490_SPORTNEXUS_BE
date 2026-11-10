@@ -74,6 +74,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string EvidenceStatus { get; set; } = null!;
         public string? ReviewNote { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
+        /// <summary>Phiên bản bộ câu hỏi lúc làm khảo sát</summary>
+        public int FormVersion { get; set; }
     }
 
     public class FlaggedRatingResponse
