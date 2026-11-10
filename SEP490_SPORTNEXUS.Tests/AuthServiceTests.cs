@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using Xunit;
@@ -183,6 +183,28 @@ public partial class AuthServiceTests(DbFixture fx) : TestBase(fx)
 
     [Fact, UT("UpdateProfileAsync", 'N', "Tài khoản tồn tại", "FullName = \"Trần Thị B\"", "200, họ tên được cập nhật", "Cập nhật thông tin tài khoản thành công.")]
     public async Task UpdateProfileAsync_01() { var u = await User(); var r = await S.UpdateProfileAsync(u.Id, new() { FullName = "Trần Thị B" }); Is(r, 200); Assert.Equal("Trần Thị B", r.Data!.FullName); }
+
+    [Fact, UT("UpdateProfileAsync", 'N', "Tài khoản tồn tại", "Username = \"@ten.moi_1\", Bio = \"Hi\"", "200; tên đăng nhập và giới thiệu lưu DB; đăng nhập được bằng tên mới", "Cập nhật thông tin tài khoản thành công. Từ nay đăng nhập bằng tên đăng nhập mới: ...")]
+    public async Task UpdateProfileAsync_usernameBio()
+    {
+        var u = await User(); var name = "u" + Guid.NewGuid().ToString("N")[..10];
+        var r = await S.UpdateProfileAsync(u.Id, new() { Username = "@" + name, Bio = "  Hi  " }); Is(r, 200, "tên đăng nhập mới");
+        var me = (await S.GetProfileAsync(u.Id)).Data!; Assert.Equal(name, me.Username); Assert.Equal("Hi", me.Bio);
+        Is(await S.UpdateProfileAsync(u.Id, new() { Bio = "" }), 200); Assert.Null((await S.GetProfileAsync(u.Id)).Data!.Bio);
+    }
+
+    [Fact, UT("UpdateProfileAsync", 'A', "Có tài khoản khác dùng tên X", "Username = X; Username có dấu cách; Bio 501 ký tự", "409 / 400 / 400", "Tên đăng nhập đã tồn tại. / Tên đăng nhập không hợp lệ... / Giới thiệu bản thân tối đa 500 ký tự.")]
+    public async Task UpdateProfileAsync_usernameInvalid()
+    {
+        var u = await User(); var other = await User();
+        Is(await S.UpdateProfileAsync(u.Id, new() { Username = other.Username }), 409, "đã tồn tại");
+        Is(await S.UpdateProfileAsync(u.Id, new() { Username = "ten co dau cach" }), 400, "không hợp lệ");
+        Is(await S.UpdateProfileAsync(u.Id, new() { Bio = new string('a', 501) }), 400, "500 ký tự");
+        Assert.Equal(u.Username, (await S.GetProfileAsync(u.Id)).Data!.Username);
+    }
+
+    [Fact, UT("GetProfileAsync", 'N', "Người chơi chưa check-in lần nào", "userId", "200; matchesPlayed = 0")]
+    public async Task GetProfileAsync_matchesPlayed() { var u = await User(); Assert.Equal(0, (await S.GetProfileAsync(u.Id)).Data!.MatchesPlayed); }
 
     [Fact, UT("UpdateProfileAsync", 'N', "Tài khoản tồn tại", "AvatarUrl = https://...", "200", "Cập nhật thông tin tài khoản thành công.")]
     public async Task UpdateProfileAsync_02() { var u = await User(); Is(await S.UpdateProfileAsync(u.Id, new() { AvatarUrl = "https://img.vn/a.png" }), 200); }

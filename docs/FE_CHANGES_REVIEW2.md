@@ -184,3 +184,11 @@ Tài khoản / đội có từ trước Review 2:
 - **Báo cáo bình luận**: `POST /api/v1/reports` `{ targetType: "POST_COMMENT", targetObjectId: commentId, reason, description }` (lý do mẫu `INAPPROPRIATE_COMMENT`). Không báo cáo được bình luận của chính mình. Admin xử lý: `deleteCommunityPost = true` → **ẩn bình luận**; trừ Fair Play người viết bằng `deductTargetUserFairPlayPoints` (báo cáo đã gắn `targetUserId` = người viết bình luận).
 - **Báo cáo bài viết** giờ gắn `targetUserId` = tác giả bài (Admin trừ được Fair Play); không báo cáo được bài của chính mình. Admin xử lý với `deleteCommunityPost = true` thì bài / bình luận bị **ẩn** (không còn xóa), lý do = `adminNote`, tác giả nhận thông báo và thấy `status = HIDDEN` + `hiddenReason` trong "Bài viết của tôi".
 - **Admin xử lý vi phạm trực tiếp** (không cần báo cáo): `GET /api/v1/admin/community/hidden` (bài viết + bình luận đang ẩn); `PATCH /api/v1/admin/community/posts/{id}/hide` `{ reason }`, `PATCH .../posts/{id}/unhide`; `PATCH .../comments/{id}/hide` `{ reason }`, `PATCH .../comments/{id}/unhide`. Ẩn / bỏ ẩn đều báo tác giả.
+
+### 10.7 Sửa hồ sơ người chơi (form "Chỉnh sửa thông tin người chơi")
+- Hiện chỉ họ tên được lưu; các ô khác mất khi tải lại vì FE không gửi lên BE. Sửa như sau:
+- `PUT /api/auth/me` nhận thêm `username` (đổi tên định danh / tên đăng nhập: 3–30 ký tự chữ, số, `.`, `_`; có `@` ở đầu thì BE tự bỏ; trùng → 409) và `bio` (tối đa 500 ký tự, chuỗi rỗng = xóa). Đổi username xong báo người dùng **đăng nhập bằng tên mới**.
+- `GET /api/auth/me` trả thêm `bio` và `matchesPlayed` (**tổng số trận** = số lần đã check-in: đặt sân, kèo, giải). Ô "Tổng số trận đã đấu" chỉ hiển thị số này, **bỏ nút + / −**. Không đếm từ danh sách đơn nữa (hiện FE lọc `COMPLETED` – trạng thái này không tồn tại).
+- **Số điện thoại**: không sửa trong form này. Để chỉ đọc + nút "Đổi số": xác thực Firebase số mới → `POST /api/auth/me/phone` `{ phone, firebaseIdToken }` (app mobile đã làm đúng luồng này).
+- **Khu vực thi đấu**: bỏ khỏi form (khu vực lấy từ tọa độ trong khảo sát người chơi).
+- Bỏ lưu `bio` / hồ sơ vào localStorage, luôn lấy từ `GET /api/auth/me`.
