@@ -10,12 +10,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.AddColumn<string>(
-                name: "HiddenReason",
-                table: "PostComments",
-                type: "character varying(500)",
-                maxLength: 500,
-                nullable: true);
+            // Một số DB (production) đã có cột này do thêm tay trước đó: chỉ thêm khi chưa có
+            migrationBuilder.Sql("ALTER TABLE \"PostComments\" ADD COLUMN IF NOT EXISTS \"HiddenReason\" character varying(500) NULL;");
         }
 
         /// <inheritdoc />
