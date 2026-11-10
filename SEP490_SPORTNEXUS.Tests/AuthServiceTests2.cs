@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
@@ -271,8 +271,22 @@ public partial class AuthServiceTests
     [Fact, UT("AddPhoneAsync", 'A', "Tài khoản Google chưa có SĐT", "Không có OTP và Firebase token", "400", "Vui lòng nhập mã OTP hoặc xác thực số điện thoại qua Firebase.")]
     public async Task AddPhoneAsync_03() { var id = await SocialUser(); Is(await S.AddPhoneAsync(id, new() { Phone = Phone() }), 400, "Firebase"); }
 
-    [Fact, UT("AddPhoneAsync", 'A', "Tài khoản đã có SĐT đã xác thực", "Phone mới + token đúng", "400", "Tài khoản đã có số điện thoại đã xác thực.")]
-    public async Task AddPhoneAsync_04() { var u = await User(); var p = Phone(); Is(await S.AddPhoneAsync(u.Id, new() { Phone = p, FirebaseIdToken = "phone:" + p }), 400, "đã có số điện thoại"); }
+    [Fact, UT("AddPhoneAsync", 'N', "Tài khoản đã có SĐT đã xác thực", "Phone mới + token Firebase của số mới", "200; SĐT đổi sang số mới", "Đã đổi sang số điện thoại mới.")]
+    public async Task AddPhoneAsync_04()
+    {
+        var u = await User(); var p = Phone(); Is(await S.AddPhoneAsync(u.Id, new() { Phone = p, FirebaseIdToken = "phone:" + p }), 200, "Đã đổi");
+        await using var db = Db(); Assert.Equal(p, (await db.Accounts.FindAsync(u.Id))!.Phone);
+    }
+
+    [Fact, UT("AddPhoneAsync", 'A', "Tài khoản đã có SĐT đã xác thực", "Phone = số hiện tại", "400", "Đây đã là số điện thoại hiện tại của bạn.")]
+    public async Task AddPhoneAsync_same() { var u = await User(); Is(await S.AddPhoneAsync(u.Id, new() { Phone = u.Phone, FirebaseIdToken = "phone:" + u.Phone }), 400, "hiện tại"); }
+
+    [Fact, UT("AddPhoneAsync", 'A', "Tài khoản đã có SĐT đã xác thực", "Phone mới nhưng token Firebase của số khác", "400; SĐT giữ nguyên", "Số điện thoại xác thực không khớp...")]
+    public async Task AddPhoneAsync_changeWrongToken()
+    {
+        var u = await User(); var p = Phone(); var r = await S.AddPhoneAsync(u.Id, new() { Phone = p, FirebaseIdToken = "phone:" + Phone() }); Is(r, 400);
+        await using var db = Db(); Assert.Equal(u.Phone, (await db.Accounts.FindAsync(u.Id))!.Phone);
+    }
 
     [Fact, UT("AddPhoneAsync", 'A', "SĐT đã thuộc tài khoản khác", "Phone trùng", "400", "Số điện thoại này đã được sử dụng.")]
     public async Task AddPhoneAsync_05() { var id = await SocialUser(); var other = await User(); Is(await S.AddPhoneAsync(id, new() { Phone = other.Phone, FirebaseIdToken = "phone:" + other.Phone }), 400, "đã được sử dụng"); }

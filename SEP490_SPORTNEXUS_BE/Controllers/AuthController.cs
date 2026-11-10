@@ -143,7 +143,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Tài khoản Google/Facebook bổ sung số điện thoại: gọi send-otp (type REGISTER) trước rồi gửi mã OTP
+        /// Thêm hoặc đổi số điện thoại (kể cả số đã xác thực): xác thực số MỚI bằng Firebase (firebaseIdToken) hoặc OTP (send-otp type REGISTER)
         /// </summary>
         [HttpPost("me/phone")]
         [Authorize]

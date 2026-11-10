@@ -499,7 +499,7 @@ Trận vòng bảng: `Stage = GROUP`, `GroupName`, `MatchIndex` từ 1000. Bốc
 
 Code: `ReportService.cs`. Bảng `SystemReports`.
 
-Đối tượng (`TargetType`): `BOOKING` (đơn đặt sân), `FACILITY` (cơ sở), `USER` (người dùng), `COMMUNITY_POST` (bài viết).
+Đối tượng (`TargetType`): `BOOKING` (đơn đặt sân), `FACILITY` (cơ sở), `USER` (người dùng), `COMMUNITY_POST` (bài viết), `POST_COMMENT` (bình luận: gắn người viết làm `TargetUserId`, Admin xử lý có thể ẩn bình luận), `MATCH` (kết quả trận).
 
 ```mermaid
 stateDiagram-v2
@@ -543,6 +543,8 @@ Code: `CommunityService.cs`.
 - Lượt thích: unique `(PostId, UserId)`, thích lại thì dùng lại bản ghi cũ.
 - Bảng tin "nổi bật": bài 7 ngày gần nhất, nhiều tương tác (bình luận tính gấp đôi lượt thích).
 - Bài / bình luận bị xóa hoặc bị Admin ẩn thì không hiện và không tương tác được.
+- **Sửa**: bình luận chỉ sửa được trong 15 phút sau khi đăng; bài viết sửa lúc nào cũng được. Mỗi lần sửa lưu nội dung (và ảnh) cũ vào `ContentEditHistories`, ai xem được bài / bình luận thì xem được lịch sử (`/posts/{id}/edits`, `/comments/{id}/edits`); response có `isEdited`.
+- **Bài viết của tôi** (`my-posts?includeRemoved=true`): gồm cả bài đã xóa / bị ẩn, có `status` và lý do ẩn.
 
 ---
 

@@ -175,3 +175,10 @@ Tài khoản / đội có từ trước Review 2:
 - Admin **chỉ cộng tiền được trên môi trường test** (`Wallet:AllowAdminCredit = true`); production trả 403 khi cộng, vẫn trừ được. Ẩn nút "Cộng tiền" khi nhận 403.
 - `Account.walletBalance` đã bỏ khỏi DB; số dư luôn lấy `GET /api/v1/wallet` (`balance`, `frozenBalance`), không đọc từ localStorage.
 - Tạo đội mời bằng SĐT: BE nhận `+84...`, có dấu cách / gạch; message trả về nêu số không tìm thấy tài khoản → FE hiện đúng message, tách số theo dấu phẩy / xuống dòng.
+
+### 10.6 Hồ sơ, cộng đồng, báo cáo
+- **Đổi số điện thoại** (kể cả số đã xác thực): `POST /api/auth/me/phone` `{ phone, firebaseIdToken }`, xác thực **số mới** bằng Firebase trước. Trùng số hiện tại → 400.
+- **Bình luận**: chỉ sửa được trong **15 phút** sau khi đăng (quá hạn → 400). `CommentResponse` thêm `isEdited`, `canEdit` (ẩn nút sửa khi `false`). Lịch sử sửa: `GET /api/v1/community/comments/{id}/edits` → `[{ oldContent, editedAt }]`.
+- **Bài viết**: `PostResponse` thêm `isEdited`, `status` (`ACTIVE` | `DELETED` | `HIDDEN`), `hiddenReason` (chỉ tác giả thấy). Lịch sử sửa: `GET /api/v1/community/posts/{id}/edits` → `[{ oldContent, oldMediaUrls, editedAt }]`. Hiện nhãn "Đã chỉnh sửa" và cho bấm xem lịch sử.
+- **Bài viết của tôi**: `GET /api/v1/community/my-posts?includeRemoved=true` gồm cả bài đã xóa / bị Admin ẩn, hiển thị theo `status`.
+- **Báo cáo bình luận**: `POST /api/v1/reports` `{ targetType: "POST_COMMENT", targetObjectId: commentId, reason, description }` (lý do mẫu `INAPPROPRIATE_COMMENT`). Không báo cáo được bình luận của chính mình. Admin xử lý: `deleteCommunityPost = true` → **ẩn bình luận**; trừ Fair Play người viết bằng `deductTargetUserFairPlayPoints` (báo cáo đã gắn `targetUserId` = người viết bình luận).

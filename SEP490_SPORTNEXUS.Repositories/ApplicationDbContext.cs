@@ -33,6 +33,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<LfgParticipant> LfgParticipants { get; set; }
         public DbSet<CommunityPost> CommunityPosts { get; set; }
         public DbSet<PostComment> PostComments { get; set; }
+        public DbSet<ContentEditHistory> ContentEditHistories { get; set; }
         public DbSet<PostReaction> PostReactions { get; set; }
         public DbSet<Tournament> Tournaments { get; set; }
         public DbSet<TournamentPrize> TournamentPrizes { get; set; }
@@ -295,6 +296,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasIndex(f => new { f.RevieweeId, f.SportCategoryId, f.AppliedAt });
             modelBuilder.Entity<SkillQuestion>()
                 .HasIndex(q => new { q.ScoringRule, q.Code });
+            modelBuilder.Entity<ContentEditHistory>()
+                .HasIndex(h => new { h.TargetType, h.TargetId, h.EditedAt });
             modelBuilder.Entity<SkillQuestionOption>()
                 .HasOne(o => o.Question).WithMany(q => q.Options).HasForeignKey(o => o.QuestionId).OnDelete(DeleteBehavior.Cascade);
 

@@ -45,6 +45,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<PagedResponse<CommentResponse>?>> GetCommentsAsync(Guid postId, Guid? currentUserId, int page, int pageSize);
         Task<ApiResponse<CommentResponse?>> CreateCommentAsync(Guid userId, Guid postId, CreateCommentRequest request);
         Task<ApiResponse<CommentResponse?>> UpdateCommentAsync(Guid userId, Guid commentId, UpdateCommentRequest request);
+        /// <summary>targetType: POST | COMMENT</summary>
+        Task<ApiResponse<List<ContentEditResponse>?>> GetEditHistoryAsync(string targetType, Guid targetId, Guid? currentUserId);
         Task<ApiResponse<object?>> DeleteCommentAsync(Guid userId, Guid commentId);
     }
 }

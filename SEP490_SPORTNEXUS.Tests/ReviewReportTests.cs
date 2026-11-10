@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -239,6 +239,28 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
 
     [Fact, UT("CreateReportAsync", 'N', "Người chơi T tồn tại", "TargetType = USER, TargetUserId = T", "201")]
     public async Task CreateReportAsync_03() { var t = await User(); Is(await S.CreateReportAsync((await User()).Id, new() { TargetType = "USER", TargetUserId = t.Id, Reason = "Bùng kèo", Description = "Không tới" }), 201); }
+
+    [Fact, UT("CreateReportAsync", 'N', "Bình luận của người khác trong bài viết của tôi", "TargetType = POST_COMMENT, TargetObjectId = commentId", "201; báo cáo gắn người viết bình luận; Admin xử lý ẩn bình luận")]
+    public async Task CreateReportAsync_comment()
+    {
+        var community = Svc<ICommunityService>();
+        var author = await User(); var post = (await community.CreatePostAsync(author.Id, new() { Content = "Bài" })).Data!.Id;
+        var writer = await User(); var comment = (await community.CreateCommentAsync(writer.Id, post, new() { Content = "Xúc phạm" })).Data!.Id;
+        var r = await S.CreateReportAsync(author.Id, new() { TargetType = "POST_COMMENT", TargetObjectId = comment, Reason = "INAPPROPRIATE_COMMENT", Description = "Lời lẽ xúc phạm" });
+        Is(r, 201); Assert.Equal(writer.Id, r.Data!.TargetUserId);
+        Is(await S.AdminResolveReportAsync((await User("Admin")).Id, r.Data.Id, new() { Decision = "RESOLVE_NO_REFUND", AdminNote = "Ẩn bình luận", DeleteCommunityPost = true }), 200);
+        Assert.DoesNotContain((await community.GetCommentsAsync(post, null, 1, 10)).Data!.Items, x => x.Id == comment);
+    }
+
+    [Fact, UT("CreateReportAsync", 'A', "Bình luận của chính mình", "TargetType = POST_COMMENT", "400", "Bạn không thể báo cáo bình luận của chính mình.")]
+    public async Task CreateReportAsync_ownComment()
+    {
+        var community = Svc<ICommunityService>();
+        var u = await User(); var post = (await community.CreatePostAsync(u.Id, new() { Content = "Bài" })).Data!.Id;
+        var comment = (await community.CreateCommentAsync(u.Id, post, new() { Content = "x" })).Data!.Id;
+        Is(await S.CreateReportAsync(u.Id, new() { TargetType = "POST_COMMENT", TargetObjectId = comment, Reason = "x", Description = "x" }), 400, "chính mình");
+        Is(await S.CreateReportAsync(u.Id, new() { TargetType = "POST_COMMENT", TargetObjectId = Guid.NewGuid(), Reason = "x", Description = "x" }), 404);
+    }
 
     [Fact, UT("CreateReportAsync", 'N', "Có bài viết cộng đồng", "TargetType = COMMUNITY_POST, TargetObjectId = postId", "201")]
     public async Task CreateReportAsync_04() { var a = await User(); var post = (await Svc<ICommunityService>().CreatePostAsync(a.Id, new() { Content = "Spam" })).Data!.Id; Is(await S.CreateReportAsync((await User()).Id, new() { TargetType = "COMMUNITY_POST", TargetObjectId = post, Reason = "Spam", Description = "Quảng cáo" }), 201); }

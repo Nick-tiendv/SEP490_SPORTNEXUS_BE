@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using Microsoft.EntityFrameworkCore;
@@ -120,6 +120,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Description = "Bài đăng cộng đồng vi phạm tiêu chuẩn cộng đồng, lừa đảo hoặc spam.",
                 SuggestedRefundPercentage = null
             },
+            // POST_COMMENT reasons
+            new ReportReasonOptionResponse
+            {
+                Code = "INAPPROPRIATE_COMMENT",
+                TargetType = "POST_COMMENT",
+                Title = "Bình luận xúc phạm / spam / nội dung phản cảm",
+                Description = "Bình luận vi phạm tiêu chuẩn cộng đồng. Admin xác nhận có thể ẩn bình luận và trừ điểm Fair Play người viết.",
+                SuggestedRefundPercentage = null
+            },
             // MATCH reasons
             new ReportReasonOptionResponse
             {
@@ -183,6 +192,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             Guid? resolvedFacilityId = request.FacilityId;
+            Guid? commentAuthorId = null;
             Guid? ownerUserIdToNotify = null;
             int? requestedRefundPct = request.RequestedRefundPercentage;
 
@@ -353,6 +363,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 requestedRefundPct = null;
             }
 
+            else if (parsedTargetType == ReportTargetType.POST_COMMENT)
+            {
+                if (!request.TargetObjectId.HasValue)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "TargetObjectId (id bình luận) là bắt buộc khi báo cáo bình luận." };
+                var comment = await _context.PostComments.AsNoTracking()
+                    .Where(c => c.Id == request.TargetObjectId.Value && !c.IsDeleted && !c.Post.IsDeleted)
+                    .Select(c => new { c.UserId }).FirstOrDefaultAsync();
+                if (comment == null)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy bình luận." };
+                if (comment.UserId == reporterId)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "Bạn không thể báo cáo bình luận của chính mình." };
+                commentAuthorId = comment.UserId;
+                requestedRefundPct = null;
+            }
+
             else if (parsedTargetType == ReportTargetType.MATCH)
             {
                 if (!request.TargetObjectId.HasValue)
@@ -394,7 +419,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 TargetType = parsedTargetType,
                 BookingId = parsedTargetType == ReportTargetType.BOOKING ? request.BookingId : null,
                 FacilityId = resolvedFacilityId,
-                TargetUserId = parsedTargetType == ReportTargetType.USER ? request.TargetUserId : null,
+                TargetUserId = parsedTargetType == ReportTargetType.USER ? request.TargetUserId : commentAuthorId,
                 TargetObjectId = request.TargetObjectId,
                 Reason = request.Reason.Trim(),
                 Description = request.Description.Trim(),
@@ -1398,6 +1423,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     deductedFairPlay = -await FairPlayRules.ApplyAsync(_context, report.TargetUser.Id, -request.DeductTargetUserFairPlayPoints.Value,
                         FairPlayRules.SourceReport, $"Phạt khi xử lý khiếu nại: {request.AdminNote?.Trim()}", report.Id, adminId);
+                }
+
+                // Báo cáo bình luận: DeleteCommunityPost = true thì ẩn bình luận vi phạm
+                if (decision != "REJECT" && request.DeleteCommunityPost && report.TargetType == ReportTargetType.POST_COMMENT && report.TargetObjectId.HasValue)
+                {
+                    var comment = await _context.PostComments.FirstOrDefaultAsync(c => c.Id == report.TargetObjectId.Value);
+                    if (comment != null && !comment.IsHidden && !comment.IsDeleted)
+                    {
+                        comment.IsHidden = true;
+                        postDeleted = true;
+                    }
                 }
 
                 // Optional action: soft-delete CommunityPost if TargetType == COMMUNITY_POST and DeleteCommunityPost == true

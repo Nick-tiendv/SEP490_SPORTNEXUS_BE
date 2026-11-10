@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
@@ -196,6 +196,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
         /// <summary>
         /// Nếu true và TargetType = COMMUNITY_POST, tự động xóa mềm (IsDeleted = true) bài viết cộng đồng vi phạm.
+        /// TargetType = POST_COMMENT: ẩn bình luận vi phạm (IsHidden = true).
         /// </summary>
         public bool DeleteCommunityPost { get; set; } = false;
     }
