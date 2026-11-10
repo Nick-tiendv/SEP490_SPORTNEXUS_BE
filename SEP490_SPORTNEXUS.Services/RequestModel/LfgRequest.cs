@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System;
 using System.ComponentModel.DataAnnotations;
 
@@ -9,6 +9,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// <summary>Ca sân muốn đặt để ghép kèo (hệ thống tự đặt sân và trừ tiền ví chủ kèo)</summary>
         [Required(ErrorMessage = "Vui lòng chọn ca sân.")]
         public Guid CourtSlotId { get; set; }
+
+        /// <summary>
+        /// Số ca liên tiếp (từ CourtSlotId, cùng sân) chủ kèo đặt cho buổi chơi, vd 2 ca x 2 tiếng = 4 tiếng (1-6, mặc định 1).
+        /// Các ca được gộp thành 1 ca dài; người nhận suất chơi cả buổi, phần mỗi người = tổng tiền sân / số người
+        /// </summary>
+        [Range(1, 6, ErrorMessage = "Số ca liên tiếp phải từ 1 đến 6.")]
+        public int NumberOfSlots { get; set; } = 1;
 
         /// <summary>
         /// Số người lạ cần tìm (không tính chủ kèo và bạn bè chủ kèo mang theo).

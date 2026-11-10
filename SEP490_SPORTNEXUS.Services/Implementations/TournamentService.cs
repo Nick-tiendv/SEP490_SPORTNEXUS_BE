@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
@@ -100,8 +100,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             minRating = maxRating = minMatches = null;
             if (tier is not (TournamentTiers.Amateur or TournamentTiers.SemiPro or TournamentTiers.Pro))
                 return "Cấp độ giải chỉ nhận: AMATEUR, SEMI_PRO, PRO.";
-            if (purpose is not (TournamentPurposes.Exchange or TournamentPurposes.Commercial or TournamentPurposes.Development))
-                return "Mục đích tổ chức chỉ nhận: EXCHANGE, COMMERCIAL, DEVELOPMENT.";
+            if (purpose is not (TournamentPurposes.Exchange or TournamentPurposes.Commercial or TournamentPurposes.Development or TournamentPurposes.Internal))
+                return "Mục đích tổ chức chỉ nhận: EXCHANGE, COMMERCIAL, DEVELOPMENT, INTERNAL.";
             if (purpose == TournamentPurposes.Development && tier == TournamentTiers.Amateur)
                 return "Giải phát triển chuyên môn phải từ cấp Bán chuyên (SEMI_PRO) trở lên.";
             if (tier == TournamentTiers.Amateur) return null;
@@ -369,10 +369,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request == null) return new ApiResponse<object?> { StatusCode = 400, Message = "Dữ liệu không hợp lệ." };
             var tour = await _context.Tournaments.Include(t => t.Facility).FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
             if (tour == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
+            var feeTarget = tour.ParentTournamentId.HasValue ? tour : null;
             if (tour.ParentTournamentId.HasValue)
                 tour = await _context.Tournaments.Include(t => t.Facility).FirstAsync(t => t.Id == tour.ParentTournamentId.Value);
             if (!isAdmin && tour.OrganizerId != actorId)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền sửa giải đấu này." };
+            if (request.EntryFee.HasValue)
+            {
+                if (feeTarget == null)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Lệ phí thuộc từng bảng đấu: hãy sửa với id của bảng đấu con." };
+                if (request.EntryFee.Value < 0)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Lệ phí không được âm." };
+                if (feeTarget.Status != TournamentStatus.OPEN
+                    || await _context.TournamentParticipants.AnyAsync(p => p.TournamentId == feeTarget.Id && !p.IsDeleted))
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Bảng đấu đã có người đăng ký hoặc đã chốt, không thể đổi lệ phí." };
+            }
             if (tour.Status == TournamentStatus.CANCELLED)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy." };
 
@@ -400,6 +411,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (request.Rules != null) t.Rules = string.IsNullOrWhiteSpace(request.Rules) ? null : request.Rules.Trim();
             }
             if (!string.IsNullOrEmpty(name)) tour.Name = name;
+            if (request.EntryFee.HasValue) children.First(c => c.Id == feeTarget!.Id).EntryFee = request.EntryFee.Value;
             await _context.SaveChangesAsync();
 
             if (datesChanged)
@@ -414,13 +426,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return await GetTournamentDetailAsync(tour.Id);
         }
 
-        public async Task<ApiResponse<object?>> GetMyTournamentsAsync(Guid ownerId)
+        public async Task<ApiResponse<object?>> GetMyTournamentsAsync(Guid ownerId, bool atMyFacilities = false)
         {
             try
             {
+                // atMyFacilities: giải người khác tổ chức tại cơ sở của chủ sân (để chủ sân thấy lịch và giữ sân cho giải)
                 var parents = await _context.Tournaments
                     .Include(t => t.Facility)
-                    .Where(t => t.OrganizerId == ownerId && !t.ParentTournamentId.HasValue && !t.IsDeleted)
+                    .Where(t => (atMyFacilities ? t.Facility.OwnerId == ownerId && t.OrganizerId != ownerId : t.OrganizerId == ownerId)
+                        && !t.ParentTournamentId.HasValue && !t.IsDeleted)
                     .OrderByDescending(t => t.Id)
                     .ToListAsync();
 
@@ -442,6 +456,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var categories = await _context.SportCategories
                     .Where(c => categoryIds.Contains(c.Id))
                     .ToDictionaryAsync(c => c.Id, c => c.Name);
+                var organizerIds = parents.Select(p => p.OrganizerId).Distinct().ToList();
+                var organizerNames = await _context.Accounts.AsNoTracking()
+                    .Where(a => organizerIds.Contains(a.Id))
+                    .ToDictionaryAsync(a => a.Id, a => a.FullName);
 
                 var result = parents.Select(parent =>
                 {
@@ -473,6 +491,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     {
                         Id = parent.Id,
                         Name = parent.Name,
+                        OrganizerId = parent.OrganizerId,
+                        OrganizerName = organizerNames.GetValueOrDefault(parent.OrganizerId),
+                        IsOrganizer = parent.OrganizerId == ownerId,
                         Status = parent.Status.ToString(),
                         ApprovalStatus = parent.ApprovalStatus,
                         ApprovalNote = parent.ApprovalNote,
@@ -670,139 +691,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        /// <summary>
+        /// Ban tổ chức thêm người vào bảng đấu: không còn thêm thẳng (bỏ qua kiểm tra và lệ phí). Giải nội bộ: gửi lời mời,
+        /// người được mời chấp nhận mới được đăng ký. Giải khác: người chơi tự đăng ký. Admin chỉ theo dõi giải.
+        /// </summary>
         public async Task<ApiResponse<object?>> AddParticipantAsync(Guid ownerId, Guid tournamentId, AddTournamentParticipantRequest request, bool isAdmin = false)
         {
-            var tour = await _context.Tournaments
-                .Include(t => t.Facility)
-                .FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
-
-            if (tour == null)
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Bảng đấu không tồn tại." };
-
-            if (tour.OrganizerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu này." };
-
-            if (tour.Status != TournamentStatus.OPEN)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Bảng đấu không ở trạng thái mở đăng ký." };
-
-            if (!tour.ParentTournamentId.HasValue)
-            {
-                var hasChildren = await _context.Tournaments.AnyAsync(t => t.ParentTournamentId == tournamentId && !t.IsDeleted);
-                if (hasChildren)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng thêm vận động viên vào bảng đấu con cụ thể." };
-            }
-
-            if (tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS)
-            {
-                if (!request.TeamId.HasValue)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn Đội (teamId) để thêm vào bảng đấu thể thức đội/đôi cố định." };
-
-                var team = await _context.Teams
-                    .Include(t => t.Members).ThenInclude(m => m.Account)
-                    .FirstOrDefaultAsync(t => t.Id == request.TeamId.Value && !t.IsDeleted);
-
-                if (team == null)
-                    return new ApiResponse<object?> { StatusCode = 404, Message = "Đội thi đấu không tồn tại." };
-
-                if (team.IsLocked)
-                    return new ApiResponse<object?> { StatusCode = 403, Message = $"Đội '{team.Name}' đang bị Quản trị viên khóa, không thể thêm vào giải đấu." };
-
-                var sizeError = await TeamSizeErrorAsync(tour, team);
-                if (sizeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = sizeError };
-
-                var teamAlreadyJoined = await _context.TournamentParticipants
-                    .AnyAsync(p => p.TournamentId == tournamentId && p.TeamId == team.Id && !p.IsDeleted);
-
-                if (teamAlreadyJoined)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Đội '{team.Name}' đã có trong danh sách bảng đấu này." };
-
-                var memberIds = team.Members.Where(m => !m.IsDeleted).Select(m => m.AccountId).ToList();
-                if (!memberIds.Contains(team.CreatedById)) memberIds.Insert(0, team.CreatedById);
-                memberIds = memberIds.Distinct().ToList();
-
-                var addedParticipants = new List<TournamentParticipant>();
-                foreach (var mId in memberIds)
-                {
-                    var pId = Guid.NewGuid();
-                    var p = new TournamentParticipant
-                    {
-                        Id = pId,
-                        TournamentId = tournamentId,
-                        UserId = mId,
-                        TeamId = team.Id,
-                        PaymentStatus = PaymentStatus.PAID,
-                        QrCode = QrTokens.New(QrTokens.TournamentPrefix),
-                        IsCheckedIn = false,
-                        IsDeleted = false
-                    };
-                    _context.TournamentParticipants.Add(p);
-                    addedParticipants.Add(p);
-                }
-
-                await _context.SaveChangesAsync();
-
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 200,
-                    Message = $"Thêm đội '{team.Name}' với {addedParticipants.Count} thành viên vào bảng đấu thành công.",
-                    Data = new
-                    {
-                        teamId = team.Id,
-                        teamName = team.Name,
-                        totalMembers = addedParticipants.Count
-                    }
-                };
-            }
-            else
-            {
-                Account? user = null;
-                if (request.UserId.HasValue)
-                {
-                    user = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == request.UserId.Value && !a.IsDeleted);
-                }
-                else if (!string.IsNullOrEmpty(request.Phone))
-                {
-                    user = await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == request.Phone && !a.IsDeleted);
-                }
-
-                if (user == null)
-                    return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin vận động viên (vui lòng cung cấp userId hoặc phone hợp lệ)." };
-
-                var alreadyJoined = await _context.TournamentParticipants
-                    .AnyAsync(p => p.TournamentId == tournamentId && p.UserId == user.Id && !p.IsDeleted);
-
-                if (alreadyJoined)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Vận động viên '{user.FullName}' đã có trong danh sách bảng đấu này." };
-
-                var pId = Guid.NewGuid();
-                var participant = new TournamentParticipant
-                {
-                    Id = pId,
-                    TournamentId = tournamentId,
-                    UserId = user.Id,
-                    TeamId = null,
-                    PaymentStatus = PaymentStatus.PAID,
-                    QrCode = QrTokens.New(QrTokens.TournamentPrefix),
-                    IsCheckedIn = false,
-                    IsDeleted = false
-                };
-                _context.TournamentParticipants.Add(participant);
-
-                await _context.SaveChangesAsync();
-
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 200,
-                    Message = $"Thêm vận động viên '{user.FullName}' vào bảng đấu thành công.",
-                    Data = new
-                    {
-                        participantId = pId,
-                        userId = user.Id,
-                        fullName = user.FullName,
-                        phone = user.Phone
-                    }
-                };
-            }
+            if (isAdmin) return new ApiResponse<object?> { StatusCode = 403, Message = "Quản trị viên chỉ theo dõi giải, không thêm người thi đấu." };
+            var res = await InviteAsync(ownerId, tournamentId, request);
+            return new ApiResponse<object?> { StatusCode = res.StatusCode, Message = res.Message, Data = res.Data };
         }
 
         public async Task<ApiResponse<object?>> RemoveParticipantAsync(Guid ownerId, Guid tournamentId, Guid participantId, bool isAdmin = false)
@@ -955,7 +852,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var query = _context.Tournaments
                     .Include(t => t.Facility)
-                    .Where(t => !t.ParentTournamentId.HasValue && !t.IsDeleted && !t.IsLocked && t.ApprovalStatus == TournamentApprovalStatuses.Approved);
+                    .Where(t => !t.ParentTournamentId.HasValue && !t.IsDeleted && !t.IsLocked && t.ApprovalStatus == TournamentApprovalStatuses.Approved && t.Purpose != TournamentPurposes.Internal);
 
                 if (facilityId.HasValue)
                 {
@@ -1234,7 +1131,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<object?>> RegisterTournamentAsync(Guid userId, Guid tournamentId, Guid? teamId)
+        public Task<ApiResponse<object?>> RegisterTournamentAsync(Guid userId, Guid tournamentId, Guid? teamId) =>
+            RegisterCoreAsync(userId, tournamentId, teamId, viaInvitation: false);
+
+        /// <param name="viaInvitation">Người được mời chấp nhận lời mời vào giải nội bộ</param>
+        private async Task<ApiResponse<object?>> RegisterCoreAsync(Guid userId, Guid tournamentId, Guid? teamId, bool viaInvitation)
         {
             var tour = await _tourRepo.GetByIdAsync(tournamentId);
             if (tour == null || tour.IsDeleted)
@@ -1258,6 +1159,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Giải đấu đang bị Quản trị viên tạm khóa, chưa thể đăng ký." };
             if (tour.ApprovalStatus != TournamentApprovalStatuses.Approved)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đang chờ Quản trị viên duyệt, chưa nhận đăng ký." };
+            // Giải nội bộ: chỉ tham gia qua lời mời (Ban tổ chức được tự đăng ký); giải khác: Ban tổ chức không tự đăng ký giải của mình
+            bool isOrganizer = tour.OrganizerId == userId;
+            if (tour.Purpose == TournamentPurposes.Internal && !isOrganizer && !viaInvitation)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Đây là giải nội bộ, chỉ tham gia được qua lời mời của Ban tổ chức." };
+            if (tour.Purpose != TournamentPurposes.Internal && isOrganizer)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Ban tổ chức không tự đăng ký thi đấu giải của mình (chỉ giải nội bộ mới cho phép)." };
             if (await OnboardingRules.IsMissingAsync(_context, userId))
                 return new ApiResponse<object?> { StatusCode = 403, Message = OnboardingRules.NotCompletedMessage }.WithError(ErrorCodes.OnboardingRequired);
 
@@ -1901,7 +1808,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "sortBy chỉ nhận: upcoming, deadline, newest" };
 
             var now = DateTimeOffset.UtcNow;
-            var query = _context.Tournaments.AsNoTracking().Where(t => !t.ParentTournamentId.HasValue && !t.IsDeleted && !t.IsLocked && t.ApprovalStatus == TournamentApprovalStatuses.Approved);
+            var query = _context.Tournaments.AsNoTracking().Where(t => !t.ParentTournamentId.HasValue && !t.IsDeleted && !t.IsLocked && t.ApprovalStatus == TournamentApprovalStatuses.Approved && t.Purpose != TournamentPurposes.Internal);
             if (!string.IsNullOrWhiteSpace(request.Keyword))
             {
                 var pattern = $"%{request.Keyword.Trim()}%";

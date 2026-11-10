@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.Implementations;
@@ -184,6 +184,45 @@ public class CommunityServiceTests(DbFixture fx) : TestBase(fx)
 
     [Fact, UT("UpdateCommentAsync", 'N', "Bình luận của chính mình", "Content mới", "200", "Đã sửa bình luận.")]
     public async Task UpdateCommentAsync_01() { var (_, _, u, c) = await Comment(); Is(await S.UpdateCommentAsync(u.Id, c, new() { Content = "Sửa" }), 200, "Đã sửa"); }
+
+    [Fact, UT("UpdateCommentAsync", 'N', "Bình luận của mình, vừa đăng", "Sửa nội dung", "200; IsEdited = true, lịch sử có nội dung cũ", "Đã sửa bình luận.")]
+    public async Task UpdateCommentAsync_history()
+    {
+        var (_, p, u, c) = await Comment();
+        var r = await S.UpdateCommentAsync(u.Id, c, new() { Content = "Đã sửa" }); Is(r, 200); Assert.True(r.Data!.IsEdited); Assert.True(r.Data.CanEdit);
+        var h = await S.GetEditHistoryAsync("COMMENT", c, null); Is(h, 200); Assert.Equal("Bình luận", Assert.Single(h.Data!).OldContent);
+        var list = await S.GetCommentsAsync(p, null, 1, 10); Assert.True(list.Data!.Items.Single(x => x.Id == c).IsEdited);
+    }
+
+    [Fact, UT("UpdateCommentAsync", 'A', "Bình luận đăng 16 phút trước", "Sửa nội dung", "400", "Chỉ sửa được bình luận trong 15 phút sau khi đăng.")]
+    public async Task UpdateCommentAsync_after15Minutes()
+    {
+        var (_, _, u, c) = await Comment();
+        await using (var db = Db()) { (await db.PostComments.FindAsync(c))!.CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-16); await db.SaveChangesAsync(); }
+        Is(await S.UpdateCommentAsync(u.Id, c, new() { Content = "Sửa muộn" }), 400, "15 phút");
+    }
+
+    [Fact, UT("UpdatePostAsync", 'N', "Bài viết của mình", "Sửa nội dung 2 lần", "200; IsEdited = true, lịch sử 2 bản cũ (mới nhất trước)")]
+    public async Task UpdatePostAsync_history()
+    {
+        var (a, p) = await Post("Bản 1");
+        Is(await S.UpdatePostAsync(a.Id, p, new() { Content = "Bản 2" }), 200);
+        var r = await S.UpdatePostAsync(a.Id, p, new() { Content = "Bản 3" }); Is(r, 200); Assert.True(r.Data!.IsEdited);
+        var h = (await S.GetEditHistoryAsync("POST", p, null)).Data!;
+        Assert.Equal(new[] { "Bản 2", "Bản 1" }, h.Select(x => x.OldContent).ToArray());
+    }
+
+    [Fact, UT("GetFeedAsync", 'N', "Tôi có 1 bài đang hiện, 1 bài đã xóa", "Bài viết của tôi, IncludeRemoved = true", "200; 2 bài, bài đã xóa Status = DELETED; không IncludeRemoved: 1 bài")]
+    public async Task GetFeedAsync_myRemoved()
+    {
+        var (a, p1) = await Post(); var p2 = (await S.CreatePostAsync(a.Id, new() { Content = "Sẽ xóa" })).Data!.Id;
+        Is(await S.DeletePostAsync(a.Id, p2), 200);
+        var all = (await S.GetFeedAsync(new() { AuthorId = a.Id, IncludeRemoved = true }, a.Id)).Data!.Items;
+        Assert.Equal(2, all.Count); Assert.Equal("DELETED", all.Single(x => x.Id == p2).Status); Assert.Equal("ACTIVE", all.Single(x => x.Id == p1).Status);
+        Assert.Single((await S.GetFeedAsync(new() { AuthorId = a.Id }, a.Id)).Data!.Items);
+        Assert.Single((await S.GetFeedAsync(new() { AuthorId = a.Id, IncludeRemoved = true }, (await User()).Id)).Data!.Items);
+        Is(await S.GetEditHistoryAsync("POST", p2, a.Id), 200); Is(await S.GetEditHistoryAsync("POST", p2, null), 404);
+    }
 
     [Fact, UT("UpdateCommentAsync", 'A', "Bình luận của người khác", "Content mới", "403", "Bạn chỉ có thể sửa bình luận của chính mình.")]
     public async Task UpdateCommentAsync_02() { var (a, _, _, c) = await Comment(); Is(await S.UpdateCommentAsync(a.Id, c, new() { Content = "Sửa" }), 403); }
@@ -488,4 +527,44 @@ public class AiAssistantServiceTests(DbFixture fx) : TestBase(fx)
 
     [Fact, UT("DeleteSessionAsync", 'A', "", "sessionId không tồn tại", "404", "Không tìm thấy cuộc trò chuyện")]
     public async Task DeleteSessionAsync_02() => Is(await S.DeleteSessionAsync((await User()).Id, Guid.NewGuid()), 404);
+}
+
+public class AdminCommunityServiceTests(DbFixture fx) : TestBase(fx)
+{
+    IAdminCommunityService S => Svc<IAdminCommunityService>();
+    ICommunityService C => Svc<ICommunityService>();
+
+    [Fact, UT("SetPostHiddenAsync", 'N', "Bài viết đang hiện", "Ẩn kèm lý do, rồi bỏ ẩn", "200; ẩn: người khác không thấy (404), tác giả thấy HIDDEN + lý do; bỏ ẩn: hiện lại", "Đã ẩn bài viết. / Đã bỏ ẩn bài viết.")]
+    public async Task SetPostHiddenAsync_01()
+    {
+        var admin = await User("Admin"); var a = await User(); var post = (await C.CreatePostAsync(a.Id, new() { Content = "Vi phạm" })).Data!.Id;
+        Is(await S.SetPostHiddenAsync(admin.Id, post, true, "Ngôn từ thô tục"), 200, "Đã ẩn");
+        Is(await C.GetPostAsync(post, null), 404);
+        Assert.Equal("Ngôn từ thô tục", (await C.GetFeedAsync(new() { AuthorId = a.Id, IncludeRemoved = true }, a.Id)).Data!.Items.Single().HiddenReason);
+        Is(await S.SetPostHiddenAsync(admin.Id, post, true, "x"), 400, "trước đó");
+        Is(await S.SetPostHiddenAsync(admin.Id, post, false, null), 200, "bỏ ẩn");
+        Is(await C.GetPostAsync(post, null), 200);
+        await using var db = Db(); Assert.Equal(2, await db.NotificationLogs.CountAsync(n => n.UserId == a.Id && n.ReferenceId == post));
+    }
+
+    [Fact, UT("SetPostHiddenAsync", 'A', "Bài viết đang hiện", "Ẩn không có lý do; bỏ ẩn bài đang hiện; bài không tồn tại", "400 / 400 / 404", "Vui lòng nhập lý do ẩn.")]
+    public async Task SetPostHiddenAsync_invalid()
+    {
+        var admin = await User("Admin"); var a = await User(); var post = (await C.CreatePostAsync(a.Id, new() { Content = "x" })).Data!.Id;
+        Is(await S.SetPostHiddenAsync(admin.Id, post, true, " "), 400, "lý do");
+        Is(await S.SetPostHiddenAsync(admin.Id, post, false, null), 400, "không cần bỏ ẩn");
+        Is(await S.SetPostHiddenAsync(admin.Id, Guid.NewGuid(), true, "x"), 404);
+    }
+
+    [Fact, UT("SetCommentHiddenAsync", 'N', "Bình luận đang hiện", "Ẩn kèm lý do, rồi bỏ ẩn", "200; ẩn: không còn trong danh sách bình luận, có trong danh sách nội dung bị ẩn; bỏ ẩn: hiện lại")]
+    public async Task SetCommentHiddenAsync_01()
+    {
+        var admin = await User("Admin"); var a = await User(); var post = (await C.CreatePostAsync(a.Id, new() { Content = "Bài" })).Data!.Id;
+        var u = await User(); var comment = (await C.CreateCommentAsync(u.Id, post, new() { Content = "Xúc phạm" })).Data!.Id;
+        Is(await S.SetCommentHiddenAsync(admin.Id, comment, true, "Xúc phạm người khác"), 200);
+        Assert.DoesNotContain((await C.GetCommentsAsync(post, null, 1, 10)).Data!.Items, x => x.Id == comment);
+        Is(await S.GetHiddenContentAsync(), 200);
+        Is(await S.SetCommentHiddenAsync(admin.Id, comment, false, null), 200);
+        Assert.Contains((await C.GetCommentsAsync(post, null, 1, 10)).Data!.Items, x => x.Id == comment);
+    }
 }

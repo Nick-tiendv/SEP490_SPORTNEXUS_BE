@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using System.Security.Cryptography;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -153,7 +153,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Phone = cleanPhone,
                 Email = request.Email.Trim().ToLower(),
                 RoleId = assignedRole.Id,
-                WalletBalance = 0,
                 IsActive = true,
                 IsPhoneVerified = isPhoneVerified,
                 CreateAt = DateTimeOffset.UtcNow

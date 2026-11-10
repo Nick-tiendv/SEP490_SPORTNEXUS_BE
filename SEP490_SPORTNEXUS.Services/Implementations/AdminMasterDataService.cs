@@ -1,4 +1,4 @@
-using SEP490_SPORTNEXUS_BE.Services.Helpers;
+﻿using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData;
@@ -124,7 +124,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static void ApplySportConfig(SportCategory sport, SportCategoryRequest r)
         {
             sport.ScoringRule = SportScoringRules.NormalizeRule(r.ScoringRule);
-            sport.DefaultSlotMinutes = r.DefaultSlotMinutes ?? 60;
+            sport.DefaultSlotMinutes = r.DefaultSlotMinutes ?? Helpers.CourtSlotMerger.DefaultSlotMinutes;
             sport.MinTeamSize = r.MinTeamSize;
             sport.MaxTeamSize = r.MaxTeamSize;
         }
@@ -226,5 +226,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
         private static ApiResponse<T> Fail<T>(int statusCode, string message) => new() { StatusCode = statusCode, Message = message, Data = default };
+
+        public async Task<ApiResponse<object?>> MergeCourtSlotsToSportLengthAsync()
+        {
+            int merged = await Helpers.CourtSlotMerger.MergeUpcomingToSportLengthAsync(_context, DateTimeOffset.UtcNow);
+            return new ApiResponse<object?> { StatusCode = 200, Message = $"Đã gộp thành {merged} ca đúng thời lượng của môn. Ca đã có người đặt giữ nguyên.", Data = new { merged } };
+        }
     }
 }

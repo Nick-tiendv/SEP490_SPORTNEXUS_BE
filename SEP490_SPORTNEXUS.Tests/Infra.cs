@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -104,6 +104,7 @@ public static class TestHost
         ["Auth:Google:ClientId"] = "ut-google-client",
         ["Auth:Facebook:AppId"] = "ut-fb-app",
         ["Auth:Facebook:AppSecret"] = "ut-fb-secret",
+        ["Wallet:AllowAdminCredit"] = "true",
     };
 
     public static ServiceProvider Build(string conn, Fakes fakes)
@@ -178,6 +179,7 @@ public static class TestHost
         s.AddScoped<IPromotionService, PromotionService>();
         s.AddScoped<IReportService, ReportService>();
         s.AddScoped<IAdminFairPlayService, AdminFairPlayService>();
+        s.AddScoped<IAdminCommunityService, AdminCommunityService>();
         s.AddScoped<IAdminTournamentService, AdminTournamentService>();
         s.AddScoped<IAdminDashboardService, AdminDashboardService>();
         s.AddScoped<IDeviceTokenService, DeviceTokenService>();

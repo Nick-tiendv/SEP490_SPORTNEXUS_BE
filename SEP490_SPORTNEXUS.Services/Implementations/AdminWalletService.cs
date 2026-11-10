@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
@@ -20,6 +20,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         private const int MaxRangeDays = 366;
         private const decimal MaxAdjust = 100_000_000m;
+
+        /// <summary>
+        /// Wallet:AllowAdminCredit (mặc định false): cho Admin CỘNG tiền vào ví. Chỉ bật trên môi trường test để nạp tiền thử;
+        /// production tắt vì tiền cộng tay không có nguồn thật (hoàn tiền thật đi qua hủy đơn / xử khiếu nại). Trừ tiền luôn được phép.
+        /// </summary>
+        private bool AllowAdminCredit => string.Equals(_configuration["Wallet:AllowAdminCredit"], "true", StringComparison.OrdinalIgnoreCase);
 
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
@@ -171,6 +177,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (string.IsNullOrWhiteSpace(reason)) return Fail<WalletResponse?>(400, "Vui lòng nhập lý do điều chỉnh");
             if (request!.Amount == 0 || Math.Abs(request.Amount) > MaxAdjust)
                 return Fail<WalletResponse?>(400, $"Số tiền điều chỉnh phải khác 0 và không vượt quá {MaxAdjust:N0}đ");
+            if (request.Amount > 0 && !AllowAdminCredit)
+                return Fail<WalletResponse?>(403, "Không được cộng tiền tay vào ví trên hệ thống thật. Hoàn tiền cho người dùng qua hủy đơn hoặc xử lý khiếu nại.");
             if (!await _context.Accounts.AnyAsync(a => a.Id == userId))
                 return Fail<WalletResponse?>(404, "Không tìm thấy tài khoản");
 

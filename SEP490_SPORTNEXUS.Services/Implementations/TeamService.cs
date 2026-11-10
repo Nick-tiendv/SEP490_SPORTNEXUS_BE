@@ -77,8 +77,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 // Người trong danh sách nhận LỜI MỜI (phải chấp nhận mới vào đội), không bị thêm thẳng
                 var requestedIds = new HashSet<Guid>(request.MemberAccountIds ?? new List<Guid>());
                 var cleanPhones = (request.MemberPhones ?? new List<string>())
-                    .Where(p => !string.IsNullOrWhiteSpace(p))
-                    .Select(p => p.Trim())
+                    .Select(p => Helpers.AccountRules.NormalizePhone(p))
+                    .Where(p => p.Length > 0)
                     .Distinct()
                     .ToList();
 
@@ -120,13 +120,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     await NotifySafelyAsync(inviteeId, "Lời mời tham gia đội", $"Bạn được mời tham gia đội \"{team.Name}\". Lời mời hết hạn sau {InvitationExpiryDays} ngày.", NotificationReferenceTypes.Team, team.Id);
 
                 // Tài khoản không tìm thấy, bị khóa hoặc là chính đội trưởng sẽ bị bỏ qua
-                bool hasSkipped = requestedIds.Any(id => found.All(a => a.Id != id))
-                    || cleanPhones.Any(ph => found.All(a => a.Phone != ph));
+                var missingPhones = cleanPhones.Where(ph => found.All(a => a.Phone != ph)).ToList();
+                bool hasSkipped = requestedIds.Any(id => found.All(a => a.Id != id)) || missingPhones.Count > 0;
+                string skippedPhones = missingPhones.Count > 0 ? $" Không tìm thấy tài khoản hợp lệ với số: {string.Join(", ", missingPhones)}." : "";
                 var res = await GetTeamDetailAsync(team.Id, creatorUserId);
                 res.StatusCode = 201;
                 res.Message = inviteeIds.Count == 0
-                    ? (hasSkipped ? "Tạo đội thành công. Không có tài khoản hợp lệ nào để gửi lời mời." : "Tạo đội thành công.")
-                    : $"Tạo đội thành công và đã gửi {inviteeIds.Count} lời mời." + (hasSkipped ? " Một số tài khoản không hợp lệ hoặc bị khóa đã được bỏ qua." : "");
+                    ? (hasSkipped ? "Tạo đội thành công. Không có tài khoản hợp lệ nào để gửi lời mời." + skippedPhones : "Tạo đội thành công.")
+                    : $"Tạo đội thành công và đã gửi {inviteeIds.Count} lời mời." + (hasSkipped ? " Một số tài khoản không hợp lệ hoặc bị khóa đã được bỏ qua." + skippedPhones : "");
                 return res;
             }
             catch (Exception ex)
@@ -752,7 +753,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             else if (!string.IsNullOrWhiteSpace(phone))
             {
-                var cleanPhone = phone.Trim();
+                var cleanPhone = Helpers.AccountRules.NormalizePhone(phone);
                 account = await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == cleanPhone && !a.IsDeleted);
                 if (account == null) return (null, (404, $"Không tìm thấy tài khoản với số điện thoại '{cleanPhone}'."));
             }

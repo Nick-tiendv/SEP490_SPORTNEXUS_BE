@@ -1,4 +1,4 @@
-using SEP490_SPORTNEXUS_BE.Repositories.Abstraction;
+﻿using SEP490_SPORTNEXUS_BE.Repositories.Abstraction;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData;
 using System;
@@ -43,6 +43,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         public DateTimeOffset? ReviewedAt { get; set; }
         [MaxLength(500)]
         public string? ReviewNote { get; set; }
+
+        /// <summary>Phiên bản bộ câu hỏi lúc làm (tăng mỗi lần Admin sửa câu hỏi); điểm / Elo đã tính không bị tính lại</summary>
+        public int FormVersion { get; set; } = 1;
 
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     }

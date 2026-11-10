@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -125,6 +125,25 @@ public class SkillRatingServiceTests(DbFixture fx) : TeamBase(fx)
         Is(await S.ReviewAssessmentAsync((await User("Admin")).Id, r.Data!.Id, new() { Approve = true }), 400, "không có bằng chứng");
     }
 
+    [Fact, UT("GetMyAssessmentsAsync", 'N', "Đã làm 2 lần (lần đầu cách đây 100 ngày)", "history = true", "200 + 2 lần, mới nhất trước; history = false: 1 lần")]
+    public async Task GetMyAssessmentsAsync_history()
+    {
+        var (u, s) = await Fresh(); var req = new SubmitSkillAssessmentRequest { Answers = Answers.Mid(), Techniques = Answers.Tech(1, 1, 1, 1, 1) };
+        Is(await S.SubmitAsync(u.Id, s, req), 201);
+        await using (var db = Db()) { foreach (var a in db.SkillAssessments.Where(x => x.UserId == u.Id)) a.CreatedAt = a.CreatedAt.AddDays(-100); await db.SaveChangesAsync(); }
+        Is(await S.SubmitAsync(u.Id, s, req), 201);
+        var all = (await S.GetMyAssessmentsAsync(u.Id, true, s)).Data!; Assert.Equal(2, all.Count); Assert.True(all[0].CreatedAt > all[1].CreatedAt);
+        Assert.Single((await S.GetMyAssessmentsAsync(u.Id)).Data!);
+    }
+
+    [Fact, UT("GetAssessmentsAsync", 'N', "Người chơi làm khảo sát không có bằng chứng", "evidenceStatus = ALL, userId", "200 + 1 khảo sát (mặc định PENDING thì không thấy)")]
+    public async Task GetAssessmentsAsync_all()
+    {
+        var (u, s) = await Fresh(); Is(await S.SubmitAsync(u.Id, s, new() { Answers = Answers.Mid(), Techniques = Answers.Tech(1, 1, 1, 1, 1) }), 201);
+        Assert.Single((await S.GetAssessmentsAsync("ALL", u.Id)).Data!);
+        Assert.Empty((await S.GetAssessmentsAsync(null, u.Id)).Data!);
+    }
+
     [Fact, UT("SubmitAsync", 'A', "Đã làm khảo sát môn này hôm nay", "Làm lại", "400", "Mỗi môn chỉ làm lại khảo sát sau 90 ngày ...")]
     public async Task SubmitAsync_retake()
     {
@@ -236,5 +255,68 @@ public class SkillRatingServiceTests(DbFixture fx) : TeamBase(fx)
         var r = await Personal(u.Id, s); var admin = (await User("Admin")).Id;
         Assert.Contains(((await S.GetFlaggedAsync()).Data!), x => x.RatingId == r!.Id);
         Is(await S.ClearFlagAsync(admin, r!.Id, null), 200); Is(await S.ClearFlagAsync(admin, r.Id, null), 400, "không bị gắn cờ");
+    }
+}
+
+/// <summary>Admin quản lý bộ câu hỏi khảo sát toàn diện (lớp riêng vì sửa câu hỏi ảnh hưởng mọi khảo sát trong DB test)</summary>
+public class SkillQuestionTests(DbFixture fx) : TeamBase(fx)
+{
+    ISkillRatingService S => Svc<ISkillRatingService>();
+
+    async Task<(Account user, Guid sport)> Fresh() { var s = await Sport(); return (await User(rated: false), s.Id); }
+
+    static SkillQuestionRequest Choice(string code, params (string Value, string Label, int Points)[] options) => new()
+    {
+        Code = code, Text = "Câu " + code, Type = "SINGLE_CHOICE", OrderIndex = 99,
+        Options = options.Select(o => new SkillQuestionOptionRequest { Value = o.Value, Label = o.Label, Points = o.Points }).ToList()
+    };
+
+    [Fact, UT("CreateQuestionAsync", 'N', "A đã làm khảo sát (29/100 điểm, Elo 1174)", "Admin thêm câu chung EQUIPMENT (0 / 20 điểm); B làm khảo sát chọn 20 điểm", "201; form có 15 câu; A giữ Elo 1174; B: 49/120 → 41 điểm → Elo 1246, phiên bản form tăng", "Đã thêm câu hỏi...")]
+    public async Task CreateQuestionAsync_affectsNewOnly()
+    {
+        var admin = await User("Admin"); var (a, sa) = await Fresh();
+        var ra = await S.SubmitAsync(a.Id, sa, new() { Answers = Answers.Mid(), Techniques = Answers.Tech(1, 1, 1, 1, 1) }); Is(ra, 201, "1174");
+        var created = await S.CreateQuestionAsync(admin.Id, Choice("EQUIPMENT", ("NONE", "Chưa có dụng cụ riêng", 0), ("OWN", "Có dụng cụ chuyên nghiệp", 20)));
+        Is(created, 201);
+        try
+        {
+            var (b, sb) = await Fresh();
+            Assert.Equal(15, (await S.GetFormAsync(b.Id, sb)).Data!.Questions.Count);
+            var ans = Answers.Mid(); ans["EQUIPMENT"] = "OWN";
+            var rb = await S.SubmitAsync(b.Id, sb, new() { Answers = ans, Techniques = Answers.Tech(1, 1, 1, 1, 1) }); Is(rb, 201, "1246");
+            await using var db = Db();
+            var oldA = await db.SkillAssessments.FirstAsync(x => x.UserId == a.Id); Assert.Equal(1174, oldA.AssignedRating);
+            Assert.True((await db.SkillAssessments.FirstAsync(x => x.UserId == b.Id)).FormVersion > oldA.FormVersion);
+            var (c, sc) = await Fresh();
+            Is(await S.SubmitAsync(c.Id, sc, new() { Answers = Answers.Mid(), Techniques = Answers.Tech(1, 1, 1, 1, 1) }), 400, "EQUIPMENT");
+        }
+        finally { Is(await S.DeleteQuestionAsync(admin.Id, created.Data!.Id), 200); }
+        var (d, sd) = await Fresh(); Assert.Equal(14, (await S.GetFormAsync(d.Id, sd)).Data!.Questions.Count);
+    }
+
+    [Fact, UT("UpdateQuestionAsync", 'N', "Câu kỹ thuật GENERIC TECH_1", "Đổi nội dung, maxPoints = 10", "200; form hiện nội dung mới", "Đã sửa câu hỏi...")]
+    public async Task UpdateQuestionAsync_01()
+    {
+        var admin = await User("Admin");
+        var q = (await S.GetQuestionsAsync("GENERIC")).Data!.Questions.First(x => x.Code == "TECH_1");
+        var req = new SkillQuestionRequest { Code = "TECH_1", Text = "Kỹ thuật cơ bản (sửa)", Type = "SCALE_1_5", ScoringRule = "GENERIC", MaxPoints = 10, OrderIndex = q.OrderIndex };
+        Is(await S.UpdateQuestionAsync(admin.Id, q.Id, req), 200);
+        try
+        {
+            var (u, s) = await Fresh();
+            Assert.Contains((await S.GetFormAsync(u.Id, s)).Data!.Questions, x => x.Code == "TECH_1" && x.Question.Contains("(sửa)"));
+        }
+        finally { req.Text = q.Text; req.MaxPoints = q.MaxPoints; Is(await S.UpdateQuestionAsync(admin.Id, q.Id, req), 200); }
+    }
+
+    [Fact, UT("CreateQuestionAsync", 'A', "Đã có câu chung YEARS", "Mã YEARS; câu 1 đáp án; câu SCALE_1_5 không có maxPoints; loại sai", "400", "Mã câu \"YEARS\" đã có... / cần từ 2 đến 10 đáp án / cần điểm tối đa / Loại câu chỉ nhận...")]
+    public async Task CreateQuestionAsync_invalid()
+    {
+        var admin = await User("Admin");
+        Is(await S.CreateQuestionAsync(admin.Id, Choice("YEARS", ("A", "a", 0), ("B", "b", 1))), 400, "đã có");
+        Is(await S.CreateQuestionAsync(admin.Id, Choice("ONE_OPT", ("A", "a", 0))), 400, "2 đến 10");
+        Is(await S.CreateQuestionAsync(admin.Id, new() { Code = "SC", Text = "x", Type = "SCALE_1_5" }), 400, "điểm tối đa");
+        Is(await S.CreateQuestionAsync(admin.Id, new() { Code = "SC", Text = "x", Type = "TEXT" }), 400, "Loại câu");
+        Is(await S.DeleteQuestionAsync(admin.Id, Guid.NewGuid()), 404);
     }
 }

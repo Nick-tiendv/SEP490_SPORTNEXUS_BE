@@ -1,4 +1,4 @@
-using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+﻿using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using System;
 using System.Collections.Generic;
 
@@ -42,6 +42,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? ImageUrl { get; set; }
         /// <summary>Chuỗi rỗng = xóa điều lệ riêng</summary>
         public string? Rules { get; set; }
+        /// <summary>Lệ phí bảng đấu: gọi với id của bảng đấu con; chỉ sửa được khi bảng còn mở đăng ký và chưa có ai đăng ký</summary>
+        public decimal? EntryFee { get; set; }
     }
 
     public class TournamentSearchRequest
@@ -132,11 +134,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid CourtSlotId { get; set; }
     }
 
+    /// <summary>Mời vào bảng đấu của giải nội bộ: bảng cá nhân gửi userId hoặc phone; bảng đội gửi teamId (đội trưởng nhận lời mời)</summary>
     public class AddTournamentParticipantRequest
     {
         public Guid? UserId { get; set; }
         public string? Phone { get; set; }
         public Guid? TeamId { get; set; }
+        /// <summary>Lời nhắn kèm lời mời (tối đa 500 ký tự)</summary>
+        public string? Message { get; set; }
+    }
+
+    public class RespondTournamentInvitationRequest
+    {
+        public bool Accept { get; set; }
     }
 
     public class CheckInTournamentRequest

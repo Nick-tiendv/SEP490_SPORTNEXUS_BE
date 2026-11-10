@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
@@ -78,6 +78,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Mốc chốt kèo (48 giờ trước giờ chơi): phải đủ người trước mốc này; sau mốc này hủy theo luật kèo đã chốt</summary>
         public DateTimeOffset LockAt { get; set; }
         public bool IsLocked { get; set; }
+        /// <summary>Chủ kèo tự hủy được tới mốc này (trước giờ chơi 24 giờ); sau đó phải gửi yêu cầu hủy để mọi người bỏ phiếu</summary>
+        public DateTimeOffset HostCancelUntil { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
     }
 
@@ -205,6 +207,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal MyAmountPaid { get; set; }
         public DateTimeOffset? MySettledAt { get; set; }
         public bool MyIsCheckedIn { get; set; }
+        /// <summary>Thời điểm tôi nhận suất / được mời vào kèo</summary>
+        public DateTimeOffset MyJoinedAt { get; set; }
     }
 
     public class LfgQrTicketResponse

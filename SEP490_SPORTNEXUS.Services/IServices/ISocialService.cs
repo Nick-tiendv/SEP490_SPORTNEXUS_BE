@@ -1,4 +1,4 @@
-using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+﻿using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Collections.Generic;
@@ -12,7 +12,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<List<LfgRecommendationResponse>?>> GetRecommendedAsync(Guid userId, int limit = 20);
         Task<ApiResponse<LfgCardDetailResponse?>> GetDetailAsync(Guid cardId, Guid? currentUserId);
         Task<ApiResponse<IEnumerable<LfgCardSummaryResponse>>> GetMyCardsAsync(Guid hostId, string? status);
-        Task<ApiResponse<IEnumerable<LfgJoinedCardResponse>>> GetJoinedCardsAsync(Guid userId, string? status);
+        Task<ApiResponse<IEnumerable<LfgJoinedCardResponse>>> GetJoinedCardsAsync(Guid userId, string? status, string? sort = null);
         Task<ApiResponse<LfgCardDetailResponse?>> CreateAsync(Guid hostId, CreateLfgRequest request);
         Task<ApiResponse<LfgCardDetailResponse?>> UpdateAsync(Guid hostId, Guid cardId, UpdateLfgRequest request);
         Task<ApiResponse<object?>> CancelAsync(Guid hostId, Guid cardId, CancelLfgRequest? request);
@@ -45,6 +45,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<PagedResponse<CommentResponse>?>> GetCommentsAsync(Guid postId, Guid? currentUserId, int page, int pageSize);
         Task<ApiResponse<CommentResponse?>> CreateCommentAsync(Guid userId, Guid postId, CreateCommentRequest request);
         Task<ApiResponse<CommentResponse?>> UpdateCommentAsync(Guid userId, Guid commentId, UpdateCommentRequest request);
+        /// <summary>targetType: POST | COMMENT</summary>
+        Task<ApiResponse<List<ContentEditResponse>?>> GetEditHistoryAsync(string targetType, Guid targetId, Guid? currentUserId);
         Task<ApiResponse<object?>> DeleteCommentAsync(Guid userId, Guid commentId);
     }
 }

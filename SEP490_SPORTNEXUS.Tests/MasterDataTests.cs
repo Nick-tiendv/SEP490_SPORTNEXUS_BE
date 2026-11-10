@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -34,6 +34,27 @@ public class AdminMasterDataServiceTests(DbFixture fx) : TestBase(fx)
 {
     IAdminMasterDataService S => Svc<IAdminMasterDataService>();
     static SportCategoryRequest Sp(string? name = null) => new() { Name = name ?? "Môn " + Guid.NewGuid().ToString("N")[..6], DefaultSlotMinutes = 60, MinTeamSize = 1, MaxTeamSize = 2 };
+
+    [Fact, UT("MergeCourtSlotsToSportLengthAsync", 'N', "Môn ca 120 phút, sân có 5 ca 60 phút sắp tới: 8-9, 9-10 trống, 10-11 đã đặt, 11-12, 12-13 trống", "Chạy gộp", "200; gộp thành 8-10 và 11-13 (giá = tổng), ca 10-11 giữ nguyên; chạy lại không gộp thêm")]
+    public async Task MergeCourtSlotsToSportLengthAsync_01()
+    {
+        var o = await Owner(); var f = await Facility(o); var sport = await Sport(slotMinutes: 120); var c = await Court(f, sport, 50_000);
+        var day = SEP490_SPORTNEXUS_BE.Services.Helpers.VietnamTime.StartOfDayUtc(SEP490_SPORTNEXUS_BE.Services.Helpers.VietnamTime.Today.AddDays(3)).AddHours(8);
+        var s8 = await Slot(c, day, 60, 50_000); var s9 = await Slot(c, day.AddHours(1), 60, 50_000);
+        var s10 = await Slot(c, day.AddHours(2), 60, 50_000, CourtSlotStatus.Booked);
+        var s11 = await Slot(c, day.AddHours(3), 60, 60_000); var s12 = await Slot(c, day.AddHours(4), 60, 60_000);
+        Is(await S.MergeCourtSlotsToSportLengthAsync(), 200);
+        await using (var db = Db())
+        {
+            var a = await db.CourtSlots.FindAsync(s8.Id); Assert.Equal(day.AddHours(2), a!.EndTime); Assert.Equal(100_000m, a.Price);
+            Assert.True((await db.CourtSlots.FindAsync(s9.Id))!.IsDeleted);
+            Assert.Equal(day.AddHours(3), (await db.CourtSlots.FindAsync(s10.Id))!.EndTime);
+            var b = await db.CourtSlots.FindAsync(s11.Id); Assert.Equal(day.AddHours(5), b!.EndTime); Assert.Equal(120_000m, b.Price);
+            Assert.True((await db.CourtSlots.FindAsync(s12.Id))!.IsDeleted);
+        }
+        Is(await S.MergeCourtSlotsToSportLengthAsync(), 200);
+        await using (var db = Db()) Assert.Equal(day.AddHours(2), (await db.CourtSlots.FindAsync(s8.Id))!.EndTime);
+    }
 
     [Fact, UT("GetSportsAsync", 'N', "Có môn đang dùng và môn đã xóa", "includeDeleted = false", "200, chỉ môn đang dùng")]
     public async Task GetSportsAsync_01() { var a = await Sport(); var r = await S.GetSportsAsync(false); Is(r, 200); Assert.Contains(r.Data!, x => x.Id == a.Id); }

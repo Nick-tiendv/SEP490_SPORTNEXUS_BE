@@ -63,9 +63,6 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
 
         public Guid RoleId { get; set; }
         public Role Role { get; set; } = null!;
-        
-        [Column(TypeName = "decimal(18,2)")]
-        public decimal WalletBalance { get; set; }
 
         /// <summary>Tài khoản ngân hàng nhận tiền khi rút tiền</summary>
         [MaxLength(100)]

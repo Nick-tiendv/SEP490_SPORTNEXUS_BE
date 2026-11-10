@@ -1,4 +1,4 @@
-# SportNexus Backend – Tài liệu tổng quan hệ thống
+﻿# SportNexus Backend – Tài liệu tổng quan hệ thống
 
 Tài liệu cho người mới vào dự án: hệ thống làm gì, mỗi tính năng chạy ra sao, tiền đi đâu, và các trường hợp phụ
 (khách không tới, hủy sát giờ, kèo không đủ người, khiếu nại sau khi chơi...).
@@ -134,7 +134,7 @@ Mỗi tài khoản có đúng 1 `Wallet` (tạo khi đăng ký hoặc lần đ�
 - `Balance`: tiền khả dụng, tiêu được.
 - `FrozenBalance`: tiền **đang tạm giữ** (escrow), vẫn nằm trong ví của chính người trả nhưng không tiêu được.
 
-> Cột `Account.WalletBalance` là cột cũ, không còn được cập nhật. Số dư thật luôn đọc từ `Wallets.Balance`.
+> Số dư luôn đọc từ `Wallets.Balance` / `FrozenBalance` (cột cũ `Account.WalletBalance` đã bỏ, migration `RemoveAccountWalletBalance`).
 
 Mọi thay đổi số dư phải ghi một dòng `Transactions` (`Type` + `Status` + `ReferenceId` trỏ tới đơn / kèo / giải / yêu cầu rút). Bảng đầy đủ các cặp `Type/Status` xem [DATABASE.md](DATABASE.md#transactions-sổ-giao-dịch).
 
@@ -240,7 +240,7 @@ Trạng thái `CourtSlotStatus`:
 | `Maintenance` | Chủ sân / Admin khóa (bảo trì) |
 | `Reserved` | Giữ cho giải đấu (trận cụ thể hoặc khung giờ của giải) |
 
-- **Sinh ca thủ công**: chủ sân chọn ngày, giờ (mặc định giờ mở / đóng cửa), thời lượng (mặc định theo môn: `SportCategory.DefaultSlotMinutes`), giá. Ca trùng ca trống có sẵn thì chỉ cập nhật giá; ca đã đặt / bảo trì giữ nguyên.
+- **Sinh ca thủ công**: chủ sân chọn ngày, giờ (mặc định giờ mở / đóng cửa), thời lượng (mặc định theo môn: `SportCategory.DefaultSlotMinutes`, **1 ca = 120 phút**), giá (giá mỗi ca). Ca 60 phút cũ còn trống được gộp thành ca 120 phút bằng `POST /api/v1/admin/master-data/court-slots/merge-to-sport-length` (chạy 1 lần khi triển khai). Ca trùng ca trống có sẵn thì chỉ cập nhật giá; ca đã đặt / bảo trì giữ nguyên.
 - **Tự sinh ca** (`SlotAutoGenerateWorker`): chỉ sinh cho ngày sân con **chưa có ca nào** (kể cả ca đã xóa – để không sinh lại ngày chủ sân cố ý đóng). Khung giờ và giá copy từ cùng thứ của tuần trước (giữ giá giờ vàng); không có thì theo giờ mở cửa + giá mặc định. Không bao giờ sửa ca có sẵn.
 - **Ràng buộc DB**: không có 2 ca chưa xóa cùng `(CourtId, StartTime)`.
 - Chủ sân có thể đổi giá / khóa / mở hàng loạt ca chưa bắt đầu theo bộ lọc (thứ, khung giờ).
@@ -355,6 +355,7 @@ LFG (Looking For Group): người chơi đã đặt sân đăng "kèo" tìm thê
 
 - Điều kiện: điểm Fair Play ≥ ngưỡng (mặc định 30) và không bị cấm nhận suất; ca phải bắt đầu **sau ít nhất 2 ngày**.
 - Chủ kèo **trả 100% tiền sân** qua luồng đặt sân chuẩn (tạo 1 Booking). Kèo trỏ tới booking đó.
+- **Buổi chơi nhiều ca** (`numberOfSlots` 1–6): các ca trống liên tiếp cùng sân được gộp thành 1 ca dài (giá = tổng; `Helpers/CourtSlotMerger`), nên kèo vẫn gắn với đúng 1 đơn sân. Đặt sân thất bại thì tách lại như cũ. Kèo bị hủy thì ca dài trở về trống (không tách lại).
 - Giá mỗi suất = `floor(giá ca / tổng số người)` (chủ kèo + bạn mang theo + người cần tìm). Chủ kèo không tự đặt giá.
 - Chủ kèo có thể mang theo bạn bè: chế độ `PAYER` (chủ kèo trả hộ – không thu thêm) hoặc `SELF` (bạn được giữ chỗ `INVITED`, tự xác nhận và trả trong 24 giờ, không quá mốc chốt kèo).
 - **Kèo đối kháng** (`SideSize`, ví dụ 5v5): chia phe A (phe chủ kèo) / B, mỗi phe tối đa `SideSize` người, số người theo thể thức môn và `Court.TeamSize`.
@@ -375,9 +376,10 @@ timeline
                   : Người chơi rời kèo được hoàn 100%
     Mốc T − 48h  : Chưa đủ người → hệ thống tự hủy kèo + đơn sân, hoàn 100% tất cả
                   : Đủ người → kèo CHỐT
-    T − 48h → T − 24h : Chủ kèo muốn hủy phải gửi yêu cầu, mọi người bỏ phiếu
+    T − 48h → T − 24h : Chủ kèo vẫn tự hủy được, không cần bỏ phiếu (hoàn 100% mọi người, chủ kèo −10 FP)
                       : Người chơi rời kèo KHÔNG được hoàn, suất không mở lại
-    T − 24h → T  : Hủy (chủ kèo hoặc người chơi) → không ai được hoàn, −10 FP
+    T − 24h → T  : Chủ kèo muốn hủy phải gửi yêu cầu, mọi người bỏ phiếu
+                 : Hủy (chủ kèo hoặc người chơi) → không ai được hoàn, −10 FP
     T → hết ca   : Check-in, tiền chuyển cho chủ kèo
     Hết ca + 30' : Phạt vắng mặt −10 FP
     Hết ca + 2h  : Tiền còn giữ của người vắng → chủ kèo
@@ -392,8 +394,8 @@ timeline
 | **Người chơi đã nhận suất nhưng KHÔNG tới** | Hết ca + 30 phút: −10 Fair Play (chỉ khi kèo có ít nhất 1 người check-in – nếu không ai check-in thì coi như cơ sở không dùng check-in, không phạt ai). Hết ca + 2 giờ: tiền giữ của người đó chuyển cho chủ kèo, **không hoàn**. |
 | **Chủ kèo không tới** | Chủ kèo check-in bằng vé của đơn đặt sân. Không check-in (mà có người khác check-in) → chủ kèo −10 Fair Play. |
 | **Kèo chưa đủ người khi còn 48 giờ** | Job tự hủy kèo và đơn sân, hoàn 100% cho người trong kèo và cho chủ kèo. |
-| **Chủ kèo hủy trước mốc chốt** | Hoàn 100% cho tất cả, hủy đơn sân hoàn 100% cho chủ kèo, chủ kèo −10 Fair Play. |
-| **Chủ kèo muốn hủy sau mốc chốt** | Gửi yêu cầu hủy (`LfgCancelRequests`), hạn bỏ phiếu 24 giờ nhưng chậm nhất 1 giờ trước giờ chơi. Một người không đồng ý → kèo vẫn diễn ra. Hết hạn chưa đủ phiếu → kèo vẫn diễn ra. Mọi người đồng ý: còn > 24 giờ → người chơi hoàn 100%, đơn sân hủy theo chính sách đặt sân (≥ 24 giờ = hoàn 100%), không trừ điểm; trong 24 giờ → không ai được hoàn (tiền giữ chuyển cho chủ kèo), chủ kèo −10. Không còn ai để hỏi → hủy luôn. |
+| **Chủ kèo hủy trước giờ chơi từ 24 giờ trở lên** | Tự hủy, không cần bỏ phiếu (kể cả kèo đã chốt): hoàn 100% cho tất cả, hủy đơn sân hoàn 100% cho chủ kèo, chủ kèo −10 Fair Play. |
+| **Chủ kèo muốn hủy trong 24 giờ cuối** | Gửi yêu cầu hủy (`LfgCancelRequests`), hạn bỏ phiếu chậm nhất 1 giờ trước giờ chơi. Một người không đồng ý → kèo vẫn diễn ra. Hết hạn chưa đủ phiếu → kèo vẫn diễn ra. Mọi người đồng ý: còn > 24 giờ → người chơi hoàn 100%, đơn sân hủy theo chính sách đặt sân (≥ 24 giờ = hoàn 100%), không trừ điểm; trong 24 giờ → không ai được hoàn (tiền giữ chuyển cho chủ kèo), chủ kèo −10. Không còn ai để hỏi → hủy luôn. |
 | **Người chơi rời kèo trước mốc chốt** | Hoàn 100%, suất mở lại. Người được trả hộ rời → hoàn phần đó cho người trả hộ. Người trả hộ rời → những người được trả hộ rời theo. |
 | **Người chơi rời kèo sau mốc chốt** | Không hoàn, tiền chuyển cho chủ kèo, suất không mở lại. Trong 24 giờ: thêm −10 Fair Play. |
 | **Bạn được mời (SELF) không xác nhận kịp** | Job nhả suất (`DECLINED`), kèo mở lại suất đó. |
@@ -449,8 +451,9 @@ Code: `TournamentService.cs` (+ `.Formats.cs` thể thức / bốc thăm / xếp
 
 - **Giải mẹ** (`ParentTournamentId = null`): vỏ chứa tên, ảnh, luật, ngày, hạn đăng ký, Ban tổ chức, cấp độ, mục đích.
 - **Bảng đấu** (giải con): kiểu đăng ký (`SINGLES` cá nhân / `PREMADE_TEAMS` theo đội / `RANDOM_DOUBLES` ghép đôi ngẫu nhiên), số tối thiểu (`MinParticipants`, mặc định 2) / tối đa, lệ phí, giải thưởng (chỉ hiển thị). Người chơi đăng ký vào **bảng**.
-- **Ban tổ chức** (`OrganizerId`): chủ sân tạo giải ở cơ sở mình thì duyệt ngay; người khác (người chơi) tạo giải là **gửi yêu cầu tổ chức**, `ApprovalStatus = PENDING`, Admin duyệt / từ chối (`PATCH /api/v1/admin/tournaments/{id}/approve|reject`). Giải chưa duyệt không hiện công khai, không nhận đăng ký. Mọi API quản lý giải kiểm tra theo Ban tổ chức (không phải chủ cơ sở).
-- **Cấp độ** (`Tier`): `AMATEUR` ao làng (không xét Elo, bốc thăm ngẫu nhiên) / `SEMI_PRO` (mặc định Elo ≥ 1200, ≥ 3 trận giải) / `PRO` (mặc định Elo ≥ 1500, ≥ 10 trận). BTC ghi đè `MinRating`, `MaxRating`, `MinRatedMatches`. **Mục đích** (`Purpose`): `EXCHANGE` / `COMMERCIAL` / `DEVELOPMENT` (phải từ SEMI_PRO).
+- **Ban tổ chức** (`OrganizerId`): chủ sân tạo giải ở cơ sở mình thì duyệt ngay; người khác (người chơi) tạo giải là **gửi yêu cầu tổ chức**, `ApprovalStatus = PENDING`, Admin duyệt / từ chối (`PATCH /api/v1/admin/tournaments/{id}/approve|reject`). Giải chưa duyệt không hiện công khai, không nhận đăng ký. Mọi API quản lý giải kiểm tra theo Ban tổ chức (không phải chủ cơ sở). **Admin chỉ theo dõi**: không bốc thăm, sinh nhánh, xếp lịch, nhập tỉ số...; chỉ duyệt, khóa, hủy giải. Admin duyệt giải người khác tổ chức thì chủ sân nhận thông báo; chủ sân xem các giải này ở `my-tournaments?scope=facility` để giữ sân.
+- **Cấp độ** (`Tier`): `AMATEUR` ao làng (không xét Elo, bốc thăm ngẫu nhiên) / `SEMI_PRO` (mặc định Elo ≥ 1200, ≥ 3 trận giải) / `PRO` (mặc định Elo ≥ 1500, ≥ 10 trận). BTC ghi đè `MinRating`, `MaxRating`, `MinRatedMatches`. **Mục đích** (`Purpose`): `EXCHANGE` / `COMMERCIAL` / `DEVELOPMENT` (phải từ SEMI_PRO) / `INTERNAL` (nội bộ).
+- **Giải nội bộ** (`INTERNAL`, vd giải công ty): không hiện công khai; Ban tổ chức mời người / đội vào từng bảng (`TournamentInvitations`), người được mời chấp nhận mới được đăng ký (đủ kiểm tra, giữ lệ phí); Ban tổ chức được tự thi đấu. Giải khác: người chơi tự đăng ký, Ban tổ chức không mời và không tự thi đấu. API "thêm người" cũ (`POST {id}/participants`) giờ là gửi lời mời, không còn thêm thẳng.
 - **Luật Team theo môn**: bóng đá, bóng rổ chỉ thi đấu theo đội; nội dung đôi môn vợt (cầu lông, tennis, pickleball) là đội đúng 2 người; đánh đơn đăng ký cá nhân (ghép đôi ngẫu nhiên: đăng ký cá nhân, hệ thống tạo đội 2 người khi bốc thăm). Đội khai môn khi tạo và chỉ đăng ký giải đúng môn; Elo đội = trung bình Elo cá nhân thành viên (mục 22.2).
 
 ### 12.2 Thể thức (`GenerateBracketAsync`, tham số `format`)
@@ -496,7 +499,7 @@ Trận vòng bảng: `Stage = GROUP`, `GroupName`, `MatchIndex` từ 1000. Bốc
 
 Code: `ReportService.cs`. Bảng `SystemReports`.
 
-Đối tượng (`TargetType`): `BOOKING` (đơn đặt sân), `FACILITY` (cơ sở), `USER` (người dùng), `COMMUNITY_POST` (bài viết).
+Đối tượng (`TargetType`): `BOOKING` (đơn đặt sân), `FACILITY` (cơ sở), `USER` (người dùng), `COMMUNITY_POST` (bài viết), `POST_COMMENT` (bình luận: gắn người viết làm `TargetUserId`, Admin xử lý có thể ẩn bình luận), `MATCH` (kết quả trận).
 
 ```mermaid
 stateDiagram-v2
@@ -540,6 +543,9 @@ Code: `CommunityService.cs`.
 - Lượt thích: unique `(PostId, UserId)`, thích lại thì dùng lại bản ghi cũ.
 - Bảng tin "nổi bật": bài 7 ngày gần nhất, nhiều tương tác (bình luận tính gấp đôi lượt thích).
 - Bài / bình luận bị xóa hoặc bị Admin ẩn thì không hiện và không tương tác được.
+- **Sửa**: bình luận chỉ sửa được trong 15 phút sau khi đăng; bài viết sửa lúc nào cũng được. Mỗi lần sửa lưu nội dung (và ảnh) cũ vào `ContentEditHistories`, ai xem được bài / bình luận thì xem được lịch sử (`/posts/{id}/edits`, `/comments/{id}/edits`); response có `isEdited`.
+- **Bài viết của tôi** (`my-posts?includeRemoved=true`): gồm cả bài đã xóa / bị ẩn, có `status` và lý do ẩn.
+- **Xử lý vi phạm**: theo báo cáo (`COMMUNITY_POST` / `POST_COMMENT` gắn tác giả làm `TargetUserId`; Admin chọn `deleteCommunityPost` thì **ẩn** nội dung kèm lý do, có thể trừ Fair Play tác giả) hoặc trực tiếp (`AdminCommunityService`, `/api/v1/admin/community`: ẩn / bỏ ẩn bài viết, bình luận). Ẩn / bỏ ẩn đều báo tác giả.
 
 ---
 
@@ -569,7 +575,7 @@ Không có nạp giả lập; chưa cấu hình PayOS thì API trả 503. Seed /
 
 **Gói đẩy tin** – `PromotionService`: Admin tạo gói (`PromotionPackages`: đẩy `FACILITY` hoặc `TOURNAMENT`, N ngày, giá). Chủ sân mua bằng ví (`PAYOUT PROMOTION`, doanh thu nền tảng) → `Promotions` có `StartAt / EndAt`. Mua tiếp khi đang chạy thì nối thời hạn. Cơ sở / giải đang được đẩy luôn đứng đầu danh sách tìm kiếm.
 
-**Admin điều chỉnh ví**: cộng / trừ có ghi lý do (`DEPOSIT` / `PAYOUT` status `ADMIN_ADJUST`).
+**Admin điều chỉnh ví**: cộng / trừ có ghi lý do (`DEPOSIT` / `PAYOUT` status `ADMIN_ADJUST`). Cộng tiền chỉ được khi `Wallet:AllowAdminCredit = true` (môi trường test); production trả 403.
 
 ---
 
@@ -630,7 +636,7 @@ Những điểm người mới hay hiểu nhầm, hoặc hành vi hiện tại c
 3. **QR tĩnh được chấp nhận khi quét** (đã chốt QĐ23: giữ mã tĩnh); kết quả quét trả họ tên + ảnh để đối chiếu đúng người.
 4. **Trận giải chỉ hòa được ở vòng bảng bóng đá**; môn tính theo ván / bóng rổ luôn phải có bên thắng.
 5. **`LfgCard.RequireApproval` luôn là `false`** khi tạo kèo; luồng duyệt / từ chối người xin vào kèo vẫn còn trong code nhưng không đi tới được qua tạo kèo.
-6. **`Account.WalletBalance` không được cập nhật**; đọc số dư từ `Wallets`.
+6. **Admin cộng tiền vào ví chỉ bật trên môi trường test** (`Wallet:AllowAdminCredit`); production chỉ cho trừ, hoàn tiền thật đi qua hủy đơn / xử khiếu nại.
 7. **`Entities/SystemLogs/*.cs`** là class rỗng còn sót, bảng thật nằm ở `Entities/System/`.
 8. **Đơn vãng lai** nhận diện bằng chuỗi `WALKIN|...` trong `Booking.DynamicQRCode` (không có cột riêng).
 9. Đơn nhiều ca liên tiếp tạo **nhiều Booking độc lập**; hủy / check-in / chốt tiền từng đơn riêng.
@@ -673,7 +679,7 @@ Quét QR thành công trả `ticketType`, họ tên, ảnh đại diện để �
 
 ### 22.7 Khảo sát toàn diện và chống khai gian trình độ (`SkillRatingService`, `Helpers/SkillAssessmentRules.cs`)
 
-**Khảo sát** (`GET /api/v1/ratings/assessments/questions/{sportId}`, `POST /api/v1/ratings/assessments/{sportId}`, `GET /api/v1/ratings/assessments/me`): 9 câu chung + 5 kỹ thuật riêng của môn (tự chấm 1–5), tổng 100 điểm, Elo = 1000 + điểm × 6.
+**Khảo sát** (`GET /api/v1/ratings/assessments/questions/{sportId}`, `POST /api/v1/ratings/assessments/{sportId}`, `GET /api/v1/ratings/assessments/me`): bộ câu hỏi lưu trong DB (`SkillQuestions`, `SkillQuestionOptions`), mặc định 9 câu chung + 5 kỹ thuật riêng của môn (tự chấm 1–5). Admin thêm / sửa / xóa câu và điểm đáp án (`/api/v1/admin/ratings/questions`); tổng điểm quy về thang 0–100, Elo = 1000 + điểm × 6. Mỗi lần sửa tăng `SystemSettings.SkillFormVersion`; khảo sát đã làm giữ nguyên điểm / Elo (`SkillAssessment.FormVersion`). Lịch sử: `GET /api/v1/ratings/assessments/me/history`. Admin xem mọi khảo sát (`evidenceStatus=ALL`) và hồ sơ trình độ 1 người (`/api/v1/admin/ratings/users/{userId}`).
 
 | Nhóm | Điểm tối đa |
 |---|---|

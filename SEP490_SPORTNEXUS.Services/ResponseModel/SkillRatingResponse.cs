@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
@@ -16,6 +16,35 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>SINGLE_CHOICE | SCALE_1_5</summary>
         public string Type { get; set; } = null!;
         public List<AssessmentOptionResponse> Options { get; set; } = new();
+    }
+
+    public class SkillQuestionOptionResponse
+    {
+        public string Value { get; set; } = null!;
+        public string Label { get; set; } = null!;
+        public int Points { get; set; }
+    }
+
+    public class SkillQuestionResponse
+    {
+        public Guid Id { get; set; }
+        public string Code { get; set; } = null!;
+        public string Text { get; set; } = null!;
+        public string Type { get; set; } = null!;
+        /// <summary>null = câu chung mọi môn</summary>
+        public string? ScoringRule { get; set; }
+        public int MaxPoints { get; set; }
+        public int OrderIndex { get; set; }
+        public bool IsActive { get; set; }
+        public DateTimeOffset UpdatedAt { get; set; }
+        public List<SkillQuestionOptionResponse> Options { get; set; } = new();
+    }
+
+    public class SkillQuestionListResponse
+    {
+        /// <summary>Phiên bản bộ câu hỏi hiện tại (tăng mỗi lần sửa)</summary>
+        public int FormVersion { get; set; }
+        public List<SkillQuestionResponse> Questions { get; set; } = new();
     }
 
     public class AssessmentFormResponse

@@ -136,3 +136,51 @@ Tài khoản / đội có từ trước Review 2:
 - Chủ sân: `POST /api/v1/shop/facilities/{facilityId}/products`, `PUT /products/{id}`, `DELETE /products/{id}`, `GET /facilities/{facilityId}/orders?status=`, `PATCH /orders/{id}/status` `{ status: READY | PICKED_UP | CANCELLED }`.
 - Người chơi: `POST /api/v1/shop/orders` `{ productId, quantity (1–50), note? }`, `GET /orders/me`, `POST /orders/{id}/cancel` (chỉ khi `PENDING`).
 - Trả tiền tại quầy, **không qua ví**.
+
+## 10. Sửa theo đợt test 10/11 (chi tiết lỗi: `docs/BAO_CAO_LOI_TEST_2026-11-10.xlsx`)
+
+### 10.1 Đặt sân – **[BREAKING]**
+- **1 ca = 2 tiếng**: các môn đổi thời lượng ca mặc định 60 → **120 phút**; ca trống sắp tới được gộp 2 ca 60 phút thành 1 ca 120 phút (giá = tổng). **FE bỏ hàm gộp ca (`buildTwoHourSlots`)**, hiển thị đúng ca BE trả về.
+- Một lần đặt được **nhiều sân con và nhiều ca**, nhưng **cùng 1 cơ sở và cùng 1 môn** (khác môn → 400 "Một lần đặt chỉ gồm các sân cùng môn..."). Đổi sang sân con khác môn thì xóa các ca đã chọn.
+- Gửi `courtSlotIds` (ca rời nhau / nhiều sân) thì **`numberOfSlots = 1`**. Hiện FE gửi `numberOfSlots = 2` → BE đặt thêm ca liền sau mỗi ca (đặt dư, trừ dư tiền).
+- Không tự chọn sẵn sân / ca khi mở trang; tải lại danh sách ca định kỳ để thấy ca vừa bị đặt.
+
+### 10.2 Kèo LFG
+- **Kèo nhiều ca**: `POST /api/v1/lfgs` thêm `numberOfSlots` (1–6, mặc định 1): chủ kèo đặt `numberOfSlots` ca liên tiếp từ `courtSlotId` (cùng sân), hệ thống gộp thành 1 ca dài (vd 2 ca x 2 tiếng = 4 tiếng). Người nhận suất chơi cả buổi; **giá mỗi người = tổng tiền sân / tổng số người**, lấy `pricePerPerson` từ BE (không tự tính, không cho nhập).
+- **Hủy kèo**: chủ kèo **tự hủy được tới trước giờ chơi 24 giờ**, không cần bỏ phiếu (`POST /lfgs/{id}/cancel`, hoàn 100% mọi người, chủ kèo −10 Fair Play). Trong 24 giờ cuối mới dùng yêu cầu hủy + bỏ phiếu (`POST /lfgs/{id}/cancel-requests`). Mốc này có trong thẻ kèo: `hostCancelUntil`.
+- Kèo đã tham gia: `GET /api/v1/lfgs/joined?status=&sort=play_time|joined|created`, mỗi kèo có thêm `myJoinedAt`.
+- Lý do hủy: dropdown từ `GET /api/v1/lfgs/cancel-reasons`. Kèo `CANCELLED` / mình đã `LEFT`: làm mờ thẻ, hiện `cancelReason`, khóa nút.
+- Ô chọn phe A/B khi nhận suất chỉ hiện khi kèo có `sideSize`. Bộ lọc "Đôi Nam Nữ / Đôi Nam / Đôi Nữ" không có ở BE: bỏ hoặc chờ BE thêm.
+
+### 10.3 Giải đấu – **[BREAKING]**
+- **Giải nội bộ**: `purpose = "INTERNAL"` khi tạo giải. Không hiện ở danh sách / tìm kiếm / gợi ý công khai; người chơi **chỉ vào được qua lời mời**; Ban tổ chức **được tự thi đấu** (bấm tham gia như thường).
+- **Giải giao lưu / thương mại / phát triển**: người chơi tự đăng ký; Ban tổ chức **không** tự đăng ký (400) và **không mời / thêm** người (400).
+- `POST /api/v1/tournaments/{childId}/participants` **không còn thêm thẳng**: giờ là gửi lời mời (giống endpoint mới bên dưới), trả **201**.
+- Lời mời (giải nội bộ):
+  - Ban tổ chức: `POST /api/v1/tournaments/{childId}/invitations` `{ userId | phone | teamId, message? }` (bảng đội mời bằng `teamId`, đội trưởng nhận lời mời); `GET /api/v1/tournaments/{childId}/invitations`; thu hồi `DELETE /api/v1/tournaments/invitations/{invitationId}`.
+  - Người được mời: `GET /api/v1/tournaments/my-invitations?status=PENDING|ACCEPTED|DECLINED|CANCELLED`; `POST /api/v1/tournaments/invitations/{invitationId}/respond` `{ accept: true|false }`. Chấp nhận = đăng ký thật (khảo sát, Elo, số người tối đa, **giữ lệ phí trong ví**); lỗi (vd thiếu tiền) thì lời mời vẫn chờ để thử lại.
+- **Admin chỉ theo dõi giải**: Admin bị 403 ở các thao tác bốc thăm, sinh nhánh, xếp lịch, xếp sân, nhập tỉ số, trọng tài, nhân sự, thêm / xóa người, điểm danh, sửa / xóa giải, giữ sân. Admin vẫn duyệt / từ chối, khóa / mở khóa, hủy giải (`/api/v1/admin/tournaments/...`). **Trang quản lý giải (bốc thăm, sinh nhánh, xếp lịch) chuyển sang trang của Ban tổ chức.**
+- Chủ sân xem giải người khác tổ chức tại cơ sở mình: `GET /api/v1/tournaments/my-tournaments?scope=facility` (mỗi giải có `organizerId`, `organizerName`, `isOrganizer`). Admin duyệt giải → chủ sân nhận thông báo kèm tên giải, cơ sở, thời gian để giữ sân (`POST /tournaments/{id}/court-blocks`).
+- Sửa lệ phí: `PUT /api/v1/tournaments/{childId}` `{ entryFee }` với **id bảng đấu con**, chỉ khi bảng còn mở và chưa có ai đăng ký.
+
+### 10.4 Khảo sát toàn diện, Elo
+- Lịch sử khảo sát của tôi: `GET /api/v1/ratings/assessments/me/history?sportCategoryId=`; mỗi lần có `formVersion`.
+- Admin:
+  - `GET /api/v1/admin/ratings/assessments?evidenceStatus=ALL|NONE|PENDING|APPROVED|REJECTED&userId=&sportCategoryId=` (**mặc định vẫn là PENDING** → trang Admin thêm lựa chọn "Tất cả").
+  - `GET /api/v1/admin/ratings/users/{userId}`: khảo sát người chơi (thói quen, lịch rảnh, vị trí), Elo cá nhân / đội, mọi lần khảo sát toàn diện.
+  - **Quản lý câu hỏi khảo sát**: `GET /api/v1/admin/ratings/questions?scoringRule=COMMON|BADMINTON|...|GENERIC` (trả `formVersion`), `POST /questions`, `PUT /questions/{id}`, `DELETE /questions/{id}`. Body: `{ code, text, type: SINGLE_CHOICE|SCALE_1_5, scoringRule (bỏ trống = câu chung), maxPoints (SCALE_1_5), orderIndex, isActive, options: [{ value, label, points }] (SINGLE_CHOICE) }`. Tổng điểm quy về 0–100 → Elo = 1000 + điểm × 6. Người đã làm giữ nguyên Elo.
+- Màn khảo sát đọc câu hỏi từ `GET /ratings/assessments/questions/{sportId}` (không hardcode): câu `SINGLE_CHOICE` gửi trong `answers`, câu `SCALE_1_5` gửi trong `techniques` theo đúng `code`.
+
+### 10.5 Ví, đội, khác
+- Admin **chỉ cộng tiền được trên môi trường test** (`Wallet:AllowAdminCredit = true`); production trả 403 khi cộng, vẫn trừ được. Ẩn nút "Cộng tiền" khi nhận 403.
+- `Account.walletBalance` đã bỏ khỏi DB; số dư luôn lấy `GET /api/v1/wallet` (`balance`, `frozenBalance`), không đọc từ localStorage.
+- Tạo đội mời bằng SĐT: BE nhận `+84...`, có dấu cách / gạch; message trả về nêu số không tìm thấy tài khoản → FE hiện đúng message, tách số theo dấu phẩy / xuống dòng.
+
+### 10.6 Hồ sơ, cộng đồng, báo cáo
+- **Đổi số điện thoại** (kể cả số đã xác thực): `POST /api/auth/me/phone` `{ phone, firebaseIdToken }`, xác thực **số mới** bằng Firebase trước. Trùng số hiện tại → 400.
+- **Bình luận**: chỉ sửa được trong **15 phút** sau khi đăng (quá hạn → 400). `CommentResponse` thêm `isEdited`, `canEdit` (ẩn nút sửa khi `false`). Lịch sử sửa: `GET /api/v1/community/comments/{id}/edits` → `[{ oldContent, editedAt }]`.
+- **Bài viết**: `PostResponse` thêm `isEdited`, `status` (`ACTIVE` | `DELETED` | `HIDDEN`), `hiddenReason` (chỉ tác giả thấy). Lịch sử sửa: `GET /api/v1/community/posts/{id}/edits` → `[{ oldContent, oldMediaUrls, editedAt }]`. Hiện nhãn "Đã chỉnh sửa" và cho bấm xem lịch sử.
+- **Bài viết của tôi**: `GET /api/v1/community/my-posts?includeRemoved=true` gồm cả bài đã xóa / bị Admin ẩn, hiển thị theo `status`.
+- **Báo cáo bình luận**: `POST /api/v1/reports` `{ targetType: "POST_COMMENT", targetObjectId: commentId, reason, description }` (lý do mẫu `INAPPROPRIATE_COMMENT`). Không báo cáo được bình luận của chính mình. Admin xử lý: `deleteCommunityPost = true` → **ẩn bình luận**; trừ Fair Play người viết bằng `deductTargetUserFairPlayPoints` (báo cáo đã gắn `targetUserId` = người viết bình luận).
+- **Báo cáo bài viết** giờ gắn `targetUserId` = tác giả bài (Admin trừ được Fair Play); không báo cáo được bài của chính mình. Admin xử lý với `deleteCommunityPost = true` thì bài / bình luận bị **ẩn** (không còn xóa), lý do = `adminNote`, tác giả nhận thông báo và thấy `status = HIDDEN` + `hiddenReason` trong "Bài viết của tôi".
+- **Admin xử lý vi phạm trực tiếp** (không cần báo cáo): `GET /api/v1/admin/community/hidden` (bài viết + bình luận đang ẩn); `PATCH /api/v1/admin/community/posts/{id}/hide` `{ reason }`, `PATCH .../posts/{id}/unhide`; `PATCH .../comments/{id}/hide` `{ reason }`, `PATCH .../comments/{id}/unhide`. Ẩn / bỏ ẩn đều báo tác giả.

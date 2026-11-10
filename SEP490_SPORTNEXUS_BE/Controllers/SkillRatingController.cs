@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -35,6 +35,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Lịch sử mọi lần làm khảo sát toàn diện (mới nhất trước), lọc theo môn nếu có</summary>
+        [HttpGet("assessments/me/history")]
+        public async Task<IActionResult> MyHistory([FromQuery] Guid? sportCategoryId)
+        {
+            var res = await _service.GetMyAssessmentsAsync(UserId, true, sportCategoryId);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Nộp khảo sát toàn diện: quy ra Elo khởi đầu (1000 - 1600, tối đa 1400 nếu chưa có bằng chứng được duyệt)</summary>
         [HttpPost("assessments/{sportCategoryId:guid}")]
         public async Task<IActionResult> Submit(Guid sportCategoryId, [FromBody] SubmitSkillAssessmentRequest request)
@@ -59,16 +67,67 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
     public class AdminSkillRatingController : ControllerBase
     {
         private readonly ISkillRatingService _service;
-        public AdminSkillRatingController(ISkillRatingService service) { _service = service; }
+        private readonly IUserProfileService _profiles;
+        private readonly IRatingService _ratings;
+        public AdminSkillRatingController(ISkillRatingService service, IUserProfileService profiles, IRatingService ratings)
+        {
+            _service = service; _profiles = profiles; _ratings = ratings;
+        }
 
         private Guid AdminId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
-        /// <summary>Khảo sát theo trạng thái bằng chứng (mặc định PENDING)</summary>
+        /// <summary>Khảo sát toàn diện theo trạng thái bằng chứng: NONE | PENDING (mặc định) | APPROVED | REJECTED | ALL; lọc theo người / môn</summary>
         [HttpGet("assessments")]
-        public async Task<IActionResult> Assessments([FromQuery] string? evidenceStatus)
+        public async Task<IActionResult> Assessments([FromQuery] string? evidenceStatus, [FromQuery] Guid? userId, [FromQuery] Guid? sportCategoryId)
         {
-            var res = await _service.GetAssessmentsAsync(evidenceStatus);
+            var res = await _service.GetAssessmentsAsync(evidenceStatus, userId, sportCategoryId);
             return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Bộ câu hỏi khảo sát toàn diện (gồm câu đang ẩn). scoringRule: COMMON = câu chung; BADMINTON, ... = câu kỹ thuật của môn; bỏ trống = tất cả</summary>
+        [HttpGet("questions")]
+        public async Task<IActionResult> Questions([FromQuery] string? scoringRule)
+        {
+            var res = await _service.GetQuestionsAsync(scoringRule);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Thêm câu hỏi (áp dụng cho các lần làm khảo sát từ bây giờ, Elo đã có không đổi)</summary>
+        [HttpPost("questions")]
+        public async Task<IActionResult> CreateQuestion([FromBody] SkillQuestionRequest request)
+        {
+            var res = await _service.CreateQuestionAsync(AdminId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Sửa câu hỏi (thay toàn bộ nội dung và đáp án)</summary>
+        [HttpPut("questions/{questionId:guid}")]
+        public async Task<IActionResult> UpdateQuestion(Guid questionId, [FromBody] SkillQuestionRequest request)
+        {
+            var res = await _service.UpdateQuestionAsync(AdminId, questionId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Xóa câu hỏi (xóa mềm)</summary>
+        [HttpDelete("questions/{questionId:guid}")]
+        public async Task<IActionResult> DeleteQuestion(Guid questionId)
+        {
+            var res = await _service.DeleteQuestionAsync(AdminId, questionId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Hồ sơ trình độ của 1 người: khảo sát người chơi (thói quen, lịch rảnh), Elo cá nhân / đội, mọi lần khảo sát toàn diện</summary>
+        [HttpGet("users/{userId:guid}")]
+        public async Task<IActionResult> UserProfile(Guid userId)
+        {
+            var onboarding = await _profiles.GetOnboardingAsync(userId);
+            var ratings = await _ratings.GetMyRatingsAsync(userId);
+            var assessments = await _service.GetAssessmentsAsync("ALL", userId);
+            return Ok(new SEP490_SPORTNEXUS_BE.Services.ResponseModel.ApiResponse<object>
+            {
+                StatusCode = 200, Message = "Success",
+                Data = new { onboarding = onboarding.Data, ratings = ratings.Data, assessments = assessments.Data }
+            });
         }
 
         /// <summary>Duyệt / từ chối bằng chứng thành tích (duyệt: Elo khởi đầu lên theo điểm khảo sát)</summary>

@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -67,8 +67,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(c => c.Id == courtId && !c.IsDeleted && !c.Facility.IsDeleted);
             if (court == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy sân con", Data = null };
             if (court.Facility.OwnerId != ownerId) return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền sinh ca cho sân con này", Data = null };
-            // Không truyền thời lượng thì lấy thời lượng mặc định của môn (cầu lông 60 phút, bóng đá 90 phút...)
-            int duration = request.DurationMinutes ?? (court.Category?.DefaultSlotMinutes is int d && d >= MinDurationMinutes ? d : 60);
+            // Không truyền thời lượng thì lấy thời lượng mặc định của môn (mặc định 1 ca = 120 phút)
+            int duration = request.DurationMinutes ?? (court.Category?.DefaultSlotMinutes is int d && d >= MinDurationMinutes ? d : CourtSlotMerger.DefaultSlotMinutes);
 
             // Không truyền giờ thì lấy giờ mở / đóng cửa của cơ sở
             var openTime = request.OpenTime ?? court.Facility.OpenTime;
@@ -240,7 +240,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         : new List<(DateTimeOffset Start, DateTimeOffset End, decimal Price)>();
                     if (template.Count == 0 && court.OpenTime.HasValue && court.CloseTime.HasValue && court.OpenTime < court.CloseTime)
                     {
-                        int duration = court.SlotMinutes is int d && d >= MinDurationMinutes && d <= MaxDurationMinutes ? d : 60;
+                        int duration = court.SlotMinutes is int d && d >= MinDurationMinutes && d <= MaxDurationMinutes ? d : CourtSlotMerger.DefaultSlotMinutes;
                         for (var t = court.OpenTime.Value; t.Add(TimeSpan.FromMinutes(duration)) <= court.CloseTime.Value; t = t.Add(TimeSpan.FromMinutes(duration)))
                         {
                             var start = VietnamTime.ToUtc(day, t);

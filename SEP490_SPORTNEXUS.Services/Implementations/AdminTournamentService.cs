@@ -190,6 +190,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     approve ? $"Giải \"{tour.Name}\" đã được duyệt và bắt đầu nhận đăng ký."
                             : $"Giải \"{tour.Name}\" không được duyệt. Lý do: {reason}",
                     NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tour.Id);
+
+                // Giải do người khác tổ chức tại cơ sở: báo chủ sân tên giải, cơ sở, thời gian để giữ sân
+                var facility = await _context.Facilities.AsNoTracking().Where(f => f.Id == tour.FacilityId)
+                    .Select(f => new { f.OwnerId, f.Name }).FirstOrDefaultAsync();
+                if (approve && facility != null && facility.OwnerId != tour.OrganizerId)
+                {
+                    var organizer = await _context.Accounts.AsNoTracking().Where(a => a.Id == tour.OrganizerId).Select(a => a.FullName).FirstOrDefaultAsync();
+                    await _notificationService.SendAndLogNotificationAsync(facility.OwnerId,
+                        "Có giải đấu tổ chức tại cơ sở của bạn",
+                        $"Giải \"{tour.Name}\" của {organizer} tại {facility.Name} đã được duyệt, thi đấu từ "
+                        + (tour.StartDate.HasValue ? Helpers.VietnamTime.Format(tour.StartDate.Value) : "(chưa có ngày)")
+                        + (tour.EndDate.HasValue ? $" đến {Helpers.VietnamTime.Format(tour.EndDate.Value)}" : "")
+                        + ". Vui lòng xem lịch và giữ sân cho giải.",
+                        NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tour.Id);
+                }
             }
             catch { /* Thông báo là phụ */ }
 

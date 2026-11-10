@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
@@ -210,7 +210,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        /// <summary>Tài khoản mạng xã hội bổ sung số điện thoại (bắt buộc OTP loại REGISTER đã gửi tới số đó)</summary>
+        /// <summary>
+        /// Thêm hoặc đổi số điện thoại của tài khoản: bắt buộc xác thực số MỚI (Firebase, hoặc OTP loại REGISTER đã gửi tới số đó).
+        /// Đổi số đã xác thực thì số cũ được thay hẳn
+        /// </summary>
         public async Task<ApiResponse<object?>> AddPhoneAsync(Guid userId, AddPhoneRequest request)
         {
             var cleanPhone = StandardizePhone(request?.Phone);
@@ -221,8 +224,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == userId && !a.IsDeleted);
             if (account == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin tài khoản." };
-            if (!string.IsNullOrEmpty(account.Phone) && account.IsPhoneVerified)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Tài khoản đã có số điện thoại đã xác thực." };
+            if (account.Phone == cleanPhone && account.IsPhoneVerified)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Đây đã là số điện thoại hiện tại của bạn." };
+            bool changing = !string.IsNullOrEmpty(account.Phone) && account.IsPhoneVerified;
             if (await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone && a.Id != userId && !a.IsDeleted))
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Số điện thoại này đã được sử dụng." };
 
@@ -245,7 +249,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             account.IsPhoneVerified = true;
             account.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
-            return new ApiResponse<object?> { StatusCode = 200, Message = "Đã cập nhật và xác thực số điện thoại.", Data = new { phone = cleanPhone } };
+            return new ApiResponse<object?> { StatusCode = 200, Message = changing ? "Đã đổi sang số điện thoại mới." : "Đã cập nhật và xác thực số điện thoại.", Data = new { phone = cleanPhone } };
         }
 
         /// <summary>Tài khoản mạng xã hội tự đặt mật khẩu lần đầu để đăng nhập thường được</summary>

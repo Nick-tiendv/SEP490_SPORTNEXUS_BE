@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
@@ -38,16 +38,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Bài viết của tôi (có phân trang)
+        /// Bài viết của tôi (có phân trang). includeRemoved = true: gồm cả bài đã xóa / bị Admin ẩn (xem status, hiddenReason, isEdited)
         /// </summary>
         [HttpGet("my-posts")]
         [Authorize]
-        public async Task<IActionResult> GetMyPosts([FromQuery] int page = 1, [FromQuery] int pageSize = 10)
+        public async Task<IActionResult> GetMyPosts([FromQuery] int page = 1, [FromQuery] int pageSize = 10, [FromQuery] bool includeRemoved = false)
         {
             var userId = GetCurrentUserId();
             if (!userId.HasValue) return Unauthorized();
 
-            var res = await _service.GetFeedAsync(new CommunityFeedRequest { AuthorId = userId, Page = page, PageSize = pageSize }, userId);
+            var res = await _service.GetFeedAsync(new CommunityFeedRequest { AuthorId = userId, Page = page, PageSize = pageSize, IncludeRemoved = includeRemoved }, userId);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -68,6 +68,22 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         public async Task<IActionResult> GetPost(Guid postId)
         {
             var res = await _service.GetPostAsync(postId, GetCurrentUserId());
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Lịch sử sửa bài viết (nội dung / ảnh trước mỗi lần sửa, mới nhất trước)</summary>
+        [HttpGet("posts/{postId:guid}/edits")]
+        public async Task<IActionResult> GetPostEdits(Guid postId)
+        {
+            var res = await _service.GetEditHistoryAsync(SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.ContentEditTargets.Post, postId, GetCurrentUserId());
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Lịch sử sửa bình luận (nội dung trước mỗi lần sửa, mới nhất trước)</summary>
+        [HttpGet("comments/{commentId:guid}/edits")]
+        public async Task<IActionResult> GetCommentEdits(Guid commentId)
+        {
+            var res = await _service.GetEditHistoryAsync(SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.ContentEditTargets.Comment, commentId, GetCurrentUserId());
             return StatusCode(res.StatusCode, res);
         }
 

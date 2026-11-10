@@ -23,7 +23,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// - Người cùng chơi đánh giá trình độ thật: từ 3 người khác nhau cùng nói lệch 1 phía thì điều chỉnh ±50 Elo 1 lần và gắn cờ.
     /// - Admin duyệt bằng chứng, xem hồ sơ bị gắn cờ, phạt khai gian (đặt lại Elo, trừ 20 Fair Play, khóa khảo sát)
     /// </summary>
-    public class SkillRatingService : ISkillRatingService
+    public partial class SkillRatingService : ISkillRatingService
     {
         public const string EvidenceNone = "NONE";
         public const string EvidencePending = "PENDING";
@@ -56,27 +56,32 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var rule = SportScoringRules.EffectiveRule(sport.ScoringRule, sport.Name);
 
             var form = new AssessmentFormResponse { SportCategoryId = sportCategoryId, SportName = sport.Name };
-            form.Questions.AddRange(SkillAssessmentRules.Common.Select(q => new AssessmentQuestionResponse
-            {
-                Code = q.Code, Question = q.Text, Type = "SINGLE_CHOICE",
-                Options = q.Options.Select(o => new AssessmentOptionResponse { Value = o.Value, Label = o.Label }).ToList()
-            }));
-            form.Questions.AddRange(SkillAssessmentRules.TechniquesOf(rule).Select(t => new AssessmentQuestionResponse
-            {
-                Code = t.Code, Question = $"Tự chấm kỹ thuật: {t.Text}", Type = "SCALE_1_5",
-                Options = Enumerable.Range(1, 5).Select(i => new AssessmentOptionResponse { Value = i.ToString(), Label = i.ToString() }).ToList()
-            }));
+            form.Questions.AddRange((await LoadFormAsync(rule)).Select(q => q.IsScale
+                ? new AssessmentQuestionResponse
+                {
+                    Code = q.Code, Question = $"Tự chấm kỹ thuật: {q.Text}", Type = SkillAssessmentRules.ScaleType,
+                    Options = Enumerable.Range(1, 5).Select(i => new AssessmentOptionResponse { Value = i.ToString(), Label = i.ToString() }).ToList()
+                }
+                : new AssessmentQuestionResponse
+                {
+                    Code = q.Code, Question = q.Text, Type = SkillAssessmentRules.SingleChoiceType,
+                    Options = q.Options.Select(o => new AssessmentOptionResponse { Value = o.Value, Label = o.Label }).ToList()
+                }));
             var latest = await LatestAsync(userId, sportCategoryId);
             form.Current = latest == null ? null : ToResponse(latest, sport.Name, null);
             form.BlockedReason = await RetakeBlockReasonAsync(userId, sportCategoryId, latest);
             return Res<AssessmentFormResponse?>(200, "Success", form);
         }
 
-        public async Task<ApiResponse<List<SkillAssessmentResponse>>> GetMyAssessmentsAsync(Guid userId)
+        /// <param name="history">true = mọi lần làm (lịch sử); false = lần gần nhất mỗi môn</param>
+        public async Task<ApiResponse<List<SkillAssessmentResponse>>> GetMyAssessmentsAsync(Guid userId, bool history = false, Guid? sportCategoryId = null)
         {
             var rows = await _context.SkillAssessments.AsNoTracking().Include(a => a.SportCategory)
-                .Where(a => a.UserId == userId && !a.IsDeleted).OrderByDescending(a => a.CreatedAt).ToListAsync();
-            var data = rows.GroupBy(a => a.SportCategoryId).Select(g => ToResponse(g.First(), g.First().SportCategory.Name, null)).ToList();
+                .Where(a => a.UserId == userId && !a.IsDeleted && (sportCategoryId == null || a.SportCategoryId == sportCategoryId))
+                .OrderByDescending(a => a.CreatedAt).ToListAsync();
+            var data = history
+                ? rows.Select(a => ToResponse(a, a.SportCategory.Name, null)).ToList()
+                : rows.GroupBy(a => a.SportCategoryId).Select(g => ToResponse(g.First(), g.First().SportCategory.Name, null)).ToList();
             return Res(200, data.Count == 0 ? "Bạn chưa làm khảo sát toàn diện môn nào" : "Success", data);
         }
 
@@ -94,7 +99,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var rule = SportScoringRules.EffectiveRule(sport.ScoringRule, sport.Name);
             var answers = request?.Answers == null ? null : new Dictionary<string, string>(request.Answers, StringComparer.OrdinalIgnoreCase);
             var techniques = request?.Techniques == null ? null : new Dictionary<string, int>(request.Techniques, StringComparer.OrdinalIgnoreCase);
-            var error = SkillAssessmentRules.Validate(answers, techniques, rule);
+            var formQuestions = await LoadFormAsync(rule);
+            var error = SkillAssessmentRules.Validate(answers, techniques, formQuestions);
             if (error != null) return Res<SkillAssessmentResponse?>(400, error, null);
 
             var evidence = (request!.EvidenceUrls ?? new()).Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim()).Distinct().ToList();
@@ -102,7 +108,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (evidence.Any(u => u.Length > 500 || !Uri.TryCreate(u, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http")))
                 return Res<SkillAssessmentResponse?>(400, "Link bằng chứng không hợp lệ.", null);
 
-            var result = SkillAssessmentRules.Score(answers!, techniques!, rule);
+            var result = SkillAssessmentRules.Score(answers!, techniques!, formQuestions);
             bool overCap = result.ComputedRating > EloRules.UnverifiedCap;
             var assessment = new SkillAssessment
             {
@@ -112,7 +118,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 AssignedRating = Math.Min(result.ComputedRating, EloRules.UnverifiedCap),
                 Flags = result.Flags.Count == 0 ? null : string.Join(";", result.Flags),
                 EvidenceUrls = evidence.Count == 0 ? null : JsonSerializer.Serialize(evidence),
-                EvidenceStatus = overCap && evidence.Count > 0 ? EvidencePending : EvidenceNone
+                EvidenceStatus = overCap && evidence.Count > 0 ? EvidencePending : EvidenceNone,
+                FormVersion = await FormVersionAsync()
             };
             _context.SkillAssessments.Add(assessment);
 
@@ -264,11 +271,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         // ADMIN
         // =========================================================================
 
-        public async Task<ApiResponse<List<SkillAssessmentResponse>>> GetAssessmentsAsync(string? evidenceStatus)
+        /// <param name="evidenceStatus">NONE | PENDING (mặc định) | APPROVED | REJECTED | ALL (mọi khảo sát)</param>
+        public async Task<ApiResponse<List<SkillAssessmentResponse>>> GetAssessmentsAsync(string? evidenceStatus, Guid? userId = null, Guid? sportCategoryId = null)
         {
             var status = string.IsNullOrWhiteSpace(evidenceStatus) ? EvidencePending : evidenceStatus.Trim().ToUpperInvariant();
-            var rows = await _context.SkillAssessments.AsNoTracking().Include(a => a.SportCategory).Include(a => a.User)
-                .Where(a => !a.IsDeleted && a.EvidenceStatus == status).OrderBy(a => a.CreatedAt).Take(200).ToListAsync();
+            bool all = status == "ALL";
+            var query = _context.SkillAssessments.AsNoTracking().Include(a => a.SportCategory).Include(a => a.User)
+                .Where(a => !a.IsDeleted && (all || a.EvidenceStatus == status)
+                    && (userId == null || a.UserId == userId) && (sportCategoryId == null || a.SportCategoryId == sportCategoryId));
+            // Chờ duyệt: cũ nhất trước; các trạng thái khác: mới nhất trước
+            var rows = await (status == EvidencePending ? query.OrderBy(a => a.CreatedAt) : query.OrderByDescending(a => a.CreatedAt))
+                .Take(200).ToListAsync();
             return Res(200, "Success", rows.Select(a => ToResponse(a, a.SportCategory.Name, a.User.FullName)).ToList());
         }
 

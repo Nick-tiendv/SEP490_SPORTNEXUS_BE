@@ -1,3 +1,5 @@
+﻿using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
@@ -299,6 +301,18 @@ public class AdminWalletServiceTests(DbFixture fx) : TestBase(fx)
 
     [Fact, UT("AdjustBalanceAsync", 'B', "", "Amount = 100.000.001", "400", "Số tiền điều chỉnh phải khác 0 và không vượt quá 100,000,000đ")]
     public async Task AdjustBalanceAsync_05() { var a = await User("Admin"); var u = await User(); Is(await S.AdjustBalanceAsync(a.Id, u.Id, new() { Amount = 100_000_001, Reason = "x" }), 400); }
+
+    [Fact, UT("AdjustBalanceAsync", 'A', "Production: Wallet:AllowAdminCredit = false", "Amount = +50.000", "403; ví không đổi", "Không được cộng tiền tay vào ví trên hệ thống thật...")]
+    public async Task AdjustBalanceAsync_creditDisabled()
+    {
+        var a = await User("Admin"); var u = await User(balance: 10_000);
+        var cfg = new Microsoft.Extensions.Configuration.ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Wallet:AllowAdminCredit"] = "false" }).Build();
+        using var scope = Fx.Provider.CreateScope();
+        var svc = Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<SEP490_SPORTNEXUS_BE.Services.Implementations.AdminWalletService>(scope.ServiceProvider, (Microsoft.Extensions.Configuration.IConfiguration)cfg);
+        Is(await svc.AdjustBalanceAsync(a.Id, u.Id, new() { Amount = 50_000, Reason = "Bù" }), 403, "Không được cộng");
+        Is(await svc.AdjustBalanceAsync(a.Id, u.Id, new() { Amount = -5_000, Reason = "Thu hồi" }), 200);
+        Assert.Equal(5_000, (await WalletOf(u.Id))[0]);
+    }
 
     [Fact, UT("AdjustBalanceAsync", 'A', "", "Reason rỗng", "400", "Vui lòng nhập lý do điều chỉnh")]
     public async Task AdjustBalanceAsync_06() { var a = await User("Admin"); var u = await User(); Is(await S.AdjustBalanceAsync(a.Id, u.Id, new() { Amount = 1_000, Reason = "" }), 400, "lý do"); }

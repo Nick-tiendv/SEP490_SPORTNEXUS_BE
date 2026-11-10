@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
@@ -11,7 +11,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string ScoringRule { get; set; } = "GENERIC_SETS";
         /// <summary>SETS (thắng theo số ván / set) | TOTAL_SCORE (thắng theo tổng điểm)</summary>
         public string ScoringMode { get; set; } = "SETS";
-        public int DefaultSlotMinutes { get; set; } = 60;
+        public int DefaultSlotMinutes { get; set; } = 120;
         public int? MinTeamSize { get; set; }
         public int? MaxTeamSize { get; set; }
     }
