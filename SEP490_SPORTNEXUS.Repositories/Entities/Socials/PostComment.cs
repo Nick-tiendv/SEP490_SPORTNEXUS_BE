@@ -1,4 +1,4 @@
-using SEP490_SPORTNEXUS_BE.Repositories.Abstraction;
+﻿using SEP490_SPORTNEXUS_BE.Repositories.Abstraction;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using System;
 using System.ComponentModel.DataAnnotations;
@@ -31,5 +31,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
 
         /// <summary>Admin ẩn bình luận vi phạm</summary>
         public bool IsHidden { get; set; } = false;
+
+        /// <summary>Lý do Admin ẩn (chỉ người viết thấy)</summary>
+        [MaxLength(500)]
+        public string? HiddenReason { get; set; }
     }
 }

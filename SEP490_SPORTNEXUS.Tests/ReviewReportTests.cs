@@ -262,6 +262,28 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
         Is(await S.CreateReportAsync(u.Id, new() { TargetType = "POST_COMMENT", TargetObjectId = Guid.NewGuid(), Reason = "x", Description = "x" }), 404);
     }
 
+    [Fact, UT("AdminResolveReportAsync", 'N', "Báo cáo bài viết spam của A (Fair Play 100)", "RESOLVE_NO_REFUND, DeleteCommunityPost = true, trừ 10 Fair Play", "200; bài bị ẩn (HIDDEN, lý do = ghi chú Admin), A bị trừ 10 điểm và nhận thông báo")]
+    public async Task AdminResolveReportAsync_hidePost()
+    {
+        var community = Svc<ICommunityService>();
+        var a = await User(); var post = (await community.CreatePostAsync(a.Id, new() { Content = "Spam" })).Data!.Id;
+        var r = await S.CreateReportAsync((await User()).Id, new() { TargetType = "COMMUNITY_POST", TargetObjectId = post, Reason = "SPAM_OR_INAPPROPRIATE_POST", Description = "x" });
+        Is(r, 201); Assert.Equal(a.Id, r.Data!.TargetUserId);
+        Is(await S.AdminResolveReportAsync((await User("Admin")).Id, r.Data.Id, new() { Decision = "RESOLVE_NO_REFUND", AdminNote = "Quảng cáo trái phép", DeleteCommunityPost = true, DeductTargetUserFairPlayPoints = 10 }), 200);
+        var mine = (await community.GetFeedAsync(new() { AuthorId = a.Id, IncludeRemoved = true }, a.Id)).Data!.Items.Single(x => x.Id == post);
+        Assert.Equal("HIDDEN", mine.Status); Assert.Equal("Quảng cáo trái phép", mine.HiddenReason);
+        await using var db = Db();
+        Assert.Equal(90m, (await db.Accounts.FindAsync(a.Id))!.FairPlayScore);
+        Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == a.Id && n.Title.Contains("bị ẩn")));
+    }
+
+    [Fact, UT("CreateReportAsync", 'A', "Bài viết của chính mình", "TargetType = COMMUNITY_POST", "400", "Bạn không thể báo cáo bài viết của chính mình.")]
+    public async Task CreateReportAsync_ownPost()
+    {
+        var a = await User(); var post = (await Svc<ICommunityService>().CreatePostAsync(a.Id, new() { Content = "x" })).Data!.Id;
+        Is(await S.CreateReportAsync(a.Id, new() { TargetType = "COMMUNITY_POST", TargetObjectId = post, Reason = "x", Description = "x" }), 400, "chính mình");
+    }
+
     [Fact, UT("CreateReportAsync", 'N', "Có bài viết cộng đồng", "TargetType = COMMUNITY_POST, TargetObjectId = postId", "201")]
     public async Task CreateReportAsync_04() { var a = await User(); var post = (await Svc<ICommunityService>().CreatePostAsync(a.Id, new() { Content = "Spam" })).Data!.Id; Is(await S.CreateReportAsync((await User()).Id, new() { TargetType = "COMMUNITY_POST", TargetObjectId = post, Reason = "Spam", Description = "Quảng cáo" }), 201); }
 

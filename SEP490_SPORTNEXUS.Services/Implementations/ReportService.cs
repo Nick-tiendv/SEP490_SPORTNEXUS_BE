@@ -23,6 +23,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         private readonly ApplicationDbContext _context;
         private readonly Microsoft.Extensions.Logging.ILogger<ReportService> _logger;
+
+        private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
+
+        /// <summary>Báo tác giả bài viết / bình luận bị ẩn do vi phạm</summary>
+        private void AddContentNotification(Guid userId, string title, string body, Guid reportId) =>
+            _context.NotificationLogs.Add(new NotificationLog
+            {
+                Id = Guid.NewGuid(), UserId = userId, Title = title, Body = body, Type = "COMMUNITY",
+                ReferenceType = "REPORT", ReferenceId = reportId, IsRead = false, CreatedAt = DateTimeOffset.UtcNow
+            });
         private readonly IWalletRepository _walletRepo;
         private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
 
@@ -192,7 +202,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             Guid? resolvedFacilityId = request.FacilityId;
-            Guid? commentAuthorId = null;
+            // Tác giả bài viết / bình luận bị báo cáo (gắn làm TargetUserId để Admin trừ được Fair Play)
+            Guid? contentAuthorId = null;
             Guid? ownerUserIdToNotify = null;
             int? requestedRefundPct = request.RequestedRefundPercentage;
 
@@ -350,8 +361,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     };
                 }
 
-                var postExists = await _context.CommunityPosts.AnyAsync(p => p.Id == request.TargetObjectId.Value);
-                if (!postExists)
+                var postAuthor = await _context.CommunityPosts.Where(p => p.Id == request.TargetObjectId.Value && !p.IsDeleted)
+                    .Select(p => (Guid?)p.AuthorId).FirstOrDefaultAsync();
+                if (postAuthor == null)
                 {
                     return new ApiResponse<ReportDetailResponse?>
                     {
@@ -359,6 +371,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Message = "Không tìm thấy bài viết cộng đồng (Community post not found)."
                     };
                 }
+                if (postAuthor == reporterId)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "Bạn không thể báo cáo bài viết của chính mình." };
+                contentAuthorId = postAuthor;
 
                 requestedRefundPct = null;
             }
@@ -374,7 +389,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<ReportDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy bình luận." };
                 if (comment.UserId == reporterId)
                     return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "Bạn không thể báo cáo bình luận của chính mình." };
-                commentAuthorId = comment.UserId;
+                contentAuthorId = comment.UserId;
                 requestedRefundPct = null;
             }
 
@@ -419,7 +434,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 TargetType = parsedTargetType,
                 BookingId = parsedTargetType == ReportTargetType.BOOKING ? request.BookingId : null,
                 FacilityId = resolvedFacilityId,
-                TargetUserId = parsedTargetType == ReportTargetType.USER ? request.TargetUserId : commentAuthorId,
+                TargetUserId = parsedTargetType == ReportTargetType.USER ? request.TargetUserId : contentAuthorId,
                 TargetObjectId = request.TargetObjectId,
                 Reason = request.Reason.Trim(),
                 Description = request.Description.Trim(),
@@ -1432,18 +1447,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     if (comment != null && !comment.IsHidden && !comment.IsDeleted)
                     {
                         comment.IsHidden = true;
+                        comment.HiddenReason = Truncate(request.AdminNote.Trim(), 500);
                         postDeleted = true;
+                        AddContentNotification(comment.UserId, "Bình luận của bạn đã bị ẩn",
+                            $"Bình luận của bạn bị ẩn do vi phạm tiêu chuẩn cộng đồng. Lý do: {comment.HiddenReason}", report.Id);
                     }
                 }
 
-                // Optional action: soft-delete CommunityPost if TargetType == COMMUNITY_POST and DeleteCommunityPost == true
+                // Báo cáo bài viết: DeleteCommunityPost = true thì ẩn bài vi phạm kèm lý do (Admin bỏ ẩn được), báo tác giả
                 if (decision != "REJECT" && request.DeleteCommunityPost && report.TargetType == ReportTargetType.COMMUNITY_POST && report.TargetObjectId.HasValue)
                 {
                     var post = await _context.CommunityPosts.FirstOrDefaultAsync(p => p.Id == report.TargetObjectId.Value);
-                    if (post != null && !post.IsDeleted)
+                    if (post != null && !post.IsDeleted && !post.IsHidden)
                     {
-                        post.IsDeleted = true;
+                        post.IsHidden = true;
+                        post.HiddenReason = Truncate(request.AdminNote.Trim(), 500);
                         postDeleted = true;
+                        AddContentNotification(post.AuthorId, "Bài viết của bạn đã bị ẩn",
+                            $"Bài viết của bạn bị ẩn do vi phạm tiêu chuẩn cộng đồng. Lý do: {post.HiddenReason}", report.Id);
                     }
                 }
 

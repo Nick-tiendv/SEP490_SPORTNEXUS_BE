@@ -545,6 +545,7 @@ Code: `CommunityService.cs`.
 - Bài / bình luận bị xóa hoặc bị Admin ẩn thì không hiện và không tương tác được.
 - **Sửa**: bình luận chỉ sửa được trong 15 phút sau khi đăng; bài viết sửa lúc nào cũng được. Mỗi lần sửa lưu nội dung (và ảnh) cũ vào `ContentEditHistories`, ai xem được bài / bình luận thì xem được lịch sử (`/posts/{id}/edits`, `/comments/{id}/edits`); response có `isEdited`.
 - **Bài viết của tôi** (`my-posts?includeRemoved=true`): gồm cả bài đã xóa / bị ẩn, có `status` và lý do ẩn.
+- **Xử lý vi phạm**: theo báo cáo (`COMMUNITY_POST` / `POST_COMMENT` gắn tác giả làm `TargetUserId`; Admin chọn `deleteCommunityPost` thì **ẩn** nội dung kèm lý do, có thể trừ Fair Play tác giả) hoặc trực tiếp (`AdminCommunityService`, `/api/v1/admin/community`: ẩn / bỏ ẩn bài viết, bình luận). Ẩn / bỏ ẩn đều báo tác giả.
 
 ---
 

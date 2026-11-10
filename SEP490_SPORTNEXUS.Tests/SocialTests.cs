@@ -528,3 +528,43 @@ public class AiAssistantServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("DeleteSessionAsync", 'A', "", "sessionId không tồn tại", "404", "Không tìm thấy cuộc trò chuyện")]
     public async Task DeleteSessionAsync_02() => Is(await S.DeleteSessionAsync((await User()).Id, Guid.NewGuid()), 404);
 }
+
+public class AdminCommunityServiceTests(DbFixture fx) : TestBase(fx)
+{
+    IAdminCommunityService S => Svc<IAdminCommunityService>();
+    ICommunityService C => Svc<ICommunityService>();
+
+    [Fact, UT("SetPostHiddenAsync", 'N', "Bài viết đang hiện", "Ẩn kèm lý do, rồi bỏ ẩn", "200; ẩn: người khác không thấy (404), tác giả thấy HIDDEN + lý do; bỏ ẩn: hiện lại", "Đã ẩn bài viết. / Đã bỏ ẩn bài viết.")]
+    public async Task SetPostHiddenAsync_01()
+    {
+        var admin = await User("Admin"); var a = await User(); var post = (await C.CreatePostAsync(a.Id, new() { Content = "Vi phạm" })).Data!.Id;
+        Is(await S.SetPostHiddenAsync(admin.Id, post, true, "Ngôn từ thô tục"), 200, "Đã ẩn");
+        Is(await C.GetPostAsync(post, null), 404);
+        Assert.Equal("Ngôn từ thô tục", (await C.GetFeedAsync(new() { AuthorId = a.Id, IncludeRemoved = true }, a.Id)).Data!.Items.Single().HiddenReason);
+        Is(await S.SetPostHiddenAsync(admin.Id, post, true, "x"), 400, "trước đó");
+        Is(await S.SetPostHiddenAsync(admin.Id, post, false, null), 200, "bỏ ẩn");
+        Is(await C.GetPostAsync(post, null), 200);
+        await using var db = Db(); Assert.Equal(2, await db.NotificationLogs.CountAsync(n => n.UserId == a.Id && n.ReferenceId == post));
+    }
+
+    [Fact, UT("SetPostHiddenAsync", 'A', "Bài viết đang hiện", "Ẩn không có lý do; bỏ ẩn bài đang hiện; bài không tồn tại", "400 / 400 / 404", "Vui lòng nhập lý do ẩn.")]
+    public async Task SetPostHiddenAsync_invalid()
+    {
+        var admin = await User("Admin"); var a = await User(); var post = (await C.CreatePostAsync(a.Id, new() { Content = "x" })).Data!.Id;
+        Is(await S.SetPostHiddenAsync(admin.Id, post, true, " "), 400, "lý do");
+        Is(await S.SetPostHiddenAsync(admin.Id, post, false, null), 400, "không cần bỏ ẩn");
+        Is(await S.SetPostHiddenAsync(admin.Id, Guid.NewGuid(), true, "x"), 404);
+    }
+
+    [Fact, UT("SetCommentHiddenAsync", 'N', "Bình luận đang hiện", "Ẩn kèm lý do, rồi bỏ ẩn", "200; ẩn: không còn trong danh sách bình luận, có trong danh sách nội dung bị ẩn; bỏ ẩn: hiện lại")]
+    public async Task SetCommentHiddenAsync_01()
+    {
+        var admin = await User("Admin"); var a = await User(); var post = (await C.CreatePostAsync(a.Id, new() { Content = "Bài" })).Data!.Id;
+        var u = await User(); var comment = (await C.CreateCommentAsync(u.Id, post, new() { Content = "Xúc phạm" })).Data!.Id;
+        Is(await S.SetCommentHiddenAsync(admin.Id, comment, true, "Xúc phạm người khác"), 200);
+        Assert.DoesNotContain((await C.GetCommentsAsync(post, null, 1, 10)).Data!.Items, x => x.Id == comment);
+        Is(await S.GetHiddenContentAsync(), 200);
+        Is(await S.SetCommentHiddenAsync(admin.Id, comment, false, null), 200);
+        Assert.Contains((await C.GetCommentsAsync(post, null, 1, 10)).Data!.Items, x => x.Id == comment);
+    }
+}

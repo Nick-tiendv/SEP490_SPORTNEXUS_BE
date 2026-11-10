@@ -179,6 +179,7 @@ public static class TestHost
         s.AddScoped<IPromotionService, PromotionService>();
         s.AddScoped<IReportService, ReportService>();
         s.AddScoped<IAdminFairPlayService, AdminFairPlayService>();
+        s.AddScoped<IAdminCommunityService, AdminCommunityService>();
         s.AddScoped<IAdminTournamentService, AdminTournamentService>();
         s.AddScoped<IAdminDashboardService, AdminDashboardService>();
         s.AddScoped<IDeviceTokenService, DeviceTokenService>();
