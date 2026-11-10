@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 
 namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 {
@@ -100,6 +100,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     {
         public string? FullName { get; set; }
         public string? AvatarUrl { get; set; }
+        /// <summary>Đổi tên đăng nhập / tên định danh (3-30 ký tự: chữ, số, dấu chấm, gạch dưới; không trùng). Sau khi đổi đăng nhập bằng tên mới</summary>
+        public string? Username { get; set; }
+        /// <summary>Giới thiệu bản thân (tối đa 500 ký tự; chuỗi rỗng = xóa)</summary>
+        public string? Bio { get; set; }
     }
 
     public class DeleteMyAccountRequest

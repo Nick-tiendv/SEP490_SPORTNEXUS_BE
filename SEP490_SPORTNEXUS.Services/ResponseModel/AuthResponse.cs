@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
@@ -18,6 +18,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid Id { get; set; }
         public string Username { get; set; } = null!;
         public string FullName { get; set; } = null!;
+        public string? Bio { get; set; }
+        /// <summary>Tổng số trận đã chơi = số lần đã check-in (đặt sân, kèo LFG, giải đấu); chỉ có ở GET /api/auth/me</summary>
+        public int MatchesPlayed { get; set; }
         public string Phone { get; set; } = null!;
         public string Email { get; set; } = null!;
         public string? AvatarUrl { get; set; }

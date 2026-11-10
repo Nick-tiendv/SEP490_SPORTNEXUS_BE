@@ -800,6 +800,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Id = account.Id,
                     Username = account.Username,
                     FullName = account.FullName,
+                    Bio = account.Bio,
                     Phone = account.Phone,
                     Email = account.Email,
                     AvatarUrl = account.AvatarUrl,
@@ -816,6 +817,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CreatedAt = account.CreateAt,
                     ModifiedAt = account.ModifiedAt,
                     Sports = await _userProfileService.GetSportsListAsync(userId),
+                    MatchesPlayed = await _context.CheckInLogs.CountAsync(c => !c.IsDeleted && (
+                        (c.BookingParticipantId != null && c.BookingParticipant!.UserId == userId)
+                        || (c.LfgParticipantId != null && c.LfgParticipant!.UserId == userId)
+                        || (c.TournamentParticipantId != null && c.TournamentParticipant!.UserId == userId))),
                     OwnerVerificationStatus = account.RoleId == RoleIds.Owner ? await _userProfileService.GetVerificationStatusAsync(userId) ?? "NOT_SUBMITTED" : null
                 }
             };
@@ -845,6 +850,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 return new ApiResponse<UserProfileResponse?> { StatusCode = 400, Message = avatarError, Data = null };
             }
+            if (request.Bio != null && request.Bio.Trim().Length > 500)
+                return new ApiResponse<UserProfileResponse?> { StatusCode = 400, Message = "Giới thiệu bản thân tối đa 500 ký tự.", Data = null };
+            var newUsername = request.Username?.Trim().TrimStart('@');
+            bool usernameChanged = !string.IsNullOrEmpty(newUsername) && newUsername != account.Username;
+            if (usernameChanged)
+            {
+                if (!AccountRules.IsValidUsername(newUsername))
+                    return new ApiResponse<UserProfileResponse?> { StatusCode = 400, Message = AccountRules.InvalidUsername, Data = null };
+                if (await AccountRules.FindDuplicateAsync(_context, newUsername, null, null, userId) is string duplicate)
+                    return new ApiResponse<UserProfileResponse?> { StatusCode = 409, Message = duplicate, Data = null };
+                account.Username = newUsername!;
+            }
+            if (request.Bio != null) account.Bio = string.IsNullOrWhiteSpace(request.Bio) ? null : request.Bio.Trim();
 
             if (request.FullName != null)
             {
@@ -864,12 +882,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<UserProfileResponse?>
             {
                 StatusCode = 200,
-                Message = "Cập nhật thông tin tài khoản thành công.",
+                Message = usernameChanged
+                    ? $"Cập nhật thông tin tài khoản thành công. Từ nay đăng nhập bằng tên đăng nhập mới: {account.Username}."
+                    : "Cập nhật thông tin tài khoản thành công.",
                 Data = new UserProfileResponse
                 {
                     Id = account.Id,
                     Username = account.Username,
                     FullName = account.FullName,
+                    Bio = account.Bio,
                     Phone = account.Phone,
                     Email = account.Email,
                     AvatarUrl = account.AvatarUrl,
