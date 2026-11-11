@@ -192,3 +192,10 @@ Tài khoản / đội có từ trước Review 2:
 - **Số điện thoại**: không sửa trong form này. Để chỉ đọc + nút "Đổi số": xác thực Firebase số mới → `POST /api/auth/me/phone` `{ phone, firebaseIdToken }` (app mobile đã làm đúng luồng này).
 - **Khu vực thi đấu**: bỏ khỏi form (khu vực lấy từ tọa độ trong khảo sát người chơi).
 - Bỏ lưu `bio` / hồ sơ vào localStorage, luôn lấy từ `GET /api/auth/me`.
+
+
+### 10.8 Kiểm tra SĐT ở form đăng ký
+- `GET /api/auth/check-phone?phone=0912345678` (không cần đăng nhập) → `200 { data: { exists: true | false } }`. Nhận cả dạng `+84…`, `84…`, có dấu cách.
+- Cùng luật trùng như `POST /api/auth/register`: tài khoản đã xóa không tính, tài khoản bị khóa vẫn tính là đã dùng.
+- SĐT sai định dạng → 400. Giới hạn 20 lần / phút / IP (vượt → 429): gọi khi rời ô SĐT (onBlur) hoặc debounce ~500ms, **không** gọi mỗi lần gõ phím.
+- `exists = true` → báo "Số điện thoại này đã được sử dụng" ngay dưới ô SĐT và không cho bấm "Gửi mã OTP". BE vẫn kiểm tra lại khi đăng ký.

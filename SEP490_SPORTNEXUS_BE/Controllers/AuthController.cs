@@ -71,6 +71,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Form đăng ký: kiểm tra SĐT đã có tài khoản chưa → { exists }. Không cần đăng nhập, giới hạn 20 lần / phút / IP để hạn chế dò SĐT
+        /// </summary>
+        [HttpGet("check-phone")]
+        [EnableRateLimiting(RateLimitPolicies.Lookup)]
+        [AllowAnonymous]
+        public async Task<IActionResult> CheckPhone([FromQuery] string? phone)
+        {
+            var result = await _authService.CheckPhoneAsync(phone);
+            return StatusCode(result.StatusCode, result);
+        }
+
+        /// <summary>
         /// Kiểm tra và xác thực mã OTP
         /// </summary>
         [HttpPost("verify-otp")]

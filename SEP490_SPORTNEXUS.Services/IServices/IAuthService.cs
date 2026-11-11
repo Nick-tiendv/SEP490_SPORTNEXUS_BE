@@ -12,6 +12,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> RegisterAdminAsync(RegisterRequest request, ClaimsPrincipal currentUser);
         Task<ApiResponse<LoginResponse?>> LoginAsync(LoginRequest request);
         Task<ApiResponse<object?>> SendOtpAsync(SendOtpRequest request);
+        Task<ApiResponse<PhoneCheckResponse?>> CheckPhoneAsync(string? phone);
         Task<ApiResponse<VerifyOtpResponse?>> VerifyOtpAsync(VerifyOtpRequest request);
         Task<ApiResponse<object?>> ForgotPasswordAsync(ForgotPasswordRequest request);
         Task<ApiResponse<object?>> ResetPasswordAsync(ResetPasswordRequest request);
