@@ -13,6 +13,24 @@ public partial class AuthServiceTests
 {
     static ClaimsPrincipal As(string role) => new(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Role, role), new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()) }, "test"));
 
+    // ---------------- CheckPhoneAsync
+    [Fact, UT("CheckPhoneAsync", 'N', "SĐT chưa đăng ký", "Phone hợp lệ", "200", "Số điện thoại có thể dùng để đăng ký.")]
+    public async Task CheckPhoneAsync_01() { var r = await S.CheckPhoneAsync(Phone()); Is(r, 200); Assert.False(r.Data!.Exists); }
+
+    [Fact, UT("CheckPhoneAsync", 'N', "SĐT đã có tài khoản", "Phone dạng +84", "200 (exists = true)", "Số điện thoại này đã được sử dụng.")]
+    public async Task CheckPhoneAsync_02() { var u = await User(); var r = await S.CheckPhoneAsync("+84" + u.Phone[1..]); Is(r, 200, "đã được sử dụng"); Assert.True(r.Data!.Exists); }
+
+    [Fact, UT("CheckPhoneAsync", 'B', "Tài khoản có SĐT đã bị xóa mềm", "Phone của tài khoản đã xóa", "200 (exists = false)", "Số điện thoại có thể dùng để đăng ký.")]
+    public async Task CheckPhoneAsync_03()
+    {
+        var u = await User();
+        await using (var db = Db()) { var a = await db.Accounts.FirstAsync(x => x.Id == u.Id); a.IsDeleted = true; await db.SaveChangesAsync(); }
+        Assert.False((await S.CheckPhoneAsync(u.Phone)).Data!.Exists);
+    }
+
+    [Fact, UT("CheckPhoneAsync", 'A', "", "Phone = \"12345\"", "400", "Số điện thoại không đúng định dạng Việt Nam")]
+    public async Task CheckPhoneAsync_04() => Is(await S.CheckPhoneAsync("12345"), 400, "định dạng");
+
     // ---------------- RegisterAdminAsync
     [Fact, UT("RegisterAdminAsync", 'N', "Người gọi là Admin", "Thông tin tài khoản hợp lệ", "200", "Tạo tài khoản Quản trị viên (Admin) thành công.")]
     public async Task RegisterAdminAsync_01()

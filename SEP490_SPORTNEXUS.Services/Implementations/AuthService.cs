@@ -320,6 +320,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Các loại OTP gửi qua SĐT mà hệ thống đang dùng</summary>
         private static readonly HashSet<string> AllowedPhoneOtpTypes = new() { "REGISTER", "FORGOT_PASSWORD" };
 
+        /// <summary>
+        /// Form đăng ký: SĐT đã được dùng chưa (cùng luật trùng như đăng ký: bỏ qua tài khoản đã xóa, tính cả tài khoản bị khóa).
+        /// Chỉ trả có / không, không trả thông tin tài khoản
+        /// </summary>
+        public async Task<ApiResponse<PhoneCheckResponse?>> CheckPhoneAsync(string? phone)
+        {
+            var cleanPhone = StandardizePhone(phone);
+            if (!AccountRules.IsValidPhone(cleanPhone))
+                return new ApiResponse<PhoneCheckResponse?> { StatusCode = 400, Message = AccountRules.InvalidPhone, Data = null };
+
+            var exists = await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone && !a.IsDeleted);
+            return new ApiResponse<PhoneCheckResponse?>
+            {
+                StatusCode = 200,
+                Message = exists ? "Số điện thoại này đã được sử dụng." : "Số điện thoại có thể dùng để đăng ký.",
+                Data = new PhoneCheckResponse { Exists = exists }
+            };
+        }
+
         public async Task<ApiResponse<object?>> SendOtpAsync(SendOtpRequest request)
         {
             if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
