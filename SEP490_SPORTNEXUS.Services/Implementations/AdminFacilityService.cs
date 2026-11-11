@@ -349,7 +349,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 $"Cơ sở \"{facility.Name}\" đã bị Quản trị viên khóa. Lý do: {reason}. Cơ sở tạm ẩn khỏi tìm kiếm và không nhận đặt mới."
                 + (cancelled > 0 ? $" {cancelled} đơn đặt sắp tới đã được hủy và hoàn tiền cho khách." : ""), facility.Id);
 
+            // Giải chưa kết thúc tại cơ sở: tạm hoãn (khóa) theo cơ sở, mở khóa cơ sở thì mở lại
+            int postponed = await SetFacilityTournamentsLockAsync(facility, true, reason);
+
             var message = "Đã khóa cơ sở";
+            if (postponed > 0) message += $", tạm hoãn {postponed} giải đấu tại cơ sở";
             if (request.CancelUpcomingBookings) message += $", hủy và hoàn tiền {cancelled} đơn sắp tới" + (failed > 0 ? $" ({failed} đơn hủy lỗi, vui lòng xử lý thủ công)" : "");
             else if (upcomingIds.Count > 0) message += $". Còn {upcomingIds.Count} đơn sắp tới vẫn giữ nguyên";
 
@@ -357,7 +361,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 StatusCode = 200,
                 Message = message,
-                Data = new { facility.Id, facility.IsLocked, facility.LockedReason, UpcomingBookings = upcomingIds.Count, CancelledBookings = cancelled, FailedCancellations = failed }
+                Data = new { facility.Id, facility.IsLocked, facility.LockedReason, UpcomingBookings = upcomingIds.Count, CancelledBookings = cancelled, FailedCancellations = failed, PostponedTournaments = postponed }
             };
         }
 
@@ -376,7 +380,54 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             await NotifyOwnerAsync(facility.OwnerId, "Cơ sở đã được mở khóa",
                 $"Cơ sở \"{facility.Name}\" đã được Quản trị viên mở khóa và có thể nhận đặt sân trở lại.", facility.Id);
-            return new ApiResponse<object?> { StatusCode = 200, Message = "Đã mở khóa cơ sở", Data = new { facility.Id, facility.IsLocked } };
+            int resumed = await SetFacilityTournamentsLockAsync(facility, false, null);
+            return new ApiResponse<object?>
+            {
+                StatusCode = 200,
+                Message = resumed > 0 ? $"Đã mở khóa cơ sở, mở lại {resumed} giải đấu đã tạm hoãn" : "Đã mở khóa cơ sở",
+                Data = new { facility.Id, facility.IsLocked, ResumedTournaments = resumed }
+            };
+        }
+
+        /// <summary>Lý do khóa giải khi cơ sở bị khóa; mở khóa cơ sở chỉ mở lại các giải bị khóa theo lý do này</summary>
+        public const string FacilityLockPrefix = "Tạm hoãn do cơ sở bị khóa";
+
+        /// <summary>
+        /// Khóa cơ sở: khóa (tạm hoãn) các giải tổng chưa kết thúc tại cơ sở, chưa bị khóa. Mở khóa cơ sở: mở lại các giải bị khóa theo cơ sở.
+        /// Báo ban tổ chức và người đã đăng ký. Trả về số giải đã đổi
+        /// </summary>
+        private async Task<int> SetFacilityTournamentsLockAsync(Facility facility, bool locked, string? reason)
+        {
+            var tours = locked
+                ? await _context.Tournaments.Where(t => t.FacilityId == facility.Id && !t.IsDeleted && t.ParentTournamentId == null && !t.IsLocked
+                    && (t.Status == TournamentStatus.OPEN || t.Status == TournamentStatus.IN_PROGRESS)).ToListAsync()
+                : await _context.Tournaments.Where(t => t.FacilityId == facility.Id && !t.IsDeleted && t.ParentTournamentId == null && t.IsLocked
+                    && t.LockReason != null && t.LockReason.StartsWith(FacilityLockPrefix)).ToListAsync();
+            if (tours.Count == 0) return 0;
+            foreach (var t in tours)
+            {
+                t.IsLocked = locked;
+                t.LockReason = locked ? $"{FacilityLockPrefix}: {reason}" : null;
+            }
+            await _context.SaveChangesAsync();
+
+            foreach (var t in tours)
+            {
+                var userIds = await _context.TournamentParticipants.AsNoTracking()
+                    .Where(p => !p.IsDeleted && p.UserId != null && (p.TournamentId == t.Id || p.Tournament.ParentTournamentId == t.Id))
+                    .Select(p => p.UserId!.Value).Distinct().ToListAsync();
+                if (!userIds.Contains(t.OrganizerId)) userIds.Add(t.OrganizerId);
+                string title = locked ? "Giải đấu tạm hoãn" : "Giải đấu tiếp tục";
+                string body = locked
+                    ? $"Giải \"{t.Name}\" tạm hoãn vì cơ sở \"{facility.Name}\" bị Quản trị viên khóa (lý do: {reason}). Giải tạm ẩn và ngừng nhận đăng ký cho tới khi cơ sở mở lại."
+                    : $"Cơ sở \"{facility.Name}\" đã mở lại, giải \"{t.Name}\" tiếp tục và hiển thị trở lại.";
+                foreach (var userId in userIds)
+                {
+                    try { await _notificationService.SendAndLogNotificationAsync(userId, title, body, NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, t.Id); }
+                    catch (Exception ex) { _logger.LogWarning(ex, "Notify {UserId} about tournament {TournamentId} failed", userId, t.Id); }
+                }
+            }
+            return tours.Count;
         }
 
         private async Task NotifyOwnerAsync(Guid ownerId, string title, string body, Guid facilityId)

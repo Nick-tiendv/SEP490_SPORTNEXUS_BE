@@ -87,6 +87,47 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return Res(200, data.Count == 0 ? "Giải chưa có nhân sự" : "Success", data);
         }
 
+        /// <summary>Sửa thông tin 1 nhân sự (ghi đè họ tên, SĐT, vai trò, tài khoản, ghi chú). Bỏ vai trò trọng tài thì gỡ phân công ở trận chưa đá</summary>
+        public async Task<ApiResponse<object?>> UpdateStaffAsync(Guid actorId, Guid tournamentId, Guid staffId, AddTournamentStaffRequest request, bool isAdmin = false)
+        {
+            var root = await RootTournamentAsync(tournamentId);
+            if (root == null) return Res(404, "Giải đấu không tồn tại.");
+            if (root.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
+            if (IsClosed(root)) return Res(400, "Giải đấu đã kết thúc hoặc bị hủy.");
+            var staff = await _context.TournamentStaffs.FirstOrDefaultAsync(s => s.Id == staffId && s.TournamentId == root.Id && !s.IsDeleted);
+            if (staff == null) return Res(404, "Không tìm thấy nhân sự.");
+
+            var name = request?.FullName?.Trim();
+            var phone = request?.Phone?.Trim();
+            var role = request?.Role?.Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(name) || name.Length > 100) return Res(400, "Vui lòng nhập họ tên nhân sự (tối đa 100 ký tự).");
+            if (phone == null || !StaffPhoneRegex.IsMatch(phone)) return Res(400, "Số điện thoại nhân sự không hợp lệ.");
+            if (role == null || !StaffRoles.Contains(role)) return Res(400, "Vai trò chỉ nhận: REFEREE, SCORER, OTHER.");
+            if (request!.Note?.Length > 500) return Res(400, "Ghi chú tối đa 500 ký tự.");
+            bool newAccount = request.AccountId.HasValue && request.AccountId != staff.AccountId;
+            if (newAccount)
+            {
+                if (!await _context.Accounts.AnyAsync(a => a.Id == request.AccountId && !a.IsDeleted && a.IsActive))
+                    return Res(404, "Tài khoản nhân sự không tồn tại.");
+                if (await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == root.Id && s.AccountId == request.AccountId && s.Id != staffId && !s.IsDeleted))
+                    return Res(400, "Tài khoản này đã có trong danh sách nhân sự của giải.");
+            }
+
+            if (staff.Role == TournamentStaffRoles.Referee && role != TournamentStaffRoles.Referee)
+                _context.MatchOfficials.RemoveRange(await _context.MatchOfficials
+                    .Where(o => o.TournamentStaffId == staffId && o.BracketMatch.Status != "FINISHED").ToListAsync());
+            staff.FullName = name;
+            staff.Phone = phone;
+            staff.Role = role;
+            staff.AccountId = request.AccountId;
+            staff.Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
+            await _context.SaveChangesAsync();
+            if (newAccount)
+                await NotifyTournamentAsync(new[] { request.AccountId!.Value }, "Bạn được thêm vào Ban tổ chức giải",
+                    $"Bạn là {RoleLabel(role)} của giải \"{root.Name}\" và có thể nhập tỉ số các trận tới khi giải kết thúc.", root.Id);
+            return Res(200, "Đã cập nhật nhân sự giải.", new { staff.Id, staff.FullName, staff.Phone, staff.Role, staff.AccountId, staff.Note });
+        }
+
         public async Task<ApiResponse<object?>> RemoveStaffAsync(Guid actorId, Guid tournamentId, Guid staffId, bool isAdmin = false)
         {
             var root = await RootTournamentAsync(tournamentId);

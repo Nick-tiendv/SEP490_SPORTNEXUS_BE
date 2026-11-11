@@ -294,6 +294,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
+        /// <summary>Admin không được khóa / xóa / hạ vai trò tài khoản Quản trị viên (kể cả chính mình)</summary>
+        public const string AdminProtectedMessage = "Không thể khóa, xóa hoặc đổi vai trò tài khoản Quản trị viên.";
+
         public async Task<ApiResponse<AccountReponse?>> UpdateAsync(Guid id, UpdateAccountRequest request)
         {
             var account = await _context.Accounts.FindAsync(id);
@@ -319,6 +322,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<AccountReponse?> { StatusCode = 403, Message = "Admin không có quyền thay đổi thông tin cá nhân của người dùng (tên đăng nhập, mật khẩu, họ tên, số điện thoại, email, ảnh đại diện).", Data = null };
 
             if (request.FairPlayScore.HasValue && (request.FairPlayScore < 0 || request.FairPlayScore > FairPlayRules.MaxScore)) return Bad("Điểm Fair Play phải từ 0 đến 100");
+            // Tài khoản Quản trị viên: không khóa, không hạ vai trò (kể cả chính mình)
+            if (account.RoleId == RoleIds.Admin && (request.IsActive == false || (request.RoleId.HasValue && request.RoleId.Value != RoleIds.Admin)))
+                return new ApiResponse<AccountReponse?> { StatusCode = 403, Message = AdminProtectedMessage, Data = null };
 
             if (request.RoleId.HasValue)
             {
@@ -384,6 +390,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             // Xóa mềm như khi người dùng tự xóa: giữ lịch sử đặt sân / giao dịch, chặn đăng nhập và thu hồi mọi phiên
             if (account.IsDeleted) return Fail(400, "Tài khoản đã bị xóa trước đó");
+            if (account.RoleId == RoleIds.Admin) return Fail(403, AdminProtectedMessage);
             var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == id);
             if (wallet != null && (wallet.Balance != 0 || wallet.FrozenBalance != 0))
                 return Fail(400, "Ví của tài khoản vẫn còn số dư hoặc tiền đang giữ, hãy xử lý ví trước khi xóa tài khoản");
@@ -418,6 +425,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Data = null
                 };
             }
+
+            // Chỉ chặn khóa Quản trị viên; mở lại tài khoản Admin đang bị khóa (dữ liệu cũ) vẫn được
+            if (account.RoleId == RoleIds.Admin && account.IsActive)
+                return new ApiResponse<AccountReponse?> { StatusCode = 403, Message = AdminProtectedMessage, Data = null };
 
             account.IsActive = !account.IsActive;
             account.ModifiedAt = DateTimeOffset.UtcNow;

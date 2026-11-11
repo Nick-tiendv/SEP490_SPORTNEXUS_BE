@@ -226,3 +226,17 @@ Tài khoản / đội có từ trước Review 2:
 ### 11.6 Tỷ lệ thắng / đúng giờ trong hồ sơ
 - `GET /api/auth/me` thêm: `tournamentMatches`, `tournamentWins`, `winRate` (% , null = chưa có trận giải), `lateCount`, `noShowCount`, `onTimeRate` (% = (số lần check-in − số lần muộn) / (số lần check-in + số lần vắng), null = chưa có trận nào).
 - FE Hồ sơ: ô "Tỷ lệ thắng", "Đúng giờ" dùng 2 trường này (null hiển thị "—"), bỏ giá trị 0 cứng.
+
+## 12. Sửa theo file "DS Lỗi cần sửa FE BE_v2" (12/11) – phần Admin, BE
+
+### 12.1 Không khóa / xóa / hạ vai trò tài khoản Quản trị viên
+- `DELETE /api/accounts/{id}`, `PATCH /api/accounts/{id}/toggle-status` (khi đang hoạt động) và `PUT /api/accounts/{id}` với `isActive: false` hoặc đổi `roleId` khỏi Admin → **403** "Không thể khóa, xóa hoặc đổi vai trò tài khoản Quản trị viên." (kể cả chính mình).
+- FE Quản lý người dùng: ẩn / vô hiệu nút Tạm khóa, Xóa và đổi vai trò với tài khoản Admin; bỏ Admin khỏi thao tác hàng loạt.
+
+### 12.2 Khóa cơ sở thì tạm hoãn giải
+- `PATCH /api/v1/admin/facilities/{id}/lock`: các giải tổng chưa kết thúc (OPEN / IN_PROGRESS) tại cơ sở bị khóa với `lockReason` bắt đầu bằng **"Tạm hoãn do cơ sở bị khóa"**; ban tổ chức và người đã đăng ký nhận thông báo. Response thêm `postponedTournaments`.
+- Mở khóa cơ sở: mở lại đúng các giải bị khóa theo cơ sở (giải Admin khóa riêng vẫn khóa). Response thêm `resumedTournaments`.
+- FE: giải có `isLocked` và `lockReason` bắt đầu bằng chuỗi trên hiển thị nhãn **"Tạm hoãn"** thay cho "Đã khóa".
+
+### 12.3 Sửa nhân sự giải
+- `PUT /api/v1/tournaments/{id}/staff/{staffId}`, body giống thêm nhân sự `{ fullName, phone, role (REFEREE | SCORER | OTHER), accountId?, note? }` (ghi đè toàn bộ). Đổi khỏi vai trò trọng tài thì tự gỡ phân công ở các trận chưa đá.
