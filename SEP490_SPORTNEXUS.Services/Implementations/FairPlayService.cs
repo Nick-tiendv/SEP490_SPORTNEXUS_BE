@@ -113,6 +113,46 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
+        /// <summary>Các đánh giá Fair Play mình đã chấm cho người khác (mới nhất trước), kèm thông tin trận</summary>
+        public async Task<ApiResponse<PagedResponse<MyGivenRatingResponse>?>> GetMyGivenRatingsAsync(Guid userId, int page, int pageSize)
+        {
+            page = page < 1 ? 1 : page;
+            pageSize = pageSize < 1 ? 20 : Math.Min(pageSize, 100);
+            var query = _context.FairPlayRatings.AsNoTracking().Where(r => r.ReviewerId == userId && !r.IsDeleted);
+            int total = await query.CountAsync();
+            var items = await query.OrderByDescending(r => r.CreatedAt).Skip((page - 1) * pageSize).Take(pageSize)
+                .Select(r => new MyGivenRatingResponse
+                {
+                    Id = r.Id, RevieweeId = r.RevieweeId, RevieweeName = r.Reviewee.FullName, RevieweeAvatarUrl = r.Reviewee.AvatarUrl,
+                    ContextId = r.ContextId, Score = r.Score, Comment = r.Comment, IsHidden = r.IsHidden, HiddenReason = r.HiddenReason, CreatedAt = r.CreatedAt
+                }).ToListAsync();
+
+            var ids = items.Select(i => i.ContextId).Distinct().ToList();
+            var lfg = await _context.LfgCards.AsNoTracking().Where(c => ids.Contains(c.Id))
+                .Select(c => new { c.Id, Facility = c.Booking.CourtSlot.Court.Facility.Name, Court = c.Booking.CourtSlot.Court.Name, Sport = c.Booking.CourtSlot.Court.Category.Name, c.Booking.CourtSlot.StartTime, c.Booking.CourtSlot.EndTime })
+                .ToDictionaryAsync(c => c.Id);
+            var bookings = await _context.Bookings.AsNoTracking().Where(b => ids.Contains(b.Id))
+                .Select(b => new { b.Id, Facility = b.CourtSlot.Court.Facility.Name, Court = b.CourtSlot.Court.Name, Sport = b.CourtSlot.Court.Category.Name, b.CourtSlot.StartTime, b.CourtSlot.EndTime })
+                .ToDictionaryAsync(b => b.Id);
+            foreach (var item in items)
+            {
+                if (lfg.TryGetValue(item.ContextId, out var c))
+                {
+                    item.ContextType = ContextLfg; item.FacilityName = c.Facility; item.CourtName = c.Court; item.SportName = c.Sport; item.StartTime = c.StartTime; item.EndTime = c.EndTime;
+                }
+                else if (bookings.TryGetValue(item.ContextId, out var b))
+                {
+                    item.ContextType = ContextBooking; item.FacilityName = b.Facility; item.CourtName = b.Court; item.SportName = b.Sport; item.StartTime = b.StartTime; item.EndTime = b.EndTime;
+                }
+            }
+            return new ApiResponse<PagedResponse<MyGivenRatingResponse>?>
+            {
+                StatusCode = 200,
+                Message = total == 0 ? "Bạn chưa đánh giá người chơi nào" : "Success",
+                Data = new PagedResponse<MyGivenRatingResponse> { Page = page, PageSize = pageSize, TotalItems = total, Items = items }
+            };
+        }
+
         /// <summary>Các trận mình đã check-in, đang trong hạn đánh giá, còn người cùng chơi chưa được mình đánh giá</summary>
         public async Task<ApiResponse<List<PendingRatingResponse>>> GetPendingRatingsAsync(Guid userId)
         {

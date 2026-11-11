@@ -17,5 +17,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int? MaxPlayers { get; set; }
         /// <summary>Thể thức sân: số người mỗi đội</summary>
         public int? TeamSize { get; set; }
+        /// <summary>Thời lượng ca chủ sân chọn (null = theo môn)</summary>
+        public int? SlotMinutes { get; set; }
+        /// <summary>Thời lượng ca đang áp dụng khi sinh ca (phút)</summary>
+        public int EffectiveSlotMinutes { get; set; }
     }
 }

@@ -17,6 +17,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     {
         /// <summary>Thời lượng 1 ca mặc định (phút) khi môn chưa cài</summary>
         public const int DefaultSlotMinutes = 120;
+        public const int MinSlotMinutes = 15;
+        public const int MaxSlotMinutes = 480;
+        public const int SlotStepMinutes = 15;
+
+        /// <summary>Thời lượng ca đang áp dụng: chủ sân chọn cho sân, chưa chọn thì theo môn, môn chưa cài thì 120 phút</summary>
+        public static int EffectiveMinutes(int? courtMinutes, int? sportMinutes) =>
+            courtMinutes is int c && c >= MinSlotMinutes && c <= MaxSlotMinutes ? c
+            : sportMinutes is int s && s >= MinSlotMinutes && s <= MaxSlotMinutes ? s : DefaultSlotMinutes;
 
         /// <summary>Thông tin để hoàn tác khi bước sau (đặt sân) thất bại</summary>
         public record Undo(Guid FirstId, DateTimeOffset FirstEnd, decimal FirstPrice, List<Guid> RemovedIds);
@@ -71,7 +79,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public static async Task<int> MergeUpcomingToSportLengthAsync(ApplicationDbContext context, DateTimeOffset now)
         {
             var courts = await context.Courts.AsNoTracking().Where(c => !c.IsDeleted)
-                .Select(c => new { c.Id, Minutes = c.Category.DefaultSlotMinutes }).ToListAsync();
+                .Select(c => new { c.Id, Minutes = c.SlotMinutes ?? c.Category.DefaultSlotMinutes }).ToListAsync();
             int merged = 0;
             foreach (var court in courts)
             {

@@ -236,14 +236,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         public async Task<ApiResponse<FairPlaySettingsRequest?>> GetSettingsAsync() =>
-            Ok<FairPlaySettingsRequest?>(new FairPlaySettingsRequest { MinClaimScore = await FairPlayRules.GetMinClaimScoreAsync(_context) });
+            Ok<FairPlaySettingsRequest?>(new FairPlaySettingsRequest
+            {
+                MinClaimScore = await FairPlayRules.GetMinClaimScoreAsync(_context),
+                CheckInOpenBeforeMinutes = await PlatformSettings.GetCheckInOpenBeforeMinutesAsync(_context)
+            });
 
         public async Task<ApiResponse<FairPlaySettingsRequest?>> UpdateSettingsAsync(Guid adminId, FairPlaySettingsRequest request)
         {
             if (request == null || request.MinClaimScore < 0 || request.MinClaimScore > FairPlayRules.MaxScore)
                 return Fail<FairPlaySettingsRequest?>(400, "Điểm tối thiểu phải từ 0 đến 100 (0 = không chặn)");
+            if (request.CheckInOpenBeforeMinutes is int m && (m < 0 || m > PlatformSettings.MaxCheckInOpenBeforeMinutes))
+                return Fail<FairPlaySettingsRequest?>(400, $"Thời gian mở check-in trước giờ chơi phải từ 0 đến {PlatformSettings.MaxCheckInOpenBeforeMinutes} phút");
             await PlatformSettings.SetAsync(_context, FairPlayRules.MinClaimScoreKey, request.MinClaimScore.ToString(CultureInfo.InvariantCulture), adminId);
-            return Ok<FairPlaySettingsRequest?>(new FairPlaySettingsRequest { MinClaimScore = request.MinClaimScore }, "Đã cập nhật ngưỡng điểm Fair Play để nhận suất");
+            if (request.CheckInOpenBeforeMinutes is int minutes)
+                await PlatformSettings.SetAsync(_context, PlatformSettings.CheckInOpenBeforeKey, minutes.ToString(CultureInfo.InvariantCulture), adminId);
+            return Ok<FairPlaySettingsRequest?>(new FairPlaySettingsRequest
+            {
+                MinClaimScore = request.MinClaimScore,
+                CheckInOpenBeforeMinutes = await PlatformSettings.GetCheckInOpenBeforeMinutesAsync(_context)
+            }, "Đã cập nhật cài đặt Fair Play / check-in");
         }
 
         private IQueryable<FairPlayRatingItemResponse> RatingQuery() =>

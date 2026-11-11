@@ -76,6 +76,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset CreatedAt { get; set; }
         /// <summary>Phiên bản bộ câu hỏi lúc làm khảo sát</summary>
         public int FormVersion { get; set; }
+        /// <summary>
+        /// Chi tiết từng câu: câu hỏi, đáp án đã chọn, điểm gốc của câu (trước khi trừ điểm mâu thuẫn, xem Flags).
+        /// Bài làm từ trước khi có tính năng này: lấy chữ câu hỏi / đáp án theo bộ câu hỏi hiện tại (IsSnapshot = false)
+        /// </summary>
+        public List<AssessmentAnswerDetailResponse> Answers { get; set; } = new();
+    }
+
+    public class AssessmentAnswerDetailResponse
+    {
+        public string Code { get; set; } = null!;
+        public string? Question { get; set; }
+        /// <summary>SINGLE_CHOICE | SCALE_1_5</summary>
+        public string Type { get; set; } = null!;
+        /// <summary>Giá trị đã chọn (mã đáp án hoặc 1 - 5)</summary>
+        public string? Value { get; set; }
+        /// <summary>Chữ đáp án (câu tự chấm: "4/5")</summary>
+        public string? Answer { get; set; }
+        public double? Points { get; set; }
+        public double? MaxPoints { get; set; }
+        /// <summary>true = lưu đúng nội dung lúc làm; false = suy ra từ bộ câu hỏi hiện tại (bài làm cũ)</summary>
+        public bool IsSnapshot { get; set; }
     }
 
     public class FlaggedRatingResponse

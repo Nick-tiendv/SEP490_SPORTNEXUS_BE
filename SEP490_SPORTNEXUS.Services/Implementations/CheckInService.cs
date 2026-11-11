@@ -32,8 +32,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _configuration = configuration;
         }
 
-        /// <summary>Được check-in từ trước giờ chơi khoảng này cho tới khi hết ca</summary>
-        public static readonly TimeSpan CheckInOpensBefore = TimeSpan.FromHours(1);
 
         public async Task<ApiResponse<object?>> ScanQrCodeAsync(Guid ownerId, Guid facilityId, string qrCode)
         {
@@ -78,7 +76,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Vé đặt sân này không thuộc cụm sân hiện tại!" };
 
                     if (bp.IsCheckedIn) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
-                    var timeError = CheckTimeWindow(bp.Booking.CourtSlot!.StartTime, bp.Booking.CourtSlot.EndTime);
+                    var timeError = await CheckTimeWindowAsync(_context, bp.Booking.CourtSlot!.StartTime, bp.Booking.CourtSlot.EndTime);
                     if (timeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = timeError };
                     if (await IsSessionEndedAsync(_context, bp.BookingId)) return new ApiResponse<object?> { StatusCode = 400, Message = SessionEndedMessage };
                     bp.IsCheckedIn = true;
@@ -119,7 +117,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                     if (lp.IsCheckedIn) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
                     // Check-in kèo gắn tiền tạm giữ vào đơn sân nên chỉ cho phép khi đã gần giờ chơi
-                    var lfgTimeError = CheckTimeWindow(lp.LfgCard.Booking.CourtSlot.StartTime, lp.LfgCard.Booking.CourtSlot.EndTime);
+                    var lfgTimeError = await CheckTimeWindowAsync(_context, lp.LfgCard.Booking.CourtSlot.StartTime, lp.LfgCard.Booking.CourtSlot.EndTime);
                     if (lfgTimeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = lfgTimeError };
                     if (await IsSessionEndedAsync(_context, lp.LfgCard.BookingId)) return new ApiResponse<object?> { StatusCode = 400, Message = SessionEndedMessage };
                     lp.IsCheckedIn = true;
@@ -170,11 +168,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        internal static string? CheckTimeWindow(DateTimeOffset start, DateTimeOffset end)
+        /// <summary>Được check-in từ trước giờ chơi X phút (cài đặt CheckInOpenBeforeMinutes, mặc định 30) tới khi hết ca</summary>
+        internal static async Task<string?> CheckTimeWindowAsync(ApplicationDbContext context, DateTimeOffset start, DateTimeOffset end)
         {
+            var before = TimeSpan.FromMinutes(await PlatformSettings.GetCheckInOpenBeforeMinutesAsync(context));
             var now = DateTimeOffset.UtcNow;
-            if (now < start - CheckInOpensBefore)
-                return $"Chưa tới giờ check-in. Chỉ được check-in từ {VietnamTime.Format(start - CheckInOpensBefore)} (trước giờ chơi {CheckInOpensBefore.TotalMinutes:0} phút).";
+            if (now < start - before)
+                return before == TimeSpan.Zero
+                    ? $"Chưa tới giờ check-in. Chỉ được check-in từ giờ chơi {VietnamTime.Format(start)}."
+                    : $"Chưa tới giờ check-in. Chỉ được check-in từ {VietnamTime.Format(start - before)} (trước giờ chơi {before.TotalMinutes:0} phút).";
             if (now > end) return "Ca chơi đã kết thúc, không thể check-in.";
             return null;
         }

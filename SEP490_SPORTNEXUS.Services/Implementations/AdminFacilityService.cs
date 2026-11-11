@@ -166,7 +166,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     Id = c.Id, FacilityId = c.FacilityId, CategoryId = c.CategoryId, CategoryName = c.Category?.Name ?? "",
                     Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice,
-                    CourtType = c.CourtType, IsIndoor = c.IsIndoor, SurfaceType = c.SurfaceType, MaxPlayers = c.MaxPlayers, TeamSize = c.TeamSize
+                    CourtType = c.CourtType, IsIndoor = c.IsIndoor, SurfaceType = c.SurfaceType, MaxPlayers = c.MaxPlayers, TeamSize = c.TeamSize,
+                    SlotMinutes = c.SlotMinutes, EffectiveSlotMinutes = c.SlotMinutes ?? (c.Category.DefaultSlotMinutes > 0 ? c.Category.DefaultSlotMinutes : 120)
                 }).ToList(),
                 OwnerName = f.Owner.FullName,
                 OwnerEmail = f.Owner.Email,

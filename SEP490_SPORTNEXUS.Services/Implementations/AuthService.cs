@@ -809,6 +809,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == userId);
+            var stats = await GetPlayStatsAsync(userId);
 
             return new ApiResponse<UserProfileResponse?>
             {
@@ -836,13 +837,43 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CreatedAt = account.CreateAt,
                     ModifiedAt = account.ModifiedAt,
                     Sports = await _userProfileService.GetSportsListAsync(userId),
-                    MatchesPlayed = await _context.CheckInLogs.CountAsync(c => !c.IsDeleted && (
-                        (c.BookingParticipantId != null && c.BookingParticipant!.UserId == userId)
-                        || (c.LfgParticipantId != null && c.LfgParticipant!.UserId == userId)
-                        || (c.TournamentParticipantId != null && c.TournamentParticipant!.UserId == userId))),
+                    MatchesPlayed = stats.Played,
+                    TournamentMatches = stats.TournamentMatches,
+                    TournamentWins = stats.TournamentWins,
+                    WinRate = stats.TournamentMatches == 0 ? null : Math.Round(stats.TournamentWins * 100.0 / stats.TournamentMatches, 1),
+                    LateCount = stats.Late,
+                    NoShowCount = stats.NoShow,
+                    OnTimeRate = stats.Played + stats.NoShow == 0 ? null : Math.Round(Math.Max(0, stats.Played - stats.Late) * 100.0 / (stats.Played + stats.NoShow), 1),
                     OwnerVerificationStatus = account.RoleId == RoleIds.Owner ? await _userProfileService.GetVerificationStatusAsync(userId) ?? "NOT_SUBMITTED" : null
                 }
             };
+        }
+
+        /// <summary>
+        /// Thống kê thi đấu cho hồ sơ: số lần check-in, trận giải có kết quả / thắng (cá nhân hoặc đội đang là thành viên),
+        /// số lần muộn / vắng theo lịch sử điểm Fair Play
+        /// </summary>
+        private async Task<(int Played, int TournamentMatches, int TournamentWins, int Late, int NoShow)> GetPlayStatsAsync(Guid userId)
+        {
+            int played = await _context.CheckInLogs.CountAsync(c => !c.IsDeleted && (
+                (c.BookingParticipantId != null && c.BookingParticipant!.UserId == userId)
+                || (c.LfgParticipantId != null && c.LfgParticipant!.UserId == userId)
+                || (c.TournamentParticipantId != null && c.TournamentParticipant!.UserId == userId)));
+
+            var teamIds = _context.TeamMembers.Where(m => m.AccountId == userId && !m.IsDeleted).Select(m => m.TeamId);
+            var mine = await _context.TournamentParticipants.AsNoTracking()
+                .Where(p => !p.IsDeleted && (p.UserId == userId || (p.TeamId != null && teamIds.Contains(p.TeamId.Value))))
+                .Select(p => p.Id).ToListAsync();
+            var finished = _context.BracketMatches.AsNoTracking().Where(m => !m.IsDeleted && m.FinishedAt != null
+                && m.Participant1Id != null && m.Participant2Id != null
+                && (mine.Contains(m.Participant1Id.Value) || mine.Contains(m.Participant2Id.Value)));
+            int matches = mine.Count == 0 ? 0 : await finished.CountAsync();
+            int wins = mine.Count == 0 ? 0 : await finished.CountAsync(m => m.WinnerId != null && mine.Contains(m.WinnerId.Value));
+
+            var adjustments = _context.FairPlayAdjustments.AsNoTracking().Where(a => a.UserId == userId && !a.IsDeleted);
+            int late = await adjustments.CountAsync(a => a.Source == FairPlayRules.SourceLate);
+            int noShow = await adjustments.CountAsync(a => a.Source == FairPlayRules.SourceNoShow);
+            return (played, matches, wins, late, noShow);
         }
 
         public async Task<ApiResponse<UserProfileResponse?>> UpdateProfileAsync(Guid userId, UpdateProfileRequest request)

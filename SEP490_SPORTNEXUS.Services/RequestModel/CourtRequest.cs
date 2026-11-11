@@ -17,6 +17,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public int? MaxPlayers { get; set; }
         /// <summary>Thể thức sân: số người mỗi đội (bóng đá 5 / 7 / 11, bóng rổ 3 / 5 / 7; môn khác 1-15)</summary>
         public int? TeamSize { get; set; }
+        /// <summary>Thời lượng 1 ca (phút): bội số 15, từ 15 đến 480. Bỏ trống = theo môn (thường 120)</summary>
+        public int? SlotMinutes { get; set; }
     }
     
     public class UpdateCourtRequest
@@ -36,5 +38,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public int? MaxPlayers { get; set; }
         /// <summary>Thể thức sân (số người mỗi đội). Gửi 0 để xóa</summary>
         public int? TeamSize { get; set; }
+        /// <summary>Thời lượng 1 ca (phút, bội số 15, 15 - 480). Gửi 0 để về thời lượng mặc định của môn. Chỉ áp dụng cho ca sinh sau đó</summary>
+        public int? SlotMinutes { get; set; }
     }
 }
