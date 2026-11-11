@@ -364,3 +364,6 @@ FodyWeavers.xsd
 
 # Secret cấu hình trên máy dev (chuỗi kết nối DB, JWT key)
 appsettings.Local.json
+
+# File danh sách lỗi kèm ảnh chụp (~64 MB), giữ trên máy, không đưa vào repo
+DS Lỗi cần sửa FE BE.docx
