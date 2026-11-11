@@ -47,5 +47,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
 
         /// <summary>Thể thức sân: số người mỗi đội (bóng đá 5 / 7 / 11, bóng rổ 3 / 5 / 7). Dùng cho kèo Team vs Team</summary>
         public int? TeamSize { get; set; }
+
+        /// <summary>Thời lượng 1 ca (phút) do chủ sân chọn, bội số 15, 15 - 480. null = theo thời lượng mặc định của môn</summary>
+        public int? SlotMinutes { get; set; }
     }
 }

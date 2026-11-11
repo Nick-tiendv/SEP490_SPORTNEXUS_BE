@@ -199,3 +199,30 @@ Tài khoản / đội có từ trước Review 2:
 - Cùng luật trùng như `POST /api/auth/register`: tài khoản đã xóa không tính, tài khoản bị khóa vẫn tính là đã dùng.
 - SĐT sai định dạng → 400. Giới hạn 20 lần / phút / IP (vượt → 429): gọi khi rời ô SĐT (onBlur) hoặc debounce ~500ms, **không** gọi mỗi lần gõ phím.
 - `exists = true` → báo "Số điện thoại này đã được sử dụng" ngay dưới ô SĐT và không cho bấm "Gửi mã OTP". BE vẫn kiểm tra lại khi đăng ký.
+
+## 11. Sửa theo file "DS Lỗi cần sửa FE BE" (11/11) – phần BE
+
+### 11.1 Thời lượng ca do chủ sân chọn – **[BREAKING nhẹ]**
+- Sân con có thêm `slotMinutes` (bội số 15, 15 – 480 phút; `null` = theo môn, thường 120). `POST/PUT /api/v1/facilities/{facilityId}/courts...` nhận `slotMinutes` (PUT gửi `0` = về theo môn). Response sân con có `slotMinutes` và `effectiveSlotMinutes` (thời lượng đang áp dụng).
+- Đổi thời lượng chỉ áp dụng cho ca sinh sau đó; ca đã sinh giữ nguyên (chủ sân xóa ca trống rồi sinh lại). Tự sinh ca hằng ngày cũng dùng thời lượng mới.
+- Sinh ca tay (`POST .../slots/generate`): **bỏ trống `durationMinutes`** để dùng thời lượng của sân. FE trang Ca sân đang gửi mặc định 60 → đổi mặc định thành `effectiveSlotMinutes` của sân (hoặc không gửi).
+- FE trang "Sân & giá": bỏ ô "Cố định 2 tiếng" và "Thời gian đệm" giả, thay bằng chọn thời lượng ca theo từng sân (`slotMinutes`). Lưới đặt sân bên người chơi: tính thời lượng từ `startTime/endTime` của ca, bỏ chữ "2 tiếng / ca", "Trống • 2h".
+
+### 11.2 Đặt nhiều ca liền nhau = 1 đơn, 1 mã QR
+- `POST /api/v1/bookings` và đặt cho khách vãng lai: các ca **liền nhau cùng sân** được gộp thành 1 ca dài → **1 booking, 1 QR** (VD chọn 8 ca 15 phút 11:30 – 13:30 → 1 đơn 11:30 – 13:30, giá = tổng). Ca ở sân khác hoặc cách quãng vẫn là đơn riêng.
+- Response có thêm `pickedSlots` (số ca đã chọn); `totalSlots` / `bookings[]` là số đơn sau khi gộp.
+- FE bỏ phần tự đoán gộp ca (`groupConsecutiveBookings`, `resolveBookingPlayWindow` trong `api/player/bookingApi.js`) với đơn mới; hiển thị giờ đúng theo `startTime/endTime` của đơn.
+
+### 11.3 Giờ mở check-in theo cài đặt
+- Mặc định **30 phút** trước giờ chơi (trước đây cố định 60). Admin chỉnh qua `GET/PUT /api/v1/admin/fair-play/settings`: thêm trường `checkInOpenBeforeMinutes` (0 – 180; bỏ trống khi PUT = giữ nguyên). FE trang Admin Fair Play thêm ô này; vé QR hiển thị "mở check-in từ ..." theo giá trị này.
+
+### 11.4 Đánh giá Fair Play tôi đã viết
+- `GET /api/v1/fair-play/my-given-ratings?page=&pageSize=` → `{ items: [{ id, revieweeId, revieweeName, revieweeAvatarUrl, contextId, contextType (BOOKING | LFG), facilityName, courtName, sportName, startTime, endTime, score, comment, isHidden, hiddenReason, createdAt }], totalItems, ... }`. FE thêm tab "Đánh giá tôi đã viết" ở trang Đánh giá sau trận / Hồ sơ.
+
+### 11.5 Chi tiết bài khảo sát toàn diện
+- Mọi response khảo sát (`assessments/me`, `assessments/me/history`, form `current`, nộp bài) có thêm `answers: [{ code, question, type, value, answer, points, maxPoints, isSnapshot }]`. `points` là điểm gốc của câu (trước khi trừ điểm mâu thuẫn – xem `flags`). Bài làm cũ: `isSnapshot = false`, chữ câu hỏi / đáp án lấy theo bộ câu hỏi hiện tại.
+- FE: bảng lịch sử khảo sát thêm nút "Xem chi tiết"; `formVersion = 0` hiển thị "Bản cũ".
+
+### 11.6 Tỷ lệ thắng / đúng giờ trong hồ sơ
+- `GET /api/auth/me` thêm: `tournamentMatches`, `tournamentWins`, `winRate` (% , null = chưa có trận giải), `lateCount`, `noShowCount`, `onTimeRate` (% = (số lần check-in − số lần muộn) / (số lần check-in + số lần vắng), null = chưa có trận nào).
+- FE Hồ sơ: ô "Tỷ lệ thắng", "Đúng giờ" dùng 2 trường này (null hiển thị "—"), bỏ giá trị 0 cứng.

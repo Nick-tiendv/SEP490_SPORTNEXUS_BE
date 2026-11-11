@@ -301,6 +301,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 // Sắp xếp lại theo thứ tự thời gian tăng dần
                 lockedSlots = lockedSlots.OrderBy(s => s.StartTime).ToList();
+                // Các ca liền nhau cùng sân gộp thành 1 ca dài -> 1 đơn, 1 mã QR (VD 8 ca 15 phút 11:30 - 13:30)
+                int pickedSlots = lockedSlots.Count;
+                lockedSlots = MergeConsecutiveSlots(lockedSlots);
 
                 // 2. BẢO MẬT GIÁ TIỀN: Tự tính tổng tiền từ giá gốc của CourtSlot trong DB (bỏ qua request.TotalAmount từ Client)
                 decimal grandTotalAmount = lockedSlots.Sum(s => s.Price);
@@ -444,6 +447,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         id = firstBooking.Id,
                         bookingIds = createdBookings.Select(b => b.Id).ToList(),
                         totalSlots = lockedSlots.Count,
+                        pickedSlots,
                         totalAmount = grandTotalAmount,
                         totalAmountPaid = hostTotal,
                         isSplitPayment = isSplit,
@@ -1303,6 +1307,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
+        /// <summary>
+        /// Gộp các ca đã khóa liền nhau của cùng 1 sân thành 1 ca dài (ca đầu kéo tới giờ kết thúc ca cuối, giá = tổng, các ca sau xóa mềm).
+        /// Ca ở sân khác hoặc không liền nhau vẫn tách riêng. Gọi trong transaction, các ca phải đang được theo dõi (tracked)
+        /// </summary>
+        internal static List<CourtSlot> MergeConsecutiveSlots(List<CourtSlot> slots)
+        {
+            var heads = new List<CourtSlot>();
+            foreach (var slot in slots.OrderBy(s => s.CourtId).ThenBy(s => s.StartTime))
+            {
+                var last = heads.Count == 0 ? null : heads[^1];
+                if (last != null && last.CourtId == slot.CourtId && last.EndTime == slot.StartTime)
+                {
+                    last.EndTime = slot.EndTime;
+                    last.Price += slot.Price;
+                    slot.IsDeleted = true;
+                }
+                else heads.Add(slot);
+            }
+            return heads.OrderBy(s => s.StartTime).ToList();
+        }
+
         public async Task<ApiResponse<object?>> CreateWalkInBookingAsync(Guid ownerId, CreateWalkInBookingRequest request)
         {
             if (request == null)
@@ -1372,6 +1397,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 lockedSlots = lockedSlots.OrderBy(s => s.StartTime).ToList();
+                // Các ca liền nhau cùng sân gộp thành 1 ca dài -> 1 đơn, 1 mã QR (VD 8 ca 15 phút 11:30 - 13:30)
+                int pickedSlots = lockedSlots.Count;
+                lockedSlots = MergeConsecutiveSlots(lockedSlots);
 
                 // Tìm tài khoản khách hàng (nếu có truyền CustomerAccountId hoặc tìm theo SĐT)
                 SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account? customerAccount = null;
@@ -1470,6 +1498,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         note = safeNote,
                         autoCheckedIn = request.AutoCheckIn,
                         totalSlots = lockedSlots.Count,
+                        pickedSlots,
                         totalAmount = grandTotalAmount,
                         bookings = createdBookings.Select((b, idx) => new
                         {
@@ -1618,8 +1647,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (booking.Status == BookingStatus.PENDING)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn chia tiền chưa góp đủ, chưa thể check-in", Data = null };
 
-                // Cùng khung giờ với quét QR: từ 1 tiếng trước giờ chơi tới khi hết ca
-                var timeError = CheckInService.CheckTimeWindow(booking.CourtSlot.StartTime, booking.CourtSlot.EndTime);
+                // Cùng khung giờ với quét QR: từ X phút trước giờ chơi (cài đặt) tới khi hết ca
+                var timeError = await CheckInService.CheckTimeWindowAsync(_context, booking.CourtSlot.StartTime, booking.CourtSlot.EndTime);
                 if (timeError != null)
                     return new ApiResponse<object?> { StatusCode = 400, Message = timeError, Data = null };
                 if (await CheckInService.IsSessionEndedAsync(_context, booking.Id))

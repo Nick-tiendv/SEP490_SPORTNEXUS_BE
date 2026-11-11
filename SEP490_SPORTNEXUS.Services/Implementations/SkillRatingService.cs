@@ -68,7 +68,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Options = q.Options.Select(o => new AssessmentOptionResponse { Value = o.Value, Label = o.Label }).ToList()
                 }));
             var latest = await LatestAsync(userId, sportCategoryId);
-            form.Current = latest == null ? null : ToResponse(latest, sport.Name, null);
+            form.Current = latest == null ? null : ToResponse(latest, sport.Name, null, await LoadFormAsync(rule));
             form.BlockedReason = await RetakeBlockReasonAsync(userId, sportCategoryId, latest);
             return Res<AssessmentFormResponse?>(200, "Success", form);
         }
@@ -79,9 +79,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var rows = await _context.SkillAssessments.AsNoTracking().Include(a => a.SportCategory)
                 .Where(a => a.UserId == userId && !a.IsDeleted && (sportCategoryId == null || a.SportCategoryId == sportCategoryId))
                 .OrderByDescending(a => a.CreatedAt).ToListAsync();
-            var data = history
-                ? rows.Select(a => ToResponse(a, a.SportCategory.Name, null)).ToList()
-                : rows.GroupBy(a => a.SportCategoryId).Select(g => ToResponse(g.First(), g.First().SportCategory.Name, null)).ToList();
+            if (!history) rows = rows.GroupBy(a => a.SportCategoryId).Select(g => g.First()).ToList();
+            // Bài làm cũ chưa lưu chi tiết: suy ra câu hỏi / đáp án theo bộ câu hỏi hiện tại của môn
+            var forms = new Dictionary<string, List<SkillAssessmentRules.FormQuestion>>();
+            var data = new List<SkillAssessmentResponse>();
+            foreach (var a in rows)
+            {
+                var rule = SportScoringRules.EffectiveRule(a.SportCategory.ScoringRule, a.SportCategory.Name);
+                if (!forms.TryGetValue(rule, out var form)) forms[rule] = form = await LoadFormAsync(rule);
+                data.Add(ToResponse(a, a.SportCategory.Name, null, form));
+            }
             return Res(200, data.Count == 0 ? "Bạn chưa làm khảo sát toàn diện môn nào" : "Success", data);
         }
 
@@ -113,7 +120,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var assessment = new SkillAssessment
             {
                 Id = Guid.NewGuid(), UserId = userId, SportCategoryId = sportCategoryId,
-                AnswersJson = JsonSerializer.Serialize(new { Answers = answers, Techniques = techniques }),
+                AnswersJson = JsonSerializer.Serialize(new { Answers = answers, Techniques = techniques, Details = BuildDetails(answers!, techniques!, formQuestions, true) }),
                 Score = result.Score, ComputedRating = result.ComputedRating,
                 AssignedRating = Math.Min(result.ComputedRating, EloRules.UnverifiedCap),
                 Flags = result.Flags.Count == 0 ? null : string.Join(";", result.Flags),
@@ -171,14 +178,62 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context.SkillAssessments.AsNoTracking().Where(a => a.UserId == userId && a.SportCategoryId == sportId && !a.IsDeleted)
                 .OrderByDescending(a => a.CreatedAt).FirstOrDefaultAsync();
 
-        private static SkillAssessmentResponse ToResponse(SkillAssessment a, string? sportName, string? fullName) => new()
+        private static SkillAssessmentResponse ToResponse(SkillAssessment a, string? sportName, string? fullName, IReadOnlyList<SkillAssessmentRules.FormQuestion>? fallbackForm = null) => new()
         {
             Id = a.Id, UserId = a.UserId, FullName = fullName, SportCategoryId = a.SportCategoryId, SportName = sportName,
             Score = a.Score, ComputedRating = a.ComputedRating, AssignedRating = a.AssignedRating, SkillLevel = EloRules.LevelOf(a.AssignedRating),
             Flags = string.IsNullOrEmpty(a.Flags) ? new() : a.Flags.Split(';').ToList(),
             EvidenceUrls = string.IsNullOrEmpty(a.EvidenceUrls) ? new() : JsonSerializer.Deserialize<List<string>>(a.EvidenceUrls) ?? new(),
-            EvidenceStatus = a.EvidenceStatus, ReviewNote = a.ReviewNote, CreatedAt = a.CreatedAt, FormVersion = a.FormVersion
+            EvidenceStatus = a.EvidenceStatus, ReviewNote = a.ReviewNote, CreatedAt = a.CreatedAt, FormVersion = a.FormVersion,
+            Answers = ReadDetails(a.AnswersJson, fallbackForm)
         };
+
+        private sealed class StoredAnswers
+        {
+            public Dictionary<string, string>? Answers { get; set; }
+            public Dictionary<string, int>? Techniques { get; set; }
+            public List<AssessmentAnswerDetailResponse>? Details { get; set; }
+        }
+
+        /// <summary>Chi tiết từng câu theo bộ câu hỏi: đáp án đã chọn và điểm gốc của câu</summary>
+        private static List<AssessmentAnswerDetailResponse> BuildDetails(IDictionary<string, string> answers, IDictionary<string, int> techniques,
+            IReadOnlyList<SkillAssessmentRules.FormQuestion> form, bool snapshot) =>
+            form.Select(q =>
+            {
+                if (q.IsScale)
+                {
+                    int? s = techniques.TryGetValue(q.Code, out var v) ? v : null;
+                    return new AssessmentAnswerDetailResponse
+                    {
+                        Code = q.Code, Question = $"Tự chấm kỹ thuật: {q.Text}", Type = SkillAssessmentRules.ScaleType, Value = s?.ToString(),
+                        Answer = s == null ? null : $"{s}/5", Points = s == null ? null : Math.Round((s.Value - 1) / 4.0 * q.MaxPoints, 1),
+                        MaxPoints = q.MaxPoints, IsSnapshot = snapshot
+                    };
+                }
+                var value = answers.TryGetValue(q.Code, out var raw) ? raw?.Trim().ToUpperInvariant() : null;
+                var option = q.Options.FirstOrDefault(o => o.Value == value);
+                return new AssessmentAnswerDetailResponse
+                {
+                    Code = q.Code, Question = q.Text, Type = SkillAssessmentRules.SingleChoiceType, Value = value,
+                    Answer = option?.Label ?? value, Points = option?.Points, MaxPoints = q.Max, IsSnapshot = snapshot
+                };
+            }).Where(d => d.Value != null).ToList();
+
+        private static List<AssessmentAnswerDetailResponse> ReadDetails(string? json, IReadOnlyList<SkillAssessmentRules.FormQuestion>? fallbackForm)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return new();
+            StoredAnswers? stored;
+            try { stored = JsonSerializer.Deserialize<StoredAnswers>(json); } catch (JsonException) { return new(); }
+            if (stored == null) return new();
+            if (stored.Details is { Count: > 0 }) return stored.Details;
+            var answers = new Dictionary<string, string>(stored.Answers ?? new(), StringComparer.OrdinalIgnoreCase);
+            var techniques = new Dictionary<string, int>(stored.Techniques ?? new(), StringComparer.OrdinalIgnoreCase);
+            if (fallbackForm != null) return BuildDetails(answers, techniques, fallbackForm, false);
+            // Không có bộ câu hỏi: trả mã câu và giá trị đã chọn
+            return answers.Select(p => new AssessmentAnswerDetailResponse { Code = p.Key, Type = SkillAssessmentRules.SingleChoiceType, Value = p.Value, Answer = p.Value })
+                .Concat(techniques.Select(p => new AssessmentAnswerDetailResponse { Code = p.Key, Type = SkillAssessmentRules.ScaleType, Value = p.Value.ToString(), Answer = $"{p.Value}/5" }))
+                .ToList();
+        }
 
         // =========================================================================
         // ĐÁNH GIÁ TRÌNH ĐỘ SAU TRẬN

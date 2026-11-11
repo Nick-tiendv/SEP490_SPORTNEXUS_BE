@@ -21,6 +21,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? Bio { get; set; }
         /// <summary>Tổng số trận đã chơi = số lần đã check-in (đặt sân, kèo LFG, giải đấu); chỉ có ở GET /api/auth/me</summary>
         public int MatchesPlayed { get; set; }
+        /// <summary>Số trận giải đã có kết quả của tôi (cá nhân hoặc đội tôi đang là thành viên); chỉ có ở GET /api/auth/me</summary>
+        public int TournamentMatches { get; set; }
+        public int TournamentWins { get; set; }
+        /// <summary>% thắng trận giải (0 - 100, 1 chữ số thập phân); null = chưa có trận giải nào</summary>
+        public double? WinRate { get; set; }
+        /// <summary>Số lần check-in muộn / vắng mặt (theo lịch sử điểm Fair Play)</summary>
+        public int LateCount { get; set; }
+        public int NoShowCount { get; set; }
+        /// <summary>% đúng giờ = (số lần check-in − số lần muộn) / (số lần check-in + số lần vắng) × 100; null = chưa có trận nào</summary>
+        public double? OnTimeRate { get; set; }
         public string Phone { get; set; } = null!;
         public string Email { get; set; } = null!;
         public string? AvatarUrl { get; set; }

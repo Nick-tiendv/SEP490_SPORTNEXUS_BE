@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using System;
+using System.Linq;
 using System.Globalization;
 using System.Threading.Tasks;
 
@@ -35,6 +36,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             setting.UpdatedAt = DateTimeOffset.UtcNow;
             setting.UpdatedById = updatedById;
             await context.SaveChangesAsync();
+        }
+
+        public const string CheckInOpenBeforeKey = "CheckInOpenBeforeMinutes";
+        public const int DefaultCheckInOpenBeforeMinutes = 30;
+        public const int MaxCheckInOpenBeforeMinutes = 180;
+
+        /// <summary>Mở check-in trước giờ chơi bao nhiêu phút (Admin chỉnh; mặc định 30, 0 = chỉ từ đúng giờ chơi)</summary>
+        public static async Task<int> GetCheckInOpenBeforeMinutesAsync(ApplicationDbContext context)
+        {
+            var value = await context.SystemSettings.AsNoTracking().Where(s => s.Key == CheckInOpenBeforeKey).Select(s => s.Value).FirstOrDefaultAsync();
+            return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var m) && m >= 0 && m <= MaxCheckInOpenBeforeMinutes
+                ? m : DefaultCheckInOpenBeforeMinutes;
         }
 
         public const double DefaultBookingComplaintHours = 24;

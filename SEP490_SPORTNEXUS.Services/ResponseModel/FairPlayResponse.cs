@@ -34,6 +34,31 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset CreatedAt { get; set; }
     }
 
+    /// <summary>Một đánh giá Fair Play tôi đã chấm cho người chơi cùng</summary>
+    public class MyGivenRatingResponse
+    {
+        public Guid Id { get; set; }
+        public Guid RevieweeId { get; set; }
+        public string? RevieweeName { get; set; }
+        public string? RevieweeAvatarUrl { get; set; }
+        /// <summary>Đơn đặt sân / kèo LFG của trận</summary>
+        public Guid ContextId { get; set; }
+        /// <summary>LFG | BOOKING</summary>
+        public string? ContextType { get; set; }
+        public string? FacilityName { get; set; }
+        public string? CourtName { get; set; }
+        public string? SportName { get; set; }
+        public DateTimeOffset? StartTime { get; set; }
+        public DateTimeOffset? EndTime { get; set; }
+        /// <summary>1 - 5 sao</summary>
+        public int Score { get; set; }
+        public string? Comment { get; set; }
+        /// <summary>Admin đã ẩn đánh giá này (không còn tính điểm)</summary>
+        public bool IsHidden { get; set; }
+        public string? HiddenReason { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+    }
+
     /// <summary>Một trận đang chờ tôi đánh giá người chơi cùng</summary>
     public class PendingRatingResponse
     {

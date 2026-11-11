@@ -25,6 +25,15 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Các đánh giá Fair Play tôi đã chấm cho người khác (mới nhất trước), kèm sân / giờ của trận</summary>
+        [HttpGet("my-given-ratings")]
+        public async Task<IActionResult> GetMyGivenRatings([FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.GetMyGivenRatingsAsync(userId, page, pageSize);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Các trận tôi đã check-in, còn trong hạn đánh giá, kèm những người chơi cùng tôi chưa đánh giá</summary>
         [HttpGet("pending-ratings")]
         public async Task<IActionResult> GetPendingRatings()
