@@ -16,6 +16,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> GetStandingsAsync(Guid tournamentId);
         Task<ApiResponse<object?>> AddStaffAsync(Guid actorId, Guid tournamentId, AddTournamentStaffRequest request, bool isAdmin = false);
         Task<ApiResponse<object?>> GetStaffAsync(Guid actorId, Guid tournamentId, bool isAdmin = false);
+        Task<ApiResponse<object?>> UpdateStaffAsync(Guid actorId, Guid tournamentId, Guid staffId, AddTournamentStaffRequest request, bool isAdmin = false);
         Task<ApiResponse<object?>> RemoveStaffAsync(Guid actorId, Guid tournamentId, Guid staffId, bool isAdmin = false);
         Task<ApiResponse<object?>> SetMatchOfficialsAsync(Guid actorId, Guid matchId, SetMatchOfficialsRequest request, bool isAdmin = false);
         Task<ApiResponse<object?>> AutoScheduleAsync(Guid actorId, Guid tournamentId, bool isAdmin = false);

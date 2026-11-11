@@ -407,6 +407,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Sửa thông tin 1 nhân sự giải (body giống thêm nhân sự, ghi đè toàn bộ)</summary>
+        [HttpPut("{id:guid}/staff/{staffId:guid}")]
+        [Authorize(Roles = "Owner,Player")]
+        public async Task<IActionResult> UpdateStaff(Guid id, Guid staffId, [FromBody] AddTournamentStaffRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.UpdateStaffAsync(userId, id, staffId, request, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpDelete("{id:guid}/staff/{staffId:guid}")]
         [Authorize(Roles = "Owner,Player")]
         public async Task<IActionResult> RemoveStaff(Guid id, Guid staffId)
