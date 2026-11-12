@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -18,7 +19,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         private const int MaxQuantity = 50;
         private readonly ApplicationDbContext _context;
-        public ShopService(ApplicationDbContext context) { _context = context; }
+        private readonly INotificationService _notificationService;
+        public ShopService(ApplicationDbContext context, INotificationService notificationService)
+        {
+            _context = context;
+            _notificationService = notificationService;
+        }
+
+        /// <summary>Báo chủ sân có đơn mới / báo khách đơn đổi trạng thái (lỗi gửi không ảnh hưởng đơn)</summary>
+        private async Task NotifyAsync(Guid userId, string title, string body, Guid facilityId)
+        {
+            try { await _notificationService.SendAndLogNotificationAsync(userId, title, body, NotificationTypes.System, NotificationReferenceTypes.Facility, facilityId); }
+            catch { /* Thông báo là phụ */ }
+        }
 
         private static ApiResponse<object?> Res(int status, string message, object? data = null) => new() { StatusCode = status, Message = message, Data = data };
 
@@ -105,6 +118,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
             _context.ProductOrders.Add(order);
             await _context.SaveChangesAsync();
+            var customer = await _context.Accounts.AsNoTracking().Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
+            await NotifyAsync(p.OwnerId, "Có đơn mua tại sân mới",
+                $"{customer ?? "Khách"} vừa đặt {qty} x {p.Name} ({order.TotalAmount:N0}đ). Vào Shop tại sân > Đơn của khách để chuẩn bị.", p.FacilityId);
             return Res(201, $"Đã đặt {qty} x {p.Name}, tổng {order.TotalAmount:N0}đ. Nhận hàng và thanh toán tại quầy.", new { order.Id, order.Status, order.TotalAmount });
         }
 
@@ -159,6 +175,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 o.UpdatedAt = DateTimeOffset.UtcNow;
                 await _context.SaveChangesAsync();
             }
+            var info = await _context.ProductOrders.AsNoTracking().Where(x => x.Id == o.Id)
+                .Select(x => new { ProductName = x.Product.Name, FacilityName = x.Product.Facility.Name }).FirstAsync();
+            string body = next switch
+            {
+                ProductOrderStatuses.Ready => $"Đơn {o.Quantity} x {info.ProductName} tại {info.FacilityName} đã chuẩn bị xong, mời bạn ra quầy nhận và thanh toán.",
+                ProductOrderStatuses.PickedUp => $"Bạn đã nhận {o.Quantity} x {info.ProductName} tại {info.FacilityName}. Cảm ơn bạn!",
+                _ => $"Đơn {o.Quantity} x {info.ProductName} tại {info.FacilityName} đã bị cơ sở hủy.",
+            };
+            await NotifyAsync(o.UserId, "Cập nhật đơn mua tại sân", body, o.FacilityId);
             return Res(200, "Đã cập nhật đơn.", new { o.Id, o.Status });
         }
 
