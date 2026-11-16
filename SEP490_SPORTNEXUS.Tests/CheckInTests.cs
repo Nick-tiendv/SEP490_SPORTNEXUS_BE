@@ -123,6 +123,29 @@ public class CheckInServiceTests(DbFixture fx) : CheckInBase(fx)
     [Fact, UT("RateFairPlayAsync", 'B', "Trận đã kết thúc", "comment 501 ký tự", "400", "Nhận xét tối đa 500 ký tự.")]
     public async Task RateFairPlayAsync_08() { var (h, fr, b) = await Played(); Is(await S.RateFairPlayAsync(h.Id, fr.Id, b, 5, new string('c', 501)), 400, "500"); }
 
+    [Fact, UT("RateFairPlayAsync", 'A', "Trận đã kết thúc", "score = 1, không có reasonId", "400", "Đánh giá 1-2 sao bắt buộc chọn lý do (reasonId): ...")]
+    public async Task RateFairPlayAsync_lowNoReason() { var (h, fr, b) = await Played(); Is(await S.RateFairPlayAsync(h.Id, fr.Id, b, 1, "Tệ"), 400, "reasonId"); }
+
+    [Fact, UT("RateFairPlayAsync", 'A', "Trận đã kết thúc", "score = 2, reasonId = 9 (không có trong danh sách)", "400", "Đánh giá 1-2 sao bắt buộc chọn lý do (reasonId): ...")]
+    public async Task RateFairPlayAsync_badReason() { var (h, fr, b) = await Played(); Is(await S.RateFairPlayAsync(h.Id, fr.Id, b, 2, "", 9), 400, "reasonId"); }
+
+    [Fact, UT("RateFairPlayAsync", 'A', "Trận đã kết thúc", "score = 1, reasonId = 4 (Khác), comment rỗng", "400", "Chọn lý do \"Khác\" thì cần ghi rõ nhận xét.")]
+    public async Task RateFairPlayAsync_otherNoComment() { var (h, fr, b) = await Played(); Is(await S.RateFairPlayAsync(h.Id, fr.Id, b, 1, " ", 4), 400, "Khác"); }
+
+    [Fact, UT("RateFairPlayAsync", 'N', "Trận đã kết thúc", "score = 1, reasonId = 2 (Chửi thề)", "201; đánh giá lưu ReasonId = 2")]
+    public async Task RateFairPlayAsync_lowWithReason()
+    {
+        var (h, fr, b) = await Played(); Is(await S.RateFairPlayAsync(h.Id, fr.Id, b, 1, "", 2), 201);
+        await using var db = Db(); Assert.Equal(2, (await db.FairPlayRatings.SingleAsync(r => r.ReviewerId == h.Id && r.ContextId == b)).ReasonId);
+    }
+
+    [Fact, UT("RateFairPlayAsync", 'B', "Trận đã kết thúc", "score = 5, reasonId = 1", "201; reasonId bị bỏ qua (chỉ lưu cho đánh giá 1-2 sao)")]
+    public async Task RateFairPlayAsync_highIgnoresReason()
+    {
+        var (h, fr, b) = await Played(); Is(await S.RateFairPlayAsync(h.Id, fr.Id, b, 5, "", 1), 201);
+        await using var db = Db(); Assert.Null((await db.FairPlayRatings.SingleAsync(r => r.ReviewerId == h.Id && r.ContextId == b)).ReasonId);
+    }
+
     [Fact, UT("RateFairPlayAsync", 'A', "Trận đã kết thúc quá hạn đánh giá (10 ngày trước)", "score = 5", "400", "Đã hết hạn đánh giá cho trận này.")]
     public async Task RateFairPlayAsync_09()
     {

@@ -1883,6 +1883,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<bool>("IsHidden")
                         .HasColumnType("boolean");
 
+                    b.Property<int?>("ReasonId")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("RevieweeId")
                         .HasColumnType("uuid");
 
@@ -2403,6 +2406,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<string>("OwnerResponse")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
+
+                    b.Property<decimal?>("PendingFairPlayDelta")
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<string>("Reason")
                         .IsRequired()

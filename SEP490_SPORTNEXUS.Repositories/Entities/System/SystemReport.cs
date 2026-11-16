@@ -78,6 +78,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.System
         [Column(TypeName = "decimal(18,2)")]
         public decimal? RefundedAmount { get; set; }
 
+        /// <summary>
+        /// Ticket hệ thống tự tạo khi 1 người bị rớt quá nhiều điểm Fair Play trong 1 trận (nghi review bombing): số điểm đang treo,
+        /// chưa trừ. Admin xử lý RESOLVE_NO_REFUND thì trừ, REJECT thì bỏ. TargetObjectId = trận (BookingId / LfgCardId)
+        /// </summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal? PendingFairPlayDelta { get; set; }
+
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? UpdatedAt { get; set; }
     }
