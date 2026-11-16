@@ -69,6 +69,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int? SideSize { get; set; }
         /// <summary>Thể thức hiển thị, vd "5v5"</summary>
         public string? Format { get; set; }
+        /// <summary>Kèo đội (Team vs Team): đội chủ kèo; null = kèo thường</summary>
+        public Guid? HostTeamId { get; set; }
+        public string? HostTeamName { get; set; }
+        /// <summary>Kèo đội: đội thách đấu đã nhận kèo (null = chưa có)</summary>
+        public Guid? ChallengerTeamId { get; set; }
+        public string? ChallengerTeamName { get; set; }
         public decimal PricePerPerson { get; set; }
         public bool RequireApproval { get; set; }
         /// <summary>PENDING (đang mở) | FILLED (đủ người) | CANCELLED</summary>

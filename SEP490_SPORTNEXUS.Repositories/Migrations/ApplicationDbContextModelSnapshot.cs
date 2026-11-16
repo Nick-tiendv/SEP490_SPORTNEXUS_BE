@@ -1995,6 +1995,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<DateTimeOffset?>("CancelledAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("ChallengerTeamId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -2038,6 +2041,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("BookingId");
+
+                    b.HasIndex("ChallengerTeamId");
 
                     b.HasIndex("HostId");
 
@@ -3757,6 +3762,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Team", "ChallengerTeam")
+                        .WithMany()
+                        .HasForeignKey("ChallengerTeamId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account", "Host")
                         .WithMany()
                         .HasForeignKey("HostId")
@@ -3765,9 +3775,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Team", "Team")
                         .WithMany()
-                        .HasForeignKey("TeamId");
+                        .HasForeignKey("TeamId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Booking");
+
+                    b.Navigation("ChallengerTeam");
 
                     b.Navigation("Host");
 
