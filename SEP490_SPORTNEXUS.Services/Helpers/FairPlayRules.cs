@@ -13,7 +13,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     /// - Dưới mức tối thiểu (mặc định 30) thì không được tạo / nhận suất LFG.
     /// - Dưới 40: mỗi ngày tự hồi 1 điểm cho tới 40. Trên 40 chỉ tăng nhờ được người chơi khác đánh giá tốt.
     /// - Sau mỗi trận (hết hạn đánh giá), lấy trung bình số sao người khác chấm: &lt; 1.5 → -5; 1.5 - &lt; 2.5 → -2; 2.5 - 4 → 0; &gt; 4 → +3; ≥ 4.5 → +5.
-    /// - Không đến check-in hoặc check-in trễ quá 15 phút: -10. Hủy kèo LFG trong vòng 24 giờ trước giờ chơi, chủ kèo tự hủy kèo: -10.
+    /// - Không đến check-in hoặc check-in trễ quá 15 phút: -10. Hủy suất / hủy kèo LFG đã chốt (trong vòng 48 giờ trước giờ chơi), chủ kèo tự hủy kèo: -10.
     /// - Kèo đối kháng (Team vs Team): người đi cùng nhóm do người đại diện mời thì điểm cộng / trừ tính cho người đại diện.
     /// </summary>
     public static class FairPlayRules

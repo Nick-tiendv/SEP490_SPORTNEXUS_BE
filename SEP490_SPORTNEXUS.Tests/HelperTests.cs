@@ -230,20 +230,14 @@ public class LfgRulesTests
     [Fact, UT("IsLocked", 'N', "Giờ chơi 18:00 10/11", "now = 10 giờ trước", "true")]
     public void IsLocked_02() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.True(LfgRules.IsLocked(start, start.AddHours(-10))); }
 
+    [Fact, UT("IsLocked", 'N', "Giờ chơi 18:00 10/11", "now = 30 giờ trước (giữa 48 giờ và 24 giờ)", "true")]
+    public void IsLocked_05() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.True(LfgRules.IsLocked(start, start.AddHours(-30))); }
+
     [Fact, UT("IsLocked", 'B', "Giờ chơi 18:00 10/11", "now = đúng 48 giờ trước", "true")]
     public void IsLocked_03() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.True(LfgRules.IsLocked(start, start.AddHours(-48))); }
 
     [Fact, UT("IsLocked", 'B', "Giờ chơi 18:00 10/11", "now = 48 giờ 1 giây trước", "false")]
     public void IsLocked_04() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.False(LfgRules.IsLocked(start, start.AddHours(-48).AddSeconds(-1))); }
-
-    [Fact, UT("IsLateCancel", 'N', "Giờ chơi 18:00 10/11", "now = 30 giờ trước", "false")]
-    public void IsLateCancel_01() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.False(LfgRules.IsLateCancel(start, start.AddHours(-30))); }
-
-    [Fact, UT("IsLateCancel", 'N', "Giờ chơi 18:00 10/11", "now = 2 giờ trước", "true")]
-    public void IsLateCancel_02() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.True(LfgRules.IsLateCancel(start, start.AddHours(-2))); }
-
-    [Fact, UT("IsLateCancel", 'B', "Giờ chơi 18:00 10/11", "now = đúng 24 giờ trước", "true")]
-    public void IsLateCancel_03() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.True(LfgRules.IsLateCancel(start, start.AddHours(-24))); }
 
     [Fact, UT("Representative", 'N', "", "sideSize = null (kèo thường), userId = U", "U")]
     public void Representative_01() { var u = Guid.NewGuid(); Assert.Equal(u, LfgRules.Representative(null, u, Guid.NewGuid())); }

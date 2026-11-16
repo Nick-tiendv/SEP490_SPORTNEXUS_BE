@@ -17,6 +17,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             ("PAYOUT", Implementations.LfgEscrowHelper.RefundStatus) => "Hoàn tiền cho người tham gia kèo",
             ("REFUND", Implementations.LfgEscrowHelper.ShareRefundStatus) => "Hoàn phần tiền sân người tham gia kèo đã góp",
             ("FREEZE", Implementations.LfgEscrowHelper.ShareReholdStatus) => "Giữ lại phần tiền sân (người tham gia kèo được hoàn)",
+            ("RELEASE", Implementations.LfgEscrowHelper.ForfeitStatus) => "Hủy suất kèo đã chốt: tiền giữ chỗ chuyển cho chủ kèo",
+            ("DEPOSIT", Implementations.LfgEscrowHelper.ForfeitStatus) => "Nhận tiền đền bù: người chơi hủy suất kèo đã chốt",
             ("DEPOSIT", "LFG_JOIN") => "Nhận tiền từ người tham gia kèo",
             ("PAYOUT", "LFG_JOIN") => "Thanh toán tham gia kèo",
             ("FREEZE", Implementations.BookingPayoutHelper.HoldStatus) => "Tạm giữ tiền đặt sân",

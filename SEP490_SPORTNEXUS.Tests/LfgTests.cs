@@ -184,15 +184,16 @@ public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
     [Fact, UT("CancelAsync", 'N', "Kèo chưa chốt, 1 người đã vào (đã trả 50.000đ)", "Host hủy kèo", "200; hoàn 50.000đ cho người chơi, hoàn tiền sân cho host", "Đã hủy kèo")]
     public async Task CancelAsync_01() { var (h, card, _) = await Card(); var p = await Joined(card); Is(await S.CancelAsync(h.Id, card, new() { Reason = "Thời tiết xấu" }), 200, "Đã hủy kèo"); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id)); Assert.Equal(1_000_000m, (await WalletOf(h.Id))[0]); }
 
-    [Fact, UT("CancelAsync", 'A', "Còn dưới 24 giờ trước giờ chơi", "Host hủy trực tiếp", "400", "Chỉ tự hủy kèo được tới ... (trước giờ chơi 24 giờ). Muốn hủy, hãy gửi yêu cầu hủy để mọi người bỏ phiếu")]
-    public async Task CancelAsync_02() { var (h, card, sl) = await Card(); await Move(sl.Id, 20, 21); Is(await S.CancelAsync(h.Id, card, null), 400, "trước giờ chơi 24 giờ"); }
+    [Fact, UT("CancelAsync", 'A', "Kèo đã chốt, còn 20 giờ trước giờ chơi", "Host hủy trực tiếp", "400", "Kèo đã chốt từ ... (trước giờ chơi 48 giờ), không thể tự hủy. Muốn hủy, hãy gửi yêu cầu hủy để mọi người trong kèo đồng ý")]
+    public async Task CancelAsync_02() { var (h, card, sl) = await Card(); await Move(sl.Id, 20, 21); Is(await S.CancelAsync(h.Id, card, null), 400, "trước giờ chơi 48 giờ"); }
 
-    [Fact, UT("CancelAsync", 'N', "Kèo đã chốt (còn 30 giờ), 1 người đã vào", "Host hủy trực tiếp", "200; không cần bỏ phiếu, hoàn 100% cho người chơi và tiền sân cho host", "Đã hủy kèo")]
-    public async Task CancelAsync_lockedOver24h()
+    [Fact, UT("CancelAsync", 'B', "Kèo đã chốt (còn 30 giờ, giữa 48 giờ và 24 giờ), 1 người đã vào", "Host hủy trực tiếp", "400; không hoàn tiền cho ai, kèo vẫn diễn ra", "Kèo đã chốt từ ... (trước giờ chơi 48 giờ), không thể tự hủy.")]
+    public async Task CancelAsync_locked30h()
     {
         var (h, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, 30, 31);
-        Is(await S.CancelAsync(h.Id, card, new() { Reason = "Bận việc đột xuất" }), 200, "Đã hủy kèo");
-        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id)); Assert.Equal(1_000_000m, (await WalletOf(h.Id))[0]);
+        Is(await S.CancelAsync(h.Id, card, new() { Reason = "Bận việc đột xuất" }), 400, "đã chốt");
+        Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(p.Id)); Assert.Equal(new[] { 850_000m, 150_000m }, await WalletOf(h.Id));
+        Assert.NotEqual(LfgCardStatus.CANCELLED, await CardStatus(card));
     }
 
     [Fact, UT("CancelAsync", 'A', "Kèo của người khác", "Hủy kèo", "403", "Chỉ chủ kèo mới có quyền hủy kèo.")]
@@ -350,18 +351,38 @@ public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
     [Fact, UT("LeaveAsync", 'N', "Kèo cần duyệt, yêu cầu đang PENDING", "Rút yêu cầu", "200", "Đã hủy yêu cầu tham gia kèo.")]
     public async Task LeaveAsync_02() { var (_, card, _) = await Card(approval: true); var p = await Joined(card); Is(await S.LeaveAsync(p.Id, card), 200, "Đã hủy yêu cầu"); }
 
-    [Fact, UT("LeaveAsync", 'N', "Kèo đã chốt (còn 30 giờ)", "Rời kèo, reason hợp lệ", "200; không hoàn tiền; 50.000đ thành phần góp tiền sân của người rời, host được hoàn 50.000đ", "Đã hủy suất. Kèo đã chốt nên tiền không được hoàn.")]
+    [Fact, UT("LeaveAsync", 'N', "Kèo đã chốt (còn 30 giờ, giữa 48 giờ và 24 giờ)", "Rời kèo, reason hợp lệ", "200; không hoàn tiền; 50.000đ tạm giữ của người rời chuyển thẳng vào số dư host (đền bù), không gắn vào đơn sân; trừ 10 điểm Fair Play", "Đã hủy suất. Kèo đã chốt (trong vòng 48 giờ trước giờ chơi) nên tiền không được hoàn; 50.000đ đã chuyển cho chủ kèo để đền bù.")]
     public async Task LeaveAsync_03()
     {
         var (h, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, 30, 31);
-        Is(await S.LeaveAsync(p.Id, card, "Ốm"), 200, "không được hoàn");
-        Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(p.Id));
-        Assert.Equal(new[] { 900_000m, 100_000m }, await WalletOf(h.Id));
-        Assert.Equal(50_000m, await BookingShare(card, p.Id));
+        Is(await S.LeaveAsync(p.Id, card, "Ốm"), 200, "đền bù");
+        Assert.Equal(new[] { 450_000m, 0m }, await WalletOf(p.Id));
+        Assert.Equal(new[] { 900_000m, 150_000m }, await WalletOf(h.Id));
+        Assert.Equal(0m, await BookingShare(card, p.Id));
+        await using var db = Db();
+        Assert.Equal(90m, (await db.Accounts.FindAsync(p.Id))!.FairPlayScore);
+        Assert.True(await db.Transactions.AnyAsync(t => t.ReferenceId == card && t.Status == "LFG_FORFEIT" && t.Type == TransactionType.DEPOSIT && t.Amount == 50_000));
     }
 
-    [Fact, UT("LeaveAsync", 'B', "Kèo đã chốt, còn 10 giờ (< 24 giờ)", "Rời kèo", "200; không hoàn tiền, trừ điểm Fair Play (hủy muộn)", "Bị trừ ... điểm Fair Play vì hủy trong vòng 24 giờ trước giờ chơi.")]
-    public async Task LeaveAsync_04() { var (_, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, 10, 11); Is(await S.LeaveAsync(p.Id, card, "Ốm"), 200, "Fair Play"); }
+    [Fact, UT("LeaveAsync", 'B', "Kèo đã chốt, còn 10 giờ", "Rời kèo", "200; không hoàn tiền, host được đền bù 50.000đ, trừ điểm Fair Play", "Bị trừ ... điểm Fair Play vì hủy suất kèo đã chốt.")]
+    public async Task LeaveAsync_04()
+    {
+        var (h, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, 10, 11);
+        Is(await S.LeaveAsync(p.Id, card, "Ốm"), 200, "Fair Play");
+        Assert.Equal(new[] { 450_000m, 0m }, await WalletOf(p.Id)); Assert.Equal(900_000m, (await WalletOf(h.Id))[0]);
+    }
+
+    [Fact, UT("LeaveAsync", 'B', "Kèo cần 3 người, người A trả hộ bạn B (PAYER), kèo đã chốt (còn 30 giờ)", "B rời kèo", "200; 50.000đ (phần của B) trong tiền tạm giữ của A chuyển cho host, A vẫn giữ 50.000đ phần của mình", "Đã hủy suất ... 50.000đ đã chuyển cho chủ kèo để đền bù.")]
+    public async Task LeaveAsync_paidFriendLocked()
+    {
+        var (h, card, sl) = await Card(slots: 3); var a = await User(balance: 500_000); var b = await User(balance: 500_000);
+        Is(await S.ClaimSlotAsync(a.Id, card, new() { FriendIds = new() { b.Id }, FriendPayMode = "PAYER" }), 200); // B vào kèo luôn (được trả hộ)
+        await Move(sl.Id, 30, 31);
+        Is(await S.LeaveAsync(b.Id, card, "Bận"), 200, "đền bù");
+        Assert.Equal(new[] { 400_000m, 50_000m }, await WalletOf(a.Id));
+        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(b.Id));
+        Assert.Equal(new[] { 850_000m, 200_000m }, await WalletOf(h.Id));
+    }
 
     [Fact, UT("LeaveAsync", 'A', "Host của kèo", "Rời kèo", "400", "Chủ kèo không thể rời kèo.")]
     public async Task LeaveAsync_05() { var (h, card, _) = await Card(); Is(await S.LeaveAsync(h.Id, card, "x"), 400, "Chủ kèo"); }
@@ -385,8 +406,15 @@ public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
     [Fact, UT("CreateCancelRequestAsync", 'N', "Kèo đã chốt, có 1 thành viên", "Reason = \"Sân hỏng đèn\"", "201; yêu cầu PENDING, thông báo thành viên", "Đã gửi yêu cầu hủy")]
     public async Task CreateCancelRequestAsync_01() { var (h, card, _, _) = await Locked(); var r = await S.CreateCancelRequestAsync(h.Id, card, new() { Reason = "Sân hỏng đèn" }); Assert.True(r.StatusCode is 200 or 201, r.Message); }
 
-    [Fact, UT("CreateCancelRequestAsync", 'A', "Còn hơn 24 giờ trước giờ chơi", "Gửi yêu cầu hủy", "400", "Còn hơn 24 giờ trước giờ chơi, bạn có thể tự hủy kèo")]
+    [Fact, UT("CreateCancelRequestAsync", 'A', "Kèo chưa chốt (còn hơn 48 giờ trước giờ chơi)", "Gửi yêu cầu hủy", "400", "Kèo chưa chốt (còn hơn 48 giờ trước giờ chơi), bạn có thể tự hủy kèo")]
     public async Task CreateCancelRequestAsync_02() { var (h, card, _) = await Card(); Is(await S.CreateCancelRequestAsync(h.Id, card, new() { Reason = "Bận" }), 400, "tự hủy"); }
+
+    [Fact, UT("CreateCancelRequestAsync", 'B', "Kèo đã chốt, còn 30 giờ (giữa 48 giờ và 24 giờ), có 1 thành viên", "Gửi yêu cầu hủy", "201; yêu cầu PENDING", "Đã gửi yêu cầu hủy")]
+    public async Task CreateCancelRequestAsync_locked30h()
+    {
+        var (h, card, sl) = await Card(); await Joined(card); await Move(sl.Id, 30, 31);
+        var r = await S.CreateCancelRequestAsync(h.Id, card, new() { Reason = "Sân hỏng đèn" }); Assert.True(r.StatusCode is 200 or 201, r.Message);
+    }
 
     [Fact, UT("CreateCancelRequestAsync", 'A', "Đã có yêu cầu hủy đang bỏ phiếu", "Gửi thêm", "409", "Kèo đang có yêu cầu hủy chờ mọi người bỏ phiếu.")]
     public async Task CreateCancelRequestAsync_03() { var (h, card, _, _) = await Locked(); await S.CreateCancelRequestAsync(h.Id, card, new() { Reason = "Bận" }); Is(await S.CreateCancelRequestAsync(h.Id, card, new() { Reason = "Bận" }), 409); }

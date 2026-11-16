@@ -230,8 +230,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
         /// <summary>
         /// Hủy suất (bắt buộc lý do: chọn từ GET /cancel-reasons hoặc tự nhập), hoặc rút yêu cầu đang chờ duyệt / từ chối lời mời.
-        /// Kèo chưa chốt (trước 48 giờ): hoàn 100%, suất được mở lại. Kèo đã chốt: không hoàn tiền (tiền chuyển cho chủ kèo);
-        /// trong 24 giờ trước giờ chơi còn bị trừ 10 điểm Fair Play
+        /// Kèo chưa chốt (trước 48 giờ): hoàn 100%, suất được mở lại. Kèo đã chốt (từ 48 giờ trở xuống): không hoàn tiền,
+        /// tiền đang giữ chuyển thẳng vào số dư của chủ kèo để đền bù, bị trừ 10 điểm Fair Play
         /// </summary>
         [HttpPost("{cardId:guid}/leave")]
         [Authorize]
@@ -254,7 +254,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
         /// <summary>
         /// Chủ kèo xin hủy kèo đã chốt (trong 48 giờ trước giờ chơi) kèm lý do. Mọi người đã vào kèo bỏ phiếu trong tối đa 24 giờ
-        /// (chậm nhất 1 giờ trước giờ chơi). Tất cả đồng ý: hủy kèo (còn hơn 24 giờ thì hoàn tiền, trong 24 giờ thì không hoàn và chủ kèo bị trừ điểm).
+        /// (chậm nhất 1 giờ trước giờ chơi). Tất cả đồng ý: hủy kèo, không ai được hoàn tiền và chủ kèo bị trừ 10 điểm Fair Play.
         /// Có người không đồng ý / hết hạn: kèo vẫn diễn ra
         /// </summary>
         [HttpPost("{cardId:guid}/cancel-requests")]
