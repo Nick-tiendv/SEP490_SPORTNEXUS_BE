@@ -318,6 +318,48 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("CreateWalkInBookingAsync", 'A', "", "request = null", "400", "Dữ liệu đặt sân vãng lai không hợp lệ")]
     public async Task CreateWalkInBookingAsync_07() { var o = await Owner(); Is(await S.CreateWalkInBookingAsync(o.Id, null!), 400); }
 
+    // ---------------- RemindUnpaidSplitBookingsAsync
+    async Task SetDeadline(Guid bookingId, DateTimeOffset deadline) { await using var db = Db(); (await db.Bookings.FindAsync(bookingId))!.PaymentDeadline = deadline; await db.SaveChangesAsync(); }
+    // Các test trong lớp dùng chung DB nên job có thể nhắc cả đơn của test khác: kiểm tra theo đơn của chính test
+    async Task<int> SplitReminders(Guid hostId, Guid bookingId) { await using var db = Db(); return await db.NotificationLogs.CountAsync(x => x.UserId == hostId && x.ReferenceId == bookingId && x.Title == "Đơn chia tiền sắp bị hủy"); }
+
+    [Fact, UT("RemindUnpaidSplitBookingsAsync", 'N', "Đơn chia tiền còn 10 phút tới hạn, 1 bạn chưa góp 50.000đ", "Chạy job", "Host nhận thông báo nhắc trả bù, đơn được đánh dấu đã nhắc")]
+    public async Task RemindUnpaidSplitBookingsAsync_01()
+    {
+        var (h, _, _, b) = await Split(); var now = DateTimeOffset.UtcNow; await SetDeadline(b, now.AddMinutes(10));
+        Assert.True(await S.RemindUnpaidSplitBookingsAsync(now) >= 1);
+        await using var db = Db();
+        var n = await db.NotificationLogs.SingleAsync(x => x.UserId == h.Id && x.ReferenceId == b && x.Title == "Đơn chia tiền sắp bị hủy");
+        Assert.StartsWith("Còn 1 người chưa góp tiền. Bạn hãy bấm vào đây để trả bù khoản thiếu (50", n.Body);
+        Assert.EndsWith("đ), nếu không sân sẽ bị hủy sau 10p.", n.Body);
+        Assert.NotNull((await db.Bookings.FindAsync(b))!.SplitReminderSentAt);
+    }
+
+    [Fact, UT("RemindUnpaidSplitBookingsAsync", 'B', "Đơn đã được nhắc", "Chạy job lần 2", "Không nhắc trùng (host chỉ có 1 thông báo nhắc)")]
+    public async Task RemindUnpaidSplitBookingsAsync_02()
+    {
+        var (h, _, _, b) = await Split(); var now = DateTimeOffset.UtcNow; await SetDeadline(b, now.AddMinutes(10));
+        await S.RemindUnpaidSplitBookingsAsync(now);
+        await S.RemindUnpaidSplitBookingsAsync(now.AddMinutes(1));
+        Assert.Equal(1, await SplitReminders(h.Id, b));
+    }
+
+    [Fact, UT("RemindUnpaidSplitBookingsAsync", 'B', "Đơn chia tiền còn 25 phút tới hạn", "Chạy job", "Chưa nhắc (chưa tới mốc 15 phút)")]
+    public async Task RemindUnpaidSplitBookingsAsync_03()
+    {
+        var (h, _, _, b) = await Split(); var now = DateTimeOffset.UtcNow; await SetDeadline(b, now.AddMinutes(25));
+        await S.RemindUnpaidSplitBookingsAsync(now);
+        Assert.Equal(0, await SplitReminders(h.Id, b));
+    }
+
+    [Fact, UT("RemindUnpaidSplitBookingsAsync", 'N', "Bạn đã góp đủ, đơn PAID", "Chạy job khi còn 10 phút", "Không nhắc")]
+    public async Task RemindUnpaidSplitBookingsAsync_04()
+    {
+        var (h, fr, _, b) = await Split(); Is(await S.JoinBookingAsync(fr.Id, b), 200);
+        await S.RemindUnpaidSplitBookingsAsync(DateTimeOffset.UtcNow.AddMinutes(20));
+        Assert.Equal(0, await SplitReminders(h.Id, b));
+    }
+
     // ---------------- OwnerCancelBookingAsync
     [Fact, UT("OwnerCancelBookingAsync", 'N', "Đơn PAID tại cơ sở mình", "Reason = \"Sân hỏng\"", "200; hoàn 100% cho người chơi", "Đã hủy đơn ... hoàn tiền 100%")]
     public async Task OwnerCancelBookingAsync_01() { var (o, p, _, b) = await Paid(); Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { Reason = "Sân hỏng" }), 200); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id)); }

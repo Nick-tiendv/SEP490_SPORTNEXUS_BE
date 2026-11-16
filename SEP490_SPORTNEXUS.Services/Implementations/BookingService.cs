@@ -481,6 +481,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>Hạn để mọi người trả đủ phần của mình khi chia tiền</summary>
         private static readonly TimeSpan SplitPaymentWindow = TimeSpan.FromMinutes(30);
+        /// <summary>Nhắc người đặt trả bù khi đơn chia tiền còn chừng này thời gian trước khi tự hủy</summary>
+        internal static readonly TimeSpan SplitReminderBefore = TimeSpan.FromMinutes(15);
 
         /// <summary>Đơn chia tiền đã đủ người trả: xác nhận đơn và ca sân</summary>
         private static bool ConfirmIfFullyPaid(Booking booking)
@@ -609,6 +611,39 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 _logger.LogError(ex, "Pay remaining for booking {BookingId} failed", bookingId);
                 return new ApiResponse<object?> { StatusCode = 500, Message = "Thanh toán thất bại, vui lòng thử lại sau", Data = null };
             }
+        }
+
+        /// <summary>
+        /// Đơn chia tiền còn &lt;= 15 phút trước khi tự hủy mà vẫn có người chưa góp: nhắc người đặt trả bù (thông báo trong app,
+        /// SignalR + push). Mỗi đơn chỉ nhắc 1 lần. Trả về số đơn đã nhắc
+        /// </summary>
+        public async Task<int> RemindUnpaidSplitBookingsAsync(DateTimeOffset now)
+        {
+            var due = await _context.Bookings.AsNoTracking()
+                .Where(b => !b.IsDeleted && b.Status == BookingStatus.PENDING && b.SplitReminderSentAt == null
+                    && b.PaymentDeadline != null && b.PaymentDeadline > now && b.PaymentDeadline <= now + SplitReminderBefore)
+                .Select(b => new
+                {
+                    b.Id, b.HostId, Deadline = b.PaymentDeadline!.Value,
+                    Unpaid = b.Participants.Where(p => !p.IsDeleted && p.PaymentStatus == PaymentStatus.PENDING).Select(p => p.AmountContributed).ToList()
+                })
+                .Take(200).ToListAsync();
+
+            int reminded = 0;
+            foreach (var b in due)
+            {
+                if (b.Unpaid.Count == 0) continue;
+                // Đánh dấu trước khi gửi: worker chạy song song không nhắc 2 lần
+                int claimed = await _context.Bookings.Where(x => x.Id == b.Id && x.SplitReminderSentAt == null)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.SplitReminderSentAt, now));
+                if (claimed == 0) continue;
+
+                int minutesLeft = Math.Max(1, (int)Math.Ceiling((b.Deadline - now).TotalMinutes));
+                await NotifyBookingAsync(b.HostId, "Đơn chia tiền sắp bị hủy",
+                    $"Còn {b.Unpaid.Count} người chưa góp tiền. Bạn hãy bấm vào đây để trả bù khoản thiếu ({b.Unpaid.Sum():N0}đ), nếu không sân sẽ bị hủy sau {minutesLeft}p.", b.Id);
+                reminded++;
+            }
+            return reminded;
         }
 
         /// <summary>Đơn chia tiền quá hạn mà chưa đủ người trả: hủy đơn, hoàn tiền người đã trả, mở lại ca</summary>

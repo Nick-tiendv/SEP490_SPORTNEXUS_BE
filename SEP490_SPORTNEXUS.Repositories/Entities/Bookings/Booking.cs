@@ -41,6 +41,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
         /// </summary>
         public DateTimeOffset? PaymentDeadline { get; set; }
 
+        /// <summary>Đã nhắc người đặt trả bù phần còn thiếu trước khi đơn chia tiền tự hủy (tránh nhắc trùng)</summary>
+        public DateTimeOffset? SplitReminderSentAt { get; set; }
+
         /// <summary>
         /// Thời điểm tiền đơn rời khỏi tiền tạm giữ của người chơi (chuyển cho chủ sân khi chơi xong, hoặc hoàn / chuyển phí hủy khi hủy đơn)
         /// </summary>
