@@ -95,7 +95,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var courtSlots = slots.GroupBy(s => s.CourtId).ToDictionary(g => g.Key, g => (Sellable: g.Count(), Booked: g.Count(x => x.Status == CourtSlotStatus.Booked)));
             var courts = await _context.Courts.AsNoTracking()
                 .Where(c => facilityIds.Contains(c.FacilityId) && !c.IsDeleted)
-                .Select(c => new { c.Id, c.Name, FacilityName = c.Facility.Name })
+                .Select(c => new { c.Id, c.Name, FacilityName = c.Facility.Name, SportName = c.Category.Name })
                 .ToListAsync();
 
             var data = new OwnerDashboardResponse
@@ -146,7 +146,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         CourtId = c.Id,
                         CourtName = c.Name,
                         FacilityName = c.FacilityName,
+                        SportName = c.SportName,
                         Bookings = ofCourt.Count(b => b.Status != BookingStatus.CANCELLED),
+                        CancelledBookings = ofCourt.Count(b => b.Status == BookingStatus.CANCELLED),
+                        UpcomingBookings = ofCourt.Count(b => b.Status != BookingStatus.CANCELLED && b.StartTime > now),
                         Revenue = ofCourt.Sum(b => RevenueOf(b.Status, b.TotalAmount, b.Penalty)),
                         SellableSlots = sellable,
                         BookedSlots = booked,

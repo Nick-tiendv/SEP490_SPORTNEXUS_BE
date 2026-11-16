@@ -103,10 +103,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal BookingGrossValue { get; set; }
         public decimal BookingRefunds { get; set; }
         public decimal OwnerBookingEarnings { get; set; }
-        /// <summary>Doanh thu nền tảng = hoa hồng đơn đặt sân + tiền bán gói đẩy tin</summary>
+        /// <summary>Doanh thu nền tảng = hoa hồng đơn đặt sân + tiền bán gói đẩy tin + tiền phạt chủ sân hủy đơn</summary>
         public decimal PlatformRevenue { get; set; }
         public decimal BookingCommissionRevenue { get; set; }
         public decimal PromotionRevenue { get; set; }
+        /// <summary>Tiền phạt chủ sân hủy đơn của khách (10% giá trị đơn, dưới 48 giờ trước giờ chơi 20%)</summary>
+        public decimal OwnerCancelPenaltyRevenue { get; set; }
         public decimal CurrentBookingFeePercent { get; set; }
         /// <summary>Tiền đã chuyển khoản cho người rút trong kỳ</summary>
         public decimal WithdrawalsCompleted { get; set; }

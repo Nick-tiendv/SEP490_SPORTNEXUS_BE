@@ -99,6 +99,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Thống kê từng sân con của cơ sở trong kỳ (from / to: yyyy-MM-dd giờ Việt Nam, mặc định 30 ngày gần nhất, tối đa 366 ngày):
+        /// mỗi sân con có môn, số đơn (không hủy / đã hủy / sắp tới), doanh thu (đơn đã thanh toán / check-in + phí hủy giữ lại),
+        /// số ca mở bán / đã đặt, tỷ lệ lấp đầy. Cùng cách tính với dashboard chủ sân
+        /// </summary>
+        [HttpGet("{facilityId:guid}/courts/statistics")]
+        public async Task<IActionResult> GetCourtStatistics(Guid facilityId, [FromQuery] DateTime? from, [FromQuery] DateTime? to)
+        {
+            var res = await _service.GetCourtStatisticsAsync(facilityId, from, to);
+            return StatusCode(res.StatusCode, res);
+        }
+
         private bool TryGetAdminId(out Guid adminId) =>
             Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out adminId);
     }

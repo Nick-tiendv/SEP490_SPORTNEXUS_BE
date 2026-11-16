@@ -155,35 +155,29 @@ public class AccountRulesTests(DbFixture fx) : TestBase(fx)
 
 public class FairPlayRulesTests(DbFixture fx) : TestBase(fx)
 {
-    [Fact, UT("RatingDelta", 'N', "", "average = 1.0", "-5")]
-    public void RatingDelta_01() { Assert.Equal(-5m, FairPlayRules.RatingDelta(1.0)); }
+    [Fact, UT("VoteDelta", 'N', "", "score = 1", "-3")]
+    public void VoteDelta_01() { Assert.Equal(-3m, FairPlayRules.VoteDelta(1)); }
 
-    [Fact, UT("RatingDelta", 'N', "", "average = 2.0", "-2")]
-    public void RatingDelta_02() { Assert.Equal(-2m, FairPlayRules.RatingDelta(2.0)); }
+    [Fact, UT("VoteDelta", 'N', "", "score = 2", "-1")]
+    public void VoteDelta_02() { Assert.Equal(-1m, FairPlayRules.VoteDelta(2)); }
 
-    [Fact, UT("RatingDelta", 'N', "", "average = 3.0", "0")]
-    public void RatingDelta_03() { Assert.Equal(0m, FairPlayRules.RatingDelta(3.0)); }
+    [Fact, UT("VoteDelta", 'N', "", "score = 3", "0")]
+    public void VoteDelta_03() { Assert.Equal(0m, FairPlayRules.VoteDelta(3)); }
 
-    [Fact, UT("RatingDelta", 'N', "", "average = 4.2", "3")]
-    public void RatingDelta_04() { Assert.Equal(3m, FairPlayRules.RatingDelta(4.2)); }
+    [Fact, UT("VoteDelta", 'N', "", "score = 4", "+1")]
+    public void VoteDelta_04() { Assert.Equal(1m, FairPlayRules.VoteDelta(4)); }
 
-    [Fact, UT("RatingDelta", 'N', "", "average = 5.0", "5")]
-    public void RatingDelta_05() { Assert.Equal(5m, FairPlayRules.RatingDelta(5.0)); }
+    [Fact, UT("VoteDelta", 'N', "", "score = 5", "+2")]
+    public void VoteDelta_05() { Assert.Equal(2m, FairPlayRules.VoteDelta(5)); }
 
-    [Fact, UT("RatingDelta", 'B', "", "average = 1.5", "-2")]
-    public void RatingDelta_06() { Assert.Equal(-2m, FairPlayRules.RatingDelta(1.5)); }
+    [Fact, UT("VoteWeight", 'B', "", "Người đánh giá đã chơi 4 trận", "1/3 (tài khoản mới)")]
+    public void VoteWeight_01() { Assert.Equal(1m / 3m, FairPlayRules.VoteWeight(4)); }
 
-    [Fact, UT("RatingDelta", 'B', "", "average = 2.5", "0")]
-    public void RatingDelta_07() { Assert.Equal(0m, FairPlayRules.RatingDelta(2.5)); }
+    [Fact, UT("VoteWeight", 'B', "", "Người đánh giá đã chơi 5 trận", "1 (tài khoản lâu năm)")]
+    public void VoteWeight_02() { Assert.Equal(1m, FairPlayRules.VoteWeight(5)); }
 
-    [Fact, UT("RatingDelta", 'B', "", "average = 4.0", "0")]
-    public void RatingDelta_08() { Assert.Equal(0m, FairPlayRules.RatingDelta(4.0)); }
-
-    [Fact, UT("RatingDelta", 'B', "", "average = 4.5", "5")]
-    public void RatingDelta_09() { Assert.Equal(5m, FairPlayRules.RatingDelta(4.5)); }
-
-    [Fact, UT("RatingDelta", 'A', "", "average = 0", "-5")]
-    public void RatingDelta_10() { Assert.Equal(-5m, FairPlayRules.RatingDelta(0)); }
+    [Fact, UT("VoteWeight", 'N', "", "Người đánh giá chưa chơi trận nào", "1/3")]
+    public void VoteWeight_03() { Assert.Equal(1m / 3m, FairPlayRules.VoteWeight(0)); }
 
     [Fact, UT("ApplyAsync", 'N', "Người chơi điểm 80", "delta = -10, source = CANCEL", "-10; điểm 70, ghi 1 dòng lịch sử")]
     public async Task ApplyAsync_01() { var u = await User(fairPlay: 80); await using var db = Db(); Assert.Equal(-10m, await FairPlayRules.ApplyAsync(db, u.Id, -10, FairPlayRules.SourceCancel, "Hủy muộn")); await db.SaveChangesAsync(); Assert.Equal(70m, (await db.Accounts.FindAsync(u.Id))!.FairPlayScore); Assert.Equal(1, await db.FairPlayAdjustments.CountAsync(x => x.UserId == u.Id)); }
@@ -230,20 +224,14 @@ public class LfgRulesTests
     [Fact, UT("IsLocked", 'N', "Giờ chơi 18:00 10/11", "now = 10 giờ trước", "true")]
     public void IsLocked_02() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.True(LfgRules.IsLocked(start, start.AddHours(-10))); }
 
+    [Fact, UT("IsLocked", 'N', "Giờ chơi 18:00 10/11", "now = 30 giờ trước (giữa 48 giờ và 24 giờ)", "true")]
+    public void IsLocked_05() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.True(LfgRules.IsLocked(start, start.AddHours(-30))); }
+
     [Fact, UT("IsLocked", 'B', "Giờ chơi 18:00 10/11", "now = đúng 48 giờ trước", "true")]
     public void IsLocked_03() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.True(LfgRules.IsLocked(start, start.AddHours(-48))); }
 
     [Fact, UT("IsLocked", 'B', "Giờ chơi 18:00 10/11", "now = 48 giờ 1 giây trước", "false")]
     public void IsLocked_04() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.False(LfgRules.IsLocked(start, start.AddHours(-48).AddSeconds(-1))); }
-
-    [Fact, UT("IsLateCancel", 'N', "Giờ chơi 18:00 10/11", "now = 30 giờ trước", "false")]
-    public void IsLateCancel_01() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.False(LfgRules.IsLateCancel(start, start.AddHours(-30))); }
-
-    [Fact, UT("IsLateCancel", 'N', "Giờ chơi 18:00 10/11", "now = 2 giờ trước", "true")]
-    public void IsLateCancel_02() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.True(LfgRules.IsLateCancel(start, start.AddHours(-2))); }
-
-    [Fact, UT("IsLateCancel", 'B', "Giờ chơi 18:00 10/11", "now = đúng 24 giờ trước", "true")]
-    public void IsLateCancel_03() { var start = new DateTimeOffset(2026, 11, 10, 18, 0, 0, TimeSpan.Zero); Assert.True(LfgRules.IsLateCancel(start, start.AddHours(-24))); }
 
     [Fact, UT("Representative", 'N', "", "sideSize = null (kèo thường), userId = U", "U")]
     public void Representative_01() { var u = Guid.NewGuid(); Assert.Equal(u, LfgRules.Representative(null, u, Guid.NewGuid())); }

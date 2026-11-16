@@ -22,9 +22,15 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         [ForeignKey(nameof(BookingId))]
         public Booking Booking { get; set; } = null!;
 
+        /// <summary>Kèo đội (Team vs Team): đội của chủ kèo. null = kèo thường (ghép lẻ / đối kháng lẻ)</summary>
         public Guid? TeamId { get; set; }
         [ForeignKey(nameof(TeamId))]
         public Team? Team { get; set; }
+
+        /// <summary>Kèo đội: đội thách đấu đã nhận kèo (null = chưa có đội nhận)</summary>
+        public Guid? ChallengerTeamId { get; set; }
+        [ForeignKey(nameof(ChallengerTeamId))]
+        public Team? ChallengerTeam { get; set; }
 
         [MaxLength(100)]
         public string? SkillLevelTag { get; set; }

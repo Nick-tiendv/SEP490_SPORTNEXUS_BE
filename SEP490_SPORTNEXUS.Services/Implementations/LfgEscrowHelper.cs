@@ -16,6 +16,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// Tạm giữ tiền LFG (escrow) bằng Wallet.FrozenBalance:
     /// - Vào kèo: Balance người chơi -> FrozenBalance người chơi (HELD), chủ kèo chưa nhận gì.
     /// - Rời / bị loại / kèo bị hủy: FrozenBalance -> Balance người chơi (REFUNDED), không phụ thuộc ví chủ kèo.
+    /// - Rời kèo đã chốt (bùng kèo): FrozenBalance người chơi -> Balance chủ kèo ngay lập tức để đền bù (ForfeitToHostAsync).
     /// - Check-in hoặc quá giờ chơi (RELEASED): tiền người chơi KHÔNG chuyển cho chủ kèo. Phần đó gắn vào đơn sân của kèo
     ///   thành 1 dòng góp tiền của chính người chơi (vẫn nằm trong FrozenBalance của họ), chủ kèo được hoàn đúng số đó
     ///   từ phần tiền sân đã trả trước. Hết ca + hạn khiếu nại, đơn sân chuyển toàn bộ cho chủ sân: không có tiền đi giữa người chơi.
@@ -30,6 +31,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Chủ kèo được hoàn phần tiền sân mà người chơi đã góp thay (REFUND), hoặc bị giữ lại khi đảo ngược (FREEZE)</summary>
         internal const string ShareRefundStatus = "LFG_SHARE_REFUND";
         internal const string ShareReholdStatus = "LFG_SHARE_REHOLD";
+        /// <summary>Người chơi hủy suất kèo đã chốt: tiền đang giữ chuyển cho chủ kèo để đền bù</summary>
+        internal const string ForfeitStatus = "LFG_FORFEIT";
 
         internal record RefundResult(decimal Amount, decimal ChargedFromHost);
 
@@ -215,6 +218,40 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             participant.PaymentStatus = PaymentStatus.RELEASED;
             participant.SettledAt = DateTimeOffset.UtcNow;
             return true;
+        }
+
+        /// <summary>
+        /// Người chơi hủy suất kèo đã chốt (bùng kèo): chuyển thẳng "amount" đang giữ trong FrozenBalance của người trả tiền
+        /// (chính người rời, hoặc người đã trả hộ họ) vào Balance của chủ kèo để đền bù. Không qua đơn sân: tiền sân chủ kèo đã trả
+        /// vẫn nguyên trong đơn. Giảm AmountPaid tương ứng; hết tiền giữ thì suất thành RELEASED.
+        /// Trả về số tiền đã chuyển (0 nếu suất không còn ở trạng thái HELD, vd đã check-in).
+        /// </summary>
+        internal static async Task<decimal> ForfeitToHostAsync(ApplicationDbContext context, IWalletRepository walletRepo, ILogger logger,
+            LfgParticipant payer, LfgCard card, decimal amount)
+        {
+            if (payer.PaymentStatus != PaymentStatus.HELD || !payer.UserId.HasValue) return 0;
+            amount = Math.Min(amount, payer.AmountPaid);
+
+            if (amount > 0)
+            {
+                var wallets = await walletRepo.GetOrCreateWalletsForUpdateAsync(new[] { payer.UserId.Value, card.HostId });
+                var payerWallet = wallets[payer.UserId.Value];
+                var hostWallet = wallets[card.HostId];
+                if (payerWallet.FrozenBalance < amount)
+                    logger.LogError("Frozen balance of wallet {WalletId} ({Frozen}) is less than forfeited LFG amount {Amount} for card {CardId}", payerWallet.Id, payerWallet.FrozenBalance, amount, card.Id);
+                payerWallet.FrozenBalance = Math.Max(0, payerWallet.FrozenBalance - amount);
+                hostWallet.Balance += amount;
+                context.Transactions.Add(new Transaction { Id = Guid.NewGuid(), WalletId = payerWallet.Id, Type = TransactionType.RELEASE, Amount = amount, Status = ForfeitStatus, ReferenceId = card.Id });
+                context.Transactions.Add(new Transaction { Id = Guid.NewGuid(), WalletId = hostWallet.Id, Type = TransactionType.DEPOSIT, Amount = amount, Status = ForfeitStatus, ReferenceId = card.Id });
+                payer.AmountPaid -= amount;
+            }
+
+            if (payer.AmountPaid <= 0)
+            {
+                payer.PaymentStatus = PaymentStatus.RELEASED;
+                payer.SettledAt = DateTimeOffset.UtcNow;
+            }
+            return amount;
         }
 
         /// <summary>

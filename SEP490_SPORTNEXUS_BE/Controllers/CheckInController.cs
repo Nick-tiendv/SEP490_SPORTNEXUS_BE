@@ -1,8 +1,11 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 
@@ -44,6 +47,10 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         private readonly IFacilityReviewService _reviewService;
         public ReviewController(ICheckInService service, IFacilityReviewService reviewService) { _service = service; _reviewService = reviewService; }
 
+        /// <summary>
+        /// Đánh giá thái độ (Fair Play) người cùng trận. Đánh giá 1-2 sao bắt buộc reasonId (GET /fair-play/reasons); reasonId = 4 (Khác) bắt buộc comment.
+        /// Điểm được cộng / trừ khi hết hạn đánh giá của trận
+        /// </summary>
         [HttpPost("fair-play")]
         [Authorize]
         public async Task<IActionResult> RateFairPlay([FromBody] RateFairPlayDto dto)
@@ -51,9 +58,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
 
-            var res = await _service.RateFairPlayAsync(userId, dto.RevieweeId, dto.ContextId, dto.Score, dto.Comment);
+            var res = await _service.RateFairPlayAsync(userId, dto.RevieweeId, dto.ContextId, dto.Score, dto.Comment, dto.ReasonId);
             return StatusCode(res.StatusCode, res);
         }
+
+        /// <summary>Danh sách lý do cho đánh giá Fair Play 1-2 sao (id + tên)</summary>
+        [HttpGet("fair-play/reasons")]
+        [AllowAnonymous]
+        public IActionResult GetFairPlayReasons() => Ok(new ApiResponse<object>
+        {
+            StatusCode = 200, Message = "Success",
+            Data = FairPlayRules.ReviewReasons.Select(r => new { id = r.Key, name = r.Value }).ToList()
+        });
 
         /// <summary>
         /// [Giữ để tương thích] Tạo đánh giá sân. Nên dùng POST /api/v1/facility-reviews
@@ -70,6 +86,6 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
     }
 
-    public class RateFairPlayDto { public Guid RevieweeId { get; set; } public Guid ContextId { get; set; } public int Score { get; set; } public string? Comment { get; set; } }
+    public class RateFairPlayDto { public Guid RevieweeId { get; set; } public Guid ContextId { get; set; } public int Score { get; set; } public string? Comment { get; set; } /** Bắt buộc khi Score 1-2: 1 Bỏ về giữa chừng, 2 Chửi thề, 3 Cố ý phạm lỗi, 4 Khác */ public int? ReasonId { get; set; } }
     public class RateFacilityDto { public Guid FacilityId { get; set; } public int Rating { get; set; } public string? Comment { get; set; } }
 }

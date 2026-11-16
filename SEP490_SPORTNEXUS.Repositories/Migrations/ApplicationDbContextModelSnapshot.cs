@@ -136,6 +136,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<DateTimeOffset?>("SettledAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("SplitReminderSentAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -852,6 +855,42 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.ToTable("Transactions");
                 });
 
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances.Voucher", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("DiscountPercent")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("ExpiredDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("SourceBookingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Status", "ExpiredDate");
+
+                    b.ToTable("Vouchers");
+                });
+
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances.Wallet", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1026,6 +1065,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Property<DateTimeOffset?>("OnboardingCompletedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("OwnerCancelCount")
+                        .HasColumnType("integer");
 
                     b.Property<string>("PasswordHash")
                         .IsRequired()
@@ -1841,6 +1883,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<bool>("IsHidden")
                         .HasColumnType("boolean");
 
+                    b.Property<int?>("ReasonId")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("RevieweeId")
                         .HasColumnType("uuid");
 
@@ -1953,6 +1998,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<DateTimeOffset?>("CancelledAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("ChallengerTeamId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1996,6 +2044,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("BookingId");
+
+                    b.HasIndex("ChallengerTeamId");
 
                     b.HasIndex("HostId");
 
@@ -2356,6 +2406,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<string>("OwnerResponse")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
+
+                    b.Property<decimal?>("PendingFairPlayDelta")
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<string>("Reason")
                         .IsRequired()
@@ -3426,6 +3479,17 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Navigation("Wallet");
                 });
 
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances.Voucher", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances.Wallet", b =>
                 {
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account", "User")
@@ -3704,6 +3768,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Team", "ChallengerTeam")
+                        .WithMany()
+                        .HasForeignKey("ChallengerTeamId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account", "Host")
                         .WithMany()
                         .HasForeignKey("HostId")
@@ -3712,9 +3781,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Team", "Team")
                         .WithMany()
-                        .HasForeignKey("TeamId");
+                        .HasForeignKey("TeamId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Booking");
+
+                    b.Navigation("ChallengerTeam");
 
                     b.Navigation("Host");
 

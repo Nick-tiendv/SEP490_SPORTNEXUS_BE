@@ -269,6 +269,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 ContextId = r.ContextId,
                 Score = r.Score,
                 Comment = r.Comment,
+                ReasonId = r.ReasonId,
                 IsHidden = r.IsHidden,
                 HiddenReason = r.HiddenReason,
                 CreatedAt = r.CreatedAt

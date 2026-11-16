@@ -39,6 +39,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
 
         public bool IsActive { get; set; } = true;
 
+        /// <summary>Số lần chủ sân chủ động hủy đơn đặt sân của khách (tăng 1 mỗi lần, dùng để theo dõi / xử phạt chủ sân)</summary>
+        public int OwnerCancelCount { get; set; } = 0;
+
         /// <summary>Admin cấm nhận suất Flash Claim (LFG); hết hạn khi tới ClaimBannedUntil (null = cấm vô thời hạn)</summary>
         public bool IsClaimBanned { get; set; } = false;
         [MaxLength(500)]

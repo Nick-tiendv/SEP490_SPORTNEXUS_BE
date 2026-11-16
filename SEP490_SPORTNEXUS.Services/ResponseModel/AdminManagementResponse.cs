@@ -31,6 +31,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid ContextId { get; set; }
         public int Score { get; set; }
         public string? Comment { get; set; }
+        /// <summary>Lý do của đánh giá 1-2 sao</summary>
+        public int? ReasonId { get; set; }
         public bool IsHidden { get; set; }
         public string? HiddenReason { get; set; }
         public DateTimeOffset CreatedAt { get; set; }

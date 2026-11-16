@@ -75,6 +75,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Mã giảm giá trong ví của tôi (mới nhất trước), vd mã đền bù khi chủ sân hủy đơn. status: ACTIVE | USED | EXPIRED (bỏ trống = tất cả);
+        /// mã ACTIVE đã quá hạn trả về EXPIRED
+        /// </summary>
+        [HttpGet("vouchers")]
+        public async Task<IActionResult> GetMyVouchers([FromQuery] string? status)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
+            var res = await _service.GetMyVouchersAsync(userId, status);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Chi tiết 1 giao dịch trong ví của tôi</summary>
         [HttpGet("transactions/{transactionId:guid}")]
         public async Task<IActionResult> GetMyTransaction(Guid transactionId)

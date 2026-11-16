@@ -336,9 +336,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        public async Task<ApiResponse<object?>> RateFairPlayAsync(Guid reviewerId, Guid revieweeId, Guid contextId, int score, string comment)
+        public async Task<ApiResponse<object?>> RateFairPlayAsync(Guid reviewerId, Guid revieweeId, Guid contextId, int score, string comment, int? reasonId = null)
         {
             if (score < 1 || score > 5) return new ApiResponse<object?> { StatusCode = 400, Message = "Điểm đánh giá phải từ 1 đến 5." };
+            // Chống bạo lực mạng: đánh giá thấp phải nêu lý do cụ thể
+            if (score <= 2)
+            {
+                if (reasonId == null || !FairPlayRules.ReviewReasons.ContainsKey(reasonId.Value))
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Đánh giá 1-2 sao bắt buộc chọn lý do (reasonId): {string.Join(", ", FairPlayRules.ReviewReasons.Select(r => $"{r.Key}-{r.Value}"))}." };
+                if (reasonId == FairPlayRules.OtherReasonId && string.IsNullOrWhiteSpace(comment))
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Chọn lý do \"Khác\" thì cần ghi rõ nhận xét." };
+            }
+            else reasonId = null;
             if (reviewerId == revieweeId) return new ApiResponse<object?> { StatusCode = 400, Message = "Không thể tự đánh giá bản thân." };
             if (await _context.FairPlayRatings.AnyAsync(r => r.ReviewerId == reviewerId && r.RevieweeId == revieweeId && r.ContextId == contextId && !r.IsDeleted))
                 return new ApiResponse<object?> { StatusCode = 409, Message = "Bạn đã đánh giá người chơi này trong trận này rồi." };
@@ -361,7 +370,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context.FairPlayRatings.Add(new FairPlayRating
             {
                 Id = Guid.NewGuid(), ReviewerId = reviewerId, RevieweeId = revieweeId, ContextId = contextId, Score = score,
-                Comment = comment.Length == 0 ? null : comment
+                Comment = comment.Length == 0 ? null : comment, ReasonId = reasonId
             });
             await _context.SaveChangesAsync();
             // Điểm Fair Play được cộng / trừ một lần cho cả trận khi hết hạn đánh giá (theo trung bình số sao nhận được)

@@ -44,6 +44,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
         /// <summary>[Bỏ qua] Kèo luôn là Flash Claim (ai nhận trước được suất). Giữ trường để tương thích FE cũ</summary>
         public bool RequireApproval { get; set; } = false;
+
+        /// <summary>
+        /// Kèo đội (Team vs Team): đội của chủ kèo (chủ kèo phải là đội trưởng). Bắt buộc sideSize đúng thể thức môn / sân và đội có
+        /// đúng sideSize thành viên đang hoạt động; bỏ qua slotsNeeded / friendIds. Kèo chờ 1 đội khác nhận (POST /{id}/claim với challengerTeamId)
+        /// </summary>
+        public Guid? HostTeamId { get; set; }
     }
 
     public class UpdateLfgRequest
@@ -73,22 +79,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     {
         [MaxLength(500, ErrorMessage = "Lý do tối đa 500 ký tự.")]
         public string? Reason { get; set; }
-    }
-
-    /// <summary>Chủ kèo xin hủy kèo đã chốt</summary>
-    public class CreateLfgCancelRequest
-    {
-        [Required(ErrorMessage = "Vui lòng chọn hoặc nhập lý do hủy.")]
-        [MaxLength(500, ErrorMessage = "Lý do tối đa 500 ký tự.")]
-        public string Reason { get; set; } = null!;
-    }
-
-    public class LfgCancelVoteRequest
-    {
-        /// <summary>true = đồng ý hủy kèo, false = không đồng ý (kèo vẫn diễn ra)</summary>
-        public bool Approve { get; set; }
-        [MaxLength(500, ErrorMessage = "Ghi chú tối đa 500 ký tự.")]
-        public string? Note { get; set; }
     }
 
     public class AdminLfgFilterRequest
@@ -159,5 +149,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
         /// <summary>Kèo đối kháng: chọn phe A (cùng phe chủ kèo) hoặc B (đối thủ). Bỏ trống = phe còn nhiều chỗ hơn</summary>
         public string? Side { get; set; }
+
+        /// <summary>
+        /// Kèo đội: đội nhận kèo (người gọi phải là đội trưởng). Hệ thống giữ tiền đồng loạt mọi thành viên đang hoạt động của cả 2 đội
+        /// (trừ chủ kèo); ai thiếu tiền thì không giữ tiền của ai. Bỏ qua friendIds / side
+        /// </summary>
+        public Guid? ChallengerTeamId { get; set; }
     }
 }

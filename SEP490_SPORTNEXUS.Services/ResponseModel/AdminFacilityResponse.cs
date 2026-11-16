@@ -48,6 +48,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public AdminFacilityStatsDto Stats { get; set; } = new();
     }
 
+    /// <summary>Thống kê từng sân con của 1 cơ sở trong kỳ (cùng cách tính với dashboard chủ sân)</summary>
+    public class AdminCourtStatisticsResponse
+    {
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        /// <summary>Tổng cả cơ sở trong kỳ: số đơn (kể cả đã hủy), đơn hủy, doanh thu</summary>
+        public int TotalBookings { get; set; }
+        public int CancelledBookings { get; set; }
+        public decimal TotalRevenue { get; set; }
+        public double OccupancyRate { get; set; }
+        /// <summary>Từng sân con (chưa xóa), sắp theo doanh thu giảm dần</summary>
+        public List<DashboardCourtItem> Courts { get; set; } = new();
+    }
+
     public class AdminFacilityStatsDto
     {
         public int TotalBookings { get; set; }

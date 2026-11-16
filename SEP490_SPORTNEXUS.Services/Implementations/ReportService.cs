@@ -1433,6 +1433,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     report.RefundedAmount = 0m;
                 }
 
+                // Ticket nghi review bombing (hệ thống tự tạo): RESOLVE_NO_REFUND = đánh giá hợp lệ, trừ điểm đang treo; REJECT = bỏ, không trừ
+                bool fairPlayHold = report.PendingFairPlayDelta.HasValue && report.TargetUserId.HasValue;
+                decimal appliedHeldFairPlay = 0m;
+                if (fairPlayHold && decision == "RESOLVE_NO_REFUND")
+                    appliedHeldFairPlay = await FairPlayRules.ApplyAsync(_context, report.TargetUserId!.Value, report.PendingFairPlayDelta!.Value, FairPlayRules.SourceRating,
+                        $"Admin xác nhận đánh giá của trận (ticket #{report.Id}): {request.AdminNote.Trim()}", report.TargetObjectId, adminId);
+
                 // Optional penalty: deduct FairPlayScore from TargetUser if decision != REJECT
                 if (decision != "REJECT" && request.DeductTargetUserFairPlayPoints.HasValue && request.DeductTargetUserFairPlayPoints.Value > 0 && report.TargetUser != null)
                 {
@@ -1474,14 +1481,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 report.UpdatedAt = DateTimeOffset.UtcNow;
 
                 // Notify Reporter (Player)
-                string reporterNotificationTitle = decision switch
+                string reporterNotificationTitle = fairPlayHold
+                    ? (decision == "REJECT" ? "Đánh giá Fair Play bất thường đã được gỡ bỏ" : "Admin đã xác nhận đánh giá Fair Play")
+                    : decision switch
                 {
                     "REFUND" => "Khiếu nại của bạn đã được Admin chấp thuận hoàn tiền",
                     "RESOLVE_NO_REFUND" => "Báo cáo/khiếu nại của bạn đã được Admin xử lý",
                     _ => "Đơn khiếu nại/báo cáo của bạn đã bị từ chối"
                 };
 
-                string reporterNotificationBody = decision switch
+                string reporterNotificationBody = fairPlayHold
+                    ? (decision == "REJECT"
+                        ? $"Admin xác định các đánh giá thấp trong trận là bất thường nên bạn không bị trừ điểm Fair Play. Kết luận: {report.AdminNote}"
+                        : $"Admin xác nhận các đánh giá trong trận là hợp lệ, bạn bị trừ {Math.Abs(appliedHeldFairPlay):0.##} điểm Fair Play. Kết luận: {report.AdminNote}")
+                    : decision switch
                 {
                     "REFUND" => $"Admin đã ra phán quyết hoàn {appliedRefundPct}% ({refundedAmount:N0}đ) vào ví của bạn cho đơn khiếu nại #{report.Id}. Kết luận: {report.AdminNote}",
                     "RESOLVE_NO_REFUND" => $"Admin đã xác nhận và xử lý vi phạm cho báo cáo #{report.Id}. Kết luận: {report.AdminNote}",
@@ -1491,7 +1504,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 _context.NotificationLogs.Add(new NotificationLog
                 {
                     Id = Guid.NewGuid(),
-                    UserId = report.ReporterId,
+                    // Ticket Fair Play do Hệ thống đứng tên: báo kết quả cho người bị xem xét điểm
+                    UserId = fairPlayHold ? report.TargetUserId!.Value : report.ReporterId,
                     Title = reporterNotificationTitle,
                     Body = reporterNotificationBody,
                     Type = "REPORT",
@@ -1556,6 +1570,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         AppliedRefundPercentage = report.AppliedRefundPercentage,
                         RefundedAmount = report.RefundedAmount,
                         DeductedFairPlayPoints = deductedFairPlay,
+                        AppliedHeldFairPlayPoints = appliedHeldFairPlay,
                         CommunityPostDeleted = postDeleted,
                         AdminNote = report.AdminNote,
                         ResolvedByAdminId = adminId,

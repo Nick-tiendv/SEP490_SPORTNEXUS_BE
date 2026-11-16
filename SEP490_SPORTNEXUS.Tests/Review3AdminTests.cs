@@ -99,3 +99,23 @@ public class TournamentStaffUpdateTests(DbFixture fx) : TeamBase(fx)
         Is(await Tours.UpdateStaffAsync(o.Id, p, staffId, Staff(role: "COACH")), 400, "Vai trò");
     }
 }
+
+/// <summary>Đơn mua tại sân: báo chủ sân khi có đơn mới, báo khách khi đơn đổi trạng thái</summary>
+public class ShopOrderNotificationTests(DbFixture fx) : TestBase(fx)
+{
+    IShopService S => Svc<IShopService>();
+
+    [Fact, UT("CreateOrderAsync / UpdateOrderStatusAsync", 'N', "Sản phẩm còn hàng", "Khách đặt 1, chủ sân báo chuẩn bị xong", "Chủ sân nhận 'Có đơn mua tại sân mới'; khách nhận 'Cập nhật đơn mua tại sân'")]
+    public async Task Order_notifies_owner_and_customer()
+    {
+        var o = await Owner(); var f = await Facility(o); var u = await User();
+        Is(await S.CreateProductAsync(o.Id, f.Id, new() { Name = "Nước suối", Price = 10_000, Stock = 5 }), 201);
+        Guid productId; await using (var db = Db()) productId = await db.Products.Where(p => p.FacilityId == f.Id).Select(p => p.Id).FirstAsync();
+        Is(await S.CreateOrderAsync(u.Id, new() { ProductId = productId, Quantity = 1 }), 201);
+        Guid orderId; await using (var db = Db()) orderId = await db.ProductOrders.Where(x => x.UserId == u.Id).Select(x => x.Id).FirstAsync();
+        Is(await S.UpdateOrderStatusAsync(o.Id, orderId, new() { Status = "READY" }), 200);
+        await using var db2 = Db();
+        Assert.True(await db2.NotificationLogs.AnyAsync(n => n.UserId == o.Id && n.Title == "Có đơn mua tại sân mới"));
+        Assert.True(await db2.NotificationLogs.AnyAsync(n => n.UserId == u.Id && n.Title == "Cập nhật đơn mua tại sân" && n.Body.Contains("chuẩn bị xong")));
+    }
+}

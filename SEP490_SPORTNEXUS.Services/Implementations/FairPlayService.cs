@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.System;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
@@ -336,7 +337,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return count;
         }
 
-        /// <summary>Hết hạn đánh giá: mỗi người được cộng / trừ điểm theo trung bình số sao nhận được trong trận (một lần cho cả trận)</summary>
+        /// <summary>
+        /// Hết hạn đánh giá: mỗi người được cộng / trừ tổng điểm các phiếu nhận được trong trận (một lần cho cả trận). Phiếu của tài khoản mới
+        /// (chơi dưới 5 trận) chỉ tính 1/3. Rớt quá 10 điểm (nghi review bombing) thì chưa trừ, tạo ticket PENDING cho Admin xem xét
+        /// </summary>
         private async Task<int> SettleRatingsAsync(DateTimeOffset now, CancellationToken ct)
         {
             var window = RatingWindow(_configuration);
@@ -354,7 +358,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 var ratings = await _context.FairPlayRatings.AsNoTracking()
                     .Where(r => r.ContextId == contextId && !r.IsDeleted && !r.IsHidden)
-                    .Select(r => new { r.RevieweeId, r.Score }).ToListAsync(ct);
+                    .Select(r => new { r.RevieweeId, r.ReviewerId, r.Score }).ToListAsync(ct);
+                var reviewerMatches = await FairPlayRules.PlayedMatchesAsync(_context, ratings.Select(r => r.ReviewerId).Distinct().ToList(), ct);
 
                 // Kèo đối kháng: điểm của người đi cùng nhóm tính cho người đại diện
                 Dictionary<Guid, Guid> representative = new();
@@ -370,7 +375,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 foreach (var g in ratings.GroupBy(r => representative.TryGetValue(r.RevieweeId, out var rep) ? rep : r.RevieweeId))
                 {
                     double avg = g.Average(r => r.Score);
-                    var delta = FairPlayRules.RatingDelta(avg);
+                    var delta = Math.Round(g.Sum(r => FairPlayRules.VoteDelta(r.Score) * FairPlayRules.VoteWeight(reviewerMatches.GetValueOrDefault(r.ReviewerId))), 2);
+                    if (delta < -FairPlayRules.ReviewBombingThreshold)
+                    {
+                        HoldForReview(g.Key, contextId, delta, avg, g.Count());
+                        await NotifyAsync(g.Key, "Điểm Fair Play đang được xem xét",
+                            $"Trận vừa qua bạn nhận nhiều đánh giá thấp (trung bình {avg:0.##} sao, {g.Count()} lượt). Hệ thống tạm chưa trừ điểm và chuyển Admin xem xét lại.",
+                            NotificationTypes.Review, null, contextId);
+                        count++;
+                        continue;
+                    }
                     var applied = await FairPlayRules.ApplyAsync(_context, g.Key, delta, FairPlayRules.SourceRating,
                         $"Đánh giá trung bình {avg:0.##} sao từ {g.Count()} lượt trong trận", contextId);
                     if (applied != 0)
@@ -386,6 +400,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             return count;
         }
+
+        /// <summary>Ticket tự động cho Admin: điểm Fair Play bị treo (chưa trừ) chờ xem xét. Tài khoản Hệ thống đứng tên ticket</summary>
+        private void HoldForReview(Guid userId, Guid contextId, decimal delta, double avg, int votes) =>
+            _context.SystemReports.Add(new SystemReport
+            {
+                Id = Guid.NewGuid(), ReporterId = SystemAccount.Id, TargetType = ReportTargetType.USER, TargetUserId = userId, TargetObjectId = contextId,
+                Reason = "Nghi vấn review bombing Fair Play",
+                Description = $"Hệ thống tự tạo: người chơi nhận {votes} lượt đánh giá trong 1 trận (trung bình {avg:0.##} sao), tổng {delta:0.##} điểm Fair Play "
+                    + $"(đã tính trọng số), vượt ngưỡng rớt {FairPlayRules.ReviewBombingThreshold:0} điểm. Điểm chưa bị trừ. "
+                    + "Admin xử lý RESOLVE_NO_REFUND để xác nhận trừ điểm, REJECT để bỏ (không trừ).",
+                Status = ReportStatus.PENDING, PendingFairPlayDelta = delta
+            });
 
         /// <summary>Điểm dưới 40: mỗi ngày tự hồi 1 điểm (tối đa tới 40)</summary>
         private async Task<int> RecoverScoresAsync(DateTimeOffset now, CancellationToken ct)

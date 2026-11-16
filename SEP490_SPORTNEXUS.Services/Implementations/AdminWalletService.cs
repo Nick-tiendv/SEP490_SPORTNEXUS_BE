@@ -312,9 +312,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 BookingRefunds = grouped.Where(g => g.Type == TransactionType.REFUND && g.Status != "PRIZE_FUND_RETURN"
                     && g.Status != LfgEscrowHelper.RefundStatus && !(g.Status == "SUCCESS")).Sum(g => g.Amount),
                 OwnerBookingEarnings = Sum(TransactionType.DEPOSIT, BookingPayoutHelper.EarningStatus) - Sum(TransactionType.PAYOUT, BookingPayoutHelper.ClawbackStatus),
-                PlatformRevenue = platformRevenue + Sum(TransactionType.PAYOUT, PromotionService.PaymentStatus),
+                PlatformRevenue = platformRevenue + Sum(TransactionType.PAYOUT, PromotionService.PaymentStatus)
+                    + Sum(TransactionType.PAYOUT, WalletTransactionDisplay.OwnerCancelPenaltyStatus),
                 BookingCommissionRevenue = platformRevenue,
                 PromotionRevenue = Sum(TransactionType.PAYOUT, PromotionService.PaymentStatus),
+                OwnerCancelPenaltyRevenue = Sum(TransactionType.PAYOUT, WalletTransactionDisplay.OwnerCancelPenaltyStatus),
                 WithdrawalsCompleted = Sum(TransactionType.RELEASE, "WITHDRAWN"),
                 WithdrawalsPending = await _context.WithdrawalRequests.AsNoTracking().Where(w => !w.IsDeleted && w.Status == WithdrawalService.Pending).SumAsync(w => (decimal?)w.Amount) ?? 0,
                 PendingDeposits = await _context.Transactions.AsNoTracking().Where(t => t.Type == TransactionType.DEPOSIT && t.Status == PaymentService.PendingStatus).SumAsync(t => (decimal?)t.Amount) ?? 0,
