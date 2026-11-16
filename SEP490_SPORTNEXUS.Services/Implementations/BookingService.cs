@@ -172,7 +172,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     b.CourtSlot.Court.Facility.Name, b.CourtSlot.Court.Name, b.CourtSlot.StartTime))
                 .FirstOrDefaultAsync();
 
-        private const string CourtNotBookableMessage = "Sân này hiện đang tạm ngưng nhận đặt (sân con hoặc cơ sở đang bảo trì / ngưng hoạt động)";
+        /// <summary>Chủ sân hủy đơn: mỗi người đã trả tiền được cấp 1 mã giảm giá này (hệ thống chịu), hạn dùng 30 ngày</summary>
+        internal const int OwnerCancelVoucherPercent = 10;
+        internal static readonly TimeSpan OwnerCancelVoucherValidity = TimeSpan.FromDays(30);
+        internal const string OwnerCancelVoucherMessage = "Chủ sân đã hủy ca. Hệ thống đền bù cho bạn mã giảm 10% trong ví";
+
+        private const string CourtNotBookableMessage ="Sân này hiện đang tạm ngưng nhận đặt (sân con hoặc cơ sở đang bảo trì / ngưng hoạt động)";
 
         private Task<bool> IsCourtBookableAsync(Guid courtId) =>
             _context.Courts.Where(c => c.Id == courtId).Where(FacilityRules.IsBookable).AnyAsync();
@@ -1561,6 +1566,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 decimal penaltyAmount = 0m;
                 string refundStatus = isWalkIn ? "WALKIN_OFFLINE_REFUND" : "REFUNDED_BY_OWNER";
 
+                // Người đã trả tiền cho đơn (lấy trước khi hoàn vì hoàn sẽ đổi trạng thái): người đặt và người góp tiền chia tiền
+                var payerIds = new HashSet<Guid>();
+                if (!isWalkIn)
+                {
+                    if (booking.PaidAmount > 0) payerIds.Add(booking.HostId);
+                    foreach (var p in booking.Participants.Where(p => !p.IsDeleted && p.AmountContributed > 0
+                                 && p.PaymentStatus is PaymentStatus.HELD or PaymentStatus.PAID or PaymentStatus.CHECKED_IN or PaymentStatus.RELEASED))
+                        payerIds.Add(p.UserId);
+                }
+
                 var cancelLog = new BookingCancellation
                 {
                     Id = Guid.NewGuid(),
@@ -1585,18 +1600,45 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 // Booking của kèo LFG: hủy kèo và hoàn tiền cho người tham gia (sau khi đã hoàn tiền sân cho chủ kèo)
                 var lfg = await CancelLinkedLfgAsync(booking.Id, $"Chủ sân hủy đặt sân: {finalReason}");
 
+                // Phạt chủ sân hủy đơn của khách: +1 lần hủy (câu lệnh cập nhật trực tiếp để không mất lượt khi hủy đồng thời).
+                // Đền bù mỗi người đã trả tiền (kể cả người tham gia kèo LFG của đơn) 1 mã giảm giá, hệ thống chịu
+                var voucherUserIds = new List<Guid>();
+                if (!isWalkIn)
+                {
+                    await _context.Accounts.Where(a => a.Id == ownerId)
+                        .ExecuteUpdateAsync(s => s.SetProperty(a => a.OwnerCancelCount, a => a.OwnerCancelCount + 1));
+
+                    if (lfg != null)
+                        foreach (var (userId, amount) in lfg.Participants)
+                            if (amount > 0) payerIds.Add(userId);
+                    var expiredDate = DateTimeOffset.UtcNow + OwnerCancelVoucherValidity;
+                    foreach (var userId in payerIds)
+                    {
+                        _context.Vouchers.Add(new Voucher
+                        {
+                            Id = Guid.NewGuid(), UserId = userId, DiscountPercent = OwnerCancelVoucherPercent,
+                            Status = VoucherStatuses.Active, ExpiredDate = expiredDate, SourceBookingId = booking.Id
+                        });
+                        voucherUserIds.Add(userId);
+                    }
+                }
+
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
                 if (lfg != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, lfg, "Chủ sân", finalReason, bookingCancelled: true);
                 if (!isWalkIn)
                     await NotifyBookingAsync(booking.HostId, "Đơn đặt sân bị chủ sân hủy",
                         $"Chủ sân đã hủy đơn tại {booking.CourtSlot.Court.Facility.Name} - {booking.CourtSlot.Court.Name} ({PlayTime(booking.CourtSlot.StartTime)}). Lý do: {finalReason}. Bạn được hoàn 100% ({refundAmount:N0}đ) vào ví.", booking.Id);
+                // Thông báo realtime (SignalR + push) cho từng người được đền bù
+                foreach (var userId in voucherUserIds)
+                    await NotifyBookingAsync(userId, "Nhận mã giảm giá đền bù", OwnerCancelVoucherMessage, booking.Id);
 
                 string slotStateMsg = lockSlot ? "Ca sân đã chuyển sang trạng thái Bảo trì (Maintenance)." : "Ca sân đã được mở lại (Available).";
                 string lfgMsg = lfg == null ? "" : lfg.RefundedCount > 0 ? $" Kèo LFG của đơn đã bị hủy, hoàn {lfg.TotalRefunded:N0}đ cho {lfg.RefundedCount} người tham gia." : " Kèo LFG của đơn đã bị hủy.";
                 string message = (isWalkIn
                     ? $"Đã hủy đơn khách vãng lai tại quầy. {slotStateMsg}"
-                    : $"Chủ sân hủy đơn thành công. Đã hoàn 100% ({refundAmount:N0}đ) về ví của khách hàng. {slotStateMsg}") + lfgMsg;
+                    : $"Chủ sân hủy đơn thành công. Đã hoàn 100% ({refundAmount:N0}đ) về ví của khách hàng. {slotStateMsg}") + lfgMsg
+                    + (voucherUserIds.Count > 0 ? $" Hệ thống đã cấp mã giảm {OwnerCancelVoucherPercent}% cho {voucherUserIds.Count} khách để đền bù." : "");
 
                 return new ApiResponse<object?>
                 {
@@ -1613,7 +1655,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         refundAmount,
                         penaltyAmount,
                         lfgRefundedParticipants = lfg?.RefundedCount ?? 0,
-                        lfgTotalRefunded = lfg?.TotalRefunded ?? 0m
+                        lfgTotalRefunded = lfg?.TotalRefunded ?? 0m,
+                        vouchersIssued = voucherUserIds.Count
                     }
                 };
             }

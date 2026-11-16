@@ -112,6 +112,36 @@ public class WalletServiceTests(DbFixture fx) : TestBase(fx)
 
     [Fact, UT("GetOwnerEarningsAsync", 'B', "", "Khoảng 367 ngày", "400", "Chỉ xem được tối đa 366 ngày mỗi lần")]
     public async Task GetOwnerEarningsAsync_03() { var o = await Owner(); Is(await S.GetOwnerEarningsAsync(o.Id, DateTime.Today.AddDays(-366), DateTime.Today), 400, "366"); }
+
+    // ---------------- GetMyVouchersAsync
+    async Task Voucher(Guid userId, string status, double expiresInDays)
+    {
+        await using var db = Db();
+        db.Vouchers.Add(new Voucher { Id = Guid.NewGuid(), UserId = userId, DiscountPercent = 10, Status = status, ExpiredDate = DateTimeOffset.UtcNow.AddDays(expiresInDays) });
+        await db.SaveChangesAsync();
+    }
+
+    [Fact, UT("GetMyVouchersAsync", 'N', "Có 1 mã còn hạn, 1 mã ACTIVE đã quá hạn", "status = null", "200 + 2 mã; mã quá hạn trả về EXPIRED", "Success")]
+    public async Task GetMyVouchersAsync_01()
+    {
+        var u = await User(); await Voucher(u.Id, VoucherStatuses.Active, 30); await Voucher(u.Id, VoucherStatuses.Active, -1);
+        var r = await S.GetMyVouchersAsync(u.Id, null); Is(r, 200);
+        Assert.Equal(2, r.Data!.Count); Assert.Single(r.Data, v => v.Status == VoucherStatuses.Expired); Assert.Single(r.Data, v => v.Status == VoucherStatuses.Active);
+    }
+
+    [Fact, UT("GetMyVouchersAsync", 'N', "Có 1 mã còn hạn, 1 mã đã quá hạn, 1 mã đã dùng", "status = ACTIVE", "200 + chỉ mã còn hạn")]
+    public async Task GetMyVouchersAsync_02()
+    {
+        var u = await User(); await Voucher(u.Id, VoucherStatuses.Active, 30); await Voucher(u.Id, VoucherStatuses.Active, -1); await Voucher(u.Id, VoucherStatuses.Used, 30);
+        var r = await S.GetMyVouchersAsync(u.Id, "active"); Is(r, 200); Assert.Single(r.Data!);
+        Assert.Single((await S.GetMyVouchersAsync(u.Id, "EXPIRED")).Data!);
+    }
+
+    [Fact, UT("GetMyVouchersAsync", 'A', "", "status = \"X\"", "400", "status chỉ nhận: ACTIVE, USED, EXPIRED")]
+    public async Task GetMyVouchersAsync_03() { var u = await User(); Is(await S.GetMyVouchersAsync(u.Id, "X"), 400, "ACTIVE"); }
+
+    [Fact, UT("GetMyVouchersAsync", 'B', "Người dùng chưa có mã nào", "status = null", "200 + rỗng", "Bạn chưa có mã giảm giá nào")]
+    public async Task GetMyVouchersAsync_04() { var u = await User(); Is(await S.GetMyVouchersAsync(u.Id, null), 200, "chưa có mã"); }
 }
 
 public class PaymentServiceTests(DbFixture fx) : TestBase(fx)

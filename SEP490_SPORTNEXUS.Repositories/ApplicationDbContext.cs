@@ -67,6 +67,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<ProductOrder> ProductOrders { get; set; }
         public DbSet<OwnerVerification> OwnerVerifications { get; set; }
         public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
+        public DbSet<Voucher> Vouchers { get; set; }
         public DbSet<PromotionPackage> PromotionPackages { get; set; }
         public DbSet<Promotion> Promotions { get; set; }
         public DbSet<BookingCancellation> BookingCancellations { get; set; }
@@ -311,6 +312,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
 
             modelBuilder.Entity<WithdrawalRequest>()
                 .HasIndex(w => new { w.Status, w.CreatedAt });
+
+            modelBuilder.Entity<Voucher>()
+                .HasIndex(v => new { v.UserId, v.Status, v.ExpiredDate });
+            modelBuilder.Entity<Voucher>()
+                .HasOne(v => v.User).WithMany().HasForeignKey(v => v.UserId).OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<Promotion>()
                 .HasIndex(p => new { p.TargetType, p.TargetId, p.EndAt });
