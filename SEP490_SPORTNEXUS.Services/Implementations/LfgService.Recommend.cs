@@ -39,9 +39,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private IQueryable<LfgMatchScore.CardInfo> CardInfos(IQueryable<LfgCard> cards) => cards.Select(c => new LfgMatchScore.CardInfo(
             c.Booking.CourtSlot.Court.CategoryId, c.SkillLevelTag, c.Booking.CourtSlot.StartTime, c.Booking.CourtSlot.EndTime,
-            GeoSql.Latitude(c.Booking.CourtSlot.Court.Facility.Location),
-            GeoSql.Longitude(c.Booking.CourtSlot.Court.Facility.Location),
-            c.SideSize, c.Host.FairPlayScore, c.Booking.CourtSlot.Court.FacilityId));
+            c.SideSize, c.Host.FairPlayScore, c.Booking.CourtSlot.Court.FacilityId, null));
 
         /// <summary>Kèo đang mở phù hợp nhất với người chơi (theo môn, trình độ, lịch rảnh, khoảng cách...), kèm lý do gợi ý</summary>
         public async Task<ApiResponse<List<LfgRecommendationResponse>?>> GetRecommendedAsync(Guid userId, int limit = 20)
@@ -63,7 +61,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var candidates = await open.OrderBy(c => c.Booking.CourtSlot.StartTime).Take(300)
                 .Select(c => new { c.Id, Info = new LfgMatchScore.CardInfo(
                     c.Booking.CourtSlot.Court.CategoryId, c.SkillLevelTag, c.Booking.CourtSlot.StartTime, c.Booking.CourtSlot.EndTime,
-                    null, null, c.SideSize, c.Host.FairPlayScore, c.Booking.CourtSlot.Court.FacilityId,
+                    c.SideSize, c.Host.FairPlayScore, c.Booking.CourtSlot.Court.FacilityId,
                     playerPoint != null && c.Booking.CourtSlot.Court.Facility.Location != null
                         ? EF.Functions.Distance(c.Booking.CourtSlot.Court.Facility.Location, playerPoint, true) / 1000 : (double?)null) })
                 .ToListAsync();
@@ -98,10 +96,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         && _context.UserAvailabilities.Any(a => a.UserId == p.UserId && a.DayOfWeek == day && !a.IsDeleted))
                     .Select(p => p.UserId).Take(300).ToListAsync();
 
+                // Khoảng cách từ cơ sở của kèo tới vị trí khảo sát của từng người chơi: 1 truy vấn PostGIS (ST_Distance trên geography)
+                var distances = await (from p in _context.UserPreferences.AsNoTracking()
+                                       from f in _context.Facilities.AsNoTracking()
+                                       where userIds.Contains(p.UserId) && !p.IsDeleted && p.Latitude != null && p.Longitude != null
+                                           && f.Id == card.FacilityId && f.Location != null
+                                       select new { p.UserId, Meters = GeoSql.DistanceMeters(f.Location, p.Latitude, p.Longitude) })
+                    .ToListAsync();
+                var kmByUser = distances.GroupBy(d => d.UserId).ToDictionary(g => g.Key, g => g.First().Meters / 1000);
+
                 var scored = new List<(Guid UserId, int Score, List<string> Reasons)>();
                 foreach (var id in userIds.Where(id => !exclude.Contains(id)))
                 {
-                    var (score, reasons) = LfgMatchScore.Score(card, await LoadPlayerAsync(id));
+                    var (score, reasons) = LfgMatchScore.Score(card with { DistanceKm = kmByUser.GetValueOrDefault(id) }, await LoadPlayerAsync(id));
                     if (score >= RecommendNotifyMinScore) scored.Add((id, score, reasons));
                 }
                 foreach (var (id, _, reasons) in scored.OrderByDescending(x => x.Score).Take(RecommendNotifyLimit))

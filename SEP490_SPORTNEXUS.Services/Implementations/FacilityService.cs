@@ -183,6 +183,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     f.Name,
                     f.Address,
                     f.Location,
+                    // Khoảng cách tới người dùng tính trong PostGIS (ST_Distance trên geography, mét)
+                    DistanceMeters = userPoint != null && f.Location != null ? EF.Functions.Distance(f.Location, userPoint, true) : (double?)null,
                     f.Status,
                     IsPromoted = promotedIds.Contains(f.Id),
                     f.OpenTime,
@@ -230,9 +232,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 IsPromoted = r.IsPromoted,
                 OpenTime = r.OpenTime,
                 CloseTime = r.CloseTime,
-                DistanceKm = hasLocation && r.Location != null
-                    ? Math.Round(HaversineKm(request.Lat!.Value, request.Lng!.Value, r.Location.Y, r.Location.X), 2)
-                    : null,
+                DistanceKm = r.DistanceMeters.HasValue ? Math.Round(r.DistanceMeters.Value / 1000, 2) : null,
                 MinPrice = r.MinPrice,
                 MaxPrice = r.MaxPrice,
                 AverageRating = Math.Round(r.AverageRating ?? 0, 1),
@@ -374,17 +374,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var from = ParseClock(r.FromTime) ?? TimeSpan.Zero;
             var to = ParseClock(r.ToTime) ?? TimeSpan.FromHours(24);
             return (VietnamTime.ToUtc(date, from), VietnamTime.ToUtc(date, to));
-        }
-
-        private static double HaversineKm(double lat1, double lng1, double lat2, double lng2)
-        {
-            const double R = 6371.0;
-            double dLat = (lat2 - lat1) * Math.PI / 180;
-            double dLng = (lng2 - lng1) * Math.PI / 180;
-            double a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
-                       Math.Cos(lat1 * Math.PI / 180) * Math.Cos(lat2 * Math.PI / 180) *
-                       Math.Sin(dLng / 2) * Math.Sin(dLng / 2);
-            return R * 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
         }
 
         public async Task<ApiResponse<FacilityResponse?>> GetFacilityDetailsAsync(Guid id, Guid? viewerId = null, bool isAdmin = false)

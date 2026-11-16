@@ -97,6 +97,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
             // Đọc vĩ độ / kinh độ của cột geography trong truy vấn: ST_Y / ST_X(geometry(x))
             modelBuilder.HasDbFunction(typeof(GeoSql).GetMethod(nameof(GeoSql.Latitude))!).HasTranslation(args => GeoCoordinate("ST_Y", args[0]));
             modelBuilder.HasDbFunction(typeof(GeoSql).GetMethod(nameof(GeoSql.Longitude))!).HasTranslation(args => GeoCoordinate("ST_X", args[0]));
+            modelBuilder.HasDbFunction(typeof(GeoSql).GetMethod(nameof(GeoSql.DistanceMeters))!).HasTranslation(args => GeoDistance(args[0], args[1], args[2]));
             modelBuilder.Entity<Role>()
                 .HasIndex(r => r.Name)
                 .IsUnique();
@@ -484,6 +485,15 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 new Role { Id = RoleIds.Owner, Name = "Owner" },
                 new Role { Id = RoleIds.Admin, Name = "Admin" }
             );
+        }
+
+        private static SqlExpression GeoDistance(SqlExpression location, SqlExpression latitude, SqlExpression longitude)
+        {
+            var geometryType = typeof(NetTopologySuite.Geometries.Geometry);
+            var point = new SqlFunctionExpression("ST_MakePoint", new[] { longitude, latitude }, true, new[] { true, true }, geometryType, location.TypeMapping);
+            var withSrid = new SqlFunctionExpression("ST_SetSRID", new SqlExpression[] { point, new SqlFragmentExpression("4326") }, true, new[] { true, false }, geometryType, location.TypeMapping);
+            var geography = new SqlFunctionExpression("geography", new SqlExpression[] { withSrid }, true, new[] { true }, geometryType, location.TypeMapping);
+            return new SqlFunctionExpression("ST_Distance", new SqlExpression[] { location, geography }, true, new[] { true, true }, typeof(double), null);
         }
 
         private static SqlExpression GeoCoordinate(string function, SqlExpression point) =>

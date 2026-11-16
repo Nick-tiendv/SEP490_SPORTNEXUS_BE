@@ -382,7 +382,9 @@ Kiến thức về SportNexus:
                 {
                     s.Id, s.CourtId, CourtName = s.Court.Name, s.StartTime, s.EndTime, s.Price,
                     FacilityId = s.Court.FacilityId, FacilityName = s.Court.Facility.Name, s.Court.Facility.Address,
-                    SportName = s.Court.Category.Name, Location = s.Court.Facility.Location
+                    SportName = s.Court.Category.Name,
+                    // Khoảng cách tới người dùng tính trong PostGIS (ST_Distance trên geography, mét); null nếu thiếu vị trí
+                    DistanceMeters = GeoSql.DistanceMeters(s.Court.Facility.Location, lat, lng)
                 })
                 .ToListAsync();
 
@@ -396,7 +398,7 @@ Kiến thức về SportNexus:
             var groups = rows.GroupBy(r => r.FacilityId).Select(g =>
             {
                 var first = g.First();
-                double? dist = lat.HasValue && lng.HasValue && first.Location != null ? DistanceKm(lat.Value, lng.Value, first.Location.Y, first.Location.X) : null;
+                double? dist = first.DistanceMeters / 1000;
                 return new
                 {
                     Distance = dist,
@@ -624,14 +626,6 @@ Kiến thức về SportNexus:
             foreach (var c in formD)
                 if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark) sb.Append(c);
             return sb.ToString().Normalize(NormalizationForm.FormC).Replace('đ', 'd').Replace('Đ', 'D');
-        }
-
-        private static double DistanceKm(double lat1, double lng1, double lat2, double lng2)
-        {
-            const double R = 6371;
-            double dLat = (lat2 - lat1) * Math.PI / 180, dLng = (lng2 - lng1) * Math.PI / 180;
-            double a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) + Math.Cos(lat1 * Math.PI / 180) * Math.Cos(lat2 * Math.PI / 180) * Math.Sin(dLng / 2) * Math.Sin(dLng / 2);
-            return R * 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
         }
 
         private static ApiResponse<T> Ok<T>(T data, string message = "Success", int code = 200) => new() { StatusCode = code, Message = message, Data = data };

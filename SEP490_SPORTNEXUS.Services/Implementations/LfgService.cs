@@ -174,8 +174,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var items = await ordered.ThenBy(c => c.Id).Skip((page - 1) * pageSize).Take(pageSize).Select(ToSummary).ToListAsync();
             if (hasLocation)
             {
-                foreach (var i in items.Where(i => i.Latitude.HasValue && i.Longitude.HasValue))
-                    i.DistanceKm = Math.Round(HaversineKm(r.Lat!.Value, r.Lng!.Value, i.Latitude!.Value, i.Longitude!.Value), 2);
+                // Khoảng cách tới người dùng của các kèo trong trang, tính trong PostGIS (ST_Distance trên geography, mét)
+                var pageIds = items.Select(i => i.Id).ToList();
+                var meters = await _context.LfgCards.AsNoTracking()
+                    .Where(c => pageIds.Contains(c.Id) && c.Booking.CourtSlot.Court.Facility.Location != null)
+                    .Select(c => new { c.Id, Meters = EF.Functions.Distance(c.Booking.CourtSlot.Court.Facility.Location!, userPoint!, true) })
+                    .ToDictionaryAsync(x => x.Id, x => x.Meters);
+                foreach (var i in items)
+                    if (meters.TryGetValue(i.Id, out var m)) i.DistanceKm = Math.Round(m / 1000, 2);
             }
 
             return new ApiResponse<PagedResponse<LfgCardSummaryResponse>?>
@@ -1529,17 +1535,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return "sortBy chỉ nhận: soonest, nearest, price_asc, newest.";
             if (sort == "nearest" && !r.Lat.HasValue) return "Sắp xếp theo khoảng cách cần truyền vị trí lat/lng.";
             return null;
-        }
-
-        private static double HaversineKm(double lat1, double lng1, double lat2, double lng2)
-        {
-            const double R = 6371.0;
-            double dLat = (lat2 - lat1) * Math.PI / 180;
-            double dLng = (lng2 - lng1) * Math.PI / 180;
-            double a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
-                       Math.Cos(lat1 * Math.PI / 180) * Math.Cos(lat2 * Math.PI / 180) *
-                       Math.Sin(dLng / 2) * Math.Sin(dLng / 2);
-            return R * 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
         }
 
         private async Task NotifySafelyAsync(Guid userId, string title, string body, string? referenceType = null, Guid? referenceId = null)

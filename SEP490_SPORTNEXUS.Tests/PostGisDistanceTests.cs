@@ -72,6 +72,36 @@ public class PostGisDistanceTests(DbFixture fx) : LfgBase(fx)
         if (far != null) Assert.DoesNotContain(far.Reasons, x => x.StartsWith("Cách bạn"));
     }
 
+    [Fact, UT("SearchFacilitiesAdvancedAsync", 'N', "Cơ sở A cách ~5,2 km", "Lat / Lng người dùng, keyword = tên A", "200; DistanceKm của A ~5,2 (ST_Distance trên DB)")]
+    public async Task FacilitySearch_distanceFromPostGis()
+    {
+        var (a, _, _, _, _, _, _) = await Venues();
+        var r = await Svc<IFacilityService>().SearchFacilitiesAdvancedAsync(new() { Lat = UserLat, Lng = UserLng, RadiusKm = 10, Keyword = a.Name }); Is(r, 200);
+        Assert.InRange(Assert.Single(r.Data!.Items, x => x.Id == a.Id).DistanceKm!.Value, 5.0, 5.4);
+    }
+
+    [Fact, UT("SearchAsync", 'N', "Kèo ở cơ sở A (~5,2 km)", "Lat / Lng người dùng, sortBy = nearest", "200; DistanceKm của kèo ~5,2 (ST_Distance trên DB)")]
+    public async Task LfgSearch_distanceFromPostGis()
+    {
+        var (_, _, _, ca, _, _, _) = await Venues();
+        var h = await User(balance: 1_000_000); var sa = await Slot(ca, Hour(72), price: 150_000);
+        var card = (await Lfg.CreateAsync(h.Id, new() { CourtSlotId = sa.Id, SlotsNeeded = 2, Description = $"Gần {sa.Id:N}" })).Data!.Id;
+        var r = await Lfg.SearchAsync(new() { Lat = UserLat, Lng = UserLng, RadiusKm = 10, SortBy = "nearest", Keyword = sa.Id.ToString("N") }); Is(r, 200);
+        Assert.InRange(Assert.Single(r.Data!.Items, x => x.Id == card).DistanceKm!.Value, 5.0, 5.4);
+    }
+
+    [Fact, UT("CreateAsync", 'N', "Người chơi cùng môn, rảnh cả tuần, vị trí cách cơ sở A ~5,2 km (bán kính 10 km)", "Tạo kèo ở A", "201; người chơi nhận \"Có kèo phù hợp với bạn\" kèm lý do \"Cách bạn ... km\" (khoảng cách tính trên DB)")]
+    public async Task NotifyMatching_distanceFromPostGis()
+    {
+        var (_, _, _, ca, _, _, sport) = await Venues();
+        var u = await Player(sport);
+        var h = await User(balance: 1_000_000); var sa = await Slot(ca, Hour(72), price: 150_000);
+        Is(await Lfg.CreateAsync(h.Id, new() { CourtSlotId = sa.Id, SlotsNeeded = 2 }), 201);
+        await using var db = Db();
+        var n = await db.NotificationLogs.SingleAsync(x => x.UserId == u.Id && x.Title == "Có kèo phù hợp với bạn");
+        Assert.Contains("Cách bạn", n.Body);
+    }
+
     [Fact, UT("GetDetailAsync", 'N', "Kèo ở cơ sở A (21.03, 105.90) trên cột geography", "cardId", "200; Latitude / Longitude đọc đúng qua ST_Y / ST_X(geometry(...))")]
     public async Task LfgDetail_readsCoordinates()
     {
