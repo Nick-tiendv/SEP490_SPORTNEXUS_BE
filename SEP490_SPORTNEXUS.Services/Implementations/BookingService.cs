@@ -176,6 +176,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         internal const int OwnerCancelVoucherPercent = 10;
         internal static readonly TimeSpan OwnerCancelVoucherValidity = TimeSpan.FromDays(30);
         internal const string OwnerCancelVoucherMessage = "Chủ sân đã hủy ca. Hệ thống đền bù cho bạn mã giảm 10% trong ví";
+        /// <summary>Chủ sân hủy đơn của khách: phạt % giá trị đơn từ ví chủ sân vào doanh thu hệ thống (dưới 48 giờ trước giờ chơi phạt nặng hơn và trừ Fair Play)</summary>
+        internal static readonly TimeSpan OwnerLateCancelWindow = TimeSpan.FromHours(48);
+        internal const decimal OwnerLateCancelFinePercent = 20m;
+        internal const decimal OwnerCancelFinePercent = 10m;
 
         private const string CourtNotBookableMessage ="Sân này hiện đang tạm ngưng nhận đặt (sân con hoặc cơ sở đang bảo trì / ngưng hoạt động)";
 
@@ -1635,13 +1639,31 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 // Booking của kèo LFG: hủy kèo và hoàn tiền cho người tham gia (sau khi đã hoàn tiền sân cho chủ kèo)
                 var lfg = await CancelLinkedLfgAsync(booking.Id, $"Chủ sân hủy đặt sân: {finalReason}");
 
-                // Phạt chủ sân hủy đơn của khách: +1 lần hủy (câu lệnh cập nhật trực tiếp để không mất lượt khi hủy đồng thời).
+                // Phạt chủ sân hủy đơn của khách: +1 lần hủy (câu lệnh cập nhật trực tiếp để không mất lượt khi hủy đồng thời),
+                // trừ % giá trị đơn từ ví chủ sân vào doanh thu hệ thống (ví có thể âm); dưới 48 giờ trước giờ chơi phạt 20% và trừ điểm Fair Play.
                 // Đền bù mỗi người đã trả tiền (kể cả người tham gia kèo LFG của đơn) 1 mã giảm giá, hệ thống chịu
                 var voucherUserIds = new List<Guid>();
+                bool lateCancel = booking.CourtSlot.StartTime - DateTimeOffset.UtcNow < OwnerLateCancelWindow;
+                decimal ownerFine = 0m, ownerFairPlay = 0m;
                 if (!isWalkIn)
                 {
                     await _context.Accounts.Where(a => a.Id == ownerId)
                         .ExecuteUpdateAsync(s => s.SetProperty(a => a.OwnerCancelCount, a => a.OwnerCancelCount + 1));
+
+                    ownerFine = Math.Round(booking.TotalAmount * (lateCancel ? OwnerLateCancelFinePercent : OwnerCancelFinePercent) / 100m, 0);
+                    if (ownerFine > 0)
+                    {
+                        var ownerWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(ownerId);
+                        ownerWallet.Balance -= ownerFine;
+                        _context.Transactions.Add(new Transaction
+                        {
+                            Id = Guid.NewGuid(), WalletId = ownerWallet.Id, Type = TransactionType.PAYOUT, Amount = ownerFine,
+                            Status = WalletTransactionDisplay.OwnerCancelPenaltyStatus, ReferenceId = booking.Id
+                        });
+                    }
+                    if (lateCancel)
+                        ownerFairPlay = await FairPlayRules.ApplyAsync(_context, ownerId, FairPlayRules.OwnerLateCancelPenalty, FairPlayRules.SourceCancel,
+                            $"Chủ sân hủy đơn của khách dưới 48 giờ trước giờ chơi: {finalReason}", booking.Id);
 
                     if (lfg != null)
                         foreach (var (userId, amount) in lfg.Participants)
@@ -1673,7 +1695,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 string message = (isWalkIn
                     ? $"Đã hủy đơn khách vãng lai tại quầy. {slotStateMsg}"
                     : $"Chủ sân hủy đơn thành công. Đã hoàn 100% ({refundAmount:N0}đ) về ví của khách hàng. {slotStateMsg}") + lfgMsg
-                    + (voucherUserIds.Count > 0 ? $" Hệ thống đã cấp mã giảm {OwnerCancelVoucherPercent}% cho {voucherUserIds.Count} khách để đền bù." : "");
+                    + (voucherUserIds.Count > 0 ? $" Hệ thống đã cấp mã giảm {OwnerCancelVoucherPercent}% cho {voucherUserIds.Count} khách để đền bù." : "")
+                    + (ownerFine > 0 ? $" Bạn bị phạt {ownerFine:N0}đ ({(lateCancel ? OwnerLateCancelFinePercent : OwnerCancelFinePercent):0.##}% giá trị đơn{(lateCancel ? ", hủy dưới 48 giờ trước giờ chơi" : "")}) trừ vào ví." : "")
+                    + (ownerFairPlay != 0 ? $" Bạn bị trừ {Math.Abs(ownerFairPlay):0.##} điểm uy tín (Fair Play)." : "");
 
                 return new ApiResponse<object?>
                 {
@@ -1691,7 +1715,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         penaltyAmount,
                         lfgRefundedParticipants = lfg?.RefundedCount ?? 0,
                         lfgTotalRefunded = lfg?.TotalRefunded ?? 0m,
-                        vouchersIssued = voucherUserIds.Count
+                        vouchersIssued = voucherUserIds.Count,
+                        lateCancel,
+                        ownerPenaltyAmount = ownerFine,
+                        ownerFairPlayPenalty = ownerFairPlay
                     }
                 };
             }

@@ -81,22 +81,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? Reason { get; set; }
     }
 
-    /// <summary>Chủ kèo xin hủy kèo đã chốt</summary>
-    public class CreateLfgCancelRequest
-    {
-        [Required(ErrorMessage = "Vui lòng chọn hoặc nhập lý do hủy.")]
-        [MaxLength(500, ErrorMessage = "Lý do tối đa 500 ký tự.")]
-        public string Reason { get; set; } = null!;
-    }
-
-    public class LfgCancelVoteRequest
-    {
-        /// <summary>true = đồng ý hủy kèo, false = không đồng ý (kèo vẫn diễn ra)</summary>
-        public bool Approve { get; set; }
-        [MaxLength(500, ErrorMessage = "Ghi chú tối đa 500 ký tự.")]
-        public string? Note { get; set; }
-    }
-
     public class AdminLfgFilterRequest
     {
         /// <summary>all (mặc định) | open (đang mở, chưa tới giờ) | filled | cancelled | expired (quá giờ mà chưa đủ người)</summary>

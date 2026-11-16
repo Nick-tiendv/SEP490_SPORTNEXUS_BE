@@ -411,6 +411,31 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
         await using var db = Db();
         Assert.Equal(0, (await db.Accounts.FindAsync(o.Id))!.OwnerCancelCount);
         Assert.False(await db.Vouchers.AnyAsync(x => x.SourceBookingId == b));
+        Assert.Equal(0m, (await WalletOf(o.Id))[0]);
+    }
+
+    [Fact, UT("OwnerCancelBookingAsync", 'N', "Đơn PAID 100.000đ, còn 30 giờ trước giờ chơi; ví chủ sân 0đ", "Chủ sân hủy", "200; khách hoàn 100% + mã 10%; chủ sân bị trừ 20.000đ (20%) vào doanh thu hệ thống (ví âm), -10 Fair Play", "Bạn bị phạt 20.000đ (20% giá trị đơn, hủy dưới 48 giờ trước giờ chơi)")]
+    public async Task OwnerCancelBookingAsync_lateFine()
+    {
+        var (o, p, _, b) = await Paid(30);
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { Reason = "Sân hỏng" }), 200, "20% giá trị đơn, hủy dưới 48 giờ");
+        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
+        Assert.Equal(-20_000m, (await WalletOf(o.Id))[0]);
+        await using var db = Db();
+        Assert.Equal(90m, (await db.Accounts.FindAsync(o.Id))!.FairPlayScore);
+        Assert.Equal(10, (await db.Vouchers.SingleAsync(x => x.UserId == p.Id)).DiscountPercent);
+        Assert.True(await db.Transactions.AnyAsync(t => t.ReferenceId == b && t.Type == TransactionType.PAYOUT && t.Status == "OWNER_CANCEL_PENALTY" && t.Amount == 20_000));
+    }
+
+    [Fact, UT("OwnerCancelBookingAsync", 'B', "Đơn PAID 100.000đ, còn 72 giờ trước giờ chơi", "Chủ sân hủy", "200; chủ sân bị trừ 10.000đ (10%), không trừ Fair Play; khách vẫn nhận mã 10%", "Bạn bị phạt 10.000đ (10% giá trị đơn)")]
+    public async Task OwnerCancelBookingAsync_earlyFine()
+    {
+        var (o, p, _, b) = await Paid(72);
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { Reason = "Bảo trì" }), 200, "(10% giá trị đơn)");
+        Assert.Equal(-10_000m, (await WalletOf(o.Id))[0]);
+        await using var db = Db();
+        Assert.Equal(100m, (await db.Accounts.FindAsync(o.Id))!.FairPlayScore);
+        Assert.True(await db.Vouchers.AnyAsync(x => x.UserId == p.Id && x.DiscountPercent == 10));
     }
 
     // ---------------- OwnerManualCheckInAsync

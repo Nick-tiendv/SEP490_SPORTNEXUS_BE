@@ -6,11 +6,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     /// <summary>
     /// Mốc chốt kèo LFG: 48 giờ trước giờ chơi (một mốc duy nhất).
     /// - Trước mốc: kèo đang gom người. Chưa đủ người (và trả đủ tiền) tới mốc này thì hệ thống tự hủy, hoàn 100%.
-    ///   Người chơi tự hủy suất được hoàn 100%; chủ kèo tự hủy kèo được, không cần bỏ phiếu (hoàn 100% cho mọi người,
-    ///   chủ kèo bị trừ điểm Fair Play).
-    /// - Từ mốc trở đi: kèo đã chốt, tuyệt đối không hoàn tiền.
+    ///   Người chơi tự hủy suất được hoàn 100%; chủ kèo tự hủy kèo được (hoàn 100% cho mọi người, chủ kèo bị trừ 10 điểm Fair Play).
+    /// - Từ mốc trở đi: kèo đã chốt.
     ///   Người chơi hủy suất (bùng kèo): tiền đang giữ của họ chuyển thẳng vào số dư của chủ kèo để đền bù, bị trừ 10 điểm Fair Play.
-    ///   Chủ kèo muốn hủy phải gửi yêu cầu để mọi người bỏ phiếu; hủy thì không ai được hoàn và chủ kèo bị trừ 10 điểm Fair Play.
+    ///   Chủ kèo hủy kèo: người tham gia được hoàn 100% và nhận thêm phần bồi thường = 50% tiền sân chia đều (trừ vào phần hoàn
+    ///   tiền sân của chủ kèo), chủ kèo bị trừ 20 điểm Fair Play.
     /// </summary>
     public static class LfgRules
     {

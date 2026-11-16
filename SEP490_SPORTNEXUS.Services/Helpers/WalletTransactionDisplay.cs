@@ -7,6 +7,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     public static class WalletTransactionDisplay
     {
         public const string AdminAdjustStatus = "ADMIN_ADJUST";
+        /// <summary>Chủ sân bị phạt khi hủy đơn của khách (tiền vào doanh thu hệ thống)</summary>
+        public const string OwnerCancelPenaltyStatus = "OWNER_CANCEL_PENALTY";
+        /// <summary>Chủ kèo hủy kèo đã chốt: 50% tiền sân chia cho người tham gia</summary>
+        public const string LfgHostCancelCompensationStatus = "LFG_HOST_CANCEL_COMP";
 
         public static string Describe(string type, string status) => (type, status) switch
         {
@@ -42,6 +46,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             ("REFUND", "WITHDRAW_REJECTED") => "Yêu cầu rút tiền bị từ chối, hoàn lại ví",
             ("REFUND", "WITHDRAW_CANCELLED") => "Hủy yêu cầu rút tiền, hoàn lại ví",
             ("PAYOUT", "PROMOTION") => "Mua gói đẩy tin",
+            ("PAYOUT", OwnerCancelPenaltyStatus) => "Phạt chủ sân hủy đơn của khách",
+            ("PAYOUT", LfgHostCancelCompensationStatus) => "Bồi thường người tham gia: hủy kèo đã chốt",
+            ("DEPOSIT", LfgHostCancelCompensationStatus) => "Nhận bồi thường: chủ kèo hủy kèo đã chốt",
             ("DEPOSIT", AdminAdjustStatus) => "Quản trị viên cộng tiền",
             ("PAYOUT", AdminAdjustStatus) => "Quản trị viên trừ tiền",
             ("PAYOUT", var s) when s.StartsWith("PRIZE_") => "Nhận tiền thưởng giải đấu",
