@@ -174,7 +174,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid CourtId { get; set; }
         public string CourtName { get; set; } = null!;
         public string FacilityName { get; set; } = null!;
+        public string? SportName { get; set; }
+        /// <summary>Số đơn không bị hủy</summary>
         public int Bookings { get; set; }
+        public int CancelledBookings { get; set; }
+        /// <summary>Đơn không bị hủy mà giờ chơi chưa bắt đầu</summary>
+        public int UpcomingBookings { get; set; }
+        /// <summary>Tiền đơn đã thanh toán / check-in + phí hủy giữ lại</summary>
         public decimal Revenue { get; set; }
         public int SellableSlots { get; set; }
         public int BookedSlots { get; set; }

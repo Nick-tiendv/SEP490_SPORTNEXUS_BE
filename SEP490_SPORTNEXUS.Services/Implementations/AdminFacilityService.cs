@@ -22,13 +22,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly IBookingService _bookingService;
         private readonly INotificationService _notificationService;
         private readonly ILogger<AdminFacilityService> _logger;
+        private readonly IOwnerDashboardService _ownerDashboard;
 
-        public AdminFacilityService(ApplicationDbContext context, IBookingService bookingService, INotificationService notificationService, ILogger<AdminFacilityService> logger)
+        public AdminFacilityService(ApplicationDbContext context, IBookingService bookingService, INotificationService notificationService, ILogger<AdminFacilityService> logger,
+            IOwnerDashboardService ownerDashboard)
         {
             _context = context;
             _bookingService = bookingService;
             _notificationService = notificationService;
             _logger = logger;
+            _ownerDashboard = ownerDashboard;
         }
 
         public async Task<ApiResponse<PagedResponse<AdminFacilityListItemResponse>?>> GetFacilitiesAsync(AdminFacilityFilterRequest filter)
@@ -194,6 +197,33 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
             };
             return new ApiResponse<AdminFacilityDetailResponse?> { StatusCode = 200, Message = "Success", Data = res };
+        }
+
+        /// <summary>
+        /// Thống kê từng sân con của cơ sở trong kỳ: dùng lại đúng cách tính của dashboard chủ sân (đơn tính theo ngày chơi, giờ Việt Nam;
+        /// doanh thu = đơn đã thanh toán / check-in + phí hủy giữ lại) để số liệu Admin và chủ sân khớp nhau
+        /// </summary>
+        public async Task<ApiResponse<AdminCourtStatisticsResponse?>> GetCourtStatisticsAsync(Guid facilityId, DateTime? from, DateTime? to)
+        {
+            var facility = await _context.Facilities.AsNoTracking().Where(f => f.Id == facilityId)
+                .Select(f => new { f.OwnerId, f.Name, f.IsDeleted }).FirstOrDefaultAsync();
+            if (facility == null) return new() { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao" };
+            if (facility.IsDeleted) return new() { StatusCode = 400, Message = "Cơ sở đã bị xóa, không có thống kê sân con" };
+
+            var res = await _ownerDashboard.GetDashboardAsync(facility.OwnerId, new OwnerDashboardRequest { FacilityId = facilityId, From = from, To = to });
+            if (res.StatusCode != 200 || res.Data == null) return new() { StatusCode = res.StatusCode, Message = res.Message };
+            var d = res.Data;
+            return new()
+            {
+                StatusCode = 200,
+                Message = d.RevenueByCourt.Count == 0 ? "Cơ sở chưa có sân con" : "Success",
+                Data = new AdminCourtStatisticsResponse
+                {
+                    FacilityId = facilityId, FacilityName = facility.Name, From = d.From, To = d.To,
+                    TotalBookings = d.TotalBookings, CancelledBookings = d.CancelledBookings, TotalRevenue = d.TotalRevenue, OccupancyRate = d.OccupancyRate,
+                    Courts = d.RevenueByCourt
+                }
+            };
         }
 
         public async Task<ApiResponse<AdminFacilityStatisticsResponse>> GetStatisticsAsync()

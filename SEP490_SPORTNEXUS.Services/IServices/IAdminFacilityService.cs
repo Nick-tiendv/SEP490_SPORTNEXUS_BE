@@ -12,6 +12,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<PagedResponse<AdminFacilityListItemResponse>?>> GetFacilitiesAsync(AdminFacilityFilterRequest filter);
         Task<ApiResponse<AdminFacilityDetailResponse?>> GetFacilityDetailAsync(Guid facilityId);
         Task<ApiResponse<AdminFacilityStatisticsResponse>> GetStatisticsAsync();
+        Task<ApiResponse<AdminCourtStatisticsResponse?>> GetCourtStatisticsAsync(Guid facilityId, DateTime? from, DateTime? to);
         Task<ApiResponse<object?>> ApproveAsync(Guid adminId, Guid facilityId);
         Task<ApiResponse<object?>> RejectAsync(Guid adminId, Guid facilityId, RejectFacilityRequest request);
         Task<ApiResponse<object?>> LockAsync(Guid adminId, Guid facilityId, LockFacilityRequest request);
