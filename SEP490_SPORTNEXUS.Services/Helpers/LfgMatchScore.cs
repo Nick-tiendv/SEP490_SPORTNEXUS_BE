@@ -15,8 +15,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         private static readonly string[] DayNames = { "Chủ nhật", "thứ 2", "thứ 3", "thứ 4", "thứ 5", "thứ 6", "thứ 7" };
         public const int DefaultRadiusKm = 10;
 
+        /// <param name="DistanceKm">Khoảng cách tới người chơi đã tính sẵn trong PostGIS (ST_Distance trên geography); null thì tính từ tọa độ</param>
         public record CardInfo(Guid SportCategoryId, string? SkillLevelTag, DateTimeOffset Start, DateTimeOffset End,
-            double? Latitude, double? Longitude, int? SideSize, decimal HostFairPlay, Guid FacilityId);
+            double? Latitude, double? Longitude, int? SideSize, decimal HostFairPlay, Guid FacilityId, double? DistanceKm = null);
 
         public record PlayerInfo(Dictionary<Guid, (string Skill, string? Formats)> Sports, List<(int Day, TimeOnly Start, TimeOnly End)> FreeTimes,
             double? Latitude, double? Longitude, int? RadiusKm, HashSet<Guid> FacilitiesPlayed);
@@ -40,9 +41,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             { score += 25; reasons.Add($"Đúng khung giờ bạn rảnh ({DayNames[(int)start.DayOfWeek]} {start:HH:mm})"); }
 
             // Khoảng cách tới khu vực hay chơi
-            if (card.Latitude.HasValue && card.Longitude.HasValue && player.Latitude.HasValue && player.Longitude.HasValue)
+            double? distance = card.DistanceKm
+                ?? (card.Latitude.HasValue && card.Longitude.HasValue && player.Latitude.HasValue && player.Longitude.HasValue
+                    ? DistanceKm(player.Latitude.Value, player.Longitude.Value, card.Latitude.Value, card.Longitude.Value) : null);
+            if (distance.HasValue)
             {
-                double km = DistanceKm(player.Latitude.Value, player.Longitude.Value, card.Latitude.Value, card.Longitude.Value);
+                double km = distance.Value;
                 int radius = player.RadiusKm ?? DefaultRadiusKm;
                 if (km <= radius) { score += (int)Math.Round(20 - 10 * km / radius); reasons.Add($"Cách bạn {km:0.#} km"); }
                 else if (km <= radius * 2) score += 5;

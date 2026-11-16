@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.EntityFrameworkCore;
+using NetTopologySuite.Geometries;
+using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -37,8 +39,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private IQueryable<LfgMatchScore.CardInfo> CardInfos(IQueryable<LfgCard> cards) => cards.Select(c => new LfgMatchScore.CardInfo(
             c.Booking.CourtSlot.Court.CategoryId, c.SkillLevelTag, c.Booking.CourtSlot.StartTime, c.Booking.CourtSlot.EndTime,
-            c.Booking.CourtSlot.Court.Facility.Location != null ? c.Booking.CourtSlot.Court.Facility.Location.Y : null,
-            c.Booking.CourtSlot.Court.Facility.Location != null ? c.Booking.CourtSlot.Court.Facility.Location.X : null,
+            GeoSql.Latitude(c.Booking.CourtSlot.Court.Facility.Location),
+            GeoSql.Longitude(c.Booking.CourtSlot.Court.Facility.Location),
             c.SideSize, c.Host.FairPlayScore, c.Booking.CourtSlot.Court.FacilityId));
 
         /// <summary>Kèo đang mở phù hợp nhất với người chơi (theo môn, trình độ, lịch rảnh, khoảng cách...), kèm lý do gợi ý</summary>
@@ -55,12 +57,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 && c.HostId != userId && c.Booking.CourtSlot.StartTime > now && c.Booking.CourtSlot.StartTime <= now + RecommendHorizon
                 && sportIds.Contains(c.Booking.CourtSlot.Court.CategoryId)
                 && !c.Participants.Any(p => p.UserId == userId && !p.IsDeleted));
+            // Khoảng cách tính trong PostGIS (ST_Distance trên geography, mét) từ vị trí khảo sát của người chơi tới cơ sở của kèo
+            var playerPoint = player.Latitude.HasValue && player.Longitude.HasValue
+                ? new Point(player.Longitude.Value, player.Latitude.Value) { SRID = 4326 } : null;
             var candidates = await open.OrderBy(c => c.Booking.CourtSlot.StartTime).Take(300)
                 .Select(c => new { c.Id, Info = new LfgMatchScore.CardInfo(
                     c.Booking.CourtSlot.Court.CategoryId, c.SkillLevelTag, c.Booking.CourtSlot.StartTime, c.Booking.CourtSlot.EndTime,
-                    c.Booking.CourtSlot.Court.Facility.Location != null ? c.Booking.CourtSlot.Court.Facility.Location.Y : null,
-                    c.Booking.CourtSlot.Court.Facility.Location != null ? c.Booking.CourtSlot.Court.Facility.Location.X : null,
-                    c.SideSize, c.Host.FairPlayScore, c.Booking.CourtSlot.Court.FacilityId) })
+                    null, null, c.SideSize, c.Host.FairPlayScore, c.Booking.CourtSlot.Court.FacilityId,
+                    playerPoint != null && c.Booking.CourtSlot.Court.Facility.Location != null
+                        ? EF.Functions.Distance(c.Booking.CourtSlot.Court.Facility.Location, playerPoint, true) / 1000 : (double?)null) })
                 .ToListAsync();
 
             var top = candidates.Select(c => (c.Id, Result: LfgMatchScore.Score(c.Info, player)))

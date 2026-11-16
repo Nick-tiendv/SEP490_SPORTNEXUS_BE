@@ -1,4 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using NetTopologySuite.Geometries;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -15,6 +16,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// <summary>
     /// Gợi ý trên trang chủ theo khảo sát người chơi:
     /// - Sân: ca trống 7 ngày tới, đúng môn hay chơi, trong khung giờ rảnh, trong bán kính và mức giá đã khai
+    ///   (bán kính / khoảng cách tính trong PostGIS trên cột geography Facilities.Location)
     /// - Giải: giải đang mở đăng ký đúng môn, cấp độ hợp với Elo hiện tại (ao làng luôn hợp)
     /// </summary>
     public class RecommendationService : IRecommendationService
@@ -32,17 +34,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var pref = await _context.UserPreferences.AsNoTracking().FirstOrDefaultAsync(p => p.UserId == userId && !p.IsDeleted);
 
             var now = DateTimeOffset.UtcNow;
+            int radius = pref?.RadiusKm ?? LfgMatchScore.DefaultRadiusKm;
+            // Vị trí khảo sát của người chơi: lọc bán kính (ST_DWithin, dùng GIST index) và tính khoảng cách (ST_Distance) ngay trong PostGIS.
+            // Cơ sở chưa có tọa độ vẫn được gợi ý (không có khoảng cách)
+            var userPoint = pref?.Latitude != null && pref.Longitude != null ? new Point(pref.Longitude.Value, pref.Latitude.Value) { SRID = 4326 } : null;
+            double radiusMeters = radius * 1000.0;
             var courtIds = await _context.Courts.AsNoTracking().Where(FacilityRules.IsBookable).Where(c => sports.Contains(c.CategoryId)).Select(c => c.Id).ToListAsync();
-            var slots = await _context.CourtSlots.AsNoTracking()
+            var query = _context.CourtSlots.AsNoTracking()
                 .Where(s => !s.IsDeleted && s.Status == CourtSlotStatus.Available && courtIds.Contains(s.CourtId)
-                    && s.StartTime > now && s.StartTime <= now + CourtHorizon && (pref == null || pref.MaxPricePerHour == null || s.Price <= pref.MaxPricePerHour))
+                    && s.StartTime > now && s.StartTime <= now + CourtHorizon && (pref == null || pref.MaxPricePerHour == null || s.Price <= pref.MaxPricePerHour));
+            if (userPoint != null)
+                query = query.Where(s => s.Court.Facility.Location == null || EF.Functions.IsWithinDistance(s.Court.Facility.Location, userPoint, radiusMeters, true));
+            var slots = await query
                 .OrderBy(s => s.StartTime).Take(1000)
                 .Select(s => new
                 {
                     s.Id, s.StartTime, s.EndTime, s.Price, s.CourtId, CourtName = s.Court.Name, SportName = s.Court.Category.Name,
                     s.Court.FacilityId, FacilityName = s.Court.Facility.Name, s.Court.Facility.Address,
-                    Lat = s.Court.Facility.Location != null ? (double?)s.Court.Facility.Location.Y : null,
-                    Lng = s.Court.Facility.Location != null ? (double?)s.Court.Facility.Location.X : null
+                    Km = userPoint != null && s.Court.Facility.Location != null ? EF.Functions.Distance(s.Court.Facility.Location, userPoint, true) / 1000 : (double?)null
                 })
                 .ToListAsync();
 
@@ -51,13 +60,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (free.Count == 0) return true;
                 return free.Any(f => LfgMatchScore.FitsFreeTime(start, end, f.DayOfWeek, f.StartTime, f.EndTime));
             }
-            double? Distance(double? lat, double? lng) => lat.HasValue && lng.HasValue && pref?.Latitude != null && pref.Longitude != null
-                ? LfgMatchScore.DistanceKm(pref.Latitude.Value, pref.Longitude.Value, lat.Value, lng.Value) : null;
-            int radius = pref?.RadiusKm ?? LfgMatchScore.DefaultRadiusKm;
 
             var data = slots.Where(s => InFreeTime(s.StartTime, s.EndTime))
-                .Select(s => new { Slot = s, Km = Distance(s.Lat, s.Lng) })
-                .Where(x => x.Km == null || x.Km <= radius)
+                .Select(s => new { Slot = s, s.Km })
                 .GroupBy(x => x.Slot.FacilityId)
                 .Select(g => g.OrderBy(x => x.Slot.StartTime).First())
                 .OrderBy(x => x.Km ?? double.MaxValue).ThenBy(x => x.Slot.StartTime)
