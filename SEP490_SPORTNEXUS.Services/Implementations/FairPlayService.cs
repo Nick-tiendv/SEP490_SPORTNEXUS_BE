@@ -401,11 +401,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return count;
         }
 
-        /// <summary>Ticket tự động cho Admin: điểm Fair Play bị treo (chưa trừ) chờ xem xét. Người bị đánh giá đứng tên để theo dõi ticket</summary>
+        /// <summary>Ticket tự động cho Admin: điểm Fair Play bị treo (chưa trừ) chờ xem xét. Tài khoản Hệ thống đứng tên ticket</summary>
         private void HoldForReview(Guid userId, Guid contextId, decimal delta, double avg, int votes) =>
             _context.SystemReports.Add(new SystemReport
             {
-                Id = Guid.NewGuid(), ReporterId = userId, TargetType = ReportTargetType.USER, TargetUserId = userId, TargetObjectId = contextId,
+                Id = Guid.NewGuid(), ReporterId = SystemAccount.Id, TargetType = ReportTargetType.USER, TargetUserId = userId, TargetObjectId = contextId,
                 Reason = "Nghi vấn review bombing Fair Play",
                 Description = $"Hệ thống tự tạo: người chơi nhận {votes} lượt đánh giá trong 1 trận (trung bình {avg:0.##} sao), tổng {delta:0.##} điểm Fair Play "
                     + $"(đã tính trọng số), vượt ngưỡng rớt {FairPlayRules.ReviewBombingThreshold:0} điểm. Điểm chưa bị trừ. "

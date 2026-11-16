@@ -655,15 +655,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
-            if (report.PendingFairPlayDelta.HasValue)
-            {
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 400,
-                    Message = "Đây là ticket hệ thống tự tạo để Admin xem xét điểm Fair Play của bạn, không thể rút."
-                };
-            }
-
             report.Status = ReportStatus.WITHDRAWN;
             if (!string.IsNullOrWhiteSpace(request?.Note))
             {
@@ -1513,7 +1504,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 _context.NotificationLogs.Add(new NotificationLog
                 {
                     Id = Guid.NewGuid(),
-                    UserId = report.ReporterId,
+                    // Ticket Fair Play do Hệ thống đứng tên: báo kết quả cho người bị xem xét điểm
+                    UserId = fairPlayHold ? report.TargetUserId!.Value : report.ReporterId,
                     Title = reporterNotificationTitle,
                     Body = reporterNotificationBody,
                     Type = "REPORT",

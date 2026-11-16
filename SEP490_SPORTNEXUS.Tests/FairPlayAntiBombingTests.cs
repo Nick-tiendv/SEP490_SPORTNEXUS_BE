@@ -54,6 +54,7 @@ public class FairPlayAntiBombingTests(DbFixture fx) : LfgBase(fx)
         Assert.Equal(100m, await Score(h.Id));
         var t = await Ticket(h.Id, b); Assert.NotNull(t);
         Assert.Equal(ReportStatus.PENDING, t!.Status); Assert.Equal(-12m, t.PendingFairPlayDelta); Assert.Equal(ReportTargetType.USER, t.TargetType);
+        Assert.Equal(SystemAccount.Id, t.ReporterId);
         await using var db = Db(); Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == h.Id && n.Title == "Điểm Fair Play đang được xem xét"));
     }
 
@@ -104,10 +105,24 @@ public class FairPlayAntiBombingTests(DbFixture fx) : LfgBase(fx)
         await using var db = Db(); Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == h.Id && n.Title == "Đánh giá Fair Play bất thường đã được gỡ bỏ"));
     }
 
-    [Fact, UT("WithdrawReportAsync", 'A', "Ticket hệ thống tạo cho người chơi", "Người chơi rút ticket", "400", "Đây là ticket hệ thống tự tạo để Admin xem xét điểm Fair Play của bạn, không thể rút.")]
+    [Fact, UT("WithdrawReportAsync", 'A', "Ticket do tài khoản Hệ thống đứng tên", "Người bị xem xét điểm rút ticket", "403", "Bạn chỉ có thể rút đơn báo cáo do chính mình tạo.")]
     public async Task Withdraw_blocked()
     {
         var (h, t) = await Held();
-        Is(await Svc<IReportService>().WithdrawReportAsync(h.Id, t.Id, null), 400, "không thể rút");
+        Is(await Svc<IReportService>().WithdrawReportAsync(h.Id, t.Id, null), 403);
+    }
+
+    [Fact, UT("SeedSystemAccount", 'N', "Migration đã chạy", "", "Có tài khoản Hệ thống SportNexus: IsActive = false, IsDeleted = true (ẩn khỏi danh sách)")]
+    public async Task SystemAccount_seeded()
+    {
+        await using var db = Db(); var a = await db.Accounts.FindAsync(SystemAccount.Id);
+        Assert.NotNull(a); Assert.Equal(SystemAccount.FullName, a!.FullName); Assert.False(a.IsActive); Assert.True(a.IsDeleted);
+    }
+
+    [Fact, UT("LoginAsync", 'A', "Tài khoản Hệ thống", "Username = sportnexus_system, mật khẩu bất kỳ", "Không đăng nhập được (không phải 200)")]
+    public async Task SystemAccount_cannotLogin()
+    {
+        var r = await Svc<IAuthService>().LoginAsync(new() { Username = "sportnexus_system", Password = "!" });
+        Assert.NotEqual(200, r.StatusCode);
     }
 }
