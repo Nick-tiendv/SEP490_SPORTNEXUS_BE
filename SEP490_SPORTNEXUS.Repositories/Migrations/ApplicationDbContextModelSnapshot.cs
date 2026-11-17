@@ -2076,6 +2076,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<Guid>("HostId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("HostTeamId")
+                        .HasColumnType("uuid");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -2100,9 +2103,6 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
-                    b.Property<Guid?>("TeamId")
-                        .HasColumnType("uuid");
-
                     b.Property<int>("TotalSlots")
                         .HasColumnType("integer");
 
@@ -2114,7 +2114,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.HasIndex("HostId");
 
-                    b.HasIndex("TeamId");
+                    b.HasIndex("HostTeamId");
 
                     b.ToTable("LfgCards");
                 });
@@ -3871,9 +3871,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Team", "Team")
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Team", "HostTeam")
                         .WithMany()
-                        .HasForeignKey("TeamId")
+                        .HasForeignKey("HostTeamId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Booking");
@@ -3882,7 +3882,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Navigation("Host");
 
-                    b.Navigation("Team");
+                    b.Navigation("HostTeam");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.LfgParticipant", b =>
