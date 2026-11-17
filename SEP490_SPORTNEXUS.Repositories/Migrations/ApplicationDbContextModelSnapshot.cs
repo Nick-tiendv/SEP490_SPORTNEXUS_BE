@@ -103,6 +103,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("DiscountType")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
                     b.Property<string>("DynamicQRCode")
                         .HasColumnType("text");
 
@@ -114,6 +118,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Property<bool>("IsNoShow")
                         .HasColumnType("boolean");
+
+                    b.Property<decimal>("OriginalAmount")
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<decimal>("OwnerEarning")
                         .HasColumnType("decimal(18,2)");
@@ -412,6 +419,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<string>("District")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<bool>("IsBulkDiscountEnabled")
+                        .HasColumnType("boolean");
 
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");

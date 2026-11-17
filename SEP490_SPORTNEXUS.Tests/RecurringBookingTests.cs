@@ -7,15 +7,17 @@ using Xunit;
 
 namespace SportNexus.ServiceTests;
 
-/// <summary>Đặt sân định kỳ: từ 4 buổi cùng sân, cùng thứ + giờ, các tuần liên tiếp thì giảm 10% mỗi buổi; gói chỉ hủy được toàn bộ</summary>
+/// <summary>Đặt sân định kỳ: từ 4 buổi cùng sân, cùng thứ + giờ, các tuần liên tiếp là 1 gói (giảm 10% mỗi buổi nếu cơ sở bật IsBulkDiscountEnabled);
+/// gói chỉ hủy được toàn bộ, trước buổi đầu tiên 48h</summary>
 public class RecurringBookingTests(DbFixture fx) : TestBase(fx)
 {
     IBookingService S => Svc<IBookingService>();
 
-    /// <summary>n ca 60 phút giá 100.000đ trên cùng sân, ca đầu sau firstHours giờ, các ca sau cách nhau gapDays ngày</summary>
-    async Task<(Court court, List<CourtSlot> slots)> Weekly(int n = 4, double firstHours = 72, int gapDays = 7)
+    /// <summary>n ca 60 phút giá 100.000đ trên cùng sân, ca đầu sau firstHours giờ, các ca sau cách nhau gapDays ngày; bulk = cơ sở bật giảm giá gói</summary>
+    async Task<(Court court, List<CourtSlot> slots)> Weekly(int n = 4, double firstHours = 72, int gapDays = 7, bool bulk = true)
     {
-        var (_, _, c, _) = await Venue(); var t = Hour(firstHours);
+        var (_, f, c, _) = await Venue(); var t = Hour(firstHours);
+        if (bulk) { await using var db = Db(); (await db.Facilities.FindAsync(f.Id))!.IsBulkDiscountEnabled = true; await db.SaveChangesAsync(); }
         var slots = new List<CourtSlot>();
         for (int i = 0; i < n; i++) slots.Add(await Slot(c, t.AddDays(i * gapDays), 60, 100_000));
         return (c, slots);
@@ -29,15 +31,27 @@ public class RecurringBookingTests(DbFixture fx) : TestBase(fx)
 
     async Task<CourtSlotStatus> SlotStatus(Guid id) { await using var db = Db(); return (await db.CourtSlots.FindAsync(id))!.Status; }
 
-    [Fact, UT("CreateBookingAsync", 'N', "4 ca cùng sân, cùng giờ, 4 tuần liên tiếp, mỗi ca 100.000đ; ví 500.000đ", "courtSlotIds = 4 ca", "201; mỗi đơn 90.000đ (giảm 10%), tổng 360.000đ, chung 1 mã gói", "Đặt thành công gói 4 buổi định kỳ hằng tuần! Giảm 10% ...")]
+    [Fact, UT("CreateBookingAsync", 'N', "Cơ sở bật IsBulkDiscountEnabled; 4 ca cùng sân, cùng giờ, 4 tuần liên tiếp, mỗi ca 100.000đ; ví 500.000đ", "courtSlotIds = 4 ca", "201; mỗi đơn 90.000đ (giảm 10%, giá gốc 100.000đ, BULK_BOOKING), tổng 360.000đ, chung 1 mã gói", "Đặt thành công gói 4 buổi định kỳ hằng tuần! Giảm 10% ...")]
     public async Task Package_discount10()
     {
         var (_, slots) = await Weekly(); var u = await User(balance: 500_000);
         var r = await S.CreateBookingAsync(u.Id, new() { CourtSlotIds = slots.Select(s => s.Id).ToList() }); Is(r, 201, "gói 4 buổi");
         var bs = await BookingsOf(slots);
-        Assert.Equal(4, bs.Count); Assert.All(bs, b => Assert.Equal(90_000m, b.TotalAmount));
+        Assert.Equal(4, bs.Count);
+        Assert.All(bs, b => { Assert.Equal(90_000m, b.TotalAmount); Assert.Equal(100_000m, b.OriginalAmount); Assert.Equal("BULK_BOOKING", b.DiscountType); });
         Assert.NotNull(bs[0].RecurringGroupId); Assert.All(bs, b => Assert.Equal(bs[0].RecurringGroupId, b.RecurringGroupId));
         Assert.Equal(new[] { 140_000m, 360_000m }, await WalletOf(u.Id));
+    }
+
+    [Fact, UT("CreateBookingAsync", 'B', "Cơ sở TẮT IsBulkDiscountEnabled; 4 ca cùng giờ, 4 tuần liên tiếp", "courtSlotIds = 4 ca", "201; 100% giá gốc (tổng 400.000đ), không DiscountType, vẫn chung 1 mã gói")]
+    public async Task BulkDisabled_noDiscountButPackage()
+    {
+        var (_, slots) = await Weekly(bulk: false); var u = await User(balance: 500_000);
+        Is(await S.CreateBookingAsync(u.Id, new() { CourtSlotIds = slots.Select(s => s.Id).ToList() }), 201);
+        var bs = await BookingsOf(slots);
+        Assert.All(bs, b => { Assert.Equal(100_000m, b.TotalAmount); Assert.Equal(100_000m, b.OriginalAmount); Assert.Null(b.DiscountType); });
+        Assert.NotNull(bs[0].RecurringGroupId); Assert.All(bs, b => Assert.Equal(bs[0].RecurringGroupId, b.RecurringGroupId));
+        Assert.Equal(new[] { 100_000m, 400_000m }, await WalletOf(u.Id));
     }
 
     [Fact, UT("CreateBookingAsync", 'B', "3 ca cùng giờ, 3 tuần liên tiếp", "courtSlotIds = 3 ca", "201; không giảm (tổng 300.000đ), không có mã gói")]
@@ -111,7 +125,7 @@ public class RecurringBookingTests(DbFixture fx) : TestBase(fx)
         foreach (var s in slots) Assert.Equal(CourtSlotStatus.Available, await SlotStatus(s.Id));
     }
 
-    [Fact, UT("CancelBookingAsync", 'N', "Gói 4 tuần đã thanh toán 360.000đ, buổi gần nhất còn 72 giờ", "Hủy buổi tuần 3", "200; hủy cả 4 buổi, hoàn 100% (360.000đ), 4 ca mở lại", "Đã hủy cả gói định kỳ (4 buổi chưa chơi, gói không hủy lẻ được) ... hoàn 100%")]
+    [Fact, UT("CancelBookingAsync", 'N', "Gói 4 tuần đã thanh toán 360.000đ, buổi đầu tiên còn 72 giờ", "Hủy buổi tuần 3", "200; hủy cả 4 buổi, hoàn 100% (360.000đ), 4 ca mở lại", "Đã hủy cả gói định kỳ (4 buổi) ... hoàn 100%")]
     public async Task CancelOne_cancelsWholePackage_refund()
     {
         var (_, slots) = await Weekly(); var u = await User(balance: 500_000);
@@ -124,14 +138,15 @@ public class RecurringBookingTests(DbFixture fx) : TestBase(fx)
         foreach (var s in slots) Assert.Equal(CourtSlotStatus.Available, await SlotStatus(s.Id));
     }
 
-    [Fact, UT("CancelBookingAsync", 'B', "Gói 4 tuần đã thanh toán 360.000đ, buổi gần nhất còn 10 giờ", "Hủy buổi tuần 4", "200; hủy cả 4 buổi, không hoàn tiền (theo buổi gần nhất dưới 24h)", "... Buổi gần nhất còn dưới 24h nên không được hoàn tiền")]
-    public async Task CancelLate_wholePackageNoRefund()
+    [Fact, UT("CancelBookingAsync", 'B', "Gói 4 tuần đã thanh toán 360.000đ, buổi đầu tiên còn 30 giờ (dưới 48h)", "Hủy buổi tuần 4", "400; không hủy buổi nào, tiền vẫn giữ nguyên", "Gói đặt sân định kỳ chỉ hủy được toàn bộ và phải trước buổi đầu tiên ... 48h")]
+    public async Task CancelUnder48h_rejected()
     {
-        var (_, slots) = await Weekly(firstHours: 10); var u = await User(balance: 500_000);
+        var (_, slots) = await Weekly(firstHours: 30); var u = await User(balance: 500_000);
         Is(await S.CreateBookingAsync(u.Id, new() { CourtSlotIds = slots.Select(s => s.Id).ToList() }), 201);
         var bs = await BookingsOf(slots);
-        Is(await S.CancelBookingAsync(bs[3].Id, u.Id, null), 200, "dưới 24h");
-        Assert.All(await BookingsOf(slots), b => Assert.Equal(BookingStatus.CANCELLED, b.Status));
-        Assert.Equal(new[] { 140_000m, 0m }, await WalletOf(u.Id));
+        Is(await S.CancelBookingAsync(bs[3].Id, u.Id, null), 400, "48h");
+        Assert.All(await BookingsOf(slots), b => Assert.Equal(BookingStatus.PAID, b.Status));
+        Assert.Equal(new[] { 140_000m, 360_000m }, await WalletOf(u.Id));
+        foreach (var s in slots) Assert.Equal(CourtSlotStatus.Booked, await SlotStatus(s.Id));
     }
 }

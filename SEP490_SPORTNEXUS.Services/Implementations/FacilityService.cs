@@ -48,6 +48,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Description = f.Description,
                 Rules = f.Rules,
                 AutoGenerateSlots = f.AutoGenerateSlots,
+                IsBulkDiscountEnabled = f.IsBulkDiscountEnabled,
                 Phone = f.Phone,
                 OpenTime = f.OpenTime,
                 CloseTime = f.CloseTime,
@@ -187,6 +188,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     DistanceMeters = userPoint != null && f.Location != null ? EF.Functions.Distance(f.Location, userPoint, true) : (double?)null,
                     f.Status,
                     IsPromoted = promotedIds.Contains(f.Id),
+                    f.IsBulkDiscountEnabled,
                     f.OpenTime,
                     f.CloseTime,
                     Thumbnail = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault(),
@@ -230,6 +232,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Status = r.Status,
                 ThumbnailUrl = r.Thumbnail,
                 IsPromoted = r.IsPromoted,
+                IsBulkDiscountEnabled = r.IsBulkDiscountEnabled,
                 OpenTime = r.OpenTime,
                 CloseTime = r.CloseTime,
                 DistanceKm = r.DistanceMeters.HasValue ? Math.Round(r.DistanceMeters.Value / 1000, 2) : null,
@@ -454,6 +457,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     District = Clean(request.District),
                     Rules = rules,
                     AutoGenerateSlots = request.AutoGenerateSlots ?? true,
+                    IsBulkDiscountEnabled = request.IsBulkDiscountEnabled ?? false,
                     OpenTime = request.OpenTime,
                     CloseTime = request.CloseTime,
                     Status = FacilityStatuses.Active,
@@ -531,6 +535,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.District != null) facility.District = Clean(request.District);
             if (request.Rules != null) facility.Rules = Clean(request.Rules);
             if (request.AutoGenerateSlots.HasValue) facility.AutoGenerateSlots = request.AutoGenerateSlots.Value;
+            if (request.IsBulkDiscountEnabled.HasValue) facility.IsBulkDiscountEnabled = request.IsBulkDiscountEnabled.Value;
             if (request.OpenTime.HasValue && request.CloseTime.HasValue)
             {
                 facility.OpenTime = request.OpenTime;
