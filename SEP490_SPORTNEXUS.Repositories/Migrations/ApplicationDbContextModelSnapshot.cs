@@ -127,6 +127,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<decimal>("PlatformFee")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<Guid?>("RecurringGroupId")
+                        .HasColumnType("uuid");
+
                     b.Property<decimal>("RefundedAmount")
                         .HasColumnType("decimal(18,2)");
 
@@ -152,6 +155,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasIndex("CourtSlotId");
 
                     b.HasIndex("HostId");
+
+                    b.HasIndex("RecurringGroupId");
 
                     b.ToTable("Bookings");
                 });

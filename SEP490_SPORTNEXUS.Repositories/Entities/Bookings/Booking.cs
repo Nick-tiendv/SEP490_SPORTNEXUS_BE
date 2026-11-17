@@ -45,6 +45,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
         public DateTimeOffset? SplitReminderSentAt { get; set; }
 
         /// <summary>
+        /// Gói đặt sân định kỳ (từ 4 buổi, cùng sân con, cùng thứ + giờ, các tuần liên tiếp, giảm 10%): các đơn cùng gói chung mã này.
+        /// Người đặt chỉ hủy được cả gói. null = đơn lẻ
+        /// </summary>
+        public Guid? RecurringGroupId { get; set; }
+
+        /// <summary>
         /// Thời điểm tiền đơn rời khỏi tiền tạm giữ của người chơi (chuyển cho chủ sân khi chơi xong, hoặc hoàn / chuyển phí hủy khi hủy đơn)
         /// </summary>
         public DateTimeOffset? SettledAt { get; set; }

@@ -245,6 +245,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .OnDelete(DeleteBehavior.Restrict);
 
             // Cơ sở / sân con / ca sân chỉ xóa mềm: không bao giờ để DB tự xóa dây chuyền xuống lịch sử đặt sân
+            modelBuilder.Entity<Booking>().HasIndex(b => b.RecurringGroupId);
+
             modelBuilder.Entity<Booking>()
                 .HasOne(b => b.CourtSlot)
                 .WithMany()
