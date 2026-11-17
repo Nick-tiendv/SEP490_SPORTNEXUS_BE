@@ -7,6 +7,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     public class BookingSummaryResponse
     {
         public Guid BookingId { get; set; }
+        /// <summary>Đơn thuộc gói đặt định kỳ: chỉ hủy được cả gói, trước buổi đầu tiên 48h. null = đơn lẻ</summary>
+        public Guid? RecurringGroupId { get; set; }
         /// <summary>"Host" nếu mình là người đặt, "Participant" nếu được bạn bè mời.</summary>
         public string MyRole { get; set; } = null!;
         public string BookingStatus { get; set; } = null!;
@@ -50,6 +52,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     public class BookingDetailResponse
     {
         public Guid BookingId { get; set; }
+        /// <summary>Đơn thuộc gói đặt định kỳ: chỉ hủy được cả gói, trước buổi đầu tiên 48h. null = đơn lẻ</summary>
+        public Guid? RecurringGroupId { get; set; }
+        /// <summary>Giá gốc của ca trước chiết khấu (TotalAmount là số khách thực trả)</summary>
+        public decimal OriginalAmount { get; set; }
+        /// <summary>BULK_BOOKING = gói định kỳ được giảm 10%. null = không giảm</summary>
+        public string? DiscountType { get; set; }
         public string BookingStatus { get; set; } = null!;
         /// <summary>Hết ca mà không ai check-in</summary>
         public bool IsNoShow { get; set; }
