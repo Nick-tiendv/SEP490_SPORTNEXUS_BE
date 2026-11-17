@@ -25,6 +25,14 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
         [Column(TypeName = "decimal(18,2)")]
         public decimal TotalAmount { get; set; }
 
+        /// <summary>Giá gốc của ca (trước chiết khấu). TotalAmount là số khách thực trả (sau chiết khấu)</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal OriginalAmount { get; set; }
+
+        /// <summary>Loại chiết khấu áp cho đơn: BULK_BOOKING (gói định kỳ, chủ sân chịu). null = không giảm</summary>
+        [MaxLength(30)]
+        public string? DiscountType { get; set; }
+
         public string? DynamicQRCode { get; set; }
 
         [Required]
@@ -43,6 +51,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
 
         /// <summary>Đã nhắc người đặt trả bù phần còn thiếu trước khi đơn chia tiền tự hủy (tránh nhắc trùng)</summary>
         public DateTimeOffset? SplitReminderSentAt { get; set; }
+
+        /// <summary>
+        /// Gói đặt sân định kỳ (từ 4 buổi, cùng sân con, cùng thứ + giờ, các tuần liên tiếp; giảm 10% nếu cơ sở bật IsBulkDiscountEnabled): các đơn cùng gói chung mã này.
+        /// Người đặt chỉ hủy được cả gói, trước buổi đầu tiên 48h. null = đơn lẻ
+        /// </summary>
+        public Guid? RecurringGroupId { get; set; }
 
         /// <summary>
         /// Thời điểm tiền đơn rời khỏi tiền tạm giữ của người chơi (chuyển cho chủ sân khi chơi xong, hoặc hoàn / chuyển phí hủy khi hủy đơn)

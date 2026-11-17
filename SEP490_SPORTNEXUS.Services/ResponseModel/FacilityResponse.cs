@@ -19,6 +19,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Nội quy riêng của cơ sở</summary>
         public string? Rules { get; set; }
         public bool AutoGenerateSlots { get; set; }
+        /// <summary>Cơ sở bật ưu đãi gói định kỳ giảm 10%</summary>
+        public bool IsBulkDiscountEnabled { get; set; }
         public string? Phone { get; set; }
         /// <summary>Giờ mở / đóng cửa (giờ Việt Nam)</summary>
         public TimeSpan? OpenTime { get; set; }
@@ -117,6 +119,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Status { get; set; } = null!;
         public string? ThumbnailUrl { get; set; }
         public bool IsPromoted { get; set; }
+        /// <summary>Cơ sở bật ưu đãi gói định kỳ giảm 10% (hiển thị badge)</summary>
+        public bool IsBulkDiscountEnabled { get; set; }
         public TimeSpan? OpenTime { get; set; }
         public TimeSpan? CloseTime { get; set; }
         public double? DistanceKm { get; set; }

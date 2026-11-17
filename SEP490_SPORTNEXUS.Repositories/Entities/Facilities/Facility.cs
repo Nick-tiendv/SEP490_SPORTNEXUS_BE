@@ -47,6 +47,14 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
         /// <summary>Hệ thống tự sinh ca cho các ngày sắp tới (theo khung của tuần trước, hoặc giờ mở cửa + giá mặc định)</summary>
         public bool AutoGenerateSlots { get; set; } = true;
 
+        /// <summary>Chủ sân bật ưu đãi gói định kỳ: đặt từ 4 buổi hằng tuần được giảm 10% (chủ sân chịu). Mặc định tắt</summary>
+        public bool IsBulkDiscountEnabled { get; set; } = false;
+
+        /// <summary>
+        /// Vị trí (kinh độ X, vĩ độ Y, SRID 4326) kiểu geography: khoảng cách / bán kính tính bằng mét trên mặt cầu ngay trong PostGIS
+        /// (ST_Distance, ST_DWithin), có GIST index
+        /// </summary>
+        [Column(TypeName = "geography (point, 4326)")]
         public Point? Location { get; set; }
 
         /// <summary>Giới thiệu cơ sở</summary>

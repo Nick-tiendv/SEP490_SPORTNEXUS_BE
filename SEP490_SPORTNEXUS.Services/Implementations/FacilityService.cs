@@ -50,6 +50,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Description = f.Description,
                 Rules = f.Rules,
                 AutoGenerateSlots = f.AutoGenerateSlots,
+                IsBulkDiscountEnabled = f.IsBulkDiscountEnabled,
                 Phone = f.Phone,
                 OpenTime = f.OpenTime,
                 CloseTime = f.CloseTime,
@@ -195,8 +196,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     ProvinceName = f.Province.Name,
                     WardName = f.Ward.Name,
                     f.Location,
+                    // Khoảng cách tới người dùng tính trong PostGIS (ST_Distance trên geography, mét)
+                    DistanceMeters = userPoint != null && f.Location != null ? EF.Functions.Distance(f.Location, userPoint, true) : (double?)null,
                     f.Status,
                     IsPromoted = promotedIds.Contains(f.Id),
+                    f.IsBulkDiscountEnabled,
                     f.OpenTime,
                     f.CloseTime,
                     Thumbnail = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault(),
@@ -240,11 +244,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Status = r.Status,
                 ThumbnailUrl = r.Thumbnail,
                 IsPromoted = r.IsPromoted,
+                IsBulkDiscountEnabled = r.IsBulkDiscountEnabled,
                 OpenTime = r.OpenTime,
                 CloseTime = r.CloseTime,
-                DistanceKm = hasLocation && r.Location != null
-                    ? Math.Round(HaversineKm(request.Lat!.Value, request.Lng!.Value, r.Location.Y, r.Location.X), 2)
-                    : null,
+                DistanceKm = r.DistanceMeters.HasValue ? Math.Round(r.DistanceMeters.Value / 1000, 2) : null,
                 MinPrice = r.MinPrice,
                 MaxPrice = r.MaxPrice,
                 AverageRating = Math.Round(r.AverageRating ?? 0, 1),
@@ -401,17 +404,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return (VietnamTime.ToUtc(date, from), VietnamTime.ToUtc(date, to));
         }
 
-        private static double HaversineKm(double lat1, double lng1, double lat2, double lng2)
-        {
-            const double R = 6371.0;
-            double dLat = (lat2 - lat1) * Math.PI / 180;
-            double dLng = (lng2 - lng1) * Math.PI / 180;
-            double a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
-                       Math.Cos(lat1 * Math.PI / 180) * Math.Cos(lat2 * Math.PI / 180) *
-                       Math.Sin(dLng / 2) * Math.Sin(dLng / 2);
-            return R * 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
-        }
-
         public async Task<ApiResponse<FacilityResponse?>> GetFacilityDetailsAsync(Guid id, Guid? viewerId = null, bool isAdmin = false)
         {
             var f = await _repo.GetFacilityDetailsAsync(id);
@@ -494,6 +486,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Phone = phone,
                     Rules = rules,
                     AutoGenerateSlots = request.AutoGenerateSlots ?? true,
+                    IsBulkDiscountEnabled = request.IsBulkDiscountEnabled ?? false,
                     OpenTime = request.OpenTime,
                     CloseTime = request.CloseTime,
                     Status = FacilityStatuses.Active,
@@ -574,6 +567,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.Phone != null) facility.Phone = Clean(request.Phone);
             if (request.Rules != null) facility.Rules = Clean(request.Rules);
             if (request.AutoGenerateSlots.HasValue) facility.AutoGenerateSlots = request.AutoGenerateSlots.Value;
+            if (request.IsBulkDiscountEnabled.HasValue) facility.IsBulkDiscountEnabled = request.IsBulkDiscountEnabled.Value;
             if (request.OpenTime.HasValue && request.CloseTime.HasValue)
             {
                 facility.OpenTime = request.OpenTime;

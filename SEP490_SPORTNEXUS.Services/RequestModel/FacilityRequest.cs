@@ -24,6 +24,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public TimeSpan? CloseTime { get; set; }
         public string? Rules { get; set; }
         public bool? AutoGenerateSlots { get; set; }
+        /// <summary>Bật ưu đãi gói định kỳ (từ 4 buổi hằng tuần giảm 10%, chủ sân chịu). Mặc định tắt</summary>
+        public bool? IsBulkDiscountEnabled { get; set; }
         public List<Guid> AmenityIds { get; set; } = new List<Guid>();
         public List<string> ImageUrls { get; set; } = new List<string>();
     }
@@ -49,6 +51,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public TimeSpan? CloseTime { get; set; }
         public string? Rules { get; set; }
         public bool? AutoGenerateSlots { get; set; }
+        /// <summary>Bật ưu đãi gói định kỳ (từ 4 buổi hằng tuần giảm 10%, chủ sân chịu). Mặc định tắt</summary>
+        public bool? IsBulkDiscountEnabled { get; set; }
+        /// <summary>ACTIVE | INACTIVE</summary>
         public string? Status { get; set; }
         public List<Guid>? AmenityIds { get; set; }
         public List<string>? ImageUrls { get; set; }

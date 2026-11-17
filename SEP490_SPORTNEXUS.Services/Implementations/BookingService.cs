@@ -314,8 +314,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 int pickedSlots = lockedSlots.Count;
                 lockedSlots = MergeConsecutiveSlots(lockedSlots);
 
-                // 2. BẢO MẬT GIÁ TIỀN: Tự tính tổng tiền từ giá gốc của CourtSlot trong DB (bỏ qua request.TotalAmount từ Client)
-                decimal grandTotalAmount = lockedSlots.Sum(s => s.Price);
+                // 2. BẢO MẬT GIÁ TIỀN: Tự tính tổng tiền từ giá gốc của CourtSlot trong DB (bỏ qua request.TotalAmount từ Client).
+                //    Gói định kỳ (từ 4 buổi cùng sân, cùng thứ + giờ, các tuần liên tiếp): chỉ hủy được cả gói.
+                //    Cơ sở bật IsBulkDiscountEnabled thì mỗi buổi giảm 10% (chủ sân chịu), tắt thì giữ 100% giá gốc
+                bool isPackage = IsWeeklyPackage(lockedSlots);
+                var courtIdOfPackage = lockedSlots[0].CourtId;
+                bool isDiscounted = isPackage && await _context.Courts.Where(c => c.Id == courtIdOfPackage)
+                    .Select(c => c.Facility.IsBulkDiscountEnabled).FirstOrDefaultAsync();
+                var prices = lockedSlots.ToDictionary(s => s.Id, s => isDiscounted ? Math.Round(s.Price * RecurringPriceRate, 0) : s.Price);
+                decimal originalAmount = lockedSlots.Sum(s => s.Price);
+                decimal grandTotalAmount = prices.Values.Sum();
+                Guid? packageId = isPackage ? Guid.NewGuid() : null;
+                if (isPackage && request.IsSplitPayment && request.ParticipantIds?.Any(id => id != Guid.Empty && id != hostId) == true)
+                {
+                    await transaction.RollbackAsync();
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Gói đặt sân định kỳ không hỗ trợ chia tiền. Vui lòng thanh toán cả gói hoặc đặt từng buổi.", Data = null };
+                }
 
                 // 3. Kiểm tra danh sách bạn bè góp tiền (nếu bật IsSplitPayment)
                 var friendIds = (request.IsSplitPayment && request.ParticipantIds != null)
@@ -343,8 +357,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 bool isSplit = friendIds.Count > 0;
                 var shares = lockedSlots.ToDictionary(s => s.Id, s =>
                 {
-                    decimal perFriend = isSplit ? Math.Floor(s.Price / totalPeople) : 0m;
-                    return (PerFriend: perFriend, Host: s.Price - perFriend * friendIds.Count);
+                    decimal perFriend = isSplit ? Math.Floor(prices[s.Id] / totalPeople) : 0m;
+                    return (PerFriend: perFriend, Host: prices[s.Id] - perFriend * friendIds.Count);
                 });
                 decimal hostTotal = shares.Values.Sum(x => x.Host);
 
@@ -376,7 +390,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Id = Guid.NewGuid(),
                         HostId = hostId,
                         CourtSlotId = slot.Id,
-                        TotalAmount = slot.Price,
+                        TotalAmount = prices[slot.Id],
+                        OriginalAmount = slot.Price,
+                        DiscountType = isDiscounted ? BulkBookingDiscountType : null,
+                        RecurringGroupId = packageId,
                         Status = isSplit ? BookingStatus.PENDING : BookingStatus.PAID,
                         PaymentDeadline = isSplit ? (now.Add(SplitPaymentWindow) < slot.StartTime ? now.Add(SplitPaymentWindow) : slot.StartTime) : null,
                         CreatedAt = now
@@ -421,7 +438,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 var firstBooking = createdBookings.First();
                 var bookedInfo = await GetBookingNotifyInfoAsync(firstBooking.Id);
-                string slotText = lockedSlots.Count == 1 ? "1 ca" : $"{lockedSlots.Count} ca liên tiếp";
+                string slotText = isPackage ? $"gói {lockedSlots.Count} buổi định kỳ hằng tuần" + (isDiscounted ? $" (giảm {RecurringDiscountPercent}%)" : "")
+                    : lockedSlots.Count == 1 ? "1 ca" : $"{lockedSlots.Count} ca liên tiếp";
                 if (bookedInfo != null)
                 {
                     if (isSplit)
@@ -448,6 +466,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     StatusCode = 201,
                     Message = isSplit
                         ? $"Đã giữ chỗ {slotText}. Bạn đã trả {hostTotal:N0}đ; đơn được xác nhận khi {friendIds.Count} người còn lại góp đủ trước {VietnamTime.Format(firstBooking.PaymentDeadline!.Value)}."
+                        : isPackage
+                            ? $"Đặt thành công gói {lockedSlots.Count} buổi định kỳ hằng tuần! " + (isDiscounted ? $"Giảm {RecurringDiscountPercent}% ({originalAmount - grandTotalAmount:N0}đ), t" : "T")
+                                + $"ổng thanh toán: {grandTotalAmount:N0}đ. Gói chỉ hủy được toàn bộ, trước buổi đầu tiên {PackageCancelWindow.TotalHours:0}h."
                         : lockedSlots.Count == 1
                             ? $"Đặt sân thành công! Đã thanh toán {grandTotalAmount:N0}đ."
                             : $"Đặt thành công {lockedSlots.Count} ca sân! Tổng thanh toán: {grandTotalAmount:N0}đ.",
@@ -457,6 +478,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         bookingIds = createdBookings.Select(b => b.Id).ToList(),
                         totalSlots = lockedSlots.Count,
                         pickedSlots,
+                        isRecurringPackage = isPackage,
+                        recurringGroupId = packageId,
+                        originalAmount,
+                        discountPercent = isDiscounted ? RecurringDiscountPercent : 0,
+                        discountType = isDiscounted ? BulkBookingDiscountType : null,
+                        discountAmount = originalAmount - grandTotalAmount,
                         totalAmount = grandTotalAmount,
                         totalAmountPaid = hostTotal,
                         isSplitPayment = isSplit,
@@ -470,6 +497,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             startTime = lockedSlots[idx].StartTime,
                             endTime = lockedSlots[idx].EndTime,
                             slotPrice = lockedSlots[idx].Price,
+                            amount = prices[lockedSlots[idx].Id],
                             status = b.Status.ToString()
                         }).ToList()
                     }
@@ -889,6 +917,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (activeLfgId.HasValue)
                     return new ApiResponse<object?> { StatusCode = 400, Message = $"Đơn đặt sân đang dùng cho kèo LFG. Vui lòng hủy kèo (POST /api/v1/lfgs/{activeLfgId}/cancel) để hoàn tiền cho người tham gia.", Data = null };
 
+                // Đơn thuộc gói định kỳ: không hủy lẻ, chỉ hủy cả gói trước buổi đầu tiên 48h
+                if (booking.RecurringGroupId.HasValue)
+                    return await CancelPackageAsync(booking, userId, ResolveCancellationReason(request), tx);
+
                 string finalReason = ResolveCancellationReason(request);
                 bool isWalkIn = ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn;
 
@@ -967,6 +999,65 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        /// <summary>
+        /// Người đặt hủy gói định kỳ: không hủy lẻ, chỉ hủy được cả gói khi còn ít nhất 48h trước buổi ĐẦU TIÊN của gói,
+        /// khi đó hủy mọi buổi và hoàn 100%. Sau mốc này (hoặc gói đã bắt đầu) thì không hủy được nữa.
+        /// Chạy trong transaction của CancelBookingAsync
+        /// </summary>
+        private async Task<ApiResponse<object?>> CancelPackageAsync(Booking booking, Guid userId, string reason, Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? tx)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var sessions = await _context.Bookings.Include(b => b.CourtSlot).Include(b => b.Participants)
+                .Where(b => b.RecurringGroupId == booking.RecurringGroupId && !b.IsDeleted && b.Status != BookingStatus.CANCELLED)
+                .OrderBy(b => b.CourtSlot.StartTime).ToListAsync();
+            var first = sessions[0].CourtSlot.StartTime;
+            if (first - now < PackageCancelWindow)
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 400,
+                    Message = $"Gói đặt sân định kỳ chỉ hủy được toàn bộ và phải trước buổi đầu tiên ({PlayTime(first)}) ít nhất {PackageCancelWindow.TotalHours:0}h. Đã quá thời hạn hủy gói.",
+                    Data = null
+                };
+
+            const string refundStatus = "REFUNDED";
+            string fullReason = $"Hủy gói định kỳ: {reason}";
+
+            decimal refunded = 0;
+            foreach (var s in sessions)
+            {
+                var log = new BookingCancellation { Id = Guid.NewGuid(), BookingId = s.Id, CancelledBy = userId, Reason = fullReason.Length > 500 ? fullReason[..500] : fullReason };
+                _context.BookingCancellations.Add(log);
+                log.RefundAmount = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, s, s.TotalAmount, refundStatus);
+                refunded += log.RefundAmount;
+                s.Status = BookingStatus.CANCELLED;
+                s.CourtSlot.Status = CourtSlotStatus.Available;
+            }
+            await _context.SaveChangesAsync();
+            if (tx != null) await tx.CommitAsync();
+
+            var info = await GetBookingNotifyInfoAsync(sessions[0].Id);
+            if (info != null && info.OwnerId != userId)
+                await NotifyBookingAsync(info.OwnerId, "Khách đã hủy gói đặt sân định kỳ",
+                    $"{info.HostName} đã hủy gói {sessions.Count} buổi tại {info.FacilityName} - {info.CourtName} (buổi đầu tiên {PlayTime(info.StartTime)}). Lý do: {reason}. Các ca đã được mở lại.", sessions[0].Id);
+
+            return new ApiResponse<object?>
+            {
+                StatusCode = 200,
+                Message = $"Đã hủy cả gói định kỳ ({sessions.Count} buổi). Hủy trước buổi đầu tiên {PackageCancelWindow.TotalHours:0}h nên được hoàn 100%: {refunded:N0}đ.",
+                Data = new
+                {
+                    bookingId = booking.Id,
+                    recurringGroupId = booking.RecurringGroupId,
+                    cancelledBookingIds = sessions.Select(s => s.Id).ToList(),
+                    status = BookingStatus.CANCELLED.ToString(),
+                    reason,
+                    refundStatus,
+                    refundAmount = refunded,
+                    penaltyAmount = 0m
+                }
+            };
+        }
+
         public async Task<ApiResponse<IEnumerable<BookingSummaryResponse>>> GetMyBookingsAsync(Guid userId, string? status)
         {
             var query = _context.Bookings
@@ -1029,6 +1120,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new BookingSummaryResponse
                 {
                     BookingId = b.Id,
+                    RecurringGroupId = b.RecurringGroupId,
                     MyRole = b.HostId == userId ? "Host" : "Participant",
                     BookingStatus = b.Status.ToString(),
                     IsNoShow = b.IsNoShow,
@@ -1087,6 +1179,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var detail = new BookingDetailResponse
             {
                 BookingId = booking.Id,
+                RecurringGroupId = booking.RecurringGroupId,
+                OriginalAmount = booking.OriginalAmount,
+                DiscountType = booking.DiscountType,
                 BookingStatus = booking.Status.ToString(),
                 IsNoShow = booking.IsNoShow,
                 MyRole = myRole,
@@ -1355,6 +1450,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// Gộp các ca đã khóa liền nhau của cùng 1 sân thành 1 ca dài (ca đầu kéo tới giờ kết thúc ca cuối, giá = tổng, các ca sau xóa mềm).
         /// Ca ở sân khác hoặc không liền nhau vẫn tách riêng. Gọi trong transaction, các ca phải đang được theo dõi (tracked)
         /// </summary>
+        /// <summary>Gói định kỳ: từ 4 buổi, giảm 10% mỗi buổi (chủ sân chịu; phí nền tảng 5% tính trên giá đã giảm)</summary>
+        internal const int RecurringMinSessions = 4;
+        internal const int RecurringDiscountPercent = 10;
+        internal const string BulkBookingDiscountType = "BULK_BOOKING";
+        /// <summary>Gói định kỳ chỉ hủy được (cả gói, hoàn 100%) khi còn ít nhất 48h trước buổi đầu tiên</summary>
+        internal static readonly TimeSpan PackageCancelWindow = TimeSpan.FromHours(48);
+        private const decimal RecurringPriceRate = (100 - RecurringDiscountPercent) / 100m;
+
+        /// <summary>
+        /// Các buổi (đã gộp ca liền nhau) là 1 gói định kỳ hằng tuần: từ 4 buổi, cùng sân con, cùng thời lượng,
+        /// buổi sau bắt đầu đúng 7 ngày sau buổi trước (cùng thứ + giờ, các tuần liên tiếp)
+        /// </summary>
+        internal static bool IsWeeklyPackage(List<CourtSlot> sessions)
+        {
+            if (sessions.Count < RecurringMinSessions || sessions.Any(s => s.CourtId != sessions[0].CourtId)) return false;
+            var ordered = sessions.OrderBy(s => s.StartTime).ToList();
+            var length = ordered[0].EndTime - ordered[0].StartTime;
+            return ordered.Zip(ordered.Skip(1)).All(p => p.Second.StartTime - p.First.StartTime == TimeSpan.FromDays(7)
+                && p.Second.EndTime - p.Second.StartTime == length);
+        }
+
         internal static List<CourtSlot> MergeConsecutiveSlots(List<CourtSlot> slots)
         {
             var heads = new List<CourtSlot>();
@@ -1494,6 +1610,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         HostId = effectiveHostId,
                         CourtSlotId = slot.Id,
                         TotalAmount = slot.Price,
+                        OriginalAmount = slot.Price,
                         DynamicQRCode = walkInMarker,
                         Status = initialBookingStatus,
                         CreatedAt = DateTimeOffset.UtcNow
@@ -2075,6 +2192,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var detail = new BookingDetailResponse
             {
                 BookingId = booking.Id,
+                RecurringGroupId = booking.RecurringGroupId,
+                OriginalAmount = booking.OriginalAmount,
+                DiscountType = booking.DiscountType,
                 BookingStatus = booking.Status.ToString(),
                 IsNoShow = booking.IsNoShow,
                 MyRole = "Admin",
