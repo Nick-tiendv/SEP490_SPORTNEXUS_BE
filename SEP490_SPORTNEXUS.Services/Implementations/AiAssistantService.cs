@@ -381,7 +381,7 @@ Kiến thức về SportNexus:
                 .Select(s => new
                 {
                     s.Id, s.CourtId, CourtName = s.Court.Name, s.StartTime, s.EndTime, s.Price,
-                    FacilityId = s.Court.FacilityId, FacilityName = s.Court.Facility.Name, s.Court.Facility.Address,
+                    FacilityId = s.Court.FacilityId, FacilityName = s.Court.Facility.Name, s.Court.Facility.StreetAddress,
                     SportName = s.Court.Category.Name, Location = s.Court.Facility.Location
                 })
                 .ToListAsync();
@@ -390,7 +390,7 @@ Kiến thức về SportNexus:
             if (intent.Location != null)
             {
                 var key = Normalize(intent.Location);
-                rows = rows.Where(r => Normalize(r.FacilityName + " " + r.Address).Contains(key)).ToList();
+                rows = rows.Where(r => Normalize(r.FacilityName + " " + r.StreetAddress).Contains(key)).ToList();
             }
 
             var groups = rows.GroupBy(r => r.FacilityId).Select(g =>
@@ -403,7 +403,7 @@ Kiến thức về SportNexus:
                     Earliest = g.Min(x => x.StartTime),
                     Item = new AiFacilitySuggestion
                     {
-                        FacilityId = g.Key, FacilityName = first.FacilityName, Address = first.Address, SportName = first.SportName,
+                        FacilityId = g.Key, FacilityName = first.FacilityName, Address = first.StreetAddress, SportName = first.SportName,
                         MinPrice = g.Min(x => x.Price),
                         Slots = g.OrderBy(x => x.StartTime).ThenBy(x => x.Price).Take(6).Select(x => new AiSlotSuggestion
                         {

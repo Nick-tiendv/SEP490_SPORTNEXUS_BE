@@ -15,8 +15,15 @@ public class FacilityServiceTests(DbFixture fx) : TestBase(fx)
 
     CreateFacilityRequest New(string? name = null) => new()
     {
-        Name = name ?? Uniq("Sân Mới "), Address = "12 Trần Duy Hưng", Latitude = 21.01, Longitude = 105.80, Province = "Hà Nội", District = "Cầu Giấy",
-        Phone = "0901234567", OpenTime = TimeSpan.FromHours(6), CloseTime = TimeSpan.FromHours(22),
+        Name = name ?? Uniq("Sân Mới "),
+        StreetAddress = "12 Trần Duy Hưng",
+        ProvinceCode = "01",          // Hà Nội
+        WardCode = "00004",           // Phường Ba Đình (hoặc mã ward bạn đã seed)
+        Latitude = 21.01,
+        Longitude = 105.80,
+        Phone = "0901234567",
+        OpenTime = TimeSpan.FromHours(6),
+        CloseTime = TimeSpan.FromHours(22),
     };
 
     // ---------------- SearchFacilitiesAsync
@@ -90,7 +97,7 @@ public class FacilityServiceTests(DbFixture fx) : TestBase(fx)
 
     // ---------------- GetLocationsAsync
     [Fact, UT("GetLocationsAsync", 'N', "Có cơ sở công khai ở Hà Nội / Cầu Giấy", "", "200 + danh sách tỉnh / quận có cơ sở")]
-    public async Task GetLocationsAsync_01() { await Venue(); var r = await S.GetLocationsAsync(); Is(r, 200); Assert.Contains(r.Data!, x => x.Province == "Hà Nội"); }
+    public async Task GetLocationsAsync_01() { await Venue(); var r = await S.GetLocationsAsync(); Is(r, 200); Assert.Contains(r.Data!, x => x.ProvinceName == "Hà Nội"); }
 
     // ---------------- GetFacilityReviewsAsync
     async Task<Facility> Reviewed(params int[] stars)
@@ -153,7 +160,7 @@ public class FacilityServiceTests(DbFixture fx) : TestBase(fx)
     public async Task CreateFacilityAsync_05() { var o = await Owner(); Is(await S.CreateFacilityAsync(o.Id, New("A")), 400, "2 đến 200"); }
 
     [Fact, UT("CreateFacilityAsync", 'A', "Chủ sân đã xác minh", "Address rỗng", "400", "Vui lòng nhập địa chỉ cơ sở")]
-    public async Task CreateFacilityAsync_06() { var o = await Owner(); var r = New(); r.Address = ""; Is(await S.CreateFacilityAsync(o.Id, r), 400, "địa chỉ"); }
+    public async Task CreateFacilityAsync_06() { var o = await Owner(); var r = New(); r.StreetAddress = ""; Is(await S.CreateFacilityAsync(o.Id, r), 400, "địa chỉ"); }
 
     [Fact, UT("CreateFacilityAsync", 'A', "Chủ sân đã xác minh", "Giờ mở 22:00 >= giờ đóng 06:00", "400", "Giờ mở cửa phải trước giờ đóng cửa")]
     public async Task CreateFacilityAsync_07() { var o = await Owner(); var r = New(); r.OpenTime = TimeSpan.FromHours(22); r.CloseTime = TimeSpan.FromHours(6); Is(await S.CreateFacilityAsync(o.Id, r), 400, "Giờ mở cửa"); }

@@ -20,15 +20,25 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
         [MaxLength(200)]
         public string Name { get; set; } = null!;
 
-        public string? Address { get; set; }
+        /// <summary>Mã tỉnh/thành phố (FK → Provinces.Code)</summary>
+        [Required]
+        [MaxLength(10)]
+        public string ProvinceCode { get; set; } = null!;
 
-        /// <summary>Tỉnh / thành phố (vd "TP. Hồ Chí Minh", "Hà Nội") dùng để lọc theo khu vực</summary>
-        [MaxLength(100)]
-        public string? Province { get; set; }
+        /// <summary>Mã phường/xã (FK → Wards.Code)</summary>
+        [Required]
+        [MaxLength(10)]
+        public string WardCode { get; set; } = null!;
 
-        /// <summary>Quận / huyện / thành phố thuộc tỉnh (vd "Quận 1", "TP. Thủ Đức")</summary>
-        [MaxLength(100)]
-        public string? District { get; set; }
+        /// <summary>Số nhà, tên đường</summary>
+        [MaxLength(250)]
+        public string? StreetAddress { get; set; }
+
+        [ForeignKey(nameof(ProvinceCode))]
+        public Province Province { get; set; } = null!;
+
+        [ForeignKey(nameof(WardCode))]
+        public Ward Ward { get; set; } = null!;
 
         /// <summary>Nội quy riêng của cơ sở (giờ giấc, trang phục, giày, đồ ăn uống...)</summary>
         [MaxLength(4000)]

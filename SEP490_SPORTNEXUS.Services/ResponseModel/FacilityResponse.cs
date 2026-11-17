@@ -8,9 +8,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid Id { get; set; }
         public Guid OwnerId { get; set; }
         public string Name { get; set; } = null!;
-        public string? Address { get; set; }
-        public string? Province { get; set; }
-        public string? District { get; set; }
+        public string? StreetAddress { get; set; }
+        public string? ProvinceCode { get; set; }
+        public string? WardCode { get; set; }
+        public string? ProvinceName { get; set; }
+        public string? WardName { get; set; }
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
         public string? Description { get; set; }
@@ -84,39 +86,46 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<T> Items { get; set; } = new();
     }
 
-    /// <summary>Tỉnh / thành có cơ sở đang hoạt động, kèm các quận / huyện</summary>
+    /// <summary>Tỉnh / thành có cơ sở đang hoạt động, kèm danh sách phường/xã</summary>
     public class FacilityLocationResponse
     {
-        public string Province { get; set; } = null!;
+        public string ProvinceCode { get; set; } = null!;
+        public string ProvinceName { get; set; } = null!;
         public int FacilityCount { get; set; }
-        public List<string> Districts { get; set; } = new List<string>();
+        public List<WardLocationDto> Wards { get; set; } = new();
+    }
+
+    public class WardLocationDto
+    {
+        public string WardCode { get; set; } = null!;
+        public string WardName { get; set; } = null!;
     }
 
     public class FacilitySearchItemResponse
     {
         public Guid Id { get; set; }
         public string Name { get; set; } = null!;
-        public string? Address { get; set; }
-        public string? Province { get; set; }
-        public string? District { get; set; }
+
+        public string? StreetAddress { get; set; }
+        public string? ProvinceCode { get; set; }
+        public string? WardCode { get; set; }
+        public string? ProvinceName { get; set; }
+        public string? WardName { get; set; }
+
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
         public string Status { get; set; } = null!;
         public string? ThumbnailUrl { get; set; }
-        /// <summary>Cơ sở đang được đẩy tin (hiển thị nhãn "Nổi bật")</summary>
         public bool IsPromoted { get; set; }
         public TimeSpan? OpenTime { get; set; }
         public TimeSpan? CloseTime { get; set; }
-        /// <summary>Khoảng cách tới vị trí người dùng (km), chỉ có khi truyền lat/lng</summary>
         public double? DistanceKm { get; set; }
         public decimal? MinPrice { get; set; }
         public decimal? MaxPrice { get; set; }
         public double AverageRating { get; set; }
         public int ReviewCount { get; set; }
         public int CourtCount { get; set; }
-        /// <summary>Số ca còn trống trong khung giờ đang lọc (chỉ có khi truyền date / fromTime / toTime)</summary>
         public int? AvailableSlotCount { get; set; }
-        /// <summary>Các sân con (chưa xóa) để chọn sân khi đặt; sân bảo trì / ngưng vẫn trả để hiển thị trạng thái</summary>
         public List<CourtResponse> Courts { get; set; } = new();
         public List<SportCategoryResponse> Sports { get; set; } = new();
         public List<AmenityResponse> Amenities { get; set; } = new();

@@ -1749,7 +1749,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 BookingStatus = r.Booking?.Status.ToString(),
                 FacilityId = r.FacilityId ?? facility?.Id,
                 FacilityName = facility?.Name,
-                FacilityAddress = facility?.Address,
+                FacilityAddress = facility?.StreetAddress,
                 CourtName = r.Booking?.CourtSlot?.Court?.Name,
                 BookingStartTime = r.Booking?.CourtSlot?.StartTime,
                 BookingEndTime = r.Booking?.CourtSlot?.EndTime,

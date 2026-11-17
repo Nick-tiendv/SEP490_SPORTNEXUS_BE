@@ -61,7 +61,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var keyword = filter.Keyword.Trim();
                 var pattern = $"%{keyword}%";
                 query = query.Where(f => EF.Functions.ILike(f.Name, pattern)
-                    || (f.Address != null && EF.Functions.ILike(f.Address, pattern))
+                    || (f.StreetAddress != null && EF.Functions.ILike(f.StreetAddress, pattern))
                     || EF.Functions.ILike(f.Owner.FullName, pattern)
                     || EF.Functions.ILike(f.Owner.Email, pattern)
                     || f.Owner.Phone.Contains(keyword));
@@ -90,7 +90,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     {
                         Id = f.Id,
                         Name = f.Name,
-                        Address = f.Address,
+                        StreetAddress = f.StreetAddress,
                         ThumbnailUrl = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault(),
                         OwnerId = f.OwnerId,
                         OwnerName = f.Owner.FullName,
@@ -143,9 +143,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Id = f.Id,
                 OwnerId = f.OwnerId,
                 Name = f.Name,
-                Address = f.Address,
-                Province = f.Province,
-                District = f.District,
+                StreetAddress = f.StreetAddress,
+                ProvinceCode = f.ProvinceCode,
+                WardCode = f.WardCode,
+                ProvinceName = f.Province?.Name,          // nếu Include Province
+                WardName = f.Ward?.Name,                  // nếu Include Ward
                 Latitude = f.Location?.Y,
                 Longitude = f.Location?.X,
                 Description = f.Description,
@@ -233,7 +235,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var vnNow = DateTimeOffset.UtcNow.ToOffset(VietnamTime.Offset);
             var monthStart = VietnamTime.StartOfDayUtc(new DateTime(vnNow.Year, vnNow.Month, 1));
 
-            var addresses = await alive.Select(f => f.Address).ToListAsync();
+            var addresses = await alive.Select(f => f.StreetAddress).ToListAsync();
             var byArea = addresses
                 .Select(a => string.IsNullOrWhiteSpace(a) ? "Không rõ" : a.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "Không rõ")
                 .GroupBy(a => a, StringComparer.OrdinalIgnoreCase)

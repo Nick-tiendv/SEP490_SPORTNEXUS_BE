@@ -40,9 +40,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Id = f.Id,
                 OwnerId = f.OwnerId,
                 Name = f.Name,
-                Address = f.Address,
-                Province = f.Province,
-                District = f.District,
+                StreetAddress = f.StreetAddress,
+                ProvinceCode = f.ProvinceCode,
+                WardCode = f.WardCode,
+                ProvinceName = f.Province?.Name,          // nếu Include Province
+                WardName = f.Ward?.Name,                  // nếu Include Ward
                 Latitude = f.Location?.Y,
                 Longitude = f.Location?.X,
                 Description = f.Description,
@@ -96,16 +98,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var query = _context.Facilities.AsNoTracking().Where(FacilityRules.IsPublic);
 
+            // Keyword search
             if (!string.IsNullOrWhiteSpace(request.Keyword))
             {
                 var pattern = $"%{request.Keyword.Trim()}%";
-                query = query.Where(f => EF.Functions.ILike(f.Name, pattern) || (f.Address != null && EF.Functions.ILike(f.Address, pattern)));
+                query = query.Where(f =>
+                    EF.Functions.ILike(f.Name, pattern) ||
+                    (f.StreetAddress != null && EF.Functions.ILike(f.StreetAddress, pattern)));
             }
 
-            var province = Clean(request.Province);
-            if (province != null) query = query.Where(f => f.Province != null && f.Province.ToLower() == province.ToLower());
-            var district = Clean(request.District);
-            if (district != null) query = query.Where(f => f.District != null && f.District.ToLower() == district.ToLower());
+            var provinceCode = Clean(request.ProvinceCode);
+            if (provinceCode != null)
+                query = query.Where(f => f.ProvinceCode == provinceCode);
+
+            var wardCode = Clean(request.WardCode);
+            if (wardCode != null)
+                query = query.Where(f => f.WardCode == wardCode);
 
             if (request.AmenityIds != null)
             {
@@ -181,15 +189,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     f.Id,
                     f.Name,
-                    f.Address,
+                    f.StreetAddress,          // ← mới
+                    f.ProvinceCode,           // ← mới
+                    f.WardCode,               // ← mới
+                    ProvinceName = f.Province.Name,
+                    WardName = f.Ward.Name,
                     f.Location,
                     f.Status,
                     IsPromoted = promotedIds.Contains(f.Id),
                     f.OpenTime,
                     f.CloseTime,
                     Thumbnail = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault(),
-                    f.Province,
-                    f.District,
                     MinPrice = f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active && (priceCategoryId == null || c.CategoryId == priceCategoryId)).Min(c => (decimal?)c.DefaultPrice),
                     MaxPrice = f.Courts.Where(c => !c.IsDeleted && c.Status == CourtStatuses.Active && (priceCategoryId == null || c.CategoryId == priceCategoryId)).Max(c => (decimal?)c.DefaultPrice),
                     AverageRating = f.Reviews.Where(r => !r.IsDeleted && !r.IsHidden).Average(r => (double?)r.Rating),
@@ -220,9 +230,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 Id = r.Id,
                 Name = r.Name,
-                Address = r.Address,
-                Province = r.Province,
-                District = r.District,
+                StreetAddress = r.StreetAddress,
+                ProvinceCode = r.ProvinceCode,
+                WardCode = r.WardCode,
+                ProvinceName = r.ProvinceName,
+                WardName = r.WardName,
                 Latitude = r.Location?.Y,
                 Longitude = r.Location?.X,
                 Status = r.Status,
@@ -254,22 +266,35 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<List<FacilityLocationResponse>>> GetLocationsAsync()
         {
-            var rows = await _context.Facilities.AsNoTracking().Where(FacilityRules.IsPublic)
-                .Where(f => f.Province != null)
-                .Select(f => new { f.Province, f.District })
-                .ToListAsync();
-            var data = rows
-                .GroupBy(r => r.Province!.Trim(), StringComparer.OrdinalIgnoreCase)
+            var data = await _context.Facilities
+                .AsNoTracking()
+                .Where(FacilityRules.IsPublic)
+                .Where(f => f.ProvinceCode != null)
+                .GroupBy(f => new { f.ProvinceCode, ProvinceName = f.Province.Name })
                 .Select(g => new FacilityLocationResponse
                 {
-                    Province = g.First().Province!.Trim(),
+                    ProvinceCode = g.Key.ProvinceCode,
+                    ProvinceName = g.Key.ProvinceName,
                     FacilityCount = g.Count(),
-                    Districts = g.Where(x => !string.IsNullOrWhiteSpace(x.District)).Select(x => x.District!.Trim())
-                        .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(d => d).ToList()
+                    Wards = g.Select(x => new WardLocationDto
+                    {
+                        WardCode = x.WardCode,
+                        WardName = x.Ward.Name
+                    })
+                    .Distinct()
+                    .OrderBy(w => w.WardName)
+                    .ToList()
                 })
-                .OrderByDescending(p => p.FacilityCount).ThenBy(p => p.Province)
-                .ToList();
-            return new ApiResponse<List<FacilityLocationResponse>> { StatusCode = 200, Message = "Success", Data = data };
+                .OrderByDescending(p => p.FacilityCount)
+                .ThenBy(p => p.ProvinceName)
+                .ToListAsync();
+
+            return new ApiResponse<List<FacilityLocationResponse>>
+            {
+                StatusCode = 200,
+                Message = "Success",
+                Data = data
+            };
         }
 
         public async Task<ApiResponse<FacilityReviewPageResponse?>> GetFacilityReviewsAsync(Guid facilityId, int? rating, int page, int pageSize)
@@ -426,23 +451,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             var name = request.Name?.Trim();
-            var address = request.Address?.Trim();
+            var streetAddress = request.StreetAddress?.Trim();
             var imageUrls = NormalizeImageUrls(request.ImageUrls);
             var amenityIds = (request.AmenityIds ?? new List<Guid>()).Where(id => id != Guid.Empty).Distinct().ToList();
 
             var description = Clean(request.Description);
             var phone = Clean(request.Phone);
             var rules = Clean(request.Rules);
+
             var error = ValidateName(name)
-                ?? ValidateArea(request.Province, request.District)
+                ?? await ValidateAreaAsync(request.ProvinceCode, request.WardCode)   // ← dùng hàm mới
                 ?? ValidateRules(rules)
-                ?? ValidateAddress(address)
+                ?? ValidateStreetAddress(streetAddress)                              // ← đổi tên
                 ?? ValidateLocation(request.Latitude, request.Longitude)
                 ?? ValidateDescription(description)
                 ?? ValidatePhone(phone)
                 ?? ValidateOpeningHours(request.OpenTime, request.CloseTime)
                 ?? ValidateImageUrls(imageUrls)
                 ?? await ValidateAmenitiesAsync(amenityIds);
+
             if (error != null) return new ApiResponse<FacilityResponse?> { StatusCode = 400, Message = error, Data = null };
 
             var lowerName = name!.ToLower();
@@ -456,19 +483,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     Id = Guid.NewGuid(),
                     OwnerId = ownerId,
-                    Name = name,
-                    Address = address,
-                    Location = request.Latitude.HasValue && request.Longitude.HasValue ? new Point(request.Longitude.Value, request.Latitude.Value) { SRID = 4326 } : null,
+                    Name = name!,
+                    StreetAddress = streetAddress,                    // ← mới
+                    ProvinceCode = request.ProvinceCode!.Trim(),      // ← mới
+                    WardCode = request.WardCode!.Trim(),              // ← mới
+                    Location = request.Latitude.HasValue && request.Longitude.HasValue
+                        ? new Point(request.Longitude.Value, request.Latitude.Value) { SRID = 4326 }
+                        : null,
                     Description = description,
                     Phone = phone,
-                    Province = Clean(request.Province),
-                    District = Clean(request.District),
                     Rules = rules,
                     AutoGenerateSlots = request.AutoGenerateSlots ?? true,
                     OpenTime = request.OpenTime,
                     CloseTime = request.CloseTime,
                     Status = FacilityStatuses.Active,
-                    // Cơ sở mới phải chờ Admin duyệt mới hiện công khai / nhận đặt
                     ApprovalStatus = FacilityApprovalStatuses.Pending
                 };
 
@@ -504,17 +532,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             // Chuỗi rỗng ở Name được hiểu là "không đổi" (giữ tương thích FE cũ)
             var name = string.IsNullOrEmpty(request.Name) ? null : request.Name.Trim();
-            var address = request.Address?.Trim();
+            var address = request.StreetAddress?.Trim();
             string? status = null;
             List<string>? imageUrls = request.ImageUrls == null ? null : NormalizeImageUrls(request.ImageUrls);
             List<Guid>? amenityIds = request.AmenityIds?.Where(id => id != Guid.Empty).Distinct().ToList();
 
             string? error = null;
             if (name != null) error = ValidateName(name);
+            if (error == null && request.StreetAddress != null)
+                error = ValidateStreetAddress(request.StreetAddress.Trim());
+
+            if (error == null)
+                error = await ValidateAreaAsync(request.ProvinceCode, request.WardCode);
             if (error == null && address != null) error = ValidateAddress(address);
             if (error == null && (request.Latitude.HasValue || request.Longitude.HasValue)) error = ValidateLocation(request.Latitude, request.Longitude);
             if (error == null && request.Description != null) error = ValidateDescription(Clean(request.Description));
-            if (error == null) error = ValidateArea(request.Province, request.District);
             if (error == null && request.Rules != null) error = ValidateRules(Clean(request.Rules));
             if (error == null && request.Phone != null) error = ValidatePhone(Clean(request.Phone));
             if (error == null && (request.OpenTime.HasValue || request.CloseTime.HasValue)) error = ValidateOpeningHours(request.OpenTime, request.CloseTime);
@@ -535,11 +567,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             if (name != null) facility.Name = name;
-            if (address != null) facility.Address = address;
+            if (request.StreetAddress != null) facility.StreetAddress = request.StreetAddress.Trim();
+            if (request.ProvinceCode != null) facility.ProvinceCode = request.ProvinceCode.Trim();
+            if (request.WardCode != null) facility.WardCode = request.WardCode.Trim();
             if (request.Description != null) facility.Description = Clean(request.Description);
             if (request.Phone != null) facility.Phone = Clean(request.Phone);
-            if (request.Province != null) facility.Province = Clean(request.Province);
-            if (request.District != null) facility.District = Clean(request.District);
             if (request.Rules != null) facility.Rules = Clean(request.Rules);
             if (request.AutoGenerateSlots.HasValue) facility.AutoGenerateSlots = request.AutoGenerateSlots.Value;
             if (request.OpenTime.HasValue && request.CloseTime.HasValue)
@@ -600,13 +632,45 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (address.Length > 500) return "Địa chỉ không được vượt quá 500 ký tự";
             return null;
         }
+        private static string? ValidateStreetAddress(string? streetAddress)
+        {
+            if (string.IsNullOrWhiteSpace(streetAddress)) return "Vui lòng nhập số nhà, tên đường";
+            if (streetAddress.Length > 250) return "Địa chỉ đường không được vượt quá 250 ký tự";
+            return null;
+        }
 
         private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-        private static string? ValidateArea(string? province, string? district)
+        /// <summary>
+        /// Kiểm tra mã tỉnh + mã phường có tồn tại trong danh mục không.
+        /// Trả về thông báo lỗi, null = hợp lệ.
+        /// </summary>
+        private async Task<string?> ValidateAreaAsync(string? provinceCode, string? wardCode, CancellationToken cancellationToken = default)
         {
-            if (province != null && province.Trim().Length > 100) return "Tỉnh / thành phố tối đa 100 ký tự";
-            if (district != null && district.Trim().Length > 100) return "Quận / huyện tối đa 100 ký tự";
+            if (string.IsNullOrWhiteSpace(provinceCode))
+                return "Mã tỉnh/thành phố là bắt buộc";
+
+            if (string.IsNullOrWhiteSpace(wardCode))
+                return "Mã phường/xã là bắt buộc";
+
+            if (provinceCode.Length > 10)
+                return "Mã tỉnh/thành phố tối đa 10 ký tự";
+
+            if (wardCode.Length > 10)
+                return "Mã phường/xã tối đa 10 ký tự";
+
+            var provinceExists = await _context.Provinces
+                .AnyAsync(p => p.Code == provinceCode, cancellationToken);
+
+            if (!provinceExists)
+                return $"Mã tỉnh/thành phố '{provinceCode}' không tồn tại trong danh mục";
+
+            var wardExists = await _context.Wards
+                .AnyAsync(w => w.Code == wardCode && w.ProvinceCode == provinceCode, cancellationToken);
+
+            if (!wardExists)
+                return $"Mã phường/xã '{wardCode}' không thuộc tỉnh/thành phố '{provinceCode}' hoặc không tồn tại trong danh mục";
+
             return null;
         }
 

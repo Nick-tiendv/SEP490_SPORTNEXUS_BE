@@ -40,7 +40,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Select(s => new
                 {
                     s.Id, s.StartTime, s.EndTime, s.Price, s.CourtId, CourtName = s.Court.Name, SportName = s.Court.Category.Name,
-                    s.Court.FacilityId, FacilityName = s.Court.Facility.Name, s.Court.Facility.Address,
+                    s.Court.FacilityId, FacilityName = s.Court.Facility.Name, s.Court.Facility.StreetAddress,
                     Lat = s.Court.Facility.Location != null ? (double?)s.Court.Facility.Location.Y : null,
                     Lng = s.Court.Facility.Location != null ? (double?)s.Court.Facility.Location.X : null
                 })
@@ -64,7 +64,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Take(limit)
                 .Select(x => new CourtSuggestionResponse
                 {
-                    FacilityId = x.Slot.FacilityId, FacilityName = x.Slot.FacilityName, Address = x.Slot.Address, SportName = x.Slot.SportName,
+                    FacilityId = x.Slot.FacilityId, FacilityName = x.Slot.FacilityName, Address = x.Slot.StreetAddress, SportName = x.Slot.SportName,
                     DistanceKm = x.Km.HasValue ? Math.Round(x.Km.Value, 1) : null,
                     CourtSlotId = x.Slot.Id, CourtId = x.Slot.CourtId, CourtName = x.Slot.CourtName,
                     StartTime = x.Slot.StartTime, EndTime = x.Slot.EndTime, Price = x.Slot.Price

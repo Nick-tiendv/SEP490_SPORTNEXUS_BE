@@ -73,7 +73,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             HostFairPlayScore = c.Host.FairPlayScore,
             FacilityId = c.Booking.CourtSlot.Court.FacilityId,
             FacilityName = c.Booking.CourtSlot.Court.Facility.Name,
-            FacilityAddress = c.Booking.CourtSlot.Court.Facility.Address,
+            FacilityAddress = c.Booking.CourtSlot.Court.Facility.StreetAddress,
             Latitude = c.Booking.CourtSlot.Court.Facility.Location != null ? c.Booking.CourtSlot.Court.Facility.Location.Y : null,
             Longitude = c.Booking.CourtSlot.Court.Facility.Location != null ? c.Booking.CourtSlot.Court.Facility.Location.X : null,
             CourtId = c.Booking.CourtSlot.CourtId,
@@ -148,7 +148,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var kw = $"%{r.Keyword.Trim()}%";
                 query = query.Where(c => EF.Functions.ILike(c.Booking.CourtSlot.Court.Facility.Name, kw)
-                    || (c.Booking.CourtSlot.Court.Facility.Address != null && EF.Functions.ILike(c.Booking.CourtSlot.Court.Facility.Address, kw))
+                    || (c.Booking.CourtSlot.Court.Facility.StreetAddress != null && EF.Functions.ILike(c.Booking.CourtSlot.Court.Facility.StreetAddress, kw))
                     || (c.Description != null && EF.Functions.ILike(c.Description, kw)));
             }
             if (hasLocation)
