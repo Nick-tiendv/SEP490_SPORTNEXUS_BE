@@ -15,8 +15,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         private static readonly string[] DayNames = { "Chủ nhật", "thứ 2", "thứ 3", "thứ 4", "thứ 5", "thứ 6", "thứ 7" };
         public const int DefaultRadiusKm = 10;
 
+        /// <param name="DistanceKm">Khoảng cách tới người chơi, tính trong PostGIS (ST_Distance trên geography); null = cơ sở hoặc người chơi chưa có vị trí</param>
         public record CardInfo(Guid SportCategoryId, string? SkillLevelTag, DateTimeOffset Start, DateTimeOffset End,
-            double? Latitude, double? Longitude, int? SideSize, decimal HostFairPlay, Guid FacilityId);
+            int? SideSize, decimal HostFairPlay, Guid FacilityId, double? DistanceKm = null);
 
         public record PlayerInfo(Dictionary<Guid, (string Skill, string? Formats)> Sports, List<(int Day, TimeOnly Start, TimeOnly End)> FreeTimes,
             double? Latitude, double? Longitude, int? RadiusKm, HashSet<Guid> FacilitiesPlayed);
@@ -40,9 +41,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             { score += 25; reasons.Add($"Đúng khung giờ bạn rảnh ({DayNames[(int)start.DayOfWeek]} {start:HH:mm})"); }
 
             // Khoảng cách tới khu vực hay chơi
-            if (card.Latitude.HasValue && card.Longitude.HasValue && player.Latitude.HasValue && player.Longitude.HasValue)
+            if (card.DistanceKm.HasValue)
             {
-                double km = DistanceKm(player.Latitude.Value, player.Longitude.Value, card.Latitude.Value, card.Longitude.Value);
+                double km = card.DistanceKm.Value;
                 int radius = player.RadiusKm ?? DefaultRadiusKm;
                 if (km <= radius) { score += (int)Math.Round(20 - 10 * km / radius); reasons.Add($"Cách bạn {km:0.#} km"); }
                 else if (km <= radius * 2) score += 5;
@@ -76,15 +77,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             var s = VietnamTime.ToVietnam(startUtc); var e = VietnamTime.ToVietnam(endUtc);
             if ((int)s.DayOfWeek != day || freeStart > TimeOnly.FromTimeSpan(s.TimeOfDay)) return false;
             return e.Date > s.Date ? freeEnd >= new TimeOnly(23, 59) : TimeOnly.FromTimeSpan(e.TimeOfDay) <= freeEnd;
-        }
-
-        public static double DistanceKm(double lat1, double lng1, double lat2, double lng2)
-        {
-            const double R = 6371;
-            double dLat = (lat2 - lat1) * Math.PI / 180, dLng = (lng2 - lng1) * Math.PI / 180;
-            double a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2)
-                + Math.Cos(lat1 * Math.PI / 180) * Math.Cos(lat2 * Math.PI / 180) * Math.Sin(dLng / 2) * Math.Sin(dLng / 2);
-            return 2 * R * Math.Asin(Math.Sqrt(a));
         }
     }
 }

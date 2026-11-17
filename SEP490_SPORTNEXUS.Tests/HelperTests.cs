@@ -494,7 +494,7 @@ public class LfgMatchScoreTests
     static readonly Guid Sport = Guid.NewGuid(), Fac = Guid.NewGuid();
     // Thứ 3 19:00 giờ Việt Nam = 12:00 UTC
     static readonly DateTimeOffset Start = new(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
-    static LfgMatchScore.CardInfo Card(string? tag = "INTERMEDIATE", int? side = 2) => new(Sport, tag, Start, Start.AddHours(1), 21.03, 105.85, side, 100m, Fac);
+    static LfgMatchScore.CardInfo Card(string? tag = "INTERMEDIATE", int? side = 2) => new(Sport, tag, Start, Start.AddHours(1), side, 100m, Fac, 1.04); // cách người chơi ~1,04 km (PostGIS tính sẵn)
     static LfgMatchScore.PlayerInfo Player(string skill = "INTERMEDIATE", bool free = true, Guid? sport = null) => new(
         new() { [sport ?? Sport] = (skill, "DOUBLES") },
         free ? new() { (2, new TimeOnly(18, 0), new TimeOnly(22, 0)) } : new(),
@@ -508,9 +508,6 @@ public class LfgMatchScoreTests
 
     [Fact, UT("Score", 'B', "", "Lệch 2 bậc trình độ, không rảnh giờ đó", "Điểm thấp hơn trường hợp phù hợp và < 50")]
     public void Score_03() { var (s, _) = LfgMatchScore.Score(Card("ADVANCED"), Player("BEGINNER", free: false)); Assert.True(s < 50); }
-
-    [Fact, UT("DistanceKm", 'N', "", "Hai điểm cách nhau 0.01 độ kinh tuyến ở vĩ độ 21", "≈ 1.04 km")]
-    public void DistanceKm_01() { Assert.Equal(1.04, LfgMatchScore.DistanceKm(21.03, 105.85, 21.03, 105.86), 1); }
 }
 
 public class LfgFreeTimeTests
