@@ -93,7 +93,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     SlotMinutes = c.SlotMinutes,
                     EffectiveSlotMinutes = c.SlotMinutes ?? (c.Category.DefaultSlotMinutes > 0 ? c.Category.DefaultSlotMinutes : CourtSlotMerger.DefaultSlotMinutes),
                     FacilityName = c.Facility.Name,
-                    FacilityAddress = c.Facility.Address,
+                    FacilityAddress = c.Facility.StreetAddress,
                     FacilityOpenTime = c.Facility.OpenTime,
                     FacilityCloseTime = c.Facility.CloseTime,
                     AvailableSlotsNext7Days = _context.CourtSlots.Count(s => s.CourtId == c.Id && !s.IsDeleted && s.Status == CourtSlotStatus.Available && s.StartTime > now && s.StartTime <= weekLater),

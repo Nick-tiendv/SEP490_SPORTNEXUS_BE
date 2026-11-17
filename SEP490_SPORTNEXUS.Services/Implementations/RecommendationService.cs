@@ -50,7 +50,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Select(s => new
                 {
                     s.Id, s.StartTime, s.EndTime, s.Price, s.CourtId, CourtName = s.Court.Name, SportName = s.Court.Category.Name,
-                    s.Court.FacilityId, FacilityName = s.Court.Facility.Name, s.Court.Facility.Address,
+                    s.Court.FacilityId, FacilityName = s.Court.Facility.Name, s.Court.Facility.StreetAddress,
                     Km = userPoint != null && s.Court.Facility.Location != null ? EF.Functions.Distance(s.Court.Facility.Location, userPoint, true) / 1000 : (double?)null
                 })
                 .ToListAsync();
@@ -69,7 +69,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Take(limit)
                 .Select(x => new CourtSuggestionResponse
                 {
-                    FacilityId = x.Slot.FacilityId, FacilityName = x.Slot.FacilityName, Address = x.Slot.Address, SportName = x.Slot.SportName,
+                    FacilityId = x.Slot.FacilityId, FacilityName = x.Slot.FacilityName, Address = x.Slot.StreetAddress, SportName = x.Slot.SportName,
                     DistanceKm = x.Km.HasValue ? Math.Round(x.Km.Value, 1) : null,
                     CourtSlotId = x.Slot.Id, CourtId = x.Slot.CourtId, CourtName = x.Slot.CourtName,
                     StartTime = x.Slot.StartTime, EndTime = x.Slot.EndTime, Price = x.Slot.Price

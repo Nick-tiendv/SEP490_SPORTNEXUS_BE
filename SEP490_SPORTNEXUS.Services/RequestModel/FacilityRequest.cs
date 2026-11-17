@@ -6,52 +6,50 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     public class CreateFacilityRequest
     {
         public string Name { get; set; } = null!;
-        public string? Address { get; set; }
+
+        /// <summary>Số nhà, tên đường (tối đa 250 ký tự)</summary>
+        public string? StreetAddress { get; set; }
+
+        /// <summary>Mã tỉnh/thành phố (bắt buộc, VD: "79")</summary>
+        public string ProvinceCode { get; set; } = null!;
+
+        /// <summary>Mã phường/xã (bắt buộc, VD: "26734")</summary>
+        public string WardCode { get; set; } = null!;
+
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
-        /// <summary>Giới thiệu cơ sở (tối đa 2000 ký tự)</summary>
         public string? Description { get; set; }
-        /// <summary>SĐT liên hệ của cơ sở</summary>
         public string? Phone { get; set; }
-        /// <summary>Giờ mở cửa (giờ Việt Nam), vd "06:00:00". Truyền cùng CloseTime</summary>
         public TimeSpan? OpenTime { get; set; }
-        /// <summary>Giờ đóng cửa (giờ Việt Nam), vd "22:00:00"; "1.00:00:00" = 24:00</summary>
         public TimeSpan? CloseTime { get; set; }
-        /// <summary>Tỉnh / thành phố (tối đa 100 ký tự), vd "TP. Hồ Chí Minh"</summary>
-        public string? Province { get; set; }
-        /// <summary>Quận / huyện (tối đa 100 ký tự), vd "Quận 1"</summary>
-        public string? District { get; set; }
-        /// <summary>Nội quy riêng của cơ sở (tối đa 4000 ký tự)</summary>
         public string? Rules { get; set; }
-        /// <summary>Tự sinh ca cho các ngày sắp tới (mặc định bật)</summary>
         public bool? AutoGenerateSlots { get; set; }
         /// <summary>Bật ưu đãi gói định kỳ (từ 4 buổi hằng tuần giảm 10%, chủ sân chịu). Mặc định tắt</summary>
         public bool? IsBulkDiscountEnabled { get; set; }
         public List<Guid> AmenityIds { get; set; } = new List<Guid>();
         public List<string> ImageUrls { get; set; } = new List<string>();
     }
-    
+
     public class UpdateFacilityRequest
     {
         public string? Name { get; set; }
-        public string? Address { get; set; }
+
+        /// <summary>Số nhà, tên đường (tối đa 250 ký tự). Null = không đổi, không được để trống</summary>
+        public string? StreetAddress { get; set; }
+
+        /// <summary>Mã tỉnh/thành phố. Null = không đổi</summary>
+        public string? ProvinceCode { get; set; }
+
+        /// <summary>Mã phường/xã. Null = không đổi</summary>
+        public string? WardCode { get; set; }
+
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
-        /// <summary>Giới thiệu cơ sở (tối đa 2000 ký tự). Chuỗi rỗng = xóa</summary>
         public string? Description { get; set; }
-        /// <summary>SĐT liên hệ của cơ sở. Chuỗi rỗng = xóa</summary>
         public string? Phone { get; set; }
-        /// <summary>Giờ mở cửa (giờ Việt Nam), vd "06:00:00". Truyền cùng CloseTime</summary>
         public TimeSpan? OpenTime { get; set; }
-        /// <summary>Giờ đóng cửa (giờ Việt Nam), vd "22:00:00"; "1.00:00:00" = 24:00</summary>
         public TimeSpan? CloseTime { get; set; }
-        /// <summary>Tỉnh / thành phố. Chuỗi rỗng = xóa</summary>
-        public string? Province { get; set; }
-        /// <summary>Quận / huyện. Chuỗi rỗng = xóa</summary>
-        public string? District { get; set; }
-        /// <summary>Nội quy riêng của cơ sở (tối đa 4000 ký tự). Chuỗi rỗng = xóa</summary>
         public string? Rules { get; set; }
-        /// <summary>Bật / tắt tự sinh ca cho các ngày sắp tới</summary>
         public bool? AutoGenerateSlots { get; set; }
         /// <summary>Bật ưu đãi gói định kỳ (từ 4 buổi hằng tuần giảm 10%, chủ sân chịu). Mặc định tắt</summary>
         public bool? IsBulkDiscountEnabled { get; set; }
@@ -74,10 +72,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid? CategoryId { get; set; }
         /// <summary>Tiện ích bắt buộc phải có (có thể truyền nhiều: amenityIds=..&amp;amenityIds=..)</summary>
         public List<Guid>? AmenityIds { get; set; }
-        /// <summary>Tỉnh / thành phố (khớp đúng tên, không phân biệt hoa thường). Danh sách: GET /api/v1/facilities/locations</summary>
-        public string? Province { get; set; }
-        /// <summary>Quận / huyện (khớp đúng tên, không phân biệt hoa thường)</summary>
-        public string? District { get; set; }
+        /// <summary>Mã tỉnh/thành phố (VD: "79")</summary>
+        public string? ProvinceCode { get; set; }
+
+        /// <summary>Mã phường/xã (VD: "26734")</summary>
+        public string? WardCode { get; set; }
         /// <summary>
         /// Lọc theo giá sân (giá mặc định của sân con đang hoạt động, đúng môn nếu có lọc môn).
         /// minPrice / maxPrice của kết quả cũng tính trên các sân đúng môn

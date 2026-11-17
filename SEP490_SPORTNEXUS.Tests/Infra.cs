@@ -418,9 +418,18 @@ public abstract class TestBase(DbFixture fx) : IClassFixture<DbFixture>
 
     protected Task<Facility> Facility(Account owner, bool approved = true, bool locked = false, double lng = 105.85, double lat = 21.03) => Add(new Facility
     {
-        Id = Guid.NewGuid(), OwnerId = owner.Id, Name = Uniq("Sân "), Address = "1 Đường Test", Province = "Hà Nội", District = "Cầu Giấy",
-        Location = new Point(lng, lat) { SRID = 4326 }, OpenTime = TimeSpan.FromHours(5), CloseTime = TimeSpan.FromHours(23),
-        ApprovalStatus = approved ? FacilityApprovalStatuses.Approved : FacilityApprovalStatuses.Pending, IsLocked = locked, Phone = "0901234567",
+        Id = Guid.NewGuid(),
+        OwnerId = owner.Id,
+        Name = Uniq("Sân "),
+        StreetAddress = "1 Đường Test",
+        ProvinceCode = "01",          // Hà Nội
+        WardCode = "00004",           // Phường Ba Đình (hoặc mã đã seed)
+        Location = new Point(lng, lat) { SRID = 4326 },
+        OpenTime = TimeSpan.FromHours(5),
+        CloseTime = TimeSpan.FromHours(23),
+        ApprovalStatus = approved ? FacilityApprovalStatuses.Approved : FacilityApprovalStatuses.Pending,
+        IsLocked = locked,
+        Phone = "0901234567",
     });
 
     protected Task<Court> Court(Facility f, SportCategory s, decimal price = 100_000m, string status = CourtStatuses.Active) => Add(new Court

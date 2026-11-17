@@ -94,7 +94,9 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
                         Id = Guid.NewGuid(),
                         OwnerId = owners[i % owners.Count].Id,
                         Name = "Sân " + i,
-                        Address = "Hồ Chí Minh",
+                        StreetAddress = "Hồ Chí Minh",
+                        ProvinceCode = "79",    // TP. Hồ Chí Minh
+                        WardCode = "26734",     // Phường Bến Nghé (có trong migration SeedProvincesAndWards)
                         Location = new Point(106.6 + rand.NextDouble(), 10.7 + rand.NextDouble()) { SRID = 4326 },
                         Status = FacilityStatuses.Active
                     };

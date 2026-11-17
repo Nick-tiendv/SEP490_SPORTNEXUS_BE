@@ -7,7 +7,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     {
         public Guid Id { get; set; }
         public string Name { get; set; } = null!;
-        public string? Address { get; set; }
+        public string? StreetAddress { get; set; }
+        public string? ProvinceCode { get; set; }
+        public string? WardCode { get; set; }
+        public string? ProvinceName { get; set; }
+        public string? WardName { get; set; }
         public string? ThumbnailUrl { get; set; }
         public Guid OwnerId { get; set; }
         public string OwnerName { get; set; } = null!;

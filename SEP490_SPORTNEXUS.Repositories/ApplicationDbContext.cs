@@ -86,6 +86,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<TeamInvitation> TeamInvitations { get; set; }
         public DbSet<SportCategory> SportCategories { get; set; }
         public DbSet<Amenity> Amenities { get; set; }
+        public DbSet<Province> Provinces { get; set; }
+        public DbSet<Ward> Wards { get; set; }
         public DbSet<Facility> Facilities { get; set; }
         public DbSet<FacilityImage> FacilityImages { get; set; }
         public DbSet<FacilityAmenity> FacilityAmenities { get; set; }
@@ -188,14 +190,70 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
             modelBuilder.Entity<FacilityAmenity>()
                 .HasKey(fa => new { fa.FacilityId, fa.AmenityId });
 
-            // GIST index cho truy vấn khoảng cách / bán kính (ST_DWithin) trên cột geography
-            modelBuilder.Entity<Facility>().HasIndex(f => f.Location).HasMethod("gist");
+            // ===== Provinces & Wards =====
+            modelBuilder.Entity<Province>(entity =>
+            {
+                entity.ToTable("Provinces");
+                entity.HasKey(e => e.Code);
+                entity.Property(e => e.Code).HasMaxLength(10);
+                entity.Property(e => e.Name).HasMaxLength(100).IsRequired();
+            });
 
-            modelBuilder.Entity<Facility>()
-                .HasOne(f => f.Owner)
-                .WithMany()
-                .HasForeignKey(f => f.OwnerId)
-                .OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<Ward>(entity =>
+            {
+                entity.ToTable("Wards");
+                entity.HasKey(e => e.Code);
+                entity.Property(e => e.Code).HasMaxLength(10);
+                entity.Property(e => e.ProvinceCode).HasMaxLength(10).IsRequired();
+                entity.Property(e => e.Name).HasMaxLength(100).IsRequired();
+
+                entity.HasOne(e => e.Province)
+                      .WithMany(p => p.Wards)
+                      .HasForeignKey(e => e.ProvinceCode)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasIndex(e => e.ProvinceCode);
+            });
+
+            // Facility – quan hệ mới
+
+            modelBuilder.Entity<Facility>(entity =>
+            {
+                // Address properties
+                entity.Property(e => e.ProvinceCode)
+                      .HasMaxLength(10)
+                      .IsRequired();
+
+                entity.Property(e => e.WardCode)
+                      .HasMaxLength(10)
+                      .IsRequired();
+
+                entity.Property(e => e.StreetAddress)
+                      .HasMaxLength(250);
+
+                // Province relationship
+                entity.HasOne(e => e.Province)
+                      .WithMany()
+                      .HasForeignKey(e => e.ProvinceCode)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                // Ward relationship
+                entity.HasOne(e => e.Ward)
+                      .WithMany()
+                      .HasForeignKey(e => e.WardCode)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                // Owner relationship
+                entity.HasOne(e => e.Owner)
+                      .WithMany()
+                      .HasForeignKey(e => e.OwnerId)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                // PostgreSQL PostGIS spatial index
+                entity.HasIndex(e => e.Location)
+                      .HasMethod("gist");
+            });
+
 
             modelBuilder.Entity<FacilityReview>()
                 .HasOne(fr => fr.User)
