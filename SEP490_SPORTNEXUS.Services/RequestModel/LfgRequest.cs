@@ -155,5 +155,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// (trừ chủ kèo); ai thiếu tiền thì không giữ tiền của ai. Bỏ qua friendIds / side
         /// </summary>
         public Guid? ChallengerTeamId { get; set; }
+
+        /// <summary>
+        /// Kèo đội, cách trả tiền của đội nhận: MEMBERS (mặc định) = giữ tiền từng thành viên đang hoạt động;
+        /// CAPTAIN = đội trưởng trả 100% phần của đội mình (giữ PricePerPerson x sideSize trong ví đội trưởng). Phe chủ kèo luôn giữ tiền từng người
+        /// </summary>
+        public string? PaymentMode { get; set; }
     }
 }

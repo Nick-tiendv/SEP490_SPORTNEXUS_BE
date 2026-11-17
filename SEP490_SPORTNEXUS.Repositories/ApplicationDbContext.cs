@@ -349,9 +349,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasForeignKey(c => c.HostId)
                 .OnDelete(DeleteBehavior.Restrict);
 
-            // Kèo đội: đội chủ kèo (TeamId) và đội thách đấu (ChallengerTeamId)
+            // Kèo đội: đội chủ kèo (HostTeamId) và đội thách đấu (ChallengerTeamId)
             modelBuilder.Entity<LfgCard>()
-                .HasOne(c => c.Team).WithMany().HasForeignKey(c => c.TeamId).OnDelete(DeleteBehavior.Restrict);
+                .HasOne(c => c.HostTeam).WithMany().HasForeignKey(c => c.HostTeamId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<LfgCard>()
                 .HasOne(c => c.ChallengerTeam).WithMany().HasForeignKey(c => c.ChallengerTeamId).OnDelete(DeleteBehavior.Restrict);
 
