@@ -216,22 +216,44 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
             });
 
             // Facility – quan hệ mới
+
             modelBuilder.Entity<Facility>(entity =>
             {
-                entity.Property(e => e.ProvinceCode).HasMaxLength(10).IsRequired();
-                entity.Property(e => e.WardCode).HasMaxLength(10).IsRequired();
-                entity.Property(e => e.StreetAddress).HasMaxLength(250);
+                // Address properties
+                entity.Property(e => e.ProvinceCode)
+                      .HasMaxLength(10)
+                      .IsRequired();
 
+                entity.Property(e => e.WardCode)
+                      .HasMaxLength(10)
+                      .IsRequired();
+
+                entity.Property(e => e.StreetAddress)
+                      .HasMaxLength(250);
+
+                // Province relationship
                 entity.HasOne(e => e.Province)
                       .WithMany()
                       .HasForeignKey(e => e.ProvinceCode)
                       .OnDelete(DeleteBehavior.Restrict);
 
+                // Ward relationship
                 entity.HasOne(e => e.Ward)
                       .WithMany()
                       .HasForeignKey(e => e.WardCode)
                       .OnDelete(DeleteBehavior.Restrict);
+
+                // Owner relationship
+                entity.HasOne(e => e.Owner)
+                      .WithMany()
+                      .HasForeignKey(e => e.OwnerId)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                // PostgreSQL PostGIS spatial index
+                entity.HasIndex(e => e.Location)
+                      .HasMethod("gist");
             });
+
 
             modelBuilder.Entity<FacilityReview>()
                 .HasOne(fr => fr.User)

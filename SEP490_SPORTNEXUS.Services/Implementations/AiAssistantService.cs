@@ -381,7 +381,7 @@ Kiến thức về SportNexus:
                 .Select(s => new
                 {
                     s.Id, s.CourtId, CourtName = s.Court.Name, s.StartTime, s.EndTime, s.Price,
-                    FacilityId = s.Court.FacilityId, FacilityName = s.Court.Facility.Name, s.Court.Facility.Address,
+                    FacilityId = s.Court.FacilityId, FacilityName = s.Court.Facility.Name, s.Court.Facility.StreetAddress,
                     SportName = s.Court.Category.Name,
                     // Khoảng cách tới người dùng tính trong PostGIS (ST_Distance trên geography, mét); null nếu thiếu vị trí
                     DistanceMeters = GeoSql.DistanceMeters(s.Court.Facility.Location, lat, lng)

@@ -50,7 +50,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Select(s => new
                 {
                     s.Id, s.StartTime, s.EndTime, s.Price, s.CourtId, CourtName = s.Court.Name, SportName = s.Court.Category.Name,
-                    s.Court.FacilityId, FacilityName = s.Court.Facility.Name, s.Court.Facility.Address,
+                    s.Court.FacilityId, FacilityName = s.Court.Facility.Name, s.Court.Facility.StreetAddress,
                     Km = userPoint != null && s.Court.Facility.Location != null ? EF.Functions.Distance(s.Court.Facility.Location, userPoint, true) / 1000 : (double?)null
                 })
                 .ToListAsync();

@@ -73,7 +73,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             HostFairPlayScore = c.Host.FairPlayScore,
             FacilityId = c.Booking.CourtSlot.Court.FacilityId,
             FacilityName = c.Booking.CourtSlot.Court.Facility.Name,
-            FacilityAddress = c.Booking.CourtSlot.Court.Facility.Address,
+            FacilityAddress = c.Booking.CourtSlot.Court.Facility.StreetAddress,
             Latitude = GeoSql.Latitude(c.Booking.CourtSlot.Court.Facility.Location),
             Longitude = GeoSql.Longitude(c.Booking.CourtSlot.Court.Facility.Location),
             CourtId = c.Booking.CourtSlot.CourtId,
