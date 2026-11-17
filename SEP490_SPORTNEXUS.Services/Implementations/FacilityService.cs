@@ -525,7 +525,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             // Chuỗi rỗng ở Name được hiểu là "không đổi" (giữ tương thích FE cũ)
             var name = string.IsNullOrEmpty(request.Name) ? null : request.Name.Trim();
-            var address = request.StreetAddress?.Trim();
             string? status = null;
             List<string>? imageUrls = request.ImageUrls == null ? null : NormalizeImageUrls(request.ImageUrls);
             List<Guid>? amenityIds = request.AmenityIds?.Where(id => id != Guid.Empty).Distinct().ToList();
@@ -535,9 +534,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (error == null && request.StreetAddress != null)
                 error = ValidateStreetAddress(request.StreetAddress.Trim());
 
-            if (error == null)
-                error = await ValidateAreaAsync(request.ProvinceCode, request.WardCode);
-            if (error == null && address != null) error = ValidateAddress(address);
+            // Chỉ kiểm tra khu vực khi có đổi tỉnh hoặc phường; mã còn thiếu lấy theo giá trị hiện tại
+            var provinceCode = request.ProvinceCode?.Trim() ?? facility.ProvinceCode;
+            var wardCode = request.WardCode?.Trim() ?? facility.WardCode;
+            if (error == null && (request.ProvinceCode != null || request.WardCode != null))
+                error = await ValidateAreaAsync(provinceCode, wardCode);
             if (error == null && (request.Latitude.HasValue || request.Longitude.HasValue)) error = ValidateLocation(request.Latitude, request.Longitude);
             if (error == null && request.Description != null) error = ValidateDescription(Clean(request.Description));
             if (error == null && request.Rules != null) error = ValidateRules(Clean(request.Rules));
@@ -561,8 +562,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (name != null) facility.Name = name;
             if (request.StreetAddress != null) facility.StreetAddress = request.StreetAddress.Trim();
-            if (request.ProvinceCode != null) facility.ProvinceCode = request.ProvinceCode.Trim();
-            if (request.WardCode != null) facility.WardCode = request.WardCode.Trim();
+            facility.ProvinceCode = provinceCode;
+            facility.WardCode = wardCode;
             if (request.Description != null) facility.Description = Clean(request.Description);
             if (request.Phone != null) facility.Phone = Clean(request.Phone);
             if (request.Rules != null) facility.Rules = Clean(request.Rules);
@@ -620,12 +621,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return null;
         }
 
-        private static string? ValidateAddress(string? address)
-        {
-            if (string.IsNullOrWhiteSpace(address)) return "Vui lòng nhập địa chỉ cơ sở";
-            if (address.Length > 500) return "Địa chỉ không được vượt quá 500 ký tự";
-            return null;
-        }
         private static string? ValidateStreetAddress(string? streetAddress)
         {
             if (string.IsNullOrWhiteSpace(streetAddress)) return "Vui lòng nhập số nhà, tên đường";
@@ -728,6 +723,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var facilities = await _context.Facilities
                 .AsNoTracking()
+                .Include(f => f.Province)
+                .Include(f => f.Ward)
                 .Include(f => f.Images.Where(i => !i.IsDeleted))
                 .Include(f => f.FacilityAmenities).ThenInclude(fa => fa.Amenity)
                 .Include(f => f.Courts.Where(c => !c.IsDeleted)).ThenInclude(c => c.Category)

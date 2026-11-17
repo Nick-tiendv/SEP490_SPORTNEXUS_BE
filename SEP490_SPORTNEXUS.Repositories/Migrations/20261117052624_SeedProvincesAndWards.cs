@@ -185,13 +185,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
     SET ""WardCode"" = '26734'   -- Phường Bến Nghé
     WHERE f.""ProvinceCode"" = '79' AND (f.""District"" ILIKE '%Quận 1%' OR f.""District"" ILIKE '%Q.1%');
 
-    -- Các dòng còn lại gán mặc định
+    -- Các dòng còn lại gán mặc định (phường mặc định phải thuộc đúng tỉnh đã map)
+    UPDATE ""Facilities"" SET ""ProvinceCode"" = '01' WHERE ""ProvinceCode"" IS NULL;
+
+    UPDATE ""Facilities"" f
+    SET ""WardCode"" = (SELECT MIN(w.""Code"") FROM ""Wards"" w WHERE w.""ProvinceCode"" = f.""ProvinceCode"")
+    WHERE f.""WardCode"" IS NULL;
+
     UPDATE ""Facilities""
-    SET 
-        ""ProvinceCode"" = COALESCE(""ProvinceCode"", '01'),
-        ""WardCode"" = COALESCE(""WardCode"", '00004'),
-        ""StreetAddress"" = COALESCE(""StreetAddress"", ""Address"", 'Chưa cập nhật')
-    WHERE ""ProvinceCode"" IS NULL OR ""WardCode"" IS NULL;
+    SET ""StreetAddress"" = COALESCE(""StreetAddress"", LEFT(""Address"", 250), 'Chưa cập nhật')
+    WHERE ""StreetAddress"" IS NULL;
 ");
 
             // Nếu không chắc dữ liệu cũ, có thể gán tạm 1 mã hợp lệ:

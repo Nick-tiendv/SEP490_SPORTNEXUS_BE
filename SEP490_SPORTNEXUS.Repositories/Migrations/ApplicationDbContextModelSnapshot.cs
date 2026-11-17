@@ -413,10 +413,6 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
-                    b.Property<string>("District")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
-
                     b.Property<bool>("IsBulkDiscountEnabled")
                         .HasColumnType("boolean");
 
@@ -3422,7 +3418,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account", "Owner")
                         .WithMany()
                         .HasForeignKey("OwnerId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.Province", "Province")

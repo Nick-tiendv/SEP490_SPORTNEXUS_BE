@@ -34,7 +34,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     {
         public string? Name { get; set; }
 
-        /// <summary>Số nhà, tên đường. Chuỗi rỗng = xóa</summary>
+        /// <summary>Số nhà, tên đường (tối đa 250 ký tự). Null = không đổi, không được để trống</summary>
         public string? StreetAddress { get; set; }
 
         /// <summary>Mã tỉnh/thành phố. Null = không đổi</summary>

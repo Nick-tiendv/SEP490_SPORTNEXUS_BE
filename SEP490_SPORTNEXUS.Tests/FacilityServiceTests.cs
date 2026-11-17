@@ -97,7 +97,7 @@ public class FacilityServiceTests(DbFixture fx) : TestBase(fx)
 
     // ---------------- GetLocationsAsync
     [Fact, UT("GetLocationsAsync", 'N', "Có cơ sở công khai ở Hà Nội / Cầu Giấy", "", "200 + danh sách tỉnh / quận có cơ sở")]
-    public async Task GetLocationsAsync_01() { await Venue(); var r = await S.GetLocationsAsync(); Is(r, 200); Assert.Contains(r.Data!, x => x.ProvinceName == "Hà Nội"); }
+    public async Task GetLocationsAsync_01() { await Venue(); var r = await S.GetLocationsAsync(); Is(r, 200); Assert.Contains(r.Data!, x => x.ProvinceCode == "01" && x.Wards.Any(w => w.WardCode == "00004")); }
 
     // ---------------- GetFacilityReviewsAsync
     async Task<Facility> Reviewed(params int[] stars)
@@ -159,8 +159,8 @@ public class FacilityServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("CreateFacilityAsync", 'B', "Chủ sân đã xác minh", "Tên 1 ký tự", "400", "Tên cơ sở phải từ 2 đến 200 ký tự")]
     public async Task CreateFacilityAsync_05() { var o = await Owner(); Is(await S.CreateFacilityAsync(o.Id, New("A")), 400, "2 đến 200"); }
 
-    [Fact, UT("CreateFacilityAsync", 'A', "Chủ sân đã xác minh", "Address rỗng", "400", "Vui lòng nhập địa chỉ cơ sở")]
-    public async Task CreateFacilityAsync_06() { var o = await Owner(); var r = New(); r.StreetAddress = ""; Is(await S.CreateFacilityAsync(o.Id, r), 400, "địa chỉ"); }
+    [Fact, UT("CreateFacilityAsync", 'A', "Chủ sân đã xác minh", "StreetAddress rỗng", "400", "Vui lòng nhập số nhà, tên đường")]
+    public async Task CreateFacilityAsync_06() { var o = await Owner(); var r = New(); r.StreetAddress = ""; Is(await S.CreateFacilityAsync(o.Id, r), 400, "số nhà"); }
 
     [Fact, UT("CreateFacilityAsync", 'A', "Chủ sân đã xác minh", "Giờ mở 22:00 >= giờ đóng 06:00", "400", "Giờ mở cửa phải trước giờ đóng cửa")]
     public async Task CreateFacilityAsync_07() { var o = await Owner(); var r = New(); r.OpenTime = TimeSpan.FromHours(22); r.CloseTime = TimeSpan.FromHours(6); Is(await S.CreateFacilityAsync(o.Id, r), 400, "Giờ mở cửa"); }
@@ -215,6 +215,12 @@ public class FacilityServiceTests(DbFixture fx) : TestBase(fx)
 
     [Fact, UT("UpdateFacilityAsync", 'A', "Chủ sân sở hữu cơ sở", "Chỉ truyền OpenTime, thiếu CloseTime", "400", "Vui lòng truyền đủ cả giờ mở cửa và giờ đóng cửa")]
     public async Task UpdateFacilityAsync_08() { var o = await Owner(); var f = await Facility(o); Is(await S.UpdateFacilityAsync(f.Id, o.Id, new() { OpenTime = TimeSpan.FromHours(6) }), 400, "giờ mở cửa và giờ đóng cửa"); }
+
+    [Fact, UT("UpdateFacilityAsync", 'N', "Cơ sở ở Hà Nội (01)", "Chỉ đổi WardCode = 00008 (cùng tỉnh)", "200 + phường mới")]
+    public async Task UpdateFacilityAsync_11() { var o = await Owner(); var f = await Facility(o); var r = await S.UpdateFacilityAsync(f.Id, o.Id, new() { WardCode = "00008" }); Is(r, 200); Assert.Equal("00008", r.Data!.WardCode); Assert.NotNull(r.Data.WardName); }
+
+    [Fact, UT("UpdateFacilityAsync", 'A', "Cơ sở ở Hà Nội (01)", "Chỉ đổi WardCode = 26734 (thuộc TP.HCM)", "400", "Mã phường/xã không thuộc tỉnh/thành phố")]
+    public async Task UpdateFacilityAsync_12() { var o = await Owner(); var f = await Facility(o); Is(await S.UpdateFacilityAsync(f.Id, o.Id, new() { WardCode = "26734" }), 400, "không thuộc"); }
 
     [Fact, UT("UpdateFacilityAsync", 'A', "", "request = null", "400", "Dữ liệu cập nhật không hợp lệ")]
     public async Task UpdateFacilityAsync_09() { var o = await Owner(); var f = await Facility(o); Is(await S.UpdateFacilityAsync(f.Id, o.Id, null!), 400); }
