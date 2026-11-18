@@ -22,4 +22,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Name { get; set; } = null!;
         public string? IconCode { get; set; }
     }
+
+    /// <summary>Tỉnh / thành hoặc phường / xã (mã theo danh mục hành chính sau sắp xếp 01/07/2025)</summary>
+    public class AreaOptionResponse
+    {
+        public string Code { get; set; } = null!;
+        public string Name { get; set; } = null!;
+    }
 }

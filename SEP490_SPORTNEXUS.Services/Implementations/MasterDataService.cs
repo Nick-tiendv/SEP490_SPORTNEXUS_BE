@@ -38,5 +38,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var mapped = data.Select(x => new AmenityResponse { Id = x.Id, Name = x.Name, IconCode = x.IconCode });
             return new ApiResponse<IEnumerable<AmenityResponse>> { StatusCode = 200, Message = "Success", Data = mapped };
         }
+
+        public async Task<ApiResponse<IEnumerable<AreaOptionResponse>>> GetProvincesAsync()
+        {
+            var data = await _repo.GetProvincesAsync();
+            var mapped = data.Select(x => new AreaOptionResponse { Code = x.Code, Name = x.Name });
+            return new ApiResponse<IEnumerable<AreaOptionResponse>> { StatusCode = 200, Message = "Success", Data = mapped };
+        }
+
+        public async Task<ApiResponse<IEnumerable<AreaOptionResponse>>> GetWardsAsync(string provinceCode)
+        {
+            var data = await _repo.GetWardsAsync(provinceCode);
+            var mapped = data.Select(x => new AreaOptionResponse { Code = x.Code, Name = x.Name });
+            return new ApiResponse<IEnumerable<AreaOptionResponse>> { StatusCode = 200, Message = "Success", Data = mapped };
+        }
     }
 }
