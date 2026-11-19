@@ -40,6 +40,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _walletRepo = walletRepo;
             _notificationService = notificationService;
             _logger = logger;
+            _voucherService = voucherService;
         }
 
         private async Task<(List<Guid>? SlotIds, ApiResponse<object?>? Error)> ResolveTargetSlotIdsAsync(

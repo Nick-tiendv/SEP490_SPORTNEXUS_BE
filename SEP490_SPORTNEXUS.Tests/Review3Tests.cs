@@ -136,7 +136,7 @@ public class CourtSlotLengthTests(DbFixture fx) : TestBase(fx)
     public async Task SlotMinutes_usedForGeneration()
     {
         var (o, f, c, _) = await Venue();
-        var r = await Courts.UpdateCourtAsync(f.Id, c.Id, o.Id, new UpdateCourtRequest { SlotMinutes = 90 }); Is(r, 200, "Thời lượng ca mới");
+        var r = await Courts.UpdateCourtAsync(f.Id, c.Id, o.Id, new UpdateCourtRequest { SlotMinutes = 90 }); Is(r, 200, "Cấu hình ca mới");
         Assert.Equal(90, r.Data!.SlotMinutes); Assert.Equal(90, r.Data.EffectiveSlotMinutes);
         Is(await Slots.GenerateCourtSlotsAsync(c.Id, o.Id, new() { DateFrom = VnDay(1), DateTo = VnDay(1), OpenTime = TimeSpan.FromHours(6), CloseTime = TimeSpan.FromHours(9), Price = 100_000 }), 201, "tạo mới 2");
         await using var db = Db();
