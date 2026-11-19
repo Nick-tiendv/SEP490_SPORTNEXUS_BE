@@ -179,6 +179,7 @@ builder.Services.AddScoped<ICommunityPostRepository, CommunityPostRepository>();
 builder.Services.AddScoped<ILfgService, LfgService>();
 builder.Services.AddScoped<IAdminLfgService, AdminLfgService>();
 builder.Services.AddScoped<ILfgSettlementService, LfgSettlementService>();
+builder.Services.AddScoped<IVoucherService, VoucherService>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.LfgEscrowReleaseWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.NotificationBroadcastWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.BookingReminderWorker>();

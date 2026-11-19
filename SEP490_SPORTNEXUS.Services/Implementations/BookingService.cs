@@ -28,10 +28,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly INotificationService _notificationService;
         private readonly ILogger<BookingService> _logger;
         private readonly IConfiguration _configuration;
-
         private readonly IEmailSender _emailSender;
+        private readonly IVoucherService _voucherService;
 
-        public BookingService(ApplicationDbContext context, ICourtSlotRepository slotRepo, IWalletRepository walletRepo, INotificationService notificationService, ILogger<BookingService> logger, IConfiguration configuration, IEmailSender emailSender)
+        public BookingService(ApplicationDbContext context, ICourtSlotRepository slotRepo, IWalletRepository walletRepo, INotificationService notificationService, ILogger<BookingService> logger, IConfiguration configuration, IEmailSender emailSender, IVoucherService voucherService)
         {
             _emailSender = emailSender;
             _configuration = configuration;
@@ -173,9 +173,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync();
 
         /// <summary>Chủ sân hủy đơn: mỗi người đã trả tiền được cấp 1 mã giảm giá này (hệ thống chịu), hạn dùng 30 ngày</summary>
-        internal const int OwnerCancelVoucherPercent = 10;
-        internal static readonly TimeSpan OwnerCancelVoucherValidity = TimeSpan.FromDays(30);
-        internal const string OwnerCancelVoucherMessage = "Chủ sân đã hủy ca. Hệ thống đền bù cho bạn mã giảm 10% trong ví";
+        
         /// <summary>Chủ sân hủy đơn của khách: phạt % giá trị đơn từ ví chủ sân vào doanh thu hệ thống (dưới 48 giờ trước giờ chơi phạt nặng hơn và trừ Fair Play)</summary>
         internal static readonly TimeSpan OwnerLateCancelWindow = TimeSpan.FromHours(48);
         internal const decimal OwnerLateCancelFinePercent = 20m;
@@ -1783,18 +1781,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             $"Chủ sân hủy đơn của khách dưới 48 giờ trước giờ chơi: {finalReason}", booking.Id);
 
                     if (lfg != null)
-                        foreach (var (userId, amount) in lfg.Participants)
-                            if (amount > 0) payerIds.Add(userId);
-                    var expiredDate = DateTimeOffset.UtcNow + OwnerCancelVoucherValidity;
-                    foreach (var userId in payerIds)
                     {
-                        _context.Vouchers.Add(new Voucher
+                        foreach (var (userId, amount) in lfg.Participants)
                         {
-                            Id = Guid.NewGuid(), UserId = userId, DiscountPercent = OwnerCancelVoucherPercent,
-                            Status = VoucherStatuses.Active, ExpiredDate = expiredDate, SourceBookingId = booking.Id
-                        });
-                        voucherUserIds.Add(userId);
+                            if (amount > 0)
+                                payerIds.Add(userId);
+                        }
                     }
+
+                    voucherUserIds = await _voucherService.IssueOwnerCancellationVouchersAsync(
+                        booking.Id,
+                        payerIds);
                 }
 
                 await _context.SaveChangesAsync();
@@ -1805,14 +1802,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         $"Chủ sân đã hủy đơn tại {booking.CourtSlot.Court.Facility.Name} - {booking.CourtSlot.Court.Name} ({PlayTime(booking.CourtSlot.StartTime)}). Lý do: {finalReason}. Bạn được hoàn 100% ({refundAmount:N0}đ) vào ví.", booking.Id);
                 // Thông báo realtime (SignalR + push) cho từng người được đền bù
                 foreach (var userId in voucherUserIds)
-                    await NotifyBookingAsync(userId, "Nhận mã giảm giá đền bù", OwnerCancelVoucherMessage, booking.Id);
+                    await NotifyBookingAsync(
+                        userId,
+                        "Nhận mã giảm giá đền bù",
+                        VoucherService.OwnerCancelVoucherMessage,
+                        booking.Id);
 
                 string slotStateMsg = lockSlot ? "Ca sân đã chuyển sang trạng thái Bảo trì (Maintenance)." : "Ca sân đã được mở lại (Available).";
                 string lfgMsg = lfg == null ? "" : lfg.RefundedCount > 0 ? $" Kèo LFG của đơn đã bị hủy, hoàn {lfg.TotalRefunded:N0}đ cho {lfg.RefundedCount} người tham gia." : " Kèo LFG của đơn đã bị hủy.";
                 string message = (isWalkIn
                     ? $"Đã hủy đơn khách vãng lai tại quầy. {slotStateMsg}"
                     : $"Chủ sân hủy đơn thành công. Đã hoàn 100% ({refundAmount:N0}đ) về ví của khách hàng. {slotStateMsg}") + lfgMsg
-                    + (voucherUserIds.Count > 0 ? $" Hệ thống đã cấp mã giảm {OwnerCancelVoucherPercent}% cho {voucherUserIds.Count} khách để đền bù." : "")
+                    + (voucherUserIds.Count > 0 ? $" Hệ thống đã cấp mã giảm {VoucherService.OwnerCancelVoucherPercent}% cho {voucherUserIds.Count} khách để đền bù." : "")
                     + (ownerFine > 0 ? $" Bạn bị phạt {ownerFine:N0}đ ({(lateCancel ? OwnerLateCancelFinePercent : OwnerCancelFinePercent):0.##}% giá trị đơn{(lateCancel ? ", hủy dưới 48 giờ trước giờ chơi" : "")}) trừ vào ví." : "")
                     + (ownerFairPlay != 0 ? $" Bạn bị trừ {Math.Abs(ownerFairPlay):0.##} điểm uy tín (Fair Play)." : "");
 

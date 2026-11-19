@@ -189,36 +189,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>Chi tiết 1 giao dịch trong ví của tôi</summary>
-        public async Task<ApiResponse<System.Collections.Generic.List<VoucherResponse>?>> GetMyVouchersAsync(Guid userId, string? status)
-        {
-            string? filter = null;
-            if (!string.IsNullOrWhiteSpace(status))
-            {
-                filter = VoucherStatuses.Normalize(status);
-                if (filter == null)
-                    return new ApiResponse<System.Collections.Generic.List<VoucherResponse>?> { StatusCode = 400, Message = $"status chỉ nhận: {string.Join(", ", VoucherStatuses.All)}", Data = null };
-            }
-
-            var now = DateTimeOffset.UtcNow;
-            var query = _context.Vouchers.AsNoTracking().Where(v => v.UserId == userId && !v.IsDeleted);
-            // Mã ACTIVE đã quá hạn được coi là EXPIRED
-            if (filter == VoucherStatuses.Active) query = query.Where(v => v.Status == VoucherStatuses.Active && v.ExpiredDate > now);
-            else if (filter == VoucherStatuses.Expired) query = query.Where(v => v.Status == VoucherStatuses.Expired || (v.Status == VoucherStatuses.Active && v.ExpiredDate <= now));
-            else if (filter != null) query = query.Where(v => v.Status == filter);
-
-            var data = await query.OrderByDescending(v => v.CreatedAt)
-                .Select(v => new VoucherResponse
-                {
-                    Id = v.Id, DiscountPercent = v.DiscountPercent,
-                    Status = v.Status == VoucherStatuses.Active && v.ExpiredDate <= now ? VoucherStatuses.Expired : v.Status,
-                    ExpiredDate = v.ExpiredDate, SourceBookingId = v.SourceBookingId, CreatedAt = v.CreatedAt
-                }).ToListAsync();
-            return new ApiResponse<System.Collections.Generic.List<VoucherResponse>?>
-            {
-                StatusCode = 200, Message = data.Count == 0 ? "Bạn chưa có mã giảm giá nào" : "Success", Data = data
-            };
-        }
-
         public async Task<ApiResponse<WalletTransactionResponse?>> GetMyTransactionAsync(Guid userId, Guid transactionId)
         {
             var tx = await _context.Transactions.AsNoTracking()

@@ -14,9 +14,11 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
     public class WalletController : ControllerBase
     {
         private readonly IWalletService _service;
-        public WalletController(IWalletService service)
+        private readonly IVoucherService _voucherService;
+        public WalletController(IWalletService service, IVoucherService voucherService)
         {
             _service = service;
+            _voucherService = voucherService;
         }
 
         [HttpGet]
@@ -83,7 +85,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         public async Task<IActionResult> GetMyVouchers([FromQuery] string? status)
         {
             if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
-            var res = await _service.GetMyVouchersAsync(userId, status);
+            var res = await _voucherService.GetMyVouchersAsync(userId, status);
             return StatusCode(res.StatusCode, res);
         }
 
