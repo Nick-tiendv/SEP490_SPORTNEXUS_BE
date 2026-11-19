@@ -156,24 +156,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>Tiền chủ sân đáng nhận = (đã trả - đã hoàn) - phí nền tảng; cộng / trừ phần chênh lệch vào ví chủ sân</summary>
-        private static void SyncOwner(ApplicationDbContext context, decimal feePercent, Booking booking, Wallet ownerWallet)
+        private static void SyncOwner(ApplicationDbContext context, decimal feePercent, Booking booking, Wallet ownerWallet, bool includeVoucherSubsidy = false)
         {
-            decimal gross = Math.Max(0, booking.PaidAmount - booking.RefundedAmount);
+            decimal gross = Math.Max(
+                0,
+                booking.PaidAmount
+                + (includeVoucherSubsidy ? booking.DiscountAmount : 0m)
+                - booking.RefundedAmount
+            );
+
             decimal fee = Math.Round(gross * feePercent / 100m, 0);
             decimal delta = gross - fee - booking.OwnerEarning;
+
             booking.PlatformFee = fee;
+
             if (delta == 0) return;
 
             ownerWallet.Balance += delta;
+
             context.Transactions.Add(new Transaction
             {
-                Id = Guid.NewGuid(), WalletId = ownerWallet.Id,
-                Type = delta > 0 ? TransactionType.DEPOSIT : TransactionType.PAYOUT, Amount = Math.Abs(delta),
-                Status = delta > 0 ? EarningStatus : ClawbackStatus, ReferenceId = booking.Id
+                Id = Guid.NewGuid(),
+                WalletId = ownerWallet.Id,
+                Type = delta > 0 ? TransactionType.DEPOSIT : TransactionType.PAYOUT,
+                Amount = Math.Abs(delta),
+                Status = delta > 0 ? EarningStatus : ClawbackStatus,
+                ReferenceId = booking.Id
             });
+
             booking.OwnerEarning += delta;
         }
-
         /// <summary>Chia "amount" theo tỷ lệ các phần góp; phần lẻ dồn cho người cuối</summary>
         /// <summary>
         /// Chia tiền hoàn: đơn thường chia theo tỷ lệ góp. Đơn của kèo LFG: người nhận suất được hoàn đủ phần của mình trước
