@@ -241,7 +241,7 @@ Kiến thức về SportNexus:
 - Chia tiền: người đặt trả phần của mình, mời bạn bè góp phần còn lại trong 30 phút; quá hạn chưa đủ thì đơn tự hủy và hoàn tiền.
 - Hủy đặt sân: trước giờ chơi từ 24 giờ trở lên hoàn 100%, dưới 24 giờ không hoàn tiền. Tiền được giữ an toàn tới 24 giờ sau khi chơi xong (hạn khiếu nại) mới chuyển cho chủ sân.
 - Ví: nạp tiền qua chuyển khoản / quét mã VietQR (PayOS), tối thiểu 10.000đ. Số dư của người chơi chỉ dùng để thanh toán trong SportNexus, không rút ra ngân hàng; chỉ chủ sân rút doanh thu (tối thiểu 50.000đ, Admin duyệt).
-- Ghép kèo (LFG): chủ kèo đặt sân rồi mở kèo tìm người (trợ lý có thể gợi ý ca trống và mở kèo giúp khi người dùng xác nhận; kèo phải mở trước giờ chơi ít nhất 2 ngày); người chơi nhận suất, tiền phần mình được giữ và tính vào tiền sân. Kèo chốt người 48 giờ trước giờ chơi: chưa đủ thì tự hủy và hoàn tiền; rời kèo trước mốc chốt được hoàn 100%, sau mốc chốt không hoàn. Hệ thống gợi ý kèo hợp với trình độ, lịch rảnh và khu vực bạn khai trong khảo sát.
+- Ghép kèo (LFG): chủ kèo đặt sân rồi mở kèo tìm người (trợ lý có thể gợi ý ca trống và mở kèo giúp khi người dùng xác nhận; kèo phải mở trước giờ chơi ít nhất {LfgRules.LockLabel}); người chơi nhận suất, tiền phần mình được giữ và tính vào tiền sân. Kèo chốt người {LfgRules.LockLabel} trước giờ chơi: chưa đủ thì tự hủy và hoàn tiền; rời kèo trước mốc chốt được hoàn 100%, sau mốc chốt không hoàn. Hệ thống gợi ý kèo hợp với trình độ, lịch rảnh và khu vực bạn khai trong khảo sát.
 - Fair Play: sau trận người chơi chấm nhau 1-5 sao; vắng mặt / đến trễ / hủy sát giờ bị trừ điểm; điểm quá thấp sẽ không nhận được suất ghép kèo.
 - Giải đấu: chủ sân tổ chức tại sân mình, hoặc người chơi gửi yêu cầu tổ chức để Admin duyệt. Giải có cấp Ao làng (không xét Elo), Bán chuyên và Chuyên nghiệp (xét Elo). Đánh đơn đăng ký cá nhân; môn đồng đội và đánh đôi phải có đội. Lệ phí được giữ tới khi giải kết thúc. Elo chỉ thay đổi qua trận giải.
 - Có vấn đề với sân / đơn đặt: gửi khiếu nại trong mục Khiếu nại, chủ sân và Admin sẽ xử lý, có thể được hoàn tiền.";
@@ -460,7 +460,7 @@ Kiến thức về SportNexus:
             {
                 if (facilities.Count == 0)
                 {
-                    sb.Append("\n\nHiện chưa có ca trống phù hợp để mở kèo (kèo phải mở trước giờ chơi ít nhất 2 ngày). Bạn thử ngày xa hơn, khung giờ hoặc khu vực khác nhé.");
+                    sb.Append($"\n\nHiện chưa có ca trống phù hợp để mở kèo (kèo phải mở trước giờ chơi ít nhất {LfgRules.LockLabel}). Bạn thử ngày xa hơn, khung giờ hoặc khu vực khác nhé.");
                     return sb.ToString();
                 }
                 sb.Append($"\n\nMình tìm được {facilities.Count} cơ sở còn ca trống để mở kèo:");

@@ -25,7 +25,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// </summary>
     public class BookingSettlementService : IBookingSettlementService
     {
-        public static readonly TimeSpan LfgFillDeadline = TimeSpan.FromDays(2);
+        public static TimeSpan LfgFillDeadline => LfgRules.LockBefore;
 
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
@@ -186,7 +186,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     LfgCancellationHelper.Result? result;
                     Guid bookingId;
                     decimal hostRefund;
-                    const string reason = "Kèo chưa đủ người trước hạn 2 ngày so với giờ chơi";
+                    string reason = $"Kèo chưa đủ người trước hạn {LfgRules.LockLabel} so với giờ chơi";
                     using (var tx = await _context.Database.BeginTransactionAsync(cancellationToken))
                     {
                         await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"LfgCards\" WHERE \"Id\" = {cardId} FOR UPDATE", cancellationToken);
@@ -228,7 +228,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     if (result != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, result, "Hệ thống", reason, bookingCancelled: true);
                     if (hostRefund > 0 && result != null)
                         await SafeNotifyAsync(result.HostId, "Đơn sân của kèo đã được hoàn tiền",
-                            $"Kèo chưa đủ người trước hạn 2 ngày nên đơn đặt sân đã tự hủy. Bạn được hoàn {hostRefund:N0}đ.", NotificationReferenceTypes.Booking, bookingId);
+                            $"Kèo chưa đủ người trước hạn {LfgRules.LockLabel} so với giờ chơi nên đơn đặt sân đã tự hủy. Bạn được hoàn {hostRefund:N0}đ.", NotificationReferenceTypes.Booking, bookingId);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)

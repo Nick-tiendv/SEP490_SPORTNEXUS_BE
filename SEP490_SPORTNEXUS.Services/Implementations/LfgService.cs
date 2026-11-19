@@ -99,9 +99,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             RequireApproval = c.RequireApproval,
             Status = c.Status.ToString(),
             IsStarted = c.Booking.CourtSlot.StartTime <= DateTimeOffset.UtcNow,
-            LockAt = c.Booking.CourtSlot.StartTime.AddHours(-LfgRules.LockHours),
-            IsLocked = c.Booking.CourtSlot.StartTime.AddHours(-LfgRules.LockHours) <= DateTimeOffset.UtcNow,
-            HostCancelUntil = c.Booking.CourtSlot.StartTime.AddHours(-LfgRules.LockHours),
+            LockAt = c.Booking.CourtSlot.StartTime.AddMinutes(-LfgRules.LockMinutes),
+            IsLocked = c.Booking.CourtSlot.StartTime.AddMinutes(-LfgRules.LockMinutes) <= DateTimeOffset.UtcNow,
+            HostCancelUntil = c.Booking.CourtSlot.StartTime.AddMinutes(-LfgRules.LockMinutes),
             CreatedAt = c.CreatedAt
         };
 
@@ -386,7 +386,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             // Kèo phải gom đủ người trước giờ chơi 2 ngày (quá hạn mà chưa đủ thì tự hủy kèo và đơn sân, hoàn 100%)
             if (slot.StartTime <= DateTimeOffset.UtcNow + BookingSettlementService.LfgFillDeadline)
-                return Fail<LfgCardDetailResponse?>(400, "Kèo phải được tạo trước giờ chơi ít nhất 2 ngày để kịp gom người.");
+                return Fail<LfgCardDetailResponse?>(400, $"Kèo phải được tạo trước giờ chơi ít nhất {LfgRules.LockLabel} để kịp gom người.");
 
             // Buổi chơi nhiều ca liên tiếp: gộp thành 1 ca dài để kèo gắn với đúng 1 đơn sân
             int numberOfSlots = request.NumberOfSlots <= 0 ? 1 : request.NumberOfSlots;
@@ -563,19 +563,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
                 }
                 var penalty = await FairPlayRules.ApplyAsync(_context, hostId, locked ? FairPlayRules.HostLockedCancelPenalty : FairPlayRules.HostCancelPenalty,
-                    FairPlayRules.SourceCancel, locked ? $"Chủ kèo hủy kèo đã chốt (dưới 48 giờ trước giờ chơi): {reason}" : $"Chủ kèo tự hủy kèo: {reason}", cardId);
+                    FairPlayRules.SourceCancel, locked ? $"Chủ kèo hủy kèo đã chốt (dưới {LfgRules.LockLabel} trước giờ chơi): {reason}" : $"Chủ kèo tự hủy kèo: {reason}", cardId);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
                 if (result != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, result, "Chủ kèo", reason, bookingCancelled: false);
                 foreach (var id in compensation > 0 ? joinerIds : new List<Guid>())
                     await NotifySafelyAsync(id, "Nhận tiền bồi thường hủy kèo",
-                        $"Chủ kèo hủy kèo đã chốt (dưới 48 giờ trước giờ chơi). Bạn được hoàn 100% tiền của mình và nhận thêm {share:N0}đ bồi thường vào ví.", NotificationReferenceTypes.LfgCard, cardId);
+                        $"Chủ kèo hủy kèo đã chốt (dưới {LfgRules.LockLabel} trước giờ chơi). Bạn được hoàn 100% tiền của mình và nhận thêm {share:N0}đ bồi thường vào ví.", NotificationReferenceTypes.LfgCard, cardId);
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
                     Message = $"Đã hủy kèo. Hoàn {result?.TotalRefunded ?? 0:N0}đ cho {result?.RefundedCount ?? 0} người tham gia và hoàn {hostRefund:N0}đ tiền sân cho bạn."
-                        + (compensation > 0 ? $" Vì kèo đã chốt (dưới 48 giờ trước giờ chơi), bạn bị trừ {compensation:N0}đ (50% tiền sân) chia đều bồi thường cho {joinerIds.Count} người tham gia ({share:N0}đ / người)." : "")
+                        + (compensation > 0 ? $" Vì kèo đã chốt (dưới {LfgRules.LockLabel} trước giờ chơi), bạn bị trừ {compensation:N0}đ (50% tiền sân) chia đều bồi thường cho {joinerIds.Count} người tham gia ({share:N0}đ / người)." : "")
                         + (penalty != 0 ? $" Bạn bị trừ {Math.Abs(penalty):0.##} điểm Fair Play vì tự hủy kèo." : ""),
                     Data = new
                     {
@@ -1080,7 +1080,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var card = await _lfgRepo.GetLfgCardForUpdateAsync(cardId);
                 if (card == null || card.IsDeleted) return Fail<object?>(404, "Không tìm thấy kèo.");
-                if (card.HostId == userId) return Fail<object?>(400, "Chủ kèo không thể rời kèo. Hãy hủy kèo (sau mốc chốt 48 giờ, hủy sẽ mất 50% tiền sân bồi thường cho người tham gia).");
+                if (card.HostId == userId) return Fail<object?>(400, $"Chủ kèo không thể rời kèo. Hãy hủy kèo (sau mốc chốt {LfgRules.LockLabel} trước giờ chơi, hủy sẽ mất 50% tiền sân bồi thường cho người tham gia).");
 
                 var participant = await _context.LfgParticipants.FirstOrDefaultAsync(p => p.LfgCardId == cardId && p.UserId == userId && !p.IsDeleted);
                 if (participant == null || (participant.Status != LfgParticipantStatus.ACCEPTED && participant.Status != LfgParticipantStatus.PENDING && participant.Status != LfgParticipantStatus.INVITED))
@@ -1142,7 +1142,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     // Bùng kèo bị trừ điểm Fair Play (kèo đối kháng thì trừ người đại diện)
                     var target = LfgRules.Representative(card.SideSize, userId, participant.InvitedById);
                     var penalty = await FairPlayRules.ApplyAsync(_context, target, FairPlayRules.LateCancelPenalty, FairPlayRules.SourceCancel,
-                        target == userId ? $"Hủy suất kèo LFG đã chốt (trong vòng 48 giờ trước giờ chơi): {reason}" : $"Người trong nhóm bạn đại diện hủy suất kèo LFG đã chốt: {reason}", cardId);
+                        target == userId ? $"Hủy suất kèo LFG đã chốt (trong vòng {LfgRules.LockLabel} trước giờ chơi): {reason}" : $"Người trong nhóm bạn đại diện hủy suất kèo LFG đã chốt: {reason}", cardId);
                     await _context.SaveChangesAsync();
                     await tx.CommitAsync();
 
@@ -1152,7 +1152,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<object?>
                     {
                         StatusCode = 200,
-                        Message = "Đã hủy suất. Kèo đã chốt (trong vòng 48 giờ trước giờ chơi) nên tiền không được hoàn"
+                        Message = $"Đã hủy suất. Kèo đã chốt (trong vòng {LfgRules.LockLabel} trước giờ chơi) nên tiền không được hoàn"
                             + (forfeited > 0 ? $"; {forfeited:N0}đ đã chuyển cho chủ kèo để đền bù." : ".")
                             + (penalty != 0 ? $" Bị trừ {Math.Abs(penalty):0.##} điểm Fair Play vì hủy suất kèo đã chốt." : "")
                     };
@@ -1242,7 +1242,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var startTime = await _context.Bookings.Where(b => b.Id == card.BookingId).Select(b => b.CourtSlot.StartTime).FirstAsync();
                 if (startTime <= DateTimeOffset.UtcNow) return Fail<object?>(400, "Kèo đã tới giờ chơi, không thể loại người chơi.");
                 if (participant.Status == LfgParticipantStatus.ACCEPTED && LfgRules.IsLocked(startTime, DateTimeOffset.UtcNow))
-                    return Fail<object?>(400, "Kèo đã chốt (trong 48 giờ trước giờ chơi), không thể loại người chơi.");
+                    return Fail<object?>(400, $"Kèo đã chốt (trong {LfgRules.LockLabel} trước giờ chơi), không thể loại người chơi.");
 
                 string refundNote = "";
                 if (participant.Status == LfgParticipantStatus.ACCEPTED)

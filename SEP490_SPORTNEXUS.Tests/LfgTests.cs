@@ -94,8 +94,8 @@ public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
         Assert.False((await db.CourtSlots.FindAsync(b.Id))!.IsDeleted);
     }
 
-    [Fact, UT("CreateAsync", 'B', "Ca trống sau 30 giờ (< 2 ngày)", "SlotsNeeded = 2", "400", "Kèo phải được tạo trước giờ chơi ít nhất 2 ngày để kịp gom người.")]
-    public async Task CreateAsync_03() { var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(30)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2 }), 400, "ít nhất 2 ngày"); }
+    [Fact, UT("CreateAsync", 'B', "Ca trống sau 30 giờ (< 2 ngày)", "SlotsNeeded = 2", "400", "Kèo phải được tạo trước giờ chơi ít nhất 48 giờ để kịp gom người (mốc chốt mặc định).")]
+    public async Task CreateAsync_03() { var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(30)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2 }), 400, "ít nhất 48 giờ"); }
 
     [Fact, UT("CreateAsync", 'B', "", "SlotsNeeded = 0", "400", "Số người cần tìm phải từ 1 đến 30.")]
     public async Task CreateAsync_04() { var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 0 }), 400, "1 đến 30"); }

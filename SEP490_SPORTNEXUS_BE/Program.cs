@@ -280,6 +280,9 @@ builder.Services.AddScoped<IDeviceTokenService, DeviceTokenService>();
 
 var app = builder.Build();
 
+// Mốc chốt kèo LFG (phút trước giờ chơi), mặc định 48 giờ
+SEP490_SPORTNEXUS_BE.Services.Helpers.LfgRules.Configure(builder.Configuration["Lfg:LockMinutes"]);
+
 // Cấu hình HTTP request pipeline.
 // Luôn bật Swagger (kể cả trên Render) để dễ test đồ án
 app.UseSwagger();
