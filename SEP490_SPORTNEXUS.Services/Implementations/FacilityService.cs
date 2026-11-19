@@ -50,7 +50,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Description = f.Description,
                 Rules = f.Rules,
                 AutoGenerateSlots = f.AutoGenerateSlots,
-                IsBulkDiscountEnabled = f.IsBulkDiscountEnabled,
+                IsBulkDiscountEnabled = f.RecurringDiscountPercent > 0,
+                RecurringDiscountPercent = f.RecurringDiscountPercent,
                 Phone = f.Phone,
                 OpenTime = f.OpenTime,
                 CloseTime = f.CloseTime,
@@ -200,7 +201,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     DistanceMeters = userPoint != null && f.Location != null ? EF.Functions.Distance(f.Location, userPoint, true) : (double?)null,
                     f.Status,
                     IsPromoted = promotedIds.Contains(f.Id),
-                    f.IsBulkDiscountEnabled,
+                    f.RecurringDiscountPercent,
                     f.OpenTime,
                     f.CloseTime,
                     Thumbnail = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault(),
@@ -244,7 +245,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Status = r.Status,
                 ThumbnailUrl = r.Thumbnail,
                 IsPromoted = r.IsPromoted,
-                IsBulkDiscountEnabled = r.IsBulkDiscountEnabled,
+                IsBulkDiscountEnabled = r.RecurringDiscountPercent > 0,
+                RecurringDiscountPercent = r.RecurringDiscountPercent,
                 OpenTime = r.OpenTime,
                 CloseTime = r.CloseTime,
                 DistanceKm = r.DistanceMeters.HasValue ? Math.Round(r.DistanceMeters.Value / 1000, 2) : null,
@@ -459,6 +461,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 ?? ValidateDescription(description)
                 ?? ValidatePhone(phone)
                 ?? ValidateOpeningHours(request.OpenTime, request.CloseTime)
+                ?? ValidateRecurringDiscount(request.RecurringDiscountPercent)
                 ?? ValidateImageUrls(imageUrls)
                 ?? await ValidateAmenitiesAsync(amenityIds);
 
@@ -486,7 +489,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Phone = phone,
                     Rules = rules,
                     AutoGenerateSlots = request.AutoGenerateSlots ?? true,
-                    IsBulkDiscountEnabled = request.IsBulkDiscountEnabled ?? false,
+                    RecurringDiscountPercent = ResolveRecurringDiscount(request.RecurringDiscountPercent, request.IsBulkDiscountEnabled, 0),
                     OpenTime = request.OpenTime,
                     CloseTime = request.CloseTime,
                     Status = FacilityStatuses.Active,
@@ -544,6 +547,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (error == null && request.Rules != null) error = ValidateRules(Clean(request.Rules));
             if (error == null && request.Phone != null) error = ValidatePhone(Clean(request.Phone));
             if (error == null && (request.OpenTime.HasValue || request.CloseTime.HasValue)) error = ValidateOpeningHours(request.OpenTime, request.CloseTime);
+            if (error == null) error = ValidateRecurringDiscount(request.RecurringDiscountPercent);
             if (error == null && request.Status != null)
             {
                 status = FacilityStatuses.Normalize(request.Status);
@@ -568,7 +572,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.Phone != null) facility.Phone = Clean(request.Phone);
             if (request.Rules != null) facility.Rules = Clean(request.Rules);
             if (request.AutoGenerateSlots.HasValue) facility.AutoGenerateSlots = request.AutoGenerateSlots.Value;
-            if (request.IsBulkDiscountEnabled.HasValue) facility.IsBulkDiscountEnabled = request.IsBulkDiscountEnabled.Value;
+            facility.RecurringDiscountPercent = ResolveRecurringDiscount(request.RecurringDiscountPercent, request.IsBulkDiscountEnabled, facility.RecurringDiscountPercent);
             if (request.OpenTime.HasValue && request.CloseTime.HasValue)
             {
                 facility.OpenTime = request.OpenTime;
@@ -673,6 +677,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private static string? ValidatePhone(string? phone) =>
             phone != null && !PhoneRegex.IsMatch(phone.Replace(" ", "").Replace(".", "")) ? "Số điện thoại không hợp lệ" : null;
+
+        private const int MaxRecurringDiscountPercent = 50;
+        /// <summary>Mức giảm khi FE cũ chỉ gửi IsBulkDiscountEnabled = true</summary>
+        private const int LegacyBulkDiscountPercent = 10;
+
+        private static string? ValidateRecurringDiscount(int? percent) =>
+            percent is int p && (p < 0 || p > MaxRecurringDiscountPercent)
+                ? $"Mức giảm gói định kỳ phải từ 0 đến {MaxRecurringDiscountPercent}%"
+                : null;
+
+        /// <summary>RecurringDiscountPercent ưu tiên; FE cũ gửi IsBulkDiscountEnabled: true = giữ mức đang có (hoặc 10%), false = 0%</summary>
+        private static int ResolveRecurringDiscount(int? percent, bool? legacyEnabled, int current) =>
+            percent ?? legacyEnabled switch
+            {
+                true => current > 0 ? current : LegacyBulkDiscountPercent,
+                false => 0,
+                null => current
+            };
 
         private static string? ValidateOpeningHours(TimeSpan? open, TimeSpan? close)
         {

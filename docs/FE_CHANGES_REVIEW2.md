@@ -240,3 +240,25 @@ Tài khoản / đội có từ trước Review 2:
 
 ### 12.3 Sửa nhân sự giải
 - `PUT /api/v1/tournaments/{id}/staff/{staffId}`, body giống thêm nhân sự `{ fullName, phone, role (REFEREE | SCORER | OTHER), accountId?, note? }` (ghi đè toàn bộ). Đổi khỏi vai trò trọng tài thì tự gỡ phân công ở các trận chưa đá.
+
+## 13. Cấu hình ca sân con & gói định kỳ (19/11)
+
+### 13.1 Thời lượng ca chỉ lấy từ sân con – **[BREAKING]**
+- `POST .../slots/generate` (1 sân và cả cơ sở): gửi `durationMinutes` khác thời lượng ca của sân (`effectiveSlotMinutes`) → **400** "Sân con đang dùng ca X phút...". FE **bỏ hẳn `durationMinutes`** ở trang sinh ca; nhập "Thời lượng 1 ca" (`slotMinutes`) ở form tạo / sửa sân con.
+- Job tự sinh ca (35 ngày) không chép ca tuần trước nữa: luôn sinh theo giờ mở / đóng cửa của cơ sở + `slotMinutes` + `priceRules` của sân. Ngày bị xóa hết ca sẽ được sinh lại → muốn đóng 1 ngày thì **khóa ca** (LOCK), không xóa.
+
+### 13.2 Bảng giá giờ vàng lưu trên sân con
+- `POST/PUT /api/v1/facilities/{facilityId}/courts...` nhận `priceRules: [{ daysOfWeek?, startTime, endTime, price }]` (tối đa 20). PUT: không gửi = giữ nguyên, `[]` = xóa. Response sân con có `priceRules`.
+- Sinh tay không gửi `priceRules` thì dùng bảng giá đã lưu của sân.
+
+### 13.3 Áp dụng lại lịch từ ngày X
+- `POST /api/v1/courts/{courtId}/slots/regenerate-from`, body `{ "fromDate": "2026-11-25" }` (bỏ trống = ngày mai). Xóa các ca **còn trống** từ ngày đó rồi sinh lại theo cấu hình hiện tại tới hết 35 ngày; ca đã đặt / đang giữ chỗ / đang khóa / giữ cho giải giữ nguyên (ca mới trùng giờ được bỏ qua).
+- Response: `{ fromDate, toDate, removedSlots, createdSlots, skippedSlots }`.
+- FE: sau khi đổi `slotMinutes` / `priceRules` / giá mặc định / giờ mở cửa, hiện nút "Áp dụng lại từ ngày" gọi API này.
+
+### 13.4 % giảm gói định kỳ do chủ sân đặt
+- Cơ sở có `recurringDiscountPercent` (0 – 50, 0 = không giảm). `POST/PUT /api/v1/facilities...` nhận trường này (ngoài khoảng → 400). `isBulkDiscountEnabled` vẫn trả về (= `recurringDiscountPercent > 0`); FE cũ gửi `isBulkDiscountEnabled: true` vẫn được (đặt 10% nếu đang 0%), `false` = 0%.
+- Nhãn ưu đãi: hiện `-{recurringDiscountPercent}%`, bằng 0 thì ẩn. Response đặt sân: `discountPercent` là % thực tế.
+
+### 13.5 Cờ đặt định kỳ khi đặt sân
+- `POST /api/v1/bookings` thêm `isRecurring` (mặc định `false`, giữ hành vi cũ). Khách chọn chế độ "Đặt định kỳ" thì gửi `true`: các buổi không thành gói (dưới 4 buổi, khác sân, không cách đúng 7 ngày, độ dài khác nhau) → **400** "Không đặt được gói định kỳ: ..." kèm lý do, **không trừ tiền**.

@@ -53,7 +53,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
         public DateTimeOffset? SplitReminderSentAt { get; set; }
 
         /// <summary>
-        /// Gói đặt sân định kỳ (từ 4 buổi, cùng sân con, cùng thứ + giờ, các tuần liên tiếp; giảm 10% nếu cơ sở bật IsBulkDiscountEnabled): các đơn cùng gói chung mã này.
+        /// Gói đặt sân định kỳ (từ 4 buổi, cùng sân con, cùng thứ + giờ, các tuần liên tiếp; giảm theo Facility.RecurringDiscountPercent): các đơn cùng gói chung mã này.
         /// Người đặt chỉ hủy được cả gói, trước buổi đầu tiên 48h. null = đơn lẻ
         /// </summary>
         public Guid? RecurringGroupId { get; set; }

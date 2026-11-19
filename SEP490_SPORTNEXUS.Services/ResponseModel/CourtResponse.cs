@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
@@ -21,5 +23,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int? SlotMinutes { get; set; }
         /// <summary>Thời lượng ca đang áp dụng khi sinh ca (phút)</summary>
         public int EffectiveSlotMinutes { get; set; }
+        /// <summary>Bảng giá theo khung giờ / thứ đã lưu (rỗng = mọi ca theo DefaultPrice)</summary>
+        public List<SlotPriceRule> PriceRules { get; set; } = new();
     }
 }

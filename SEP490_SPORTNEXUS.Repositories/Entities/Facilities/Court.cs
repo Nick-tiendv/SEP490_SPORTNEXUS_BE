@@ -50,5 +50,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
 
         /// <summary>Thời lượng 1 ca (phút) do chủ sân chọn, bội số 15, 15 - 480. null = theo thời lượng mặc định của môn</summary>
         public int? SlotMinutes { get; set; }
+
+        /// <summary>Bảng giá theo khung giờ / thứ (giờ vàng, cuối tuần) dạng JSON [{daysOfWeek, startTime, endTime, price}]. Job tự sinh ca đọc từ đây</summary>
+        [Column(TypeName = "jsonb")]
+        public string? PriceRulesJson { get; set; }
     }
 }

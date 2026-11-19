@@ -44,11 +44,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
         [MaxLength(4000)]
         public string? Rules { get; set; }
 
-        /// <summary>Hệ thống tự sinh ca cho các ngày sắp tới (theo khung của tuần trước, hoặc giờ mở cửa + giá mặc định)</summary>
+        /// <summary>Hệ thống tự sinh ca cho các ngày sắp tới (giờ mở cửa của cơ sở, thời lượng ca và bảng giá của sân con)</summary>
         public bool AutoGenerateSlots { get; set; } = true;
 
-        /// <summary>Chủ sân bật ưu đãi gói định kỳ: đặt từ 4 buổi hằng tuần được giảm 10% (chủ sân chịu). Mặc định tắt</summary>
-        public bool IsBulkDiscountEnabled { get; set; } = false;
+        /// <summary>% giảm mỗi buổi cho gói định kỳ (từ 4 buổi hằng tuần, chủ sân chịu), 0 - 50. 0 = không giảm</summary>
+        public int RecurringDiscountPercent { get; set; } = 0;
 
         /// <summary>
         /// Vị trí (kinh độ X, vĩ độ Y, SRID 4326) kiểu geography: khoảng cách / bán kính tính bằng mét trên mặt cầu ngay trong PostGIS

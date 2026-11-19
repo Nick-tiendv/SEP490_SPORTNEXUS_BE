@@ -19,8 +19,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Nội quy riêng của cơ sở</summary>
         public string? Rules { get; set; }
         public bool AutoGenerateSlots { get; set; }
-        /// <summary>Cơ sở bật ưu đãi gói định kỳ giảm 10%</summary>
+        /// <summary>Cơ sở có ưu đãi gói định kỳ (RecurringDiscountPercent > 0)</summary>
         public bool IsBulkDiscountEnabled { get; set; }
+        /// <summary>% giảm mỗi buổi cho gói định kỳ (0 = không giảm, ẩn nhãn ưu đãi)</summary>
+        public int RecurringDiscountPercent { get; set; }
         public string? Phone { get; set; }
         /// <summary>Giờ mở / đóng cửa (giờ Việt Nam)</summary>
         public TimeSpan? OpenTime { get; set; }
@@ -119,8 +121,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Status { get; set; } = null!;
         public string? ThumbnailUrl { get; set; }
         public bool IsPromoted { get; set; }
-        /// <summary>Cơ sở bật ưu đãi gói định kỳ giảm 10% (hiển thị badge)</summary>
+        /// <summary>Cơ sở có ưu đãi gói định kỳ (RecurringDiscountPercent > 0)</summary>
         public bool IsBulkDiscountEnabled { get; set; }
+        /// <summary>% giảm gói định kỳ, hiển thị nhãn "-X%" (0 = ẩn nhãn)</summary>
+        public int RecurringDiscountPercent { get; set; }
         public TimeSpan? OpenTime { get; set; }
         public TimeSpan? CloseTime { get; set; }
         public double? DistanceKm { get; set; }

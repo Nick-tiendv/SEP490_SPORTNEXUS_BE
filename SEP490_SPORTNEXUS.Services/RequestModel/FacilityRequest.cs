@@ -24,8 +24,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public TimeSpan? CloseTime { get; set; }
         public string? Rules { get; set; }
         public bool? AutoGenerateSlots { get; set; }
-        /// <summary>Bật ưu đãi gói định kỳ (từ 4 buổi hằng tuần giảm 10%, chủ sân chịu). Mặc định tắt</summary>
+        /// <summary>[Cũ, giữ để tương thích] true = giảm 10%, false = không giảm. Dùng RecurringDiscountPercent thay thế</summary>
         public bool? IsBulkDiscountEnabled { get; set; }
+        /// <summary>% giảm mỗi buổi cho gói định kỳ (từ 4 buổi hằng tuần, chủ sân chịu), 0 - 50. 0 = không giảm. Ưu tiên hơn IsBulkDiscountEnabled</summary>
+        public int? RecurringDiscountPercent { get; set; }
         public List<Guid> AmenityIds { get; set; } = new List<Guid>();
         public List<string> ImageUrls { get; set; } = new List<string>();
     }
@@ -51,8 +53,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public TimeSpan? CloseTime { get; set; }
         public string? Rules { get; set; }
         public bool? AutoGenerateSlots { get; set; }
-        /// <summary>Bật ưu đãi gói định kỳ (từ 4 buổi hằng tuần giảm 10%, chủ sân chịu). Mặc định tắt</summary>
+        /// <summary>[Cũ, giữ để tương thích] true = giảm 10% (nếu đang 0%), false = không giảm. Dùng RecurringDiscountPercent thay thế</summary>
         public bool? IsBulkDiscountEnabled { get; set; }
+        /// <summary>% giảm mỗi buổi cho gói định kỳ, 0 - 50. 0 = không giảm. Ưu tiên hơn IsBulkDiscountEnabled</summary>
+        public int? RecurringDiscountPercent { get; set; }
         /// <summary>ACTIVE | INACTIVE</summary>
         public string? Status { get; set; }
         public List<Guid>? AmenityIds { get; set; }

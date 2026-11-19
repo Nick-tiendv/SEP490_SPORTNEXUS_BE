@@ -11,8 +11,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid? CourtSlotId { get; set; }
 
         /// <summary>
-        /// Số lượng ca liên tiếp muốn đặt (mỗi ca 1 tiếng). Mặc định = 1.
-        /// Ví dụ: Chọn ca 17:00-18:00 và NumberOfSlots = 3 -> hệ thống tự động đặt 3 ca liên tiếp (17:00-20:00).
+        /// Số ca liên tiếp muốn đặt tính từ MỖI ca gốc (đếm theo số ca, không theo phút). Mặc định = 1.
+        /// Ví dụ: sân ca 60', chọn ca 17:00-18:00 và NumberOfSlots = 3 -> hệ thống tự động đặt 3 ca liên tiếp (17:00-20:00).
         /// </summary>
         public int NumberOfSlots { get; set; } = 1;
 
@@ -29,6 +29,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
         public bool IsSplitPayment { get; set; }
         public List<Guid>? ParticipantIds { get; set; }
+
+        /// <summary>
+        /// Khách đang chọn chế độ đặt định kỳ: true thì các buổi bắt buộc thành gói (từ 4 buổi, cùng sân, cùng thứ + giờ, các tuần liên tiếp,
+        /// dài bằng nhau), không thành gói thì trả 400 kèm lý do thay vì đặt thành ca lẻ không giảm giá. Mặc định false (tự nhận gói như cũ)
+        /// </summary>
+        public bool IsRecurring { get; set; }
     }
 
     public class AddBookingParticipantsRequest

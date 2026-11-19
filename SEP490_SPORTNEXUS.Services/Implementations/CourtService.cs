@@ -32,7 +32,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             Id = c.Id, FacilityId = c.FacilityId, CategoryId = c.CategoryId,
             CategoryName = c.Category?.Name ?? "", Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice,
             CourtType = c.CourtType, IsIndoor = c.IsIndoor, SurfaceType = c.SurfaceType, MaxPlayers = c.MaxPlayers, TeamSize = c.TeamSize,
-            SlotMinutes = c.SlotMinutes, EffectiveSlotMinutes = CourtSlotMerger.EffectiveMinutes(c.SlotMinutes, c.Category?.DefaultSlotMinutes)
+            SlotMinutes = c.SlotMinutes, EffectiveSlotMinutes = CourtSlotMerger.EffectiveMinutes(c.SlotMinutes, c.Category?.DefaultSlotMinutes),
+            PriceRules = SlotPriceRules.Parse(c.PriceRulesJson)
         };
 
         /// <summary>Thời lượng ca chủ sân chọn: bội số 15 phút, 15 - 480</summary>
@@ -92,6 +93,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     TeamSize = c.TeamSize,
                     SlotMinutes = c.SlotMinutes,
                     EffectiveSlotMinutes = c.SlotMinutes ?? (c.Category.DefaultSlotMinutes > 0 ? c.Category.DefaultSlotMinutes : CourtSlotMerger.DefaultSlotMinutes),
+                    PriceRules = SlotPriceRules.Parse(c.PriceRulesJson),
                     FacilityName = c.Facility.Name,
                     FacilityAddress = c.Facility.StreetAddress,
                     FacilityOpenTime = c.Facility.OpenTime,
@@ -118,7 +120,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var error = ValidateName(name) ?? ValidatePrice(request.DefaultPrice)
                 ?? ValidateCourtInfo(request.CourtType, request.SurfaceType, request.MaxPlayers, false) ?? await ValidateCategoryAsync(request.CategoryId)
                 ?? (request.TeamSize.HasValue ? await ValidateTeamSizeAsync(request.TeamSize.Value, request.CategoryId) : null)
-                ?? (request.SlotMinutes.HasValue ? ValidateSlotMinutes(request.SlotMinutes.Value) : null);
+                ?? (request.SlotMinutes.HasValue ? ValidateSlotMinutes(request.SlotMinutes.Value) : null)
+                ?? SlotPriceRules.Validate(request.PriceRules);
             if (error != null) return Bad(error);
             if (await NameTakenAsync(facilityId, name!, null))
                 return new ApiResponse<CourtResponse?> { StatusCode = 409, Message = $"Cơ sở đã có sân con tên \"{name}\"", Data = null };
@@ -136,7 +139,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 SurfaceType = CleanText(request.SurfaceType),
                 MaxPlayers = request.MaxPlayers,
                 TeamSize = request.TeamSize,
-                SlotMinutes = request.SlotMinutes
+                SlotMinutes = request.SlotMinutes,
+                PriceRulesJson = SlotPriceRules.Serialize(request.PriceRules)
             };
 
             await _courtRepo.AddAsync(court);
@@ -167,6 +171,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (error == null && teamSize.HasValue && (request.TeamSize.HasValue || request.CategoryId.HasValue))
                 error = await ValidateTeamSizeAsync(teamSize.Value, request.CategoryId ?? court.CategoryId);
             if (error == null && request.SlotMinutes is int slotMinutes && slotMinutes != 0) error = ValidateSlotMinutes(slotMinutes);
+            if (error == null) error = SlotPriceRules.Validate(request.PriceRules);
             if (error == null && !string.IsNullOrEmpty(request.Status))
             {
                 status = CourtStatuses.Normalize(request.Status);
@@ -191,6 +196,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.TeamSize.HasValue) court.TeamSize = teamSize;
             bool slotLengthChanged = request.SlotMinutes.HasValue && (request.SlotMinutes == 0 ? null : request.SlotMinutes) != court.SlotMinutes;
             if (request.SlotMinutes.HasValue) court.SlotMinutes = request.SlotMinutes == 0 ? null : request.SlotMinutes;
+            string? priceRulesJson = request.PriceRules != null ? SlotPriceRules.Serialize(request.PriceRules) : court.PriceRulesJson;
+            bool priceRulesChanged = priceRulesJson != court.PriceRulesJson;
+            court.PriceRulesJson = priceRulesJson;
             if (request.SurfaceType != null) court.SurfaceType = CleanText(request.SurfaceType);
             if (request.MaxPlayers.HasValue) court.MaxPlayers = request.MaxPlayers == 0 ? null : request.MaxPlayers;
 
@@ -198,8 +206,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var updated = await _context.Courts.AsNoTracking().Include(c => c.Category).FirstAsync(c => c.Id == courtId);
 
             var message = "Cập nhật sân con thành công";
-            if (slotLengthChanged)
-                message += ". Thời lượng ca mới áp dụng cho các ca sinh từ bây giờ; ca đã sinh giữ nguyên (xóa ca trống rồi sinh lại nếu muốn đổi)";
+            if (slotLengthChanged || priceRulesChanged)
+                message += ". Cấu hình ca mới áp dụng cho các ca sinh từ bây giờ; ca đã sinh giữ nguyên (dùng \"Áp dụng lại từ ngày\" để cập nhật các ca còn trống)";
             if (status != null && status != CourtStatuses.Active && upcoming > 0)
                 message += $". Lưu ý: còn {upcoming} đơn đặt sắp tới vẫn giữ nguyên, hãy hủy và hoàn tiền nếu sân không phục vụ được";
             return new ApiResponse<CourtResponse?> { StatusCode = 200, Message = message, Data = Map(updated) };

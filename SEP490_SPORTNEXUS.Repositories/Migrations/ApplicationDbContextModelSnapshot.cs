@@ -325,6 +325,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("PriceRulesJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<int?>("SlotMinutes")
                         .HasColumnType("integer");
 
@@ -413,9 +416,6 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
-                    b.Property<bool>("IsBulkDiscountEnabled")
-                        .HasColumnType("boolean");
-
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -457,6 +457,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .IsRequired()
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
+
+                    b.Property<int>("RecurringDiscountPercent")
+                        .HasColumnType("integer");
 
                     b.Property<string>("RejectReason")
                         .HasMaxLength(500)

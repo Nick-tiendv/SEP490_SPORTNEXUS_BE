@@ -7,7 +7,7 @@ using Xunit;
 
 namespace SportNexus.ServiceTests;
 
-/// <summary>Đặt sân định kỳ: từ 4 buổi cùng sân, cùng thứ + giờ, các tuần liên tiếp là 1 gói (giảm 10% mỗi buổi nếu cơ sở bật IsBulkDiscountEnabled);
+/// <summary>Đặt sân định kỳ: từ 4 buổi cùng sân, cùng thứ + giờ, các tuần liên tiếp là 1 gói (giảm theo RecurringDiscountPercent của cơ sở);
 /// gói chỉ hủy được toàn bộ, trước buổi đầu tiên 48h</summary>
 public class RecurringBookingTests(DbFixture fx) : TestBase(fx)
 {
@@ -17,7 +17,7 @@ public class RecurringBookingTests(DbFixture fx) : TestBase(fx)
     async Task<(Court court, List<CourtSlot> slots)> Weekly(int n = 4, double firstHours = 72, int gapDays = 7, bool bulk = true)
     {
         var (_, f, c, _) = await Venue(); var t = Hour(firstHours);
-        if (bulk) { await using var db = Db(); (await db.Facilities.FindAsync(f.Id))!.IsBulkDiscountEnabled = true; await db.SaveChangesAsync(); }
+        if (bulk) { await using var db = Db(); (await db.Facilities.FindAsync(f.Id))!.RecurringDiscountPercent = 10; await db.SaveChangesAsync(); }
         var slots = new List<CourtSlot>();
         for (int i = 0; i < n; i++) slots.Add(await Slot(c, t.AddDays(i * gapDays), 60, 100_000));
         return (c, slots);
@@ -31,7 +31,7 @@ public class RecurringBookingTests(DbFixture fx) : TestBase(fx)
 
     async Task<CourtSlotStatus> SlotStatus(Guid id) { await using var db = Db(); return (await db.CourtSlots.FindAsync(id))!.Status; }
 
-    [Fact, UT("CreateBookingAsync", 'N', "Cơ sở bật IsBulkDiscountEnabled; 4 ca cùng sân, cùng giờ, 4 tuần liên tiếp, mỗi ca 100.000đ; ví 500.000đ", "courtSlotIds = 4 ca", "201; mỗi đơn 90.000đ (giảm 10%, giá gốc 100.000đ, BULK_BOOKING), tổng 360.000đ, chung 1 mã gói", "Đặt thành công gói 4 buổi định kỳ hằng tuần! Giảm 10% ...")]
+    [Fact, UT("CreateBookingAsync", 'N', "Cơ sở RecurringDiscountPercent = 10; 4 ca cùng sân, cùng giờ, 4 tuần liên tiếp, mỗi ca 100.000đ; ví 500.000đ", "courtSlotIds = 4 ca", "201; mỗi đơn 90.000đ (giảm 10%, giá gốc 100.000đ, BULK_BOOKING), tổng 360.000đ, chung 1 mã gói", "Đặt thành công gói 4 buổi định kỳ hằng tuần! Giảm 10% ...")]
     public async Task Package_discount10()
     {
         var (_, slots) = await Weekly(); var u = await User(balance: 500_000);
@@ -43,7 +43,7 @@ public class RecurringBookingTests(DbFixture fx) : TestBase(fx)
         Assert.Equal(new[] { 140_000m, 360_000m }, await WalletOf(u.Id));
     }
 
-    [Fact, UT("CreateBookingAsync", 'B', "Cơ sở TẮT IsBulkDiscountEnabled; 4 ca cùng giờ, 4 tuần liên tiếp", "courtSlotIds = 4 ca", "201; 100% giá gốc (tổng 400.000đ), không DiscountType, vẫn chung 1 mã gói")]
+    [Fact, UT("CreateBookingAsync", 'B', "Cơ sở RecurringDiscountPercent = 0; 4 ca cùng giờ, 4 tuần liên tiếp", "courtSlotIds = 4 ca", "201; 100% giá gốc (tổng 400.000đ), không DiscountType, vẫn chung 1 mã gói")]
     public async Task BulkDisabled_noDiscountButPackage()
     {
         var (_, slots) = await Weekly(bulk: false); var u = await User(balance: 500_000);

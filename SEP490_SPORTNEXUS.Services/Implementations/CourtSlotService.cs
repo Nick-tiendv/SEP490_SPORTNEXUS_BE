@@ -70,8 +70,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(c => c.Id == courtId && !c.IsDeleted && !c.Facility.IsDeleted);
             if (court == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy sân con", Data = null };
             if (court.Facility.OwnerId != ownerId) return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền sinh ca cho sân con này", Data = null };
-            // Không truyền thời lượng thì lấy thời lượng ca chủ sân chọn cho sân, chưa chọn thì theo môn (mặc định 120 phút)
-            int duration = request.DurationMinutes ?? CourtSlotMerger.EffectiveMinutes(court.SlotMinutes, court.Category?.DefaultSlotMinutes);
+            // Thời lượng ca chỉ có 1 nguồn: cấu hình của sân con (chưa chọn thì theo môn). Truyền khác thì báo lỗi
+            // để các tuần không bị lệch khung (vd tuần này ca 90', job sinh tuần sau ca 120')
+            int duration = CourtSlotMerger.EffectiveMinutes(court.SlotMinutes, court.Category?.DefaultSlotMinutes);
+            if (request.DurationMinutes.HasValue && request.DurationMinutes != duration)
+                return Bad($"Sân con đang dùng ca {duration} phút. Muốn đổi thời lượng ca, hãy sửa \"Thời lượng 1 ca\" của sân con rồi dùng \"Áp dụng lại từ ngày\" (không cần gửi durationMinutes)");
 
             // Không truyền giờ thì lấy giờ mở / đóng cửa của cơ sở
             var openTime = request.OpenTime ?? court.Facility.OpenTime;
@@ -90,16 +93,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (slotsPerDay * days > MaxSlotsPerRequest)
                 return Bad($"Mỗi lần chỉ được sinh tối đa {MaxSlotsPerRequest} ca, hãy chia nhỏ khoảng ngày");
 
-            var rules = request.PriceRules ?? new List<SlotPriceRule>();
-            foreach (var rule in rules)
-            {
-                if (rule.StartTime < TimeSpan.Zero || rule.EndTime > TimeSpan.FromHours(24) || rule.StartTime >= rule.EndTime)
-                    return Bad("Khung giờ của bảng giá không hợp lệ (StartTime phải trước EndTime, trong khoảng 00:00 - 24:00)");
-                if (rule.Price <= 0 || rule.Price > MaxPrice)
-                    return Bad($"Giá trong bảng giá phải lớn hơn 0 và không vượt quá {MaxPrice:N0}đ");
-                if (rule.DaysOfWeek != null && rule.DaysOfWeek.Any(d => !Enum.IsDefined(d)))
-                    return Bad("Thứ trong bảng giá chỉ nhận 0 (Chủ nhật) đến 6 (Thứ 7)");
-            }
+            // Không truyền bảng giá thì dùng bảng giá đã lưu trên sân con
+            var rules = request.PriceRules ?? SlotPriceRules.Parse(court.PriceRulesJson);
+            var rulesError = SlotPriceRules.Validate(rules);
+            if (rulesError != null) return Bad(rulesError);
 
             decimal basePrice = request.Price ?? court.DefaultPrice;
 
@@ -127,10 +124,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         continue;
                     }
 
-                    var day = currentDate.DayOfWeek;
-                    var time = currentTime;
-                    decimal price = rules.FirstOrDefault(r => time >= r.StartTime && time < r.EndTime
-                        && (r.DaysOfWeek == null || r.DaysOfWeek.Count == 0 || r.DaysOfWeek.Contains(day)))?.Price ?? basePrice;
+                    decimal price = SlotPriceRules.PriceFor(rules, currentDate.DayOfWeek, currentTime, basePrice);
 
                     var overlapping = existingSlots.Where(s => s.StartTime < endTime && s.EndTime > startTime).ToList();
                     if (overlapping.Count == 0)
@@ -203,63 +197,51 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>
         /// Tự sinh ca cho các ngày sắp tới (giờ Việt Nam, từ hôm nay tới hôm nay + days - 1) của mọi sân con đang nhận đặt
-        /// thuộc cơ sở bật AutoGenerateSlots. Chỉ sinh cho ngày sân chưa có ca nào (kể cả ca chủ sân đã xóa, để không sinh lại
-        /// ngày chủ sân cố ý đóng). Khung ca và giá lấy theo cùng thứ của tuần trước (giữ giá giờ vàng); không có thì theo
-        /// giờ mở cửa của cơ sở, thời lượng mặc định của môn và giá mặc định của sân con. Không bao giờ sửa ca có sẵn.
+        /// thuộc cơ sở bật AutoGenerateSlots. Chỉ sinh cho ngày sân chưa còn ca nào (ngày mà mọi ca đều đã bị xóa thì sinh lại;
+        /// muốn đóng 1 ngày thì khóa ca thay vì xóa). Luôn sinh mới theo giờ mở / đóng cửa của cơ sở, thời lượng ca và bảng giá
+        /// của sân con (không chép ca tuần trước). Không bao giờ sửa ca có sẵn.
         /// </summary>
         public async Task<int> AutoGenerateUpcomingSlotsAsync(DateTimeOffset now, int days, System.Threading.CancellationToken ct = default, Guid? courtId = null)
         {
             if (days < 1) return 0;
             var today = VietnamTime.ToVietnam(now).Date;
-            var windowStart = VietnamTime.StartOfDayUtc(today.AddDays(-7));
+            var windowStart = VietnamTime.StartOfDayUtc(today);
             var windowEnd = VietnamTime.StartOfDayUtc(today.AddDays(days));
 
             var courts = await _context.Courts.AsNoTracking().Where(FacilityRules.IsBookable)
                 .Where(c => c.Facility.AutoGenerateSlots)
                 .Where(c => courtId == null || c.Id == courtId)
-                .Select(c => new { c.Id, c.DefaultPrice, c.Facility.OpenTime, c.Facility.CloseTime, SlotMinutes = c.SlotMinutes ?? (int?)c.Category.DefaultSlotMinutes })
+                .Select(c => new { c.Id, c.DefaultPrice, c.PriceRulesJson, c.Facility.OpenTime, c.Facility.CloseTime, c.SlotMinutes, SportMinutes = (int?)c.Category.DefaultSlotMinutes })
                 .ToListAsync(ct);
 
             int total = 0;
             foreach (var court in courts)
             {
                 ct.ThrowIfCancellationRequested();
-                // Lấy cả ca đã xóa để biết ngày nào chủ sân đã từng có / đã đóng
-                var existing = await _context.CourtSlots.AsNoTracking()
-                    .Where(s => s.CourtId == court.Id && s.StartTime >= windowStart && s.StartTime < windowEnd)
-                    .Select(s => new { s.StartTime, s.EndTime, s.Price, s.IsDeleted })
-                    .ToListAsync(ct);
-                var byDay = existing.GroupBy(s => VietnamTime.ToVietnam(s.StartTime).Date).ToDictionary(g => g.Key, g => g.ToList());
+                if (!court.OpenTime.HasValue || !court.CloseTime.HasValue || court.OpenTime >= court.CloseTime) continue;
+
+                var daysWithSlots = (await _context.CourtSlots.AsNoTracking()
+                    .Where(s => s.CourtId == court.Id && !s.IsDeleted && s.StartTime >= windowStart && s.StartTime < windowEnd)
+                    .Select(s => s.StartTime)
+                    .ToListAsync(ct))
+                    .Select(t => VietnamTime.ToVietnam(t).Date).ToHashSet();
+
+                int duration = CourtSlotMerger.EffectiveMinutes(court.SlotMinutes, court.SportMinutes);
+                var rules = SlotPriceRules.Parse(court.PriceRulesJson);
 
                 var created = new List<CourtSlot>();
                 for (int i = 0; i < days; i++)
                 {
                     var day = today.AddDays(i);
-                    if (byDay.ContainsKey(day)) continue;
+                    if (daysWithSlots.Contains(day)) continue;
 
-                    // Mẫu: các ca (chưa xóa) cùng thứ của tuần trước, kể cả ca vừa sinh trong lần chạy này
-                    int duration = court.SlotMinutes is int d && d >= MinDurationMinutes && d <= MaxDurationMinutes ? d : CourtSlotMerger.DefaultSlotMinutes;
-                    var template = byDay.TryGetValue(day.AddDays(-7), out var prev)
-                        ? prev.Where(s => !s.IsDeleted).Select(s => (Start: s.StartTime.AddDays(7), End: s.EndTime.AddDays(7), s.Price)).ToList()
-                        : new List<(DateTimeOffset Start, DateTimeOffset End, decimal Price)>();
-                    // Chủ sân đã đổi thời lượng ca: không chép mẫu tuần trước (ca độ dài cũ), sinh lại theo giờ mở cửa.
-                    // Ca đã đặt / đã gộp dài hơn vẫn là bội số thời lượng nên không tính là đổi
-                    if (template.Any(s => (int)(s.End - s.Start).TotalMinutes % duration != 0)) template.Clear();
-                    if (template.Count == 0 && court.OpenTime.HasValue && court.CloseTime.HasValue && court.OpenTime < court.CloseTime)
+                    for (var t = court.OpenTime.Value; t.Add(TimeSpan.FromMinutes(duration)) <= court.CloseTime.Value; t = t.Add(TimeSpan.FromMinutes(duration)))
                     {
-                        for (var t = court.OpenTime.Value; t.Add(TimeSpan.FromMinutes(duration)) <= court.CloseTime.Value; t = t.Add(TimeSpan.FromMinutes(duration)))
-                        {
-                            var start = VietnamTime.ToUtc(day, t);
-                            template.Add((start, start.AddMinutes(duration), court.DefaultPrice));
-                        }
+                        var start = VietnamTime.ToUtc(day, t);
+                        decimal price = SlotPriceRules.PriceFor(rules, day.DayOfWeek, t, court.DefaultPrice);
+                        if (start <= now || price <= 0) continue;
+                        created.Add(new CourtSlot { Id = Guid.NewGuid(), CourtId = court.Id, StartTime = start, EndTime = start.AddMinutes(duration), Price = price, Status = CourtSlotStatus.Available });
                     }
-
-                    var daySlots = template.Where(s => s.Start > now && s.Price > 0)
-                        .Select(s => new CourtSlot { Id = Guid.NewGuid(), CourtId = court.Id, StartTime = s.Start, EndTime = s.End, Price = s.Price, Status = CourtSlotStatus.Available })
-                        .ToList();
-                    if (daySlots.Count == 0) continue;
-                    created.AddRange(daySlots);
-                    byDay[day] = daySlots.Select(s => new { s.StartTime, s.EndTime, s.Price, IsDeleted = false }).ToList();
                 }
 
                 if (created.Count == 0) continue;
@@ -279,6 +261,57 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
             }
             return total;
+        }
+
+        /// <summary>
+        /// Áp dụng lại cấu hình sân con (thời lượng ca, bảng giá, giá mặc định, giờ mở cửa của cơ sở) từ ngày fromDate (giờ Việt Nam,
+        /// mặc định ngày mai): xóa mềm mọi ca còn trống (Available, không giữ cho giải / trận) chưa tới giờ từ ngày đó, rồi sinh lại
+        /// tới hết khoảng tự sinh ca (hôm nay + days - 1). Ca đã đặt / đang giữ chỗ / đang khóa / giữ cho giải giữ nguyên,
+        /// ca mới trùng giờ với các ca đó được bỏ qua.
+        /// </summary>
+        public async Task<ApiResponse<object?>> RegenerateFromAsync(Guid courtId, Guid ownerId, DateTime? fromDate, int days)
+        {
+            var today = VietnamTime.Today;
+            var from = (fromDate ?? today.AddDays(1)).Date;
+            var to = today.AddDays(Math.Max(days, 1) - 1);
+            if (from < today) return Bad("Không thể áp dụng lại cho ngày đã qua");
+            if (from > to) return Bad($"Chỉ áp dụng lại được trong {days} ngày tới (tới {to:dd/MM/yyyy})");
+
+            var court = await _context.Courts.AsNoTracking().Include(c => c.Facility)
+                .FirstOrDefaultAsync(c => c.Id == courtId && !c.IsDeleted && !c.Facility.IsDeleted);
+            if (court == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy sân con", Data = null };
+            if (court.Facility.OwnerId != ownerId) return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền sinh ca cho sân con này", Data = null };
+            // Kiểm tra trước khi xóa để không xóa ca rồi mới báo lỗi
+            if (!court.Facility.OpenTime.HasValue || !court.Facility.CloseTime.HasValue)
+                return Bad("Vui lòng cài đặt giờ mở / đóng cửa cho cơ sở trước khi áp dụng lại lịch");
+
+            var now = DateTimeOffset.UtcNow;
+            var fromUtc = VietnamTime.StartOfDayUtc(from);
+            var toUtc = VietnamTime.StartOfDayUtc(to.AddDays(1));
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            int removed = await _context.CourtSlots
+                .Where(s => s.CourtId == courtId && !s.IsDeleted && s.Status == CourtSlotStatus.Available && s.TournamentId == null
+                    && s.StartTime >= fromUtc && s.StartTime < toUtc && s.StartTime > now
+                    && !_context.BracketMatches.Any(m => m.CourtSlotId == s.Id && !m.IsDeleted))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDeleted, true));
+
+            var res = await GenerateCourtSlotsAsync(courtId, ownerId, new GenerateCourtSlotsRequest { DateFrom = from, DateTo = to });
+            if (res.StatusCode is not (200 or 201))
+            {
+                await tx.RollbackAsync();
+                return res;
+            }
+            await tx.CommitAsync();
+
+            int Get(string name) => (int)(res.Data?.GetType().GetProperty(name)?.GetValue(res.Data) ?? 0);
+            int created = Get("CreatedSlots");
+            return new ApiResponse<object?>
+            {
+                StatusCode = 200,
+                Message = $"Đã áp dụng lại lịch từ {from:dd/MM/yyyy} đến {to:dd/MM/yyyy}: xóa {removed} ca trống cũ, tạo {created} ca mới (ca đã có người đặt / đang khóa / giữ cho giải giữ nguyên)",
+                Data = new { FromDate = from, ToDate = to, RemovedSlots = removed, CreatedSlots = created, SkippedSlots = Get("SkippedSlots") }
+            };
         }
 
         public async Task<ApiResponse<IEnumerable<CourtSlotResponse>>> GetTimeGridAsync(Guid courtId, DateTime date)
