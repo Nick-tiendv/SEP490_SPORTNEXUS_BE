@@ -103,6 +103,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<decimal>("DiscountAmount")
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<string>("DiscountType")
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
@@ -157,6 +160,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<decimal>("TotalAmount")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<Guid?>("VoucherId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CourtSlotId");
@@ -164,6 +170,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasIndex("HostId");
 
                     b.HasIndex("RecurringGroupId");
+
+                    b.HasIndex("VoucherId");
 
                     b.ToTable("Bookings");
                 });
@@ -3307,9 +3315,15 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances.Voucher", "Voucher")
+                        .WithMany()
+                        .HasForeignKey("VoucherId");
+
                     b.Navigation("CourtSlot");
 
                     b.Navigation("Host");
+
+                    b.Navigation("Voucher");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings.BookingCancellation", b =>

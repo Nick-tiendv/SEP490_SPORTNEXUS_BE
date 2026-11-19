@@ -138,6 +138,61 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         // =========================================================
+        // BOOKING: VALIDATE AND USE VOUCHER
+        // =========================================================
+
+        public async Task<(Voucher? Voucher, string? Error)> ValidateAndUseVoucherAsync(
+            Guid voucherId,
+            Guid userId)
+        {
+            // Ensure this method is called inside BookingService's transaction.
+            if (_context.Database.CurrentTransaction == null)
+            {
+                return (null, "Voucher phải được xử lý trong transaction của Booking");
+            }
+
+            if (voucherId == Guid.Empty || userId == Guid.Empty)
+            {
+                return (null, "VoucherId hoặc UserId không hợp lệ");
+            }
+
+            // Lock voucher row to prevent simultaneous redemption.
+            var voucher = await _context.Vouchers
+                .FromSqlInterpolated($@"
+            SELECT *
+            FROM ""Vouchers""
+            WHERE ""Id"" = {voucherId}
+            FOR UPDATE")
+                .FirstOrDefaultAsync();
+
+            if (voucher == null || voucher.IsDeleted)
+            {
+                return (null, "Không tìm thấy voucher");
+            }
+
+            if (voucher.UserId != userId)
+            {
+                return (null, "Voucher không thuộc quyền sở hữu của bạn");
+            }
+
+            if (voucher.Status != VoucherStatuses.Active)
+            {
+                return (null, "Voucher không còn khả dụng");
+            }
+
+            if (voucher.ExpiredDate <= DateTimeOffset.UtcNow)
+            {
+                return (null, "Voucher đã hết hạn");
+            }
+
+            // Mark as USED, but do not save here.
+            // BookingService will SaveChanges and Commit the transaction.
+            voucher.Status = VoucherStatuses.Used;
+
+            return (voucher, null);
+        }
+
+        // =========================================================
         // ADMIN: LẤY TẤT CẢ VOUCHER
         // =========================================================
 
