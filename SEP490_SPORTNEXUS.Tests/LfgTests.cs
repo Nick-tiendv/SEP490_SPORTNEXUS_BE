@@ -196,6 +196,20 @@ public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
         Assert.Equal(2, await db.Transactions.CountAsync(t => t.ReferenceId == card && t.Type == TransactionType.DEPOSIT && t.Status == "LFG_HOST_CANCEL_COMP"));
     }
 
+    [Fact, UT("CancelAsync", 'B', "Kèo đã chốt (còn 30 giờ), host trả hộ bạn F (PAYER), người chơi P tự trả 50.000đ, tiền sân 150.000đ", "Host hủy", "200; chỉ P nhận bồi thường 75.000đ (50% tiền sân), F không nhận phần chia", "Đã hủy kèo ... chia đều bồi thường cho 1 người")]
+    public async Task CancelAsync_lockedSkipsHostPaidFriend()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var f = await User(); var sl = await Slot(c, Hour(72), price: 150_000);
+        var r = await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, Description = $"Giao lưu {sl.Id:N}", FriendIds = new() { f.Id }, FriendPayMode = "PAYER" });
+        Is(r, 201); var card = r.Data!.Id;
+        var fBefore = await WalletOf(f.Id); var p = await Joined(card); await Move(sl.Id, 30, 31);
+        Is(await S.CancelAsync(h.Id, card, new() { Reason = "Bận việc đột xuất" }), 200, "chia đều bồi thường cho 1 người");
+        Assert.Equal(new[] { 575_000m, 0m }, await WalletOf(p.Id));
+        Assert.Equal(fBefore, await WalletOf(f.Id));
+        await using var db = Db();
+        Assert.Equal(1, await db.Transactions.CountAsync(t => t.ReferenceId == card && t.Type == TransactionType.DEPOSIT && t.Status == "LFG_HOST_CANCEL_COMP"));
+    }
+
     [Fact, UT("CancelAsync", 'B', "Kèo đã chốt (còn 20 giờ), chưa ai vào", "Host hủy", "200; host được hoàn 100% tiền sân (không có ai để bồi thường), -20 Fair Play", "Đã hủy kèo")]
     public async Task CancelAsync_lockedNoJoiner()
     {

@@ -535,7 +535,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 bool locked = LfgRules.IsLocked(booking.CourtSlot.StartTime, now);
                 var joinerIds = locked
                     ? await _context.LfgParticipants.Where(p => p.LfgCardId == cardId && !p.IsDeleted && p.UserId != null && p.UserId != hostId
-                        && p.Status == LfgParticipantStatus.ACCEPTED).Select(p => p.UserId!.Value).Distinct().ToListAsync()
+                        && p.Status == LfgParticipantStatus.ACCEPTED && p.PaidById == null).Select(p => p.UserId!.Value).Distinct().ToListAsync()
                     : new List<Guid>();
 
                 var reason = string.IsNullOrWhiteSpace(request?.Reason) ? "Chủ kèo hủy kèo" : request!.Reason!.Trim();

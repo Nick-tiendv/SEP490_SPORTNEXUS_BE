@@ -6611,7 +6611,7 @@ _LFG - Ghép kèo: chủ kèo đặt sân và tìm thêm người chơi; ngườ
 ### POST `/api/v1/lfgs/{cardId:guid}/cancel`
 
 - Quyền: Đăng nhập
-- Mô tả: Chủ kèo tự hủy kèo khi kèo chưa chốt (trước 48 giờ so với giờ chơi): hoàn 100% cho người tham gia và 100% tiền sân, chủ kèo bị trừ 10 điểm Fair Play. Kèo đã chốt thì dùng POST /{cardId}/cancel-requests
+- Mô tả: Chủ kèo tự hủy kèo khi kèo chưa chốt (trước 48 giờ so với giờ chơi): hoàn 100% cho người tham gia và 100% tiền sân, chủ kèo bị trừ 10 điểm Fair Play. Kèo đã chốt (từ 48 giờ trở xuống): vẫn hủy bằng endpoint này (không còn bỏ phiếu); người tham gia được hoàn 100% và nhận thêm bồi thường = 50% tiền sân chia đều cho những người tự trả tiền suất của mình (người được trả hộ không nhận phần chia), chủ kèo bị trừ 20 điểm Fair Play
 - Body (`CancelLfgRequest`):
 
 ```json
@@ -6624,7 +6624,11 @@ _LFG - Ghép kèo: chủ kèo đặt sân và tìm thêm người chơi; ngườ
 Object ẩn danh (tên field viết camelCase):
 
 ```csharp
-new { lfgCardId = card.Id, refundedParticipants = result?.RefundedCount ?? 0, totalRefundedToParticipants = result?.TotalRefunded ?? 0, hostRefund, fairPlayPenalty = penalty }
+new
+{
+    lfgCardId = card.Id, refundedParticipants = result?.RefundedCount ?? 0, totalRefundedToParticipants = result?.TotalRefunded ?? 0,
+    hostRefund, isLocked = locked, compensationTotal = compensation, compensationPerJoiner = share, fairPlayPenalty = penalty
+}
 ```
 
 ### POST `/api/v1/lfgs/{cardId:guid}/participants/{userId:guid}/approve`
@@ -6726,116 +6730,14 @@ new { lfgCardId = cardId, status = participant.Status.ToString(), amountPaid = p
 ]
 ```
 
-### POST `/api/v1/lfgs/{cardId:guid}/cancel-requests`
+### ~~Yêu cầu hủy kèo + bỏ phiếu~~ (Removed)
 
-- Quyền: Đăng nhập
-- Mô tả: Chủ kèo xin hủy kèo đã chốt (trong 48 giờ trước giờ chơi) kèm lý do. Mọi người đã vào kèo bỏ phiếu trong tối đa 24 giờ (chậm nhất 1 giờ trước giờ chơi). Tất cả đồng ý: hủy kèo (còn hơn 24 giờ thì hoàn tiền, trong 24 giờ thì không hoàn và chủ kèo bị trừ điểm). Có người không đồng ý / hết hạn: kèo vẫn diễn ra
-- Body (`CreateLfgCancelRequest`):
-
-```json
-{
-  "reason": "string"
-}
-```
-- Response `data` (`LfgCancelRequestResponse`):
-
-```json
-{
-  "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-  "lfgCardId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-  "reason": "string",
-  "status": "string",
-  "createdAt": "2026-10-22T08:00:00Z",
-  "expiresAt": "2026-10-22T08:00:00Z",
-  "resolvedAt": "2026-10-22T08:00:00Z",
-  "totalVoters": 0,
-  "approvedCount": 0,
-  "rejectedCount": 0,
-  "myVote": false,
-  "canVote": false,
-  "votes": [
-    {
-      "userId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-      "fullName": "string",
-      "approve": false,
-      "note": "string",
-      "createdAt": "2026-10-22T08:00:00Z"
-    }
-  ]
-}
-```
-
-### GET `/api/v1/lfgs/{cardId:guid}/cancel-requests/latest`
-
-- Quyền: Đăng nhập
-- Mô tả: Yêu cầu hủy gần nhất của kèo và kết quả bỏ phiếu (chủ kèo / người trong kèo)
-- Response `data` (`LfgCancelRequestResponse`):
-
-```json
-{
-  "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-  "lfgCardId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-  "reason": "string",
-  "status": "string",
-  "createdAt": "2026-10-22T08:00:00Z",
-  "expiresAt": "2026-10-22T08:00:00Z",
-  "resolvedAt": "2026-10-22T08:00:00Z",
-  "totalVoters": 0,
-  "approvedCount": 0,
-  "rejectedCount": 0,
-  "myVote": false,
-  "canVote": false,
-  "votes": [
-    {
-      "userId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-      "fullName": "string",
-      "approve": false,
-      "note": "string",
-      "createdAt": "2026-10-22T08:00:00Z"
-    }
-  ]
-}
-```
-
-### POST `/api/v1/lfgs/{cardId:guid}/cancel-requests/{requestId:guid}/vote`
-
-- Quyền: Đăng nhập
-- Mô tả: Người trong kèo bỏ phiếu đồng ý / không đồng ý hủy kèo
-- Body (`LfgCancelVoteRequest`):
-
-```json
-{
-  "approve": false,
-  "note": "string"
-}
-```
-- Response `data` (`LfgCancelRequestResponse`):
-
-```json
-{
-  "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-  "lfgCardId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-  "reason": "string",
-  "status": "string",
-  "createdAt": "2026-10-22T08:00:00Z",
-  "expiresAt": "2026-10-22T08:00:00Z",
-  "resolvedAt": "2026-10-22T08:00:00Z",
-  "totalVoters": 0,
-  "approvedCount": 0,
-  "rejectedCount": 0,
-  "myVote": false,
-  "canVote": false,
-  "votes": [
-    {
-      "userId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-      "fullName": "string",
-      "approve": false,
-      "note": "string",
-      "createdAt": "2026-10-22T08:00:00Z"
-    }
-  ]
-}
-```
+> **Deprecated / Removed.** Các endpoint sau đã bị gỡ, không còn route nào trong backend (gọi sẽ nhận 404):
+> - ~~`POST /api/v1/lfgs/{cardId:guid}/cancel-requests`~~
+> - ~~`GET /api/v1/lfgs/{cardId:guid}/cancel-requests/latest`~~
+> - ~~`POST /api/v1/lfgs/{cardId:guid}/cancel-requests/{requestId:guid}/vote`~~
+>
+> Chủ kèo hủy kèo (cả trước và sau mốc chốt) chỉ dùng `POST /api/v1/lfgs/{cardId:guid}/cancel`. Bảng `LfgCancelRequests` / `LfgCancelVotes` vẫn còn trong DB (dữ liệu cũ) nhưng không còn được đọc / ghi.
 
 ### GET `/api/v1/lfgs/{cardId:guid}/qr-ticket`
 
