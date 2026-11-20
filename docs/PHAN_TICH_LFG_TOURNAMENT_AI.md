@@ -28,9 +28,7 @@ Ký hiệu cách kiểm chứng:
   - `SELF`: bạn được giữ chỗ (trạng thái INVITED) và phải tự xác nhận, trả tiền trong 24 giờ, không quá mốc chốt.
   - `PAYER`: người mời trả hộ, bạn vào kèo luôn.
 - **Kèo đối kháng** (`sideSize`): chia phe A (phe chủ kèo) và phe B, mỗi phe tối đa `sideSize` người. Thể thức phải hợp với môn (bóng đá 5/7/11, bóng rổ 3/5/7) và với `Court.TeamSize`.
-- **Kèo đội** (`hostTeamId`): đội chủ kèo phải có đúng `sideSize` thành viên đang hoạt động. Đội trưởng đội khác nhận kèo thay cả đội (`challengerTeamId`), chọn cách trả:
-  - `MEMBERS`: giữ tiền của từng thành viên.
-  - `CAPTAIN`: đội trưởng trả cho cả đội.
+- **Kèo đội** (`hostTeamId`): đội chủ kèo phải có đúng `sideSize` thành viên đang hoạt động. Chỉ đội trưởng đội khác được nhận kèo thay cả đội (`challengerTeamId`) và trả luôn cho cả đội: giữ `giá mỗi người × sideSize` trong ví đội trưởng, thành viên không bị giữ tiền. Thành viên đội chủ kèo cũng không trả, vì chủ kèo đã trả tiền sân.
 - Kèo mới tạo chỉ gửi thông báo cho những người phù hợp nhất (theo khảo sát và hành vi), không phát cho toàn hệ thống.
 
 **Nhận suất (người chơi)**

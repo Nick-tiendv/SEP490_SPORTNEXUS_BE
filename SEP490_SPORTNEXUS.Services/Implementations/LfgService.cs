@@ -41,9 +41,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public static readonly TimeSpan InviteWindow = TimeSpan.FromHours(24);
         public const string PayModeSelf = "SELF";
         public const string PayModePayer = "PAYER";
-        /// <summary>Kèo đội, cách trả của đội nhận: giữ tiền từng thành viên / đội trưởng trả cả đội</summary>
-        public const string TeamPayMembers = "MEMBERS";
-        public const string TeamPayCaptain = "CAPTAIN";
 
         private readonly ApplicationDbContext _context;
         private readonly ILfgCardRepository _lfgRepo;
@@ -461,7 +458,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (teamCard)
             {
                 res.Message = $"Tạo kèo đội {request.SideSize}v{request.SideSize} thành công. Đã thanh toán tiền sân {slot.Price:N0}đ. Khi có 1 đội {request.SideSize} người nhận kèo, "
-                    + $"hệ thống giữ {price:N0}đ của mỗi thành viên 2 đội (trừ bạn). Kèo cần có đội nhận trước {VietnamTime.Format(slot.StartTime - LfgRules.LockBefore)}, nếu không sẽ tự hủy và hoàn tiền.";
+                    + $"đội trưởng đội nhận trả {price * request.SideSize.Value:N0}đ cho cả đội ({price:N0}đ/người); thành viên đội bạn không phải trả thêm. Kèo cần có đội nhận trước {VietnamTime.Format(slot.StartTime - LfgRules.LockBefore)}, nếu không sẽ tự hủy và hoàn tiền.";
                 return res;
             }
             res.Message = $"Tạo kèo thành công. Đã thanh toán tiền sân {slot.Price:N0}đ; mỗi người tham gia trả {price:N0}đ. Kèo cần đủ người trước {VietnamTime.Format(slot.StartTime - LfgRules.LockBefore)}, nếu không sẽ tự hủy và hoàn tiền."
@@ -622,7 +619,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> ClaimSlotAsync(Guid userId, Guid cardId, ClaimLfgRequest? request = null)
         {
-            if (request?.ChallengerTeamId != null) return await ClaimAsTeamAsync(userId, cardId, request.ChallengerTeamId.Value, request.PaymentMode);
+            if (request?.ChallengerTeamId != null) return await ClaimAsTeamAsync(userId, cardId, request.ChallengerTeamId.Value);
             var friendIds = (request?.FriendIds ?? new List<Guid>()).Where(id => id != Guid.Empty && id != userId).Distinct().ToList();
             if (friendIds.Count > MaxFriends) return Fail<object?>(400, $"Chỉ được kéo theo tối đa {MaxFriends} người.");
             var payMode = NormalizePayMode(request?.FriendPayMode);
@@ -789,17 +786,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Đội trưởng nhận kèo đội thay cả đội: giữ tiền đồng loạt (PricePerPerson = tiền sân / tổng thành viên 2 đội) của mọi thành viên
-        /// đang hoạt động của 2 đội, trừ chủ kèo đã trả tiền sân. Ai thiếu tiền / bị chặn nhận kèo thì không giữ tiền của ai.
+        /// Chỉ đội trưởng nhận kèo đội thay cả đội và trả tiền cho cả đội: đội trưởng đội nhận bị giữ PricePerPerson x sideSize
+        /// (PricePerPerson = tiền sân / tổng thành viên 2 đội), thành viên không bị giữ tiền (được đội trưởng trả hộ).
+        /// Phe chủ kèo: chủ kèo (đội trưởng) đã trả tiền sân nên đồng đội được chủ kèo trả hộ. Ai bị chặn nhận kèo / đội trưởng thiếu tiền thì không giữ tiền.
         /// Đội chủ kèo vào phe A, đội thách đấu phe B; người đại diện (chịu điểm Fair Play) là đội trưởng mỗi đội. Kèo chuyển FILLED.
-        /// paymentMode CAPTAIN: đội trưởng đội nhận trả 100% phần của đội mình (giữ PricePerPerson x sideSize), đồng đội được trả hộ (như PAYER)
         /// </summary>
-        private async Task<ApiResponse<object?>> ClaimAsTeamAsync(Guid userId, Guid cardId, Guid challengerTeamId, string? paymentMode)
+        private async Task<ApiResponse<object?>> ClaimAsTeamAsync(Guid userId, Guid cardId, Guid challengerTeamId)
         {
-            var mode = string.IsNullOrWhiteSpace(paymentMode) ? TeamPayMembers : paymentMode.Trim().ToUpperInvariant();
-            if (mode != TeamPayMembers && mode != TeamPayCaptain)
-                return Fail<object?>(400, "paymentMode chỉ nhận: MEMBERS (giữ tiền từng thành viên) hoặc CAPTAIN (đội trưởng trả cho cả đội).");
-            bool captainPays = mode == TeamPayCaptain;
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
@@ -833,7 +826,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var payers = hosts.Where(id => id != card.HostId).Concat(challengers!).ToList();
                 var names = await _context.Accounts.Where(a => payers.Contains(a.Id)).ToDictionaryAsync(a => a.Id, a => a.FullName);
 
-                // Mọi thành viên phải được phép nhận kèo (điểm Fair Play / bị cấm) và đủ tiền: không đạt thì không giữ tiền của ai
+                // Mọi thành viên phải được phép nhận kèo (điểm Fair Play / bị cấm): không đạt thì không giữ tiền
                 var blocked = new List<string>();
                 foreach (var id in payers)
                     if (await FairPlayRules.GetClaimBlockReasonAsync(_context, id) != null) blocked.Add(names[id]);
@@ -841,14 +834,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return Fail<object?>(403, $"Không thể nhận kèo vì {string.Join(", ", blocked)} đang bị chặn tham gia kèo (điểm Fair Play thấp hoặc bị cấm).");
 
                 var price = card.PricePerPerson;
-                // Số tiền giữ của từng người: CAPTAIN thì đội trưởng giữ phần cả đội, đồng đội không bị giữ
-                decimal Due(Guid id) => !captainPays || hosts.Contains(id) ? price : id == userId ? price * sideSize : 0m;
-                var wallets = await _walletRepo.GetOrCreateWalletsForUpdateAsync(payers);
-                var lacking = payers.Where(id => wallets[id].Balance < Due(id)).Select(id => $"{names[id]} (cần {Due(id):N0}đ)").ToList();
-                if (lacking.Count > 0)
+                // Chỉ đội trưởng đội nhận bị giữ tiền (phần cả đội); thành viên 2 đội được đội trưởng của mình trả hộ
+                decimal Due(Guid id) => id == userId ? price * sideSize : 0m;
+                var captainWallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(userId);
+                if (captainWallet.Balance < Due(userId))
                 {
                     await tx.RollbackAsync();
-                    return Fail<object?>(400, $"Chưa giữ tiền của ai vì {string.Join(", ", lacking)} không đủ số dư trong ví. Cần đủ số dư rồi nhận lại kèo.");
+                    return Fail<object?>(400, $"Chưa giữ tiền vì đội trưởng {names[userId]} không đủ số dư trong ví (cần {Due(userId):N0}đ cho cả đội {sideSize} người). Cần đủ số dư rồi nhận lại kèo.");
                 }
 
                 var existing = await _context.LfgParticipants.Where(p => p.LfgCardId == cardId && p.UserId != null && payers.Contains(p.UserId.Value) && !p.IsDeleted).ToListAsync();
@@ -861,7 +853,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     p.InvitedById = hostSide ? card.HostId : (id == userId ? null : userId);
                     p.PaidById = null;
                     p.InviteExpiresAt = null;
-                    if (captainPays && !hostSide && id != userId) { MarkPaidBy(p, card, id, userId); continue; }
+                    if (id != userId) { MarkPaidBy(p, card, id, hostSide ? card.HostId : userId); continue; }
                     var holdError = await LfgEscrowHelper.HoldAmountAsync(_context, _walletRepo, card, p, id, Due(id));
                     if (holdError != null) { await tx.RollbackAsync(); return Fail<object?>(400, $"{names[id]}: {holdError}"); }
                     p.Status = LfgParticipantStatus.ACCEPTED;
@@ -881,21 +873,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 string challengerName = teamNames.GetValueOrDefault(challengerTeamId) ?? "Đội thách đấu";
                 string hostTeamName = teamNames.GetValueOrDefault(card.HostTeamId.Value) ?? "đội chủ kèo";
                 string when = VietnamTime.Format(booking.CourtSlot.StartTime);
-                string challengerPaid = captainPays ? $"đội trưởng đội {challengerName} trả {price * sideSize:N0}đ cho cả đội" : $"giữ {price:N0}đ của mỗi thành viên đội {challengerName}";
+                string challengerPaid = $"giữ {price * sideSize:N0}đ của đội trưởng đội {challengerName} cho cả đội";
                 await NotifySafelyAsync(card.HostId, "Có đội nhận kèo",
                     $"Đội {challengerName} đã nhận kèo {sideSize}v{sideSize} của đội {hostTeamName} ({when}). Đã {challengerPaid}.", NotificationReferenceTypes.LfgCard, cardId);
                 foreach (var id in payers)
                     await NotifySafelyAsync(id, "Đội của bạn đã vào kèo",
                         $"Kèo {hostTeamName} vs {challengerName} ({when}) đã chốt đội. "
-                        + (Due(id) == 0 ? "Đội trưởng đã trả phần của bạn" : $"Hệ thống giữ {Due(id):N0}đ phần của bạn") + "; vé QR đã sẵn sàng.", NotificationReferenceTypes.LfgCard, cardId);
+                        + (Due(id) == 0 ? "Đội trưởng đã trả phần của bạn" : $"Hệ thống giữ {Due(id):N0}đ cho cả đội") + "; vé QR đã sẵn sàng.", NotificationReferenceTypes.LfgCard, cardId);
                 await NotifyFilledAsync(card, booking.CourtSlot.StartTime);
 
-                decimal totalHeld = payers.Sum(Due);
+                decimal totalHeld = Due(userId);
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Đội {challengerName} đã nhận kèo. Đã {challengerPaid} (tổng giữ {totalHeld:N0}đ, trừ chủ kèo); kèo đã đủ người.",
-                    Data = new { lfgCardId = card.Id, challengerTeamId, sideSize, paymentMode = mode, pricePerPerson = price, heldParticipants = payers.Count(id => Due(id) > 0), totalHeld }
+                    Message = $"Đội {challengerName} đã nhận kèo. Đã {challengerPaid}; kèo đã đủ người.",
+                    Data = new { lfgCardId = card.Id, challengerTeamId, sideSize, pricePerPerson = price, heldParticipants = 1, totalHeld }
                 };
             }
             catch (Exception ex)
