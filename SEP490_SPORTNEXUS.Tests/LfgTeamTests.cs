@@ -82,32 +82,50 @@ public class LfgTeamTests(DbFixture fx) : LfgBase(fx)
         Is(await Lfg.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SideSize = 2, HostTeamId = team.Id }), 400, "5, 7, 11");
     }
 
-    [Fact, UT("ClaimSlotAsync", 'N', "Kèo đội 2v2 đang mở; đội thách đấu 2 người, mọi người ví 500.000đ", "ChallengerTeamId (đội trưởng gọi)", "200; giữ 50.000đ của 3 người (trừ chủ kèo), phe A / B đúng đội, kèo FILLED", "Đội ... đã nhận kèo")]
+    [Fact, UT("ClaimSlotAsync", 'N', "Kèo đội 2v2 đang mở; đội thách đấu 2 người, mọi người ví 500.000đ", "ChallengerTeamId (đội trưởng gọi)", "200; chỉ giữ 100.000đ (50.000đ x 2) của đội trưởng đội nhận, thành viên 2 đội không bị giữ tiền, phe A / B đúng đội, kèo FILLED", "Đội ... đã nhận kèo")]
     public async Task ClaimTeam_01()
     {
         var (h, mate, team, card) = await TeamCard(); var (cap, m, ch) = await Challenger();
         var r = await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id }); Is(r, 200, "đã nhận kèo");
-        foreach (var u in new[] { mate, cap, m }) Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(u.Id));
+        Assert.Equal(new[] { 400_000m, 100_000m }, await WalletOf(cap.Id));
+        foreach (var u in new[] { mate, m }) Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id));
         Assert.Equal(800_000m, (await WalletOf(h.Id))[0]);
 
         await using var db = Db();
         var c = (await db.LfgCards.FindAsync(card))!;
         Assert.Equal(LfgCardStatus.FILLED, c.Status); Assert.Equal(ch.Id, c.ChallengerTeamId); Assert.Equal(0, c.SlotsNeeded);
         var ps = await db.LfgParticipants.Where(p => p.LfgCardId == card && !p.IsDeleted).ToListAsync();
-        Assert.Equal(3, ps.Count); Assert.All(ps, p => Assert.Equal(LfgParticipantStatus.ACCEPTED, p.Status));
-        Assert.Equal("A", ps.Single(p => p.UserId == mate.Id).Side);
-        Assert.All(ps.Where(p => p.UserId == cap.Id || p.UserId == m.Id), p => Assert.Equal("B", p.Side));
-        Assert.Equal(cap.Id, ps.Single(p => p.UserId == m.Id).InvitedById);
+        Assert.Equal(3, ps.Count); Assert.All(ps, p => Assert.Equal(LfgParticipantStatus.ACCEPTED, p.Status)); Assert.All(ps, p => Assert.NotNull(p.QrCode));
+        var capRow = ps.Single(p => p.UserId == cap.Id); var mRow = ps.Single(p => p.UserId == m.Id); var mateRow = ps.Single(p => p.UserId == mate.Id);
+        Assert.Equal("A", mateRow.Side);
+        Assert.All(new[] { capRow, mRow }, p => Assert.Equal("B", p.Side));
+        Assert.Equal(cap.Id, mRow.InvitedById);
+        Assert.Equal(100_000m, capRow.AmountPaid); Assert.Null(capRow.PaidById);
+        Assert.Equal(0m, mRow.AmountPaid); Assert.Equal(cap.Id, mRow.PaidById);
+        Assert.Equal(0m, mateRow.AmountPaid); Assert.Equal(h.Id, mateRow.PaidById);
     }
 
-    [Fact, UT("ClaimSlotAsync", 'A', "Kèo đội 2v2; 1 thành viên đội thách đấu chỉ có 10.000đ", "ChallengerTeamId", "400; không giữ tiền của ai, kèo vẫn mở", "Chưa giữ tiền của ai vì ... không đủ 50.000đ trong ví")]
-    public async Task ClaimTeam_lackingBalance()
+    [Fact, UT("ClaimSlotAsync", 'N', "Kèo đội 2v2; thành viên 2 đội đều ví 0đ", "ChallengerTeamId", "200; chỉ cần đội trưởng đội nhận đủ tiền")]
+    public async Task ClaimTeam_membersWithoutMoney()
     {
-        var (_, mate, _, card) = await TeamCard(); var (cap, m, ch) = await Challenger(memberBalance: 10_000);
-        Is(await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id }), 400, "Chưa giữ tiền của ai");
-        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(mate.Id)); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(cap.Id));
-        Assert.Equal(LfgCardStatus.PENDING, await CardStatus(card));
-        await using var db = Db(); Assert.False(await db.LfgParticipants.AnyAsync(p => p.LfgCardId == card && !p.IsDeleted));
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var mate = await User(balance: 0);
+        var team = await Team(h, mate); var sl = await Slot(c, Hour(72), price: 200_000);
+        var r = await Lfg.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SideSize = 2, HostTeamId = team.Id }); Is(r, 201);
+        var (cap, _, ch) = await Challenger(memberBalance: 0);
+        Is(await Lfg.ClaimSlotAsync(cap.Id, r.Data!.Id, new() { ChallengerTeamId = ch.Id }), 200);
+        Assert.Equal(new[] { 400_000m, 100_000m }, await WalletOf(cap.Id));
+    }
+
+    [Fact, UT("ReleaseDueAsync", 'N', "Kèo đội 2v2 đã có đội nhận, đã chơi xong", "now", "Chủ kèo được hoàn 100.000đ (phần đội nhận do đội trưởng trả); đội trưởng đội nhận góp 100.000đ vào đơn sân")]
+    public async Task ClaimTeam_release()
+    {
+        var (h, _, _, card) = await TeamCard(); var (cap, _, ch) = await Challenger();
+        Is(await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id }), 200);
+        Guid slotId; await using (var db = Db()) slotId = await db.LfgCards.Where(x => x.Id == card).Select(x => x.Booking.CourtSlotId).FirstAsync();
+        await Move(slotId, -3, -2);
+        await Svc<SEP490_SPORTNEXUS_BE.Services.IServices.ILfgSettlementService>().ReleaseDueAsync(Now);
+        Assert.Equal(new[] { 900_000m, 100_000m }, await WalletOf(h.Id));
+        Assert.Equal(100_000m, await BookingShare(card, cap.Id));
     }
 
     [Fact, UT("ClaimSlotAsync", 'A', "Kèo đội", "Người chơi lẻ nhận suất (không có ChallengerTeamId)", "400", "Đây là kèo đội: đội trưởng nhận kèo thay cả đội bằng challengerTeamId.")]
@@ -154,60 +172,21 @@ public class LfgTeamTests(DbFixture fx) : LfgBase(fx)
         Is(await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id }), 400, "không phải kèo đội");
     }
 
-    // ---------- Đội nhận kèo: đội trưởng trả 100% phần của đội (paymentMode CAPTAIN) ----------
-
-    [Fact, UT("ClaimSlotAsync", 'N', "Kèo đội 2v2; đội thách đấu: đội trưởng ví 500.000đ, thành viên ví 0đ", "ChallengerTeamId, PaymentMode = CAPTAIN", "200; giữ 100.000đ của đội trưởng, thành viên được trả hộ, phe chủ kèo vẫn giữ từng người", "Đội ... đã nhận kèo")]
-    public async Task ClaimTeam_captainPays()
-    {
-        var (h, mate, _, card) = await TeamCard(); var (cap, m, ch) = await Challenger(memberBalance: 0);
-        var r = await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id, PaymentMode = "captain" }); Is(r, 200, "đã nhận kèo");
-        Assert.Equal(new[] { 400_000m, 100_000m }, await WalletOf(cap.Id));
-        Assert.Equal(new[] { 0m, 0m }, await WalletOf(m.Id));
-        Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(mate.Id));
-        Assert.Equal(800_000m, (await WalletOf(h.Id))[0]);
-
-        await using var db = Db();
-        var c = (await db.LfgCards.FindAsync(card))!;
-        Assert.Equal(LfgCardStatus.FILLED, c.Status); Assert.Equal(ch.Id, c.ChallengerTeamId);
-        var ps = await db.LfgParticipants.Where(p => p.LfgCardId == card && !p.IsDeleted).ToListAsync();
-        Assert.Equal(3, ps.Count); Assert.All(ps, p => Assert.Equal(LfgParticipantStatus.ACCEPTED, p.Status));
-        var capRow = ps.Single(p => p.UserId == cap.Id); var mRow = ps.Single(p => p.UserId == m.Id);
-        Assert.Equal(100_000m, capRow.AmountPaid); Assert.Null(capRow.PaidById);
-        Assert.Equal(0m, mRow.AmountPaid); Assert.Equal(cap.Id, mRow.PaidById); Assert.NotNull(mRow.QrCode);
-        Assert.Equal(50_000m, ps.Single(p => p.UserId == mate.Id).AmountPaid);
-    }
-
-    [Fact, UT("ClaimSlotAsync", 'A', "Kèo đội 2v2; đội trưởng đội thách đấu chỉ có 60.000đ (cần 100.000đ)", "ChallengerTeamId, PaymentMode = CAPTAIN", "400; không giữ tiền của ai, kèo vẫn mở", "Chưa giữ tiền của ai vì ... (cần 100.000đ) không đủ số dư")]
+    [Fact, UT("ClaimSlotAsync", 'A', "Kèo đội 2v2; đội trưởng đội thách đấu chỉ có 60.000đ (cần 100.000đ)", "ChallengerTeamId", "400; không giữ tiền, kèo vẫn mở", "Chưa giữ tiền vì đội trưởng ... không đủ số dư trong ví (cần 100.000đ ...)")]
     public async Task ClaimTeam_captainLacking()
     {
         var (_, mate, _, card) = await TeamCard(); var cap = await User(balance: 60_000); var m = await User(balance: 500_000); var ch = await Team(cap, m);
-        Is(await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id, PaymentMode = "CAPTAIN" }), 400, "Chưa giữ tiền của ai");
-        Assert.Equal(new[] { 60_000m, 0m }, await WalletOf(cap.Id)); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(mate.Id));
+        Is(await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id }), 400, "Chưa giữ tiền");
+        Assert.Equal(new[] { 60_000m, 0m }, await WalletOf(cap.Id)); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(m.Id)); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(mate.Id));
         Assert.Equal(LfgCardStatus.PENDING, await CardStatus(card));
         await using var db = Db(); Assert.False(await db.LfgParticipants.AnyAsync(p => p.LfgCardId == card && !p.IsDeleted));
     }
 
-    [Fact, UT("ClaimSlotAsync", 'N', "Kèo đội 2v2", "ChallengerTeamId, PaymentMode = MEMBERS", "200; giữ 50.000đ của từng thành viên đội nhận")]
-    public async Task ClaimTeam_membersExplicit()
-    {
-        var (_, _, _, card) = await TeamCard(); var (cap, m, ch) = await Challenger();
-        Is(await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id, PaymentMode = "MEMBERS" }), 200);
-        foreach (var u in new[] { cap, m }) Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(u.Id));
-    }
-
-    [Fact, UT("ClaimSlotAsync", 'A', "Kèo đội", "PaymentMode = SPLIT", "400; không giữ tiền", "paymentMode chỉ nhận: MEMBERS ... hoặc CAPTAIN ...")]
-    public async Task ClaimTeam_badPaymentMode()
-    {
-        var (_, _, _, card) = await TeamCard(); var (cap, _, ch) = await Challenger();
-        Is(await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id, PaymentMode = "SPLIT" }), 400, "paymentMode");
-        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(cap.Id));
-    }
-
-    [Fact, UT("LeaveAsync", 'N', "Kèo đội nhận theo CAPTAIN; thành viên được trả hộ rời kèo", "", "200; hoàn 50.000đ về đội trưởng")]
-    public async Task ClaimTeam_captainPays_memberLeaves()
+    [Fact, UT("LeaveAsync", 'N', "Kèo đội đã có đội nhận; thành viên đội nhận (được đội trưởng trả hộ) rời kèo", "", "200; hoàn 50.000đ về đội trưởng")]
+    public async Task ClaimTeam_memberLeaves()
     {
         var (_, _, _, card) = await TeamCard(); var (cap, m, ch) = await Challenger(memberBalance: 0);
-        Is(await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id, PaymentMode = "CAPTAIN" }), 200);
+        Is(await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id }), 200);
         Is(await Lfg.LeaveAsync(m.Id, card, "Bận việc đột xuất"), 200);
         Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(cap.Id));
         Assert.Equal(new[] { 0m, 0m }, await WalletOf(m.Id));
