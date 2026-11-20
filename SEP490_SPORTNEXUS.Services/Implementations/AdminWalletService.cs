@@ -22,8 +22,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private const decimal MaxAdjust = 100_000_000m;
 
         /// <summary>
-        /// Wallet:AllowAdminCredit (mặc định false): cho Admin CỘNG tiền vào ví. Chỉ bật trên môi trường test để nạp tiền thử;
-        /// production tắt vì tiền cộng tay không có nguồn thật (hoàn tiền thật đi qua hủy đơn / xử khiếu nại). Trừ tiền luôn được phép.
+        /// Wallet:AllowAdminCredit: cho Admin CỘNG tiền (tiền ảo để test) vào ví. Đang bật trong appsettings.json cho cả server deploy;
+        /// khi lên hệ thống thật thì tắt (env Wallet__AllowAdminCredit=false) vì tiền cộng tay không có nguồn thật. Trừ tiền luôn được phép.
         /// </summary>
         private bool AllowAdminCredit => string.Equals(_configuration["Wallet:AllowAdminCredit"], "true", StringComparison.OrdinalIgnoreCase);
 
