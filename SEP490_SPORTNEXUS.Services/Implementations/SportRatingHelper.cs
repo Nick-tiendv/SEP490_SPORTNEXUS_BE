@@ -178,21 +178,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static async Task<Side?> SideAsync(ApplicationDbContext context, Guid participantId, Guid sportId)
         {
             var p = await context.TournamentParticipants.AsNoTracking().Where(x => x.Id == participantId)
-                .Select(x => new { x.UserId, x.TeamId }).FirstOrDefaultAsync();
+                .Select(x => new { x.UserId, x.TeamId, x.TournamentId }).FirstOrDefaultAsync();
             if (p == null) return null;
 
             if (p.TeamId.HasValue)
             {
                 var userIds = await context.TeamMembers.AsNoTracking().Where(m => m.TeamId == p.TeamId.Value && !m.IsDeleted).Select(m => m.AccountId).ToListAsync();
+                // Elo cá nhân chỉ đổi cho thành viên thật sự ra sân: đã check-in vé của mình ở bảng đấu này
+                var checkedIn = (await context.TournamentParticipants.AsNoTracking()
+                    .Where(x => x.TournamentId == p.TournamentId && x.TeamId == p.TeamId && !x.IsDeleted && x.IsCheckedIn && x.UserId != null)
+                    .Select(x => x.UserId!.Value).ToListAsync()).ToHashSet();
                 var members = new List<SportRating>();
-                foreach (var id in userIds) members.Add(await GetOrCreatePersonalAsync(context, id, sportId));
+                foreach (var id in userIds.Where(checkedIn.Contains)) members.Add(await GetOrCreatePersonalAsync(context, id, sportId));
                 var team = await FindAsync(context, EloRules.OwnerTeam, p.TeamId.Value, sportId, EloRules.Team);
                 if (team == null)
                 {
                     team = new SportRating
                     {
                         Id = Guid.NewGuid(), OwnerType = EloRules.OwnerTeam, OwnerId = p.TeamId.Value, SportCategoryId = sportId, RatingType = EloRules.Team,
-                        Rating = members.Count == 0 ? EloRules.MinRating : (int)Math.Round(members.Average(m => m.Rating))
+                        Rating = await MembersAverageAsync(context, p.TeamId.Value, sportId)
                     };
                     context.SportRatings.Add(team);
                 }

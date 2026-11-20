@@ -31,8 +31,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<List<TournamentInvitationResponse>?>> GetMyInvitationsAsync(Guid userId, string? status);
         Task<ApiResponse<object?>> RespondInvitationAsync(Guid userId, Guid invitationId, bool accept);
         Task<ApiResponse<object?>> CancelInvitationAsync(Guid organizerId, Guid invitationId);
-        Task<ApiResponse<object?>> RemoveParticipantAsync(Guid ownerId, Guid tournamentId, Guid participantId, bool isAdmin = false);
+        Task<ApiResponse<object?>> RemoveParticipantAsync(Guid ownerId, Guid tournamentId, Guid participantId, string? reason, bool isAdmin = false);
         Task<ApiResponse<object?>> CheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request, bool isAdmin = false);
+
+        /// <summary>Chủ sân đồng ý (→ PENDING_ADMIN) / từ chối (→ REJECTED, bắt buộc lý do) giải người ngoài tổ chức tại cơ sở</summary>
+        Task<ApiResponse<object?>> OwnerReviewAsync(Guid ownerId, Guid tournamentId, bool approve, string? note);
+        /// <summary>Trận người đăng nhập được nhập tỉ số với tư cách trọng tài / người nhập điểm</summary>
+        Task<ApiResponse<object?>> GetMyStaffMatchesAsync(Guid userId);
+        Task<ApiResponse<object?>> GetMatchComplaintsAsync(Guid actorId, Guid tournamentId, string? status, bool isAdmin = false);
+        Task<ApiResponse<object?>> ResolveMatchComplaintAsync(Guid actorId, Guid complaintId, ResolveMatchComplaintRequest request, bool isAdmin = false);
 
         // General & Player Flow
         Task<ApiResponse<object?>> GetTournamentsAsync(Guid? facilityId = null, Guid? categoryId = null, string? status = null);

@@ -62,6 +62,40 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             }
         }
 
+        private static readonly HashSet<string> DocumentTypes = new(StringComparer.OrdinalIgnoreCase) { "application/pdf", "image/jpeg", "image/png" };
+
+        /// <summary>
+        /// Tải 1 file tài liệu (multipart/form-data, field "file"; PDF / JPG / PNG, tối đa 5MB), vd file điều lệ / danh sách nhân sự giải.
+        /// Trả về url để gửi vào rulesFileUrl khi tạo / sửa giải
+        /// </summary>
+        [HttpPost("documents")]
+        [Consumes("multipart/form-data")]
+        [RequestSizeLimit(6 * 1024 * 1024)]
+        public async Task<IActionResult> UploadDocument(IFormFile file)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            if (file == null || file.Length <= 0) return Bad("Vui lòng chọn file để tải lên.");
+            if (file.Length > MaxImageBytes) return Bad("File không được vượt quá 5MB.");
+            var ext = System.IO.Path.GetExtension(file.FileName ?? "").ToLowerInvariant();
+            if (!DocumentTypes.Contains(file.ContentType ?? "") || ext is not (".pdf" or ".jpg" or ".jpeg" or ".png"))
+                return Bad("Chỉ hỗ trợ file PDF, JPG hoặc PNG.");
+
+            try
+            {
+                await using var stream = file.OpenReadStream();
+                var folder = $"sportnexus/tournament-docs/{userId}";
+                var url = ext == ".pdf"
+                    ? await _storage.UploadDocumentAsync(stream, file.FileName!, folder)
+                    : await _storage.UploadImageAsync(stream, file.FileName!, folder, squareCrop: false);
+                return StatusCode(201, new ApiResponse<UploadImageResponse?> { StatusCode = 201, Message = "Tải file lên thành công.", Data = new UploadImageResponse { Url = url } });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Upload document failed for user {UserId}", userId);
+                return StatusCode(500, new ApiResponse<UploadImageResponse?> { StatusCode = 500, Message = "Tải file lên thất bại, vui lòng thử lại sau.", Data = null });
+            }
+        }
+
         private BadRequestObjectResult Bad(string message) =>
             BadRequest(new ApiResponse<UploadImageResponse?> { StatusCode = 400, Message = message, Data = null });
     }

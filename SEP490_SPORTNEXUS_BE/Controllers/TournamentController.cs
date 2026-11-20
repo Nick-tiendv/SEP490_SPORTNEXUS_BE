@@ -197,17 +197,19 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Ban tổ chức / Chủ sân xóa VĐV hoặc Đội khỏi danh sách bảng đấu (khi giải còn OPEN)
+        /// Ban tổ chức / Chủ sân xóa VĐV hoặc Đội khỏi danh sách bảng đấu (khi giải còn OPEN).
+        /// Bắt buộc lý do (body { reason } hoặc ?reason=); hoàn 100% lệ phí về đúng ví đã trả và báo người bị xóa
         /// </summary>
         [HttpDelete("{id:guid}/participants/{participantId:guid}")]
         [Authorize(Roles = "Owner,Player")]
-        public async Task<IActionResult> RemoveParticipant(Guid id, Guid participantId)
+        public async Task<IActionResult> RemoveParticipant(Guid id, Guid participantId,
+            [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] ReasonRequest? body, [FromQuery] string? reason)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId))
                 return Unauthorized();
 
-            var res = await _service.RemoveParticipantAsync(ownerId, id, participantId, User.IsInRole("Admin"));
+            var res = await _service.RemoveParticipantAsync(ownerId, id, participantId, body?.Reason ?? reason, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 
@@ -449,6 +451,42 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Trận tôi được nhập tỉ số với tư cách trọng tài / người nhập điểm (nhân sự có tài khoản của giải chưa kết thúc).
+        /// Dùng làm lối tắt vào trang nhập điểm; isAssignedOfficial = được phân công trọng tài đúng trận đó
+        /// </summary>
+        [HttpGet("my-staff-matches")]
+        [Authorize]
+        public async Task<IActionResult> GetMyStaffMatches()
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.GetMyStaffMatchesAsync(userId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Ban tổ chức / Admin xem khiếu nại kết quả trận của giải. status: OPEN (mặc định, đang mở) | ALL</summary>
+        [HttpGet("{id:guid}/match-complaints")]
+        [Authorize(Roles = "Owner,Player,Admin")]
+        public async Task<IActionResult> GetMatchComplaints(Guid id, [FromQuery] string? status)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.GetMatchComplaintsAsync(userId, id, status, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Ban tổ chức / Admin đóng khiếu nại kết quả trận. action: KEEP_SCORE (giữ tỉ số) | UPDATE_SCORE (sửa theo score, như PUT /matches/{id}/score).
+        /// Đóng xong, Elo được tính khi hết hạn khiếu nại (mặc định 15 phút) và không còn khiếu nại đang mở
+        /// </summary>
+        [HttpPost("/api/v1/match-complaints/{complaintId:guid}/resolve")]
+        [Authorize(Roles = "Owner,Player,Admin")]
+        public async Task<IActionResult> ResolveMatchComplaint(Guid complaintId, [FromBody] ResolveMatchComplaintRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.ResolveMatchComplaintAsync(userId, complaintId, request, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Bảng xếp hạng vòng bảng / vòng tròn (điểm, thắng, thua, hiệu số, ghi được)</summary>
         [HttpGet("{id:guid}/standings")]
         public async Task<IActionResult> GetStandings(Guid id)
@@ -465,6 +503,37 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         #endregion
+    }
+
+    /// <summary>
+    /// Chủ sân duyệt yêu cầu tổ chức giải của người ngoài tại cơ sở mình (cấp 1, trước Admin).
+    /// Danh sách: GET /api/v1/tournaments/my-tournaments?scope=facility; chi tiết đầy đủ: GET /api/v1/tournaments/{id}
+    /// </summary>
+    [Route("api/v1/owner/tournaments")]
+    [ApiController]
+    [Authorize(Roles = "Owner")]
+    public class OwnerTournamentController : ControllerBase
+    {
+        private readonly ITournamentService _service;
+        public OwnerTournamentController(ITournamentService service) { _service = service; }
+
+        /// <summary>Đồng ý cho tổ chức giải: giải chuyển PENDING_ADMIN, báo Admin và Ban tổ chức</summary>
+        [HttpPatch("{id:guid}/approve")]
+        public async Task<IActionResult> Approve(Guid id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] OwnerTournamentReviewRequest? request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.OwnerReviewAsync(userId, id, true, request?.Note);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Từ chối (bắt buộc note = lý do): giải chuyển REJECTED, báo Ban tổ chức</summary>
+        [HttpPatch("{id:guid}/reject")]
+        public async Task<IActionResult> Reject(Guid id, [FromBody] OwnerTournamentReviewRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.OwnerReviewAsync(userId, id, false, request?.Note);
+            return StatusCode(res.StatusCode, res);
+        }
     }
 
     [Route("api/v1/matches")]

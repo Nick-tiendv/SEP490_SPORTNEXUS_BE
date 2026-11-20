@@ -100,8 +100,80 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? ImageUrl { get; set; }
         /// <summary>Điều lệ riêng của giải (luật chung của môn ở sportRulesDescription)</summary>
         public string? Rules { get; set; }
+        /// <summary>File điều lệ / nhân sự (PDF / ảnh)</summary>
+        public string? RulesFileUrl { get; set; }
+        /// <summary>Thể thức chốt lúc tạo (null = BTC chọn khi sinh sơ đồ)</summary>
+        public string? DefaultBracketFormat { get; set; }
+        public Guid OrganizerId { get; set; }
+        public string? OrganizerName { get; set; }
+        /// <summary>APPROVED | PENDING_OWNER | PENDING_ADMIN | REJECTED</summary>
+        public string ApprovalStatus { get; set; } = null!;
+        public string? ApprovalNote { get; set; }
+        /// <summary>Chủ sân đã đồng ý cho tổ chức (null = chưa)</summary>
+        public DateTimeOffset? OwnerApprovedAt { get; set; }
+        public string? OwnerNote { get; set; }
+        /// <summary>Lịch sân Ban tổ chức yêu cầu (giải tổng)</summary>
+        public List<RequestedScheduleResponse> RequestedSchedule { get; set; } = new();
+        /// <summary>Giải thưởng chỉ để hiển thị, Ban tổ chức tự trao ngoài hệ thống</summary>
+        public string PrizeNotice { get; set; } = "Giải thưởng do Ban tổ chức tự trao, SportNexus không giữ quỹ thưởng.";
         public List<TournamentPrizeResponse> Prizes { get; set; } = new();
         public List<TournamentChildResponse> Children { get; set; } = new();
+    }
+
+    public class RequestedScheduleResponse
+    {
+        /// <summary>yyyy-MM-dd (giờ Việt Nam)</summary>
+        public string Date { get; set; } = null!;
+        /// <summary>MORNING | AFTERNOON | EVENING | FULL_DAY</summary>
+        public string Session { get; set; } = null!;
+        /// <summary>Khung giờ của buổi, vd 06:00 - 12:00</summary>
+        public string? StartTime { get; set; }
+        public string? EndTime { get; set; }
+        public int CourtCount { get; set; }
+    }
+
+    /// <summary>Trận đấu mà người đăng nhập là nhân sự (trọng tài / người nhập điểm) và được nhập tỉ số</summary>
+    public class StaffMatchResponse
+    {
+        public Guid MatchId { get; set; }
+        public Guid TournamentId { get; set; }
+        public string TournamentName { get; set; } = null!;
+        public Guid RootTournamentId { get; set; }
+        public string? RootTournamentName { get; set; }
+        /// <summary>REFEREE | SCORER</summary>
+        public string StaffRole { get; set; } = null!;
+        /// <summary>Được phân công làm trọng tài của chính trận này</summary>
+        public bool IsAssignedOfficial { get; set; }
+        public string RoundName { get; set; } = null!;
+        public string Status { get; set; } = null!;
+        public string? Participant1Name { get; set; }
+        public string? Participant2Name { get; set; }
+        public DateTimeOffset? StartTime { get; set; }
+        public DateTimeOffset? EndTime { get; set; }
+        public string? CourtName { get; set; }
+        public string? FacilityName { get; set; }
+    }
+
+    /// <summary>Khiếu nại kết quả trận cho Ban tổ chức / Admin xử lý</summary>
+    public class MatchComplaintResponse
+    {
+        public Guid Id { get; set; }
+        public Guid MatchId { get; set; }
+        public Guid TournamentId { get; set; }
+        public string? TournamentName { get; set; }
+        public string? RoundName { get; set; }
+        public string? Participant1Name { get; set; }
+        public string? Participant2Name { get; set; }
+        public string? WinnerName { get; set; }
+        public Guid ReporterId { get; set; }
+        public string? ReporterName { get; set; }
+        public string Reason { get; set; } = null!;
+        public string Description { get; set; } = null!;
+        public List<string> EvidenceImageUrls { get; set; } = new();
+        public string Status { get; set; } = null!;
+        public string? ResolutionNote { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+        public DateTimeOffset? ResolvedAt { get; set; }
     }
 
     public class TournamentParticipantResponse

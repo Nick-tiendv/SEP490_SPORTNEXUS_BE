@@ -38,6 +38,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return result.SecureUrl.ToString();
         }
 
+        public async Task<string> UploadDocumentAsync(Stream stream, string fileName, string folder)
+        {
+            // Tài liệu (PDF) tải lên dạng raw: giữ nguyên file, không biến đổi như ảnh
+            byte[] bytes;
+            using (var buffer = new MemoryStream()) { await stream.CopyToAsync(buffer); bytes = buffer.ToArray(); }
+            RawUploadParams Params() => new() { File = new FileDescription(fileName, new MemoryStream(bytes)), Folder = folder, UseFilename = true, UniqueFilename = true };
+
+            var algorithm = ConfiguredAlgorithm();
+            var result = await Client(algorithm).UploadAsync(Params(), "raw");
+            if (result.Error != null && IsInvalidSignature(result.Error.Message) && algorithm == SignatureAlgorithm.SHA1)
+                result = await Client(SignatureAlgorithm.SHA256).UploadAsync(Params(), "raw");
+            if (result.Error != null)
+                throw new InvalidOperationException("Upload tài liệu thất bại: " + result.Error.Message);
+            return result.SecureUrl.ToString();
+        }
+
         /// <summary>
         /// Upload và kiểm tra lỗi. Cloudinary báo "Invalid Signature" khi khóa đúng nhưng tài khoản chỉ nhận chữ ký SHA-256
         /// (SDK mặc định SHA-1): tự thử lại 1 lần bằng SHA-256 và ghi log để cấu hình Cloudinary:SignatureAlgorithm = SHA256.
