@@ -655,8 +655,11 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("CreateTournamentAsync", 'A', "", "ImageUrl = \"abc\" (không phải link)", "400", "Ảnh giải đấu phải là link http/https (tối đa 1000 ký tự).")]
     public async Task CreateTournamentAsync_16() { var o = await Owner(); var f = await Facility(o); var s = await Sport(); var r = Req(f.Id, s.Id); r.ImageUrl = "abc"; Is(await S.CreateTournamentAsync(o.Id, r), 400, "http"); }
 
-    [Fact, UT("CreateTournamentAsync", 'B', "", "EndDate = StartDate + 367 ngày", "400", "Giải đấu kéo dài tối đa 1 năm.")]
-    public async Task CreateTournamentAsync_17() { var o = await Owner(); var f = await Facility(o); var s = await Sport(); var r = Req(f.Id, s.Id); r.EndDate = r.StartDate!.Value.AddDays(367); Is(await S.CreateTournamentAsync(o.Id, r), 400, "1 năm"); }
+    [Fact, UT("CreateTournamentAsync", 'B', "", "EndDate = StartDate + 31 ngày", "400", "Giải đấu kéo dài tối đa 1 tháng (30 ngày) kể từ ngày bắt đầu.")]
+    public async Task CreateTournamentAsync_17() { var o = await Owner(); var f = await Facility(o); var s = await Sport(); var r = Req(f.Id, s.Id); r.EndDate = r.StartDate!.Value.AddDays(31); Is(await S.CreateTournamentAsync(o.Id, r), 400, "1 tháng"); }
+
+    [Fact, UT("CreateTournamentAsync", 'B', "", "EndDate = StartDate + 30 ngày", "201", "Tạo Giải đấu thành công.")]
+    public async Task CreateTournamentAsync_17b() { var o = await Owner(); var f = await Facility(o); var s = await Sport(); var r = Req(f.Id, s.Id); r.EndDate = r.StartDate!.Value.AddDays(30); Is(await S.CreateTournamentAsync(o.Id, r), 201); }
 
     // ---------------- UpdateTournamentInfoAsync
     [Fact, UT("UpdateTournamentInfoAsync", 'N', "Giải đang mở đăng ký", "Name mới, Rules", "200 + chi tiết giải đã sửa", "Success")]
@@ -1269,6 +1272,19 @@ public class TournamentCourtServiceTests(DbFixture fx) : TeamBase(fx)
         await using var db = Db(); Assert.Equal(CourtSlotStatus.Reserved, (await db.CourtSlots.FindAsync(sl.Id))!.Status);
     }
 
+    [Fact, UT("CreateBookingAsync (sau BlockAsync)", 'A', "Ca trống vừa được chủ sân giữ cho giải (Reserved)", "Khách đặt đúng ca đó", "400; ca vẫn Reserved và gắn với giải, không tạo đơn", "Ca sân (...) đã có người đặt hoặc đang bảo trì")]
+    public async Task BlockAsync_thenBooking()
+    {
+        var (o, p, court, sl) = await Setup();
+        Is(await S.BlockAsync(o.Id, p, new() { CourtIds = new() { court.Id }, DateFrom = VnDate(sl) }), 200);
+        var guest = await User(balance: 500_000);
+        Is(await Svc<IBookingService>().CreateBookingAsync(guest.Id, new() { CourtSlotId = sl.Id }), 400, "đã có người đặt");
+        await using var db = Db(); var slot = (await db.CourtSlots.FindAsync(sl.Id))!;
+        Assert.Equal(CourtSlotStatus.Reserved, slot.Status); Assert.Equal(p, slot.TournamentId);
+        Assert.False(await db.Bookings.AnyAsync(b => b.CourtSlotId == sl.Id));
+        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(guest.Id));
+    }
+
     [Fact, UT("BlockAsync", 'A', "", "CourtIds rỗng", "400", "Vui lòng chọn ít nhất 1 sân con")]
     public async Task BlockAsync_02() { var (o, p, _, sl) = await Setup(); Is(await S.BlockAsync(o.Id, p, new() { CourtIds = new(), DateFrom = VnDate(sl) }), 400, "ít nhất 1 sân"); }
 
@@ -1293,11 +1309,15 @@ public class TournamentCourtServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("BlockAsync", 'A', "Giải đã hủy", "Giữ sân", "400", "Giải đấu đã kết thúc, không thể giữ sân")]
     public async Task BlockAsync_09() { var (o, p, court, sl) = await Setup(); await Tours.CancelTournamentAsync(o.Id, p, "x"); Is(await S.BlockAsync(o.Id, p, new() { CourtIds = new() { court.Id }, DateFrom = VnDate(sl) }), 400); }
 
-    [Fact, UT("BlockAsync", 'B', "Ca sân đã có khách đặt", "Giữ ngày đó", "200; ca đó nằm trong danh sách conflicts", "... 1 ca không giữ được (đã có khách đặt / giải khác giữ) ...")]
+    [Fact, UT("BlockAsync", 'B', "Ngày có 1 ca khách đã đặt và 1 ca trống", "Giữ ngày đó", "409; ca đã đặt nằm trong conflicts, không giữ ca nào (ca trống vẫn Available)", "1 ca trong khung giờ đã có khách đặt / giải khác giữ, chưa giữ ca nào ...")]
     public async Task BlockAsync_10()
     {
         var (o, f, s, p, _) = await Tour(); var court = await Court(f, s); var sl = await Slot(court, Hour(48), status: CourtSlotStatus.Booked);
-        var r = await S.BlockAsync(o.Id, p, new() { CourtIds = new() { court.Id }, DateFrom = VnDate(sl) }); Is(r, 200); Assert.Single(r.Data!.Conflicts);
+        var free = await Slot(court, Hour(49));
+        var r = await S.BlockAsync(o.Id, p, new() { CourtIds = new() { court.Id }, DateFrom = VnDate(sl) }); Is(r, 409, "chưa giữ ca nào"); Assert.Single(r.Data!.Conflicts);
+        await using var db = Db();
+        Assert.Equal(CourtSlotStatus.Booked, (await db.CourtSlots.FindAsync(sl.Id))!.Status);
+        Assert.Equal(CourtSlotStatus.Available, (await db.CourtSlots.FindAsync(free.Id))!.Status);
     }
 
     [Fact, UT("BlockAsync", 'A', "", "tournamentId không tồn tại", "404", "Giải đấu không tồn tại")]
@@ -1453,7 +1473,22 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
         Assert.True(r2!.Rating > 1000); Assert.True(r1!.Rating < 1000); Assert.Equal(1, r1.RatedMatches); Assert.Equal(2000, r1.Rating + r2.Rating);
     }
 
-    [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'N', "Chung kết 2 đội 2 người, mọi người Elo cá nhân 1000", "Đội 1 thắng", "Elo đội thắng 1040 (đủ K); Elo cá nhân 2 thành viên đội thắng 1020 (nửa K)")]
+    [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'N', "Chung kết 2 đội 2 người, mọi người Elo cá nhân 1000; không ai check-in (BTC không điểm danh QR)", "Đội 1 thắng", "Fallback: Elo cá nhân cả 2 thành viên đội thắng 1020, đội thua 980 (nửa K)")]
+    public async Task ApplyMatch_noCheckInFallback()
+    {
+        var (o, _, s, _, child) = await Tour(TournamentCategoryType.PREMADE_TEAMS, max: 2);
+        var m1 = await User(); var (c1, t1) = await Team(m1); var m2 = await User(); var (c2, t2) = await Team(m2);
+        Is(await Tours.RegisterTournamentAsync(c1.Id, child, t1), 200); Is(await Tours.RegisterTournamentAsync(c2.Id, child, t2), 200);
+        Is(await Tours.GenerateBracketAsync(child, o.Id), 200);
+        Guid m; Guid winnerTeam; await using (var db = Db()) { var mt = await db.BracketMatches.Include(x => x.Participant1).FirstAsync(x => x.TournamentId == child); m = mt.Id; winnerTeam = mt.Participant1!.TeamId!.Value; }
+        var (winCap, winMember, loseCap, loseMember) = winnerTeam == t1 ? (c1, m1, c2, m2) : (c2, m2, c1, m1);
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 0 }), 200);
+        await ApplyRatings();
+        foreach (var u in new[] { winCap, winMember }) Assert.Equal(1020, (await RatingOf(u.Id, s.Id, EloRules.Personal))!.Rating);
+        foreach (var u in new[] { loseCap, loseMember }) Assert.Equal(980, (await RatingOf(u.Id, s.Id, EloRules.Personal))!.Rating);
+    }
+
+    [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'N', "Chung kết 2 đội 2 người, mọi người Elo cá nhân 1000; đội thắng chỉ đội trưởng check-in, đội thua không ai check-in", "Đội 1 thắng", "Elo đội 1040 / 960; đội thắng: chỉ đội trưởng 1020, thành viên giữ 1000; đội thua (0 check-in → fallback cả đội) 980")]
     public async Task ApplyMatch_03()
     {
         var (o, _, s, _, child) = await Tour(TournamentCategoryType.PREMADE_TEAMS, max: 2);
@@ -1461,12 +1496,16 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
         Is(await Tours.RegisterTournamentAsync(c1.Id, child, t1), 200); Is(await Tours.RegisterTournamentAsync(c2.Id, child, t2), 200);
         Is(await Tours.GenerateBracketAsync(child, o.Id), 200);
         Guid m; Guid winnerTeam; await using (var db = Db()) { var mt = await db.BracketMatches.Include(x => x.Participant1).FirstAsync(x => x.TournamentId == child); m = mt.Id; winnerTeam = mt.Participant1!.TeamId!.Value; }
+        var (winCap, winMember, loseTeam, loseCap, loseMember) = winnerTeam == t1 ? (c1, m1, t2, c2, m2) : (c2, m2, t1, c1, m1);
+        Is(await Tours.CheckInParticipantAsync(o.Id, child, new() { ParticipantId = await Pid(child, winCap.Id) }), 200);
         Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 0 }), 200);
         await ApplyRatings();
-        var (winCap, winMember) = winnerTeam == t1 ? (c1, m1) : (c2, m2);
         Assert.Equal(1040, (await RatingOf(winnerTeam, s.Id, EloRules.Team))!.Rating);
+        Assert.Equal(960, (await RatingOf(loseTeam, s.Id, EloRules.Team))!.Rating);
         Assert.Equal(1020, (await RatingOf(winCap.Id, s.Id, EloRules.Personal))!.Rating);
-        Assert.Equal(1020, (await RatingOf(winMember.Id, s.Id, EloRules.Personal))!.Rating);
+        Assert.Equal(1000, (await RatingOf(winMember.Id, s.Id, EloRules.Personal))!.Rating);
+        Assert.Equal(980, (await RatingOf(loseCap.Id, s.Id, EloRules.Personal))!.Rating);
+        Assert.Equal(980, (await RatingOf(loseMember.Id, s.Id, EloRules.Personal))!.Rating);
     }
 
     [Fact, UT("GetMyRatingsAsync", 'N', "Người chơi đã thắng 1 chung kết", "userId", "200 + dòng PERSONAL của môn đó, 1040 = hạng Đồng, Elo tạm tính", "Success")]
