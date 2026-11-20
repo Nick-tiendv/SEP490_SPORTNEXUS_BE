@@ -46,9 +46,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!string.IsNullOrWhiteSpace(approvalStatus))
             {
                 var ap = approvalStatus.Trim().ToUpperInvariant();
-                if (ap is not (TournamentApprovalStatuses.Approved or TournamentApprovalStatuses.Pending or TournamentApprovalStatuses.Rejected))
-                    return Fail<PagedResponse<AdminTournamentItemResponse>?>(400, "approvalStatus chỉ nhận: APPROVED, PENDING, REJECTED");
-                query = query.Where(t => t.ApprovalStatus == ap);
+                if (ap is not (TournamentApprovalStatuses.Approved or TournamentApprovalStatuses.PendingOwner or TournamentApprovalStatuses.PendingAdmin
+                    or TournamentApprovalStatuses.Rejected or "PENDING"))
+                    return Fail<PagedResponse<AdminTournamentItemResponse>?>(400, "approvalStatus chỉ nhận: APPROVED, PENDING (chờ chủ sân hoặc Admin), PENDING_OWNER, PENDING_ADMIN, REJECTED");
+                // PENDING: mọi giải đang chờ duyệt (chờ chủ sân hoặc chờ Admin)
+                query = ap == "PENDING"
+                    ? query.Where(t => t.ApprovalStatus == TournamentApprovalStatuses.PendingOwner || t.ApprovalStatus == TournamentApprovalStatuses.PendingAdmin)
+                    : query.Where(t => t.ApprovalStatus == ap);
             }
 
             var total = await query.CountAsync();
@@ -70,6 +74,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     OrganizerName = t.Organizer.FullName,
                     ApprovalStatus = t.ApprovalStatus,
                     ApprovalNote = t.ApprovalNote,
+                    OwnerApprovedAt = t.OwnerApprovedAt,
+                    OwnerNote = t.OwnerNote,
+                    StartDate = t.StartDate,
+                    EndDate = t.EndDate,
                     CategoryId = t.CategoryId,
                     CategoryName = _context.SportCategories.Where(c => c.Id == t.CategoryId).Select(c => c.Name).FirstOrDefault(),
                     SubTournamentCount = _context.Tournaments.Count(c => c.ParentTournamentId == t.Id && !c.IsDeleted),
@@ -162,14 +170,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>
         /// Duyệt / từ chối yêu cầu tổ chức giải của người chơi (giải tổng + mọi bảng con).
-        /// Duyệt: giải hiện công khai và nhận đăng ký. Từ chối: bắt buộc lý do, giải không mở đăng ký
+        /// Duyệt (public): chỉ khi chủ sân đã đồng ý (PENDING_ADMIN); giải hiện công khai và nhận đăng ký.
+        /// Từ chối: giải đang chờ duyệt bất kỳ cấp nào, bắt buộc lý do, giải không mở đăng ký
         /// </summary>
         public async Task<ApiResponse<AdminTournamentItemResponse?>> ReviewRequestAsync(Guid adminId, Guid tournamentId, bool approve, string? reason)
         {
             var tour = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
             if (tour == null) return Fail<AdminTournamentItemResponse?>(404, "Giải đấu không tồn tại");
             if (tour.ParentTournamentId != null) return Fail<AdminTournamentItemResponse?>(400, "Chỉ duyệt được giải tổng (giải mẹ); các bảng con được duyệt theo");
-            if (tour.ApprovalStatus != TournamentApprovalStatuses.Pending) return Fail<AdminTournamentItemResponse?>(400, "Giải đấu không ở trạng thái chờ duyệt");
+            if (approve && tour.ApprovalStatus == TournamentApprovalStatuses.PendingOwner)
+                return Fail<AdminTournamentItemResponse?>(400, "Chủ sân chưa đồng ý cho tổ chức giải tại cơ sở, chưa thể duyệt công khai");
+            if (approve ? tour.ApprovalStatus != TournamentApprovalStatuses.PendingAdmin : !TournamentApprovalStatuses.IsPending(tour.ApprovalStatus))
+                return Fail<AdminTournamentItemResponse?>(400, "Giải đấu không ở trạng thái chờ duyệt");
             reason = reason?.Trim();
             if (!approve && string.IsNullOrEmpty(reason)) return Fail<AdminTournamentItemResponse?>(400, "Vui lòng nhập lý do từ chối");
             if (reason?.Length > 500) return Fail<AdminTournamentItemResponse?>(400, "Lý do tối đa 500 ký tự");

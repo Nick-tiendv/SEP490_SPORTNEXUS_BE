@@ -61,7 +61,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Duyệt yêu cầu tổ chức giải của người chơi</summary>
+        /// <summary>Duyệt công khai yêu cầu tổ chức giải của người chơi: chỉ khi chủ sân đã đồng ý (PENDING_ADMIN)</summary>
         [HttpPatch("{id:guid}/approve")]
         public async Task<IActionResult> Approve(Guid id)
         {

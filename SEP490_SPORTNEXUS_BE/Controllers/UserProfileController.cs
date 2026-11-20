@@ -70,12 +70,12 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
     }
 
     /// <summary>
-    /// Chủ sân gửi hồ sơ xác minh danh tính (eKYC): ảnh CCCD 2 mặt, ảnh chân dung cầm CCCD.
-    /// Phải được Admin duyệt mới tạo được cơ sở
+    /// Gửi hồ sơ xác minh danh tính (eKYC): ảnh CCCD 2 mặt, ảnh chân dung cầm CCCD.
+    /// Chủ sân: phải được Admin duyệt mới tạo được cơ sở. Người chơi: phải được duyệt mới tổ chức được giải tại cơ sở khác
     /// </summary>
     [Route("api/v1/owner/verification")]
     [ApiController]
-    [Authorize(Roles = "Owner")]
+    [Authorize(Roles = "Owner,Player")]
     public class OwnerVerificationController : ControllerBase
     {
         private readonly IUserProfileService _service;
