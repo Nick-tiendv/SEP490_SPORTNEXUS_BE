@@ -281,7 +281,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     && ((t.Type == TransactionType.DEPOSIT && t.Status == "SUCCESS" && t.ReferenceId == null)
                         || (t.Type == TransactionType.REFUND && t.Status != "SUCCESS" && t.Status != "PRIZE_FUND_RETURN" && t.Status != LfgEscrowHelper.RefundStatus)
                         || (t.Type == TransactionType.DEPOSIT && t.Status == BookingPayoutHelper.EarningStatus)
-                        || (t.Type == TransactionType.PAYOUT && t.Status == BookingPayoutHelper.ClawbackStatus)))
+                        || (t.Type == TransactionType.PAYOUT && t.Status == BookingPayoutHelper.ClawbackStatus)
+                        || (t.Type == TransactionType.SYSTEM_SUBSIDY && (t.Status == BookingPayoutHelper.SubsidyInStatus || t.Status == BookingPayoutHelper.SubsidyClawbackStatus))))
                 .Select(t => new { t.Type, t.Status, t.Amount, t.CreatedAt })
                 .ToListAsync();
             var dayBookings = await onlineBookings.Where(b => b.CreatedAt >= fromUtc && b.CreatedAt < toUtc)
@@ -332,7 +333,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     BookingGrossValue = dayBookings.Where(b => VietnamTime.ToVietnam(b.CreatedAt).Date == day).Sum(b => b.TotalAmount),
                     Refunds = dayTx.Where(t => t.Type == TransactionType.REFUND && VietnamTime.ToVietnam(t.CreatedAt).Date == day).Sum(t => t.Amount),
                     OwnerEarnings = dayTx.Where(t => VietnamTime.ToVietnam(t.CreatedAt).Date == day)
-                        .Sum(t => t.Status == BookingPayoutHelper.EarningStatus ? t.Amount : t.Status == BookingPayoutHelper.ClawbackStatus ? -t.Amount : 0)
+                        .Sum(t => t.Status is BookingPayoutHelper.EarningStatus or BookingPayoutHelper.SubsidyInStatus ? t.Amount
+                            : t.Status is BookingPayoutHelper.ClawbackStatus or BookingPayoutHelper.SubsidyClawbackStatus ? -t.Amount : 0)
                 }).ToList(),
 
                 ByTransactionType = grouped

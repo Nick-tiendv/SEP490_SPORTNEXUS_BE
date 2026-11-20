@@ -104,10 +104,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (!Skip(side))
                     foreach (var r in side.Main) AddChange(context, r, match.Id, isFinal, isGroup, score - expected, ScaleOf(side));
 
-            // Trận theo đội: Elo cá nhân của từng thành viên đổi nửa K, kỳ vọng tính theo Elo cá nhân 2 bên
-            if (a.Members.Count > 0 && b.Members.Count > 0 && (a.IsTeam || b.IsTeam))
+            // Trận theo đội: Elo cá nhân của thành viên đã check-in đổi nửa K, kỳ vọng tính theo Elo cá nhân trung bình cả đội 2 bên
+            if (a.MembersAverage.HasValue && b.MembersAverage.HasValue && (a.IsTeam || b.IsTeam))
             {
-                double memberExpectedA = EloRules.Expected(a.Members.Average(r => r.Rating), b.Members.Average(r => r.Rating));
+                double memberExpectedA = EloRules.Expected(a.MembersAverage.Value, b.MembersAverage.Value);
                 foreach (var (side, score, expected) in new[] { (a, scoreA, memberExpectedA), (b, 1 - scoreA, 1 - memberExpectedA) })
                     if (side.IsTeam && !Skip(side))
                         foreach (var r in side.Members) AddChange(context, r, match.Id, isFinal, isGroup, score - expected, 0.5 * ScaleOf(side));
@@ -172,35 +172,45 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             rating.UpdatedAt = DateTimeOffset.UtcNow;
         }
 
-        /// <summary>Main: Elo quyết định kết quả (Elo đội, hoặc Elo cá nhân khi đăng ký cá nhân). Members: Elo cá nhân thành viên đội</summary>
-        private sealed record Side(bool IsTeam, List<SportRating> Main, List<SportRating> Members);
+        /// <summary>
+        /// Main: Elo quyết định kết quả (Elo đội, hoặc Elo cá nhân khi đăng ký cá nhân). Members: Elo cá nhân được đổi
+        /// (đội: thành viên đã check-in; không ai check-in thì cả đội). MembersAverage: Elo cá nhân trung bình cả đội (tính kỳ vọng), null = đội không có thành viên
+        /// </summary>
+        private sealed record Side(bool IsTeam, List<SportRating> Main, List<SportRating> Members, double? MembersAverage);
 
         private static async Task<Side?> SideAsync(ApplicationDbContext context, Guid participantId, Guid sportId)
         {
             var p = await context.TournamentParticipants.AsNoTracking().Where(x => x.Id == participantId)
-                .Select(x => new { x.UserId, x.TeamId }).FirstOrDefaultAsync();
+                .Select(x => new { x.UserId, x.TeamId, x.TournamentId }).FirstOrDefaultAsync();
             if (p == null) return null;
 
             if (p.TeamId.HasValue)
             {
                 var userIds = await context.TeamMembers.AsNoTracking().Where(m => m.TeamId == p.TeamId.Value && !m.IsDeleted).Select(m => m.AccountId).ToListAsync();
-                var members = new List<SportRating>();
-                foreach (var id in userIds) members.Add(await GetOrCreatePersonalAsync(context, id, sportId));
+                // Thành viên thật sự ra sân: đã check-in vé của mình ở bảng đấu này
+                var checkedIn = (await context.TournamentParticipants.AsNoTracking()
+                    .Where(x => x.TournamentId == p.TournamentId && x.TeamId == p.TeamId && !x.IsDeleted && x.IsCheckedIn && x.UserId != null)
+                    .Select(x => x.UserId!.Value).ToListAsync()).ToHashSet();
+                var all = new List<(Guid UserId, SportRating Rating)>();
+                foreach (var id in userIds) all.Add((id, await GetOrCreatePersonalAsync(context, id, sportId)));
+                double? average = all.Count == 0 ? null : all.Average(x => x.Rating.Rating);
                 var team = await FindAsync(context, EloRules.OwnerTeam, p.TeamId.Value, sportId, EloRules.Team);
                 if (team == null)
                 {
                     team = new SportRating
                     {
                         Id = Guid.NewGuid(), OwnerType = EloRules.OwnerTeam, OwnerId = p.TeamId.Value, SportCategoryId = sportId, RatingType = EloRules.Team,
-                        Rating = members.Count == 0 ? EloRules.MinRating : (int)Math.Round(members.Average(m => m.Rating))
+                        Rating = average.HasValue ? (int)Math.Round(average.Value) : EloRules.MinRating
                     };
                     context.SportRatings.Add(team);
                 }
-                return new Side(true, new() { team }, members);
+                // Có người check-in: chỉ đổi Elo cá nhân người đó. Không ai check-in (BTC không dùng điểm danh QR): đổi cho cả đội
+                var played = all.Where(x => checkedIn.Contains(x.UserId)).ToList();
+                return new Side(true, new() { team }, (played.Count > 0 ? played : all).Select(x => x.Rating).ToList(), average);
             }
             if (!p.UserId.HasValue) return null;
             var personal = await GetOrCreatePersonalAsync(context, p.UserId.Value, sportId);
-            return new Side(false, new() { personal }, new() { personal });
+            return new Side(false, new() { personal }, new() { personal }, personal.Rating);
         }
 
         private static async Task<SportRating> GetOrCreatePersonalAsync(ApplicationDbContext context, Guid userId, Guid sportId)
