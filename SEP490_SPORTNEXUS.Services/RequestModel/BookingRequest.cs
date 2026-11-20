@@ -28,6 +28,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public decimal? TotalAmount { get; set; }
 
         public bool IsSplitPayment { get; set; }
+        public Guid? VoucherId { get; set; }
         public List<Guid>? ParticipantIds { get; set; }
 
         /// <summary>

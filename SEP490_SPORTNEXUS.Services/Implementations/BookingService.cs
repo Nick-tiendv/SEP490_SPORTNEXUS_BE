@@ -313,6 +313,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 int pickedSlots = lockedSlots.Count;
                 lockedSlots = MergeConsecutiveSlots(lockedSlots);
 
+                // Voucher chỉ áp dụng cho đơn tạo ra đúng 1 Booking.
+                if (request.VoucherId.HasValue && lockedSlots.Count != 1)
+                {
+                    await transaction.RollbackAsync();
+                    return new ApiResponse<object?>
+                    {
+                        StatusCode = 400,
+                        Message = "Voucher chỉ được sử dụng khi đặt một đơn sân duy nhất.",
+                        Data = null
+                    };
+                }
+
                 // 2. BẢO MẬT GIÁ TIỀN: Tự tính tổng tiền từ giá gốc của CourtSlot trong DB (bỏ qua request.TotalAmount từ Client).
                 //    Gói định kỳ (từ 4 buổi cùng sân, cùng thứ + giờ, các tuần liên tiếp): chỉ hủy được cả gói.
                 //    Mỗi buổi giảm theo % chủ sân đặt cho cơ sở (RecurringDiscountPercent, chủ sân chịu); 0% thì giữ 100% giá gốc.
@@ -331,6 +343,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var prices = lockedSlots.ToDictionary(s => s.Id, s => isDiscounted ? Math.Round(s.Price * (100 - discountPercent) / 100m, 0) : s.Price);
                 decimal originalAmount = lockedSlots.Sum(s => s.Price);
                 decimal grandTotalAmount = prices.Values.Sum();
+
+                // Lưu riêng phần giảm giá do chủ sân áp dụng.
+                decimal recurringDiscountAmount = originalAmount - grandTotalAmount;
+
+                // Phần giảm giá do voucher tài trợ.
+                decimal voucherDiscountAmount = 0m;
+                Guid? appliedVoucherId = null;
+
                 Guid? packageId = isPackage ? Guid.NewGuid() : null;
                 if (isPackage && request.IsSplitPayment && request.ParticipantIds?.Any(id => id != Guid.Empty && id != hostId) == true)
                 {
@@ -358,10 +378,59 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
                 }
 
-                // 4. Chia tiền: tổng tiền mỗi ca chia đều cho số người (làm tròn xuống), phần lẻ người tạo đơn trả.
+                // 4. Kiểm tra và áp dụng voucher.
+                bool isSplit = friendIds.Count > 0;
+                if (request.VoucherId.HasValue)
+                {
+                    // Tạm thời chưa hỗ trợ voucher với thanh toán chia tiền.
+                    if (isSplit)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = "Hiện tại voucher không hỗ trợ đơn đặt sân chia tiền.",
+                            Data = null
+                        };
+                    }
+
+                    var (voucher, voucherError) =
+                        await _voucherService.ValidateAndUseVoucherAsync(
+                            request.VoucherId.Value,
+                            hostId
+                        );
+
+                    if (voucherError != null || voucher == null)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = voucherError ?? "Không thể sử dụng voucher.",
+                            Data = null
+                        };
+                    }
+
+                    // Voucher được tính trên giá sau khi đã áp dụng recurring discount.
+                    voucherDiscountAmount = Math.Round(
+                        grandTotalAmount * voucher.DiscountPercent / 100m,
+                        0
+                    );
+
+                    // Không cho phép tổng tiền âm.
+                    voucherDiscountAmount = Math.Min(voucherDiscountAmount, grandTotalAmount);
+
+                    grandTotalAmount -= voucherDiscountAmount;
+
+                    // Chỉ có đúng một Booking khi sử dụng voucher.
+                    prices[lockedSlots[0].Id] = grandTotalAmount;
+
+                    appliedVoucherId = voucher.Id;
+                }
+
+                // 5. Chia tiền: tổng tiền mỗi ca chia đều cho số người (làm tròn xuống), phần lẻ người tạo đơn trả.
                 //    Người tạo đơn trả phần mình ngay; đơn chia tiền chờ mọi người trả đủ trong hạn mới được xác nhận
                 int totalPeople = 1 + friendIds.Count;
-                bool isSplit = friendIds.Count > 0;
                 var shares = lockedSlots.ToDictionary(s => s.Id, s =>
                 {
                     decimal perFriend = isSplit ? Math.Floor(prices[s.Id] / totalPeople) : 0m;
@@ -385,7 +454,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 var createdBookings = new List<Booking>();
 
-                // 5. Tạo Booking cho từng ca; tiền của người trả được tạm giữ trong FrozenBalance của chính họ
+                // 6. Tạo Booking cho từng ca; tiền của người trả được tạm giữ trong FrozenBalance của chính họ
                 foreach (var slot in lockedSlots)
                 {
                     var share = shares[slot.Id];
@@ -401,6 +470,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         OriginalAmount = slot.Price,
                         DiscountType = isDiscounted ? BulkBookingDiscountType : null,
                         RecurringGroupId = packageId,
+                        VoucherId = appliedVoucherId,
+                        DiscountAmount = voucherDiscountAmount,
                         Status = isSplit ? BookingStatus.PENDING : BookingStatus.PAID,
                         PaymentDeadline = isSplit ? (now.Add(SplitPaymentWindow) < slot.StartTime ? now.Add(SplitPaymentWindow) : slot.StartTime) : null,
                         CreatedAt = now
@@ -474,10 +545,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Message = isSplit
                         ? $"Đã giữ chỗ {slotText}. Bạn đã trả {hostTotal:N0}đ; đơn được xác nhận khi {friendIds.Count} người còn lại góp đủ trước {VietnamTime.Format(firstBooking.PaymentDeadline!.Value)}."
                         : isPackage
-                            ? $"Đặt thành công gói {lockedSlots.Count} buổi định kỳ hằng tuần! " + (isDiscounted ? $"Giảm {discountPercent}% ({originalAmount - grandTotalAmount:N0}đ), t" : "T")
-                                + $"ổng thanh toán: {grandTotalAmount:N0}đ. Gói chỉ hủy được toàn bộ, trước buổi đầu tiên {PackageCancelWindow.TotalHours:0}h."
+                            ? $"Đặt thành công gói {lockedSlots.Count} buổi định kỳ hằng tuần! "
+                                + (isDiscounted
+                                    ? $"Giảm {discountPercent}% ({recurringDiscountAmount:N0}đ), "
+                                    : "")
+                                + (voucherDiscountAmount > 0
+                                    ? $"Voucher giảm thêm {voucherDiscountAmount:N0}đ. "
+                                    : "")
+                                + $"Tổng thanh toán: {grandTotalAmount:N0}đ. "
+                                + $"Gói chỉ hủy được toàn bộ, trước buổi đầu tiên {PackageCancelWindow.TotalHours:0}h."
                         : lockedSlots.Count == 1
-                            ? $"Đặt sân thành công! Đã thanh toán {grandTotalAmount:N0}đ."
+                            ? $"Đặt sân thành công! Đã thanh toán {grandTotalAmount:N0}đ."+ (voucherDiscountAmount > 0
+                            ? $" Đã áp dụng voucher, tiết kiệm {voucherDiscountAmount:N0}đ."
+                            : "")
                             : $"Đặt thành công {lockedSlots.Count} ca sân! Tổng thanh toán: {grandTotalAmount:N0}đ.",
                     Data = new
                     {
@@ -491,6 +571,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         discountPercent,
                         discountType = isDiscounted ? BulkBookingDiscountType : null,
                         discountAmount = originalAmount - grandTotalAmount,
+                        recurringDiscountAmount,
+                        voucherId = appliedVoucherId,
+                        voucherDiscountAmount,
                         totalAmount = grandTotalAmount,
                         totalAmountPaid = hostTotal,
                         isSplitPayment = isSplit,

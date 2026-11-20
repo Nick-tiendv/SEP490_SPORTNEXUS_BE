@@ -32,6 +32,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             ("REFUND", "LFG_EXPIRED") => "Hoàn tiền: kèo chưa đủ người, đơn sân tự hủy",
             ("DEPOSIT", Implementations.BookingPayoutHelper.EarningStatus) => "Nhận tiền đặt sân",
             ("PAYOUT", Implementations.BookingPayoutHelper.ClawbackStatus) => "Trừ lại tiền đặt sân (khách được hoàn tiền)",
+            ("SYSTEM_SUBSIDY", Implementations.BookingPayoutHelper.SubsidyInStatus) => "Hệ thống bù tiền voucher của khách",
+            ("SYSTEM_SUBSIDY", Implementations.BookingPayoutHelper.SubsidyOutStatus) => "Trợ giá voucher cho chủ sân",
+            ("SYSTEM_SUBSIDY", Implementations.BookingPayoutHelper.SubsidyClawbackStatus) => "Trừ lại tiền bù voucher (khách được hoàn voucher)",
+            ("SYSTEM_SUBSIDY", Implementations.BookingPayoutHelper.SubsidyReturnStatus) => "Thu hồi trợ giá voucher",
             ("FREEZE", "SUCCESS") => "Tạm giữ phí tham gia giải đấu",
             ("RELEASE", "TOURNAMENT_FEE") => "Phí tham gia giải đã chuyển cho chủ sân",
             ("DEPOSIT", "TOURNAMENT_FEE") => "Nhận phí tham gia giải đấu",
@@ -72,6 +76,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             TransactionType.PAYOUT when status.StartsWith("PRIZE_", StringComparison.Ordinal) => amount,
             TransactionType.PAYOUT => -amount,
             TransactionType.FREEZE => -amount,
+            TransactionType.SYSTEM_SUBSIDY when status is Implementations.BookingPayoutHelper.SubsidyInStatus or Implementations.BookingPayoutHelper.SubsidyReturnStatus => amount,
+            TransactionType.SYSTEM_SUBSIDY => -amount,
             _ => 0
         };
     }

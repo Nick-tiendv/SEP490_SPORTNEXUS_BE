@@ -1,5 +1,6 @@
 using SEP490_SPORTNEXUS_BE.Repositories.Abstraction;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using System;
@@ -34,6 +35,14 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
         public string? DiscountType { get; set; }
 
         public string? DynamicQRCode { get; set; }
+        /// <summary>Voucher đơn đang dùng (hệ thống bù DiscountAmount cho chủ sân). Về null khi voucher được trả lại cho khách (hủy đơn / hoàn hết)</summary>
+        public Guid? VoucherId { get; set; }
+
+        [ForeignKey(nameof(VoucherId))]
+        public Voucher? Voucher { get; set; }
+
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal DiscountAmount { get; set; } = 0;
 
         [Required]
         [MaxLength(20)]

@@ -1,5 +1,6 @@
 ﻿using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -12,8 +13,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<List<VoucherResponse>?>> GetMyVouchersAsync(
             Guid userId, string? status);
 
-        // BookingService: thêm voucher vào DbContext hiện tại.
+        // BookingService: kiểm tra và sử dụng voucher.
         // Không SaveChanges để dùng chung transaction với BookingService.
+        Task<(Voucher? Voucher, string? Error)> ValidateAndUseVoucherAsync(
+            Guid voucherId,
+            Guid userId
+        );
         Task<List<Guid>> IssueOwnerCancellationVouchersAsync(
             Guid bookingId, IEnumerable<Guid> payerIds);
 
