@@ -35,6 +35,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
         public string? DiscountType { get; set; }
 
         public string? DynamicQRCode { get; set; }
+        /// <summary>Voucher đơn đang dùng (hệ thống bù DiscountAmount cho chủ sân). Về null khi voucher được trả lại cho khách (hủy đơn / hoàn hết)</summary>
         public Guid? VoucherId { get; set; }
 
         [ForeignKey(nameof(VoucherId))]

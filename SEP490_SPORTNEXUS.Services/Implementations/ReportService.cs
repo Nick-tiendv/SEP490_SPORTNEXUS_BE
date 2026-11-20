@@ -1608,7 +1608,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Đơn đã hủy trước đó (vd hủy sát giờ không được hoàn) thì chỉ hoàn thêm phần chênh lệch
             decimal amount = Math.Max(0m, targetTotalRefund - booking.RefundedAmount);
             decimal actualRefundIssued = isWalkIn ? 0m
-                : await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, amount, transactionStatus);
+                : await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, amount, transactionStatus, releaseVoucher: false);
             decimal penaltyAmount = isWalkIn ? 0m : Math.Max(0m, booking.PaidAmount - booking.RefundedAmount);
 
             if (existingCancel == null)

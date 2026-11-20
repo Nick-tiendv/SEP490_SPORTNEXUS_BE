@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
@@ -190,6 +191,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             voucher.Status = VoucherStatuses.Used;
 
             return (voucher, null);
+        }
+
+        // =========================================================
+        // BOOKING: TRẢ LẠI VOUCHER KHI ĐƠN BỊ HỦY / HOÀN TIỀN
+        // =========================================================
+
+        /// <summary>
+        /// Trả voucher đang gắn với đơn cho khách: còn hạn -> ACTIVE, quá hạn -> EXPIRED.
+        /// Bỏ liên kết Booking.VoucherId (đơn không còn được trợ giá; DiscountAmount giữ lại để biết khách đã trả ít hơn bao nhiêu).
+        /// Không SaveChanges: gọi trong transaction của luồng hủy đơn (BookingPayoutHelper)
+        /// </summary>
+        public static async Task ReleaseBookingVoucherAsync(ApplicationDbContext context, Booking booking)
+        {
+            if (booking.VoucherId == null) return;
+            var voucher = await context.Vouchers.FirstOrDefaultAsync(v => v.Id == booking.VoucherId.Value);
+            if (voucher != null && voucher.Status == VoucherStatuses.Used)
+                voucher.Status = voucher.ExpiredDate > DateTimeOffset.UtcNow ? VoucherStatuses.Active : VoucherStatuses.Expired;
+            booking.VoucherId = null;
         }
 
         // =========================================================
