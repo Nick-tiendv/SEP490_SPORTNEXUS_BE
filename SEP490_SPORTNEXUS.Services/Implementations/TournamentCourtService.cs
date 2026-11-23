@@ -49,7 +49,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (courts.Count != courtIds.Count)
                 return Fail<TournamentCourtBlockResultResponse?>(400, "Có sân con không thuộc cơ sở tổ chức giải hoặc đã bị xóa");
 
-            var slots = await FindSlotsAsync(courtIds, request);
+            // Khóa các ca (SELECT ... FOR UPDATE) trong transaction rồi mới kiểm tra trạng thái: lượt đặt sân chạy cùng lúc phải chờ,
+            // không ghi đè được ca khách vừa đặt thành "giữ cho giải"
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            var candidateIds = (await FindSlotsAsync(courtIds, request)).Select(s => s.Id).ToList();
+            var slots = candidateIds.Count == 0 ? new List<CourtSlot>() : await _context.CourtSlots
+                .FromSqlInterpolated($"SELECT * FROM \"CourtSlots\" WHERE \"Id\" = ANY({candidateIds.ToArray()}) ORDER BY \"Id\" FOR UPDATE")
+                .ToListAsync();
+            slots = slots.Where(s => !s.IsDeleted).OrderBy(s => s.StartTime).ToList();
             var result = new TournamentCourtBlockResultResponse { MatchedSlots = slots.Count };
             var slotIds = slots.Select(s => s.Id).ToList();
             var bookings = (await _context.Bookings.AsNoTracking()
@@ -98,7 +105,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 slot.TournamentId = tournamentId;
                 result.BlockedSlots++;
             }
+
+            // Có ca đã có khách đặt / giải khác giữ: không giữ phần nào (rollback), trả danh sách ca bị trùng
+            if (result.Conflicts.Count > 0)
+            {
+                await tx.RollbackAsync();
+                result.BlockedSlots = 0;
+                return new ApiResponse<TournamentCourtBlockResultResponse?>
+                {
+                    StatusCode = 409,
+                    Message = $"{result.Conflicts.Count} ca trong khung giờ đã có khách đặt / giải khác giữ, chưa giữ ca nào. Xem danh sách conflicts, chọn khung khác hoặc xử lý đơn của khách trước.",
+                    Data = result
+                };
+            }
             await _context.SaveChangesAsync();
+            await tx.CommitAsync();
 
             string message;
             if (slots.Count == 0) message = "Không có ca nào trong khung giờ này. Hãy sinh ca cho sân con trước (khách cũng chưa đặt được khung giờ này)";
@@ -238,7 +259,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var now = DateTimeOffset.UtcNow;
             var from = VietnamTime.StartOfDayUtc(request.DateFrom!.Value);
             var to = VietnamTime.StartOfDayUtc((request.DateTo ?? request.DateFrom.Value).Date.AddDays(1));
-            var slots = await _context.CourtSlots
+            var slots = await _context.CourtSlots.AsNoTracking()
                 .Where(s => courtIds.Contains(s.CourtId) && !s.IsDeleted && s.EndTime > from && s.StartTime < to && s.StartTime > now)
                 .OrderBy(s => s.StartTime)
                 .ToListAsync();

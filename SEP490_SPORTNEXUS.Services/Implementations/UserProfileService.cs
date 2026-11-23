@@ -373,9 +373,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             try
             {
+                // Duyệt eKYC chỉ đổi trạng thái hồ sơ, không đổi role: người chơi được duyệt chỉ mở quyền tổ chức giải tại cơ sở khác
+                bool isOwner = await _context.Accounts.AnyAsync(a => a.Id == v.UserId && a.RoleId == RoleIds.Owner);
                 await _notificationService.SendAndLogNotificationAsync(v.UserId,
-                    approve ? "Tài khoản chủ sân đã được xác minh" : "Hồ sơ xác minh chưa được duyệt",
-                    approve ? "Hồ sơ eKYC của bạn đã được duyệt. Bạn có thể tạo cơ sở thể thao ngay bây giờ."
+                    approve ? (isOwner ? "Tài khoản chủ sân đã được xác minh" : "Tài khoản đã được xác minh danh tính") : "Hồ sơ xác minh chưa được duyệt",
+                    approve ? (isOwner ? "Hồ sơ eKYC của bạn đã được duyệt. Bạn có thể tạo cơ sở thể thao ngay bây giờ."
+                                       : "Hồ sơ eKYC của bạn đã được duyệt. Bạn có thể gửi yêu cầu tổ chức giải đấu tại các cơ sở.")
                             : $"Hồ sơ eKYC chưa được duyệt. Lý do: {reason}. Bạn hãy gửi lại hồ sơ.",
                     NotificationTypes.System);
             }

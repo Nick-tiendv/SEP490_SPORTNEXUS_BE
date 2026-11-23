@@ -14,6 +14,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     /// <summary>
     /// Việc định kỳ của giải đấu:
+    /// - Giải chờ duyệt (chờ chủ sân / chờ Admin) quá hạn đăng ký mà chưa duyệt: tự từ chối, báo Ban tổ chức
     /// - Hết hạn đăng ký mà bảng đấu thiếu người: báo Ban tổ chức chọn hủy / gia hạn / vẫn thi đấu trong 24 giờ; quá hạn không chọn thì tự hủy, hoàn 100% lệ phí
     /// - Quá giờ thi đấu 15 phút mà chỉ 1 bên đã check-in: bên vắng bị xử thua (walkover) và trừ điểm Fair Play
     /// - Trận đã có kết quả, hết hạn khiếu nại (MatchComplaintMinutes, mặc định 15 phút) và không còn khiếu nại đang mở: cộng / trừ Elo
@@ -26,7 +27,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<int> ProcessDueAsync(DateTimeOffset now, CancellationToken ct = default)
         {
-            int done = await ProcessRegistrationDeadlinesAsync(now);
+            int done = await ProcessExpiredApprovalsAsync(now);
+            done += await ProcessRegistrationDeadlinesAsync(now);
             done += await ProcessMatchNoShowsAsync(now);
             done += await ProcessPendingRatingsAsync(now);
             return done;

@@ -20,12 +20,30 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [ForeignKey(nameof(OrganizerId))]
         public Account Organizer { get; set; } = null!;
 
-        /// <summary>APPROVED | PENDING | REJECTED (xem TournamentApprovalStatuses). Giải người chơi tạo phải chờ Admin duyệt</summary>
+        /// <summary>
+        /// APPROVED | PENDING_OWNER | PENDING_ADMIN | REJECTED (xem TournamentApprovalStatuses).
+        /// Giải người ngoài tạo: chờ chủ sân đồng ý (PENDING_OWNER) rồi chờ Admin duyệt công khai (PENDING_ADMIN)
+        /// </summary>
         [MaxLength(20)]
         public string ApprovalStatus { get; set; } = TournamentApprovalStatuses.Approved;
-        /// <summary>Lý do Admin từ chối yêu cầu tổ chức</summary>
+        /// <summary>Lý do từ chối yêu cầu tổ chức (chủ sân hoặc Admin)</summary>
         [MaxLength(500)]
         public string? ApprovalNote { get; set; }
+        /// <summary>Thời điểm chủ sân đồng ý cho tổ chức giải tại cơ sở</summary>
+        public DateTimeOffset? OwnerApprovedAt { get; set; }
+        /// <summary>Ghi chú / lý do của chủ sân khi đồng ý hoặc từ chối</summary>
+        [MaxLength(500)]
+        public string? OwnerNote { get; set; }
+
+        /// <summary>Lịch sân Ban tổ chức yêu cầu: mảng JSON { date, session: MORNING|AFTERNOON|EVENING|FULL_DAY, courtCount }</summary>
+        [Column(TypeName = "jsonb")]
+        public string? RequestedScheduleJson { get; set; }
+        /// <summary>File điều lệ / nhân sự (PDF / ảnh trên Cloudinary)</summary>
+        [MaxLength(1000)]
+        public string? RulesFileUrl { get; set; }
+        /// <summary>Thể thức chốt lúc tạo giải (cùng giá trị với Format: Knockout | RoundRobin | GroupKnockout); null = chọn khi sinh sơ đồ</summary>
+        [MaxLength(20)]
+        public string? DefaultBracketFormat { get; set; }
 
         /// <summary>Cấp độ: AMATEUR (ao làng, không xét Elo, bốc thăm ngẫu nhiên) | SEMI_PRO | PRO (xét Elo, xếp hạt giống)</summary>
         [MaxLength(20)]
@@ -143,7 +161,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
     public static class TournamentApprovalStatuses
     {
         public const string Approved = "APPROVED";
-        public const string Pending = "PENDING";
+        /// <summary>Chờ chủ sân đồng ý cho tổ chức tại cơ sở</summary>
+        public const string PendingOwner = "PENDING_OWNER";
+        /// <summary>Chủ sân đã đồng ý, chờ Admin duyệt công khai</summary>
+        public const string PendingAdmin = "PENDING_ADMIN";
         public const string Rejected = "REJECTED";
+
+        public static bool IsPending(string status) => status is PendingOwner or PendingAdmin;
     }
 }

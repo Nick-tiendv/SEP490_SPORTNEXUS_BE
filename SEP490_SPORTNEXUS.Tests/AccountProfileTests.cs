@@ -275,6 +275,20 @@ public class UserProfileServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("ReviewVerificationAsync", 'N', "Hồ sơ PENDING", "approve = true", "200, trạng thái APPROVED, gửi thông báo cho chủ sân", "Đã duyệt hồ sơ")]
     public async Task ReviewVerificationAsync_01() { var a = await User("Admin"); var o = await Owner(verified: false); var v = await Verify(o, "PENDING"); var r = await S.ReviewVerificationAsync(a.Id, v.Id, true, null); Is(r, 200, "Đã duyệt"); Assert.Equal("APPROVED", r.Data!.Status); }
 
+    [Fact, UT("ReviewVerificationAsync", 'N', "Người chơi (role Player) có hồ sơ eKYC PENDING", "Admin approve = true; người chơi thử tạo cơ sở", "200, hồ sơ APPROVED, role vẫn là Player, thông báo không nhắc tạo cơ sở; CreateFacilityAsync trả 403", "Đã duyệt hồ sơ / Chỉ tài khoản chủ sân mới được tạo cơ sở thể thao")]
+    public async Task ReviewVerificationAsync_player()
+    {
+        var a = await User("Admin"); var u = await User(); var v = await Verify(u, "PENDING");
+        var r = await S.ReviewVerificationAsync(a.Id, v.Id, true, null); Is(r, 200, "Đã duyệt"); Assert.Equal("APPROVED", r.Data!.Status);
+        await using (var db = Db())
+        {
+            Assert.Equal(RoleIds.Player, (await db.Accounts.FindAsync(u.Id))!.RoleId);
+            var n = await db.NotificationLogs.Where(x => x.UserId == u.Id).OrderByDescending(x => x.CreatedAt).FirstAsync();
+            Assert.DoesNotContain("tạo cơ sở", n.Body);
+        }
+        Is(await Svc<IFacilityService>().CreateFacilityAsync(u.Id, new CreateFacilityRequest()), 403, "chủ sân");
+    }
+
     [Fact, UT("ReviewVerificationAsync", 'N', "Hồ sơ PENDING", "approve = false, reason = \"Ảnh mờ\"", "200, trạng thái REJECTED", "Đã từ chối hồ sơ")]
     public async Task ReviewVerificationAsync_02() { var a = await User("Admin"); var o = await Owner(verified: false); var v = await Verify(o, "PENDING"); Is(await S.ReviewVerificationAsync(a.Id, v.Id, false, "Ảnh mờ"), 200, "Đã từ chối"); }
 

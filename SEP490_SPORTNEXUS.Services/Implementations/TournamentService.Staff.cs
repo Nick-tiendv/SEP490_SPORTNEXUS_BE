@@ -41,26 +41,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (root == null) return Res(404, "Giải đấu không tồn tại.");
             if (root.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
             if (IsClosed(root)) return Res(400, "Giải đấu đã kết thúc hoặc bị hủy.");
+            if (request == null) return Res(400, "Dữ liệu không hợp lệ.");
 
-            var name = request?.FullName?.Trim();
-            var phone = request?.Phone?.Trim();
-            var role = request?.Role?.Trim().ToUpperInvariant();
+            var (account, accountError) = await ResolveStaffAccountAsync(request);
+            if (accountError != null) return accountError;
+            var name = request.FullName?.Trim() is { Length: > 0 } n ? n : account?.FullName;
+            var phone = request.Phone?.Trim() is { Length: > 0 } p ? p : account?.Phone;
+            var role = request.Role?.Trim().ToUpperInvariant();
             if (string.IsNullOrEmpty(name) || name.Length > 100) return Res(400, "Vui lòng nhập họ tên nhân sự (tối đa 100 ký tự).");
             if (phone == null || !StaffPhoneRegex.IsMatch(phone)) return Res(400, "Số điện thoại nhân sự không hợp lệ.");
             if (role == null || !StaffRoles.Contains(role)) return Res(400, "Vai trò chỉ nhận: REFEREE, SCORER, OTHER.");
-            if (request!.Note?.Length > 500) return Res(400, "Ghi chú tối đa 500 ký tự.");
-            if (request.AccountId.HasValue)
-            {
-                if (!await _context.Accounts.AnyAsync(a => a.Id == request.AccountId && !a.IsDeleted && a.IsActive))
-                    return Res(404, "Tài khoản nhân sự không tồn tại.");
-                if (await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == root.Id && s.AccountId == request.AccountId && !s.IsDeleted))
-                    return Res(400, "Tài khoản này đã có trong danh sách nhân sự của giải.");
-            }
+            if (request.Note?.Length > 500) return Res(400, "Ghi chú tối đa 500 ký tự.");
+            if (account != null && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == root.Id && s.AccountId == account.Id && !s.IsDeleted))
+                return Res(400, "Tài khoản này đã có trong danh sách nhân sự của giải.");
 
             var staff = new TournamentStaff
             {
                 Id = Guid.NewGuid(), TournamentId = root.Id, FullName = name, Phone = phone, Role = role,
-                AccountId = request.AccountId, Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim()
+                AccountId = account?.Id, Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim()
             };
             _context.TournamentStaffs.Add(staff);
             await _context.SaveChangesAsync();
@@ -96,22 +94,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (IsClosed(root)) return Res(400, "Giải đấu đã kết thúc hoặc bị hủy.");
             var staff = await _context.TournamentStaffs.FirstOrDefaultAsync(s => s.Id == staffId && s.TournamentId == root.Id && !s.IsDeleted);
             if (staff == null) return Res(404, "Không tìm thấy nhân sự.");
+            if (request == null) return Res(400, "Dữ liệu không hợp lệ.");
 
-            var name = request?.FullName?.Trim();
-            var phone = request?.Phone?.Trim();
-            var role = request?.Role?.Trim().ToUpperInvariant();
+            var (account, accountError) = await ResolveStaffAccountAsync(request);
+            if (accountError != null) return accountError;
+            var name = request.FullName?.Trim() is { Length: > 0 } n ? n : account?.FullName;
+            var phone = request.Phone?.Trim() is { Length: > 0 } p ? p : account?.Phone;
+            var role = request.Role?.Trim().ToUpperInvariant();
             if (string.IsNullOrEmpty(name) || name.Length > 100) return Res(400, "Vui lòng nhập họ tên nhân sự (tối đa 100 ký tự).");
             if (phone == null || !StaffPhoneRegex.IsMatch(phone)) return Res(400, "Số điện thoại nhân sự không hợp lệ.");
             if (role == null || !StaffRoles.Contains(role)) return Res(400, "Vai trò chỉ nhận: REFEREE, SCORER, OTHER.");
-            if (request!.Note?.Length > 500) return Res(400, "Ghi chú tối đa 500 ký tự.");
-            bool newAccount = request.AccountId.HasValue && request.AccountId != staff.AccountId;
-            if (newAccount)
-            {
-                if (!await _context.Accounts.AnyAsync(a => a.Id == request.AccountId && !a.IsDeleted && a.IsActive))
-                    return Res(404, "Tài khoản nhân sự không tồn tại.");
-                if (await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == root.Id && s.AccountId == request.AccountId && s.Id != staffId && !s.IsDeleted))
-                    return Res(400, "Tài khoản này đã có trong danh sách nhân sự của giải.");
-            }
+            if (request.Note?.Length > 500) return Res(400, "Ghi chú tối đa 500 ký tự.");
+            bool newAccount = account != null && account.Id != staff.AccountId;
+            if (newAccount && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == root.Id && s.AccountId == account!.Id && s.Id != staffId && !s.IsDeleted))
+                return Res(400, "Tài khoản này đã có trong danh sách nhân sự của giải.");
 
             if (staff.Role == TournamentStaffRoles.Referee && role != TournamentStaffRoles.Referee)
                 _context.MatchOfficials.RemoveRange(await _context.MatchOfficials
@@ -119,11 +115,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             staff.FullName = name;
             staff.Phone = phone;
             staff.Role = role;
-            staff.AccountId = request.AccountId;
+            staff.AccountId = account?.Id;
             staff.Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
             await _context.SaveChangesAsync();
             if (newAccount)
-                await NotifyTournamentAsync(new[] { request.AccountId!.Value }, "Bạn được thêm vào Ban tổ chức giải",
+                await NotifyTournamentAsync(new[] { account!.Id }, "Bạn được thêm vào Ban tổ chức giải",
                     $"Bạn là {RoleLabel(role)} của giải \"{root.Name}\" và có thể nhập tỉ số các trận tới khi giải kết thúc.", root.Id);
             return Res(200, "Đã cập nhật nhân sự giải.", new { staff.Id, staff.FullName, staff.Phone, staff.Role, staff.AccountId, staff.Note });
         }
@@ -266,6 +262,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var rootId = match.Tournament.ParentTournamentId ?? match.TournamentId;
             return await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == rootId && s.AccountId == userId && !s.IsDeleted
                 && (s.Role == TournamentStaffRoles.Referee || s.Role == TournamentStaffRoles.Scorer));
+        }
+
+        /// <summary>
+        /// Tài khoản SportNexus của nhân sự: theo usernameOrEmail (username hoặc email, không phân biệt hoa thường) hoặc accountId.
+        /// Không truyền cả hai = nhân sự không có tài khoản (không nhập được tỉ số)
+        /// </summary>
+        private async Task<(Repositories.Entities.Identities.Account? Account, ApiResponse<object?>? Error)> ResolveStaffAccountAsync(AddTournamentStaffRequest request)
+        {
+            var key = request.UsernameOrEmail?.Trim().ToLower();
+            if (!string.IsNullOrEmpty(key))
+            {
+                var byLogin = await _context.Accounts.AsNoTracking()
+                    .FirstOrDefaultAsync(a => (a.Username.ToLower() == key || a.Email.ToLower() == key) && !a.IsDeleted && a.IsActive);
+                return byLogin == null ? (null, Res(404, $"Không tìm thấy tài khoản có username / email \"{request.UsernameOrEmail!.Trim()}\". Nhân sự cần tự tạo tài khoản SportNexus trước.")) : (byLogin, null);
+            }
+            if (!request.AccountId.HasValue) return (null, null);
+            var byId = await _context.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == request.AccountId && !a.IsDeleted && a.IsActive);
+            return byId == null ? (null, Res(404, "Tài khoản nhân sự không tồn tại.")) : (byId, null);
         }
 
         private static string RoleLabel(string role) => role switch

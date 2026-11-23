@@ -13,12 +13,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public DateTimeOffset? StartDate { get; set; }
         /// <summary>Ngày giờ kết thúc (không trước startDate). Bỏ trống = bằng startDate</summary>
         public DateTimeOffset? EndDate { get; set; }
-        /// <summary>Hạn chót đăng ký (không sau startDate). Bỏ trống = 24 giờ trước startDate</summary>
+        /// <summary>Hạn chót đăng ký (không sau startDate). Bỏ trống = 48 giờ trước startDate</summary>
         public DateTimeOffset? RegistrationDeadline { get; set; }
         /// <summary>Ảnh bìa (link http/https)</summary>
         public string? ImageUrl { get; set; }
         /// <summary>Điều lệ riêng của giải (tối đa 8000 ký tự)</summary>
         public string? Rules { get; set; }
+        /// <summary>File điều lệ / nhân sự (PDF / ảnh, link từ POST /api/v1/uploads/documents)</summary>
+        public string? RulesFileUrl { get; set; }
+        /// <summary>Thể thức cố định của giải: KNOCKOUT | ROUND_ROBIN | GROUP_KNOCKOUT. Bỏ trống = chọn khi sinh sơ đồ</summary>
+        public string? DefaultBracketFormat { get; set; }
+        /// <summary>Lịch sân yêu cầu cho từng ngày thi đấu (trong khoảng startDate - endDate)</summary>
+        public List<RequestedScheduleItem>? RequestedSchedule { get; set; }
         /// <summary>AMATEUR (mặc định, ao làng: không xét Elo) | SEMI_PRO (mặc định Elo ≥ 1200, ≥ 3 trận giải) | PRO (mặc định Elo ≥ 1500, ≥ 10 trận giải)</summary>
         public string? Tier { get; set; }
         /// <summary>EXCHANGE (giao lưu, mặc định) | COMMERCIAL (thương mại) | DEVELOPMENT (phát triển chuyên môn, phải từ SEMI_PRO)</summary>
@@ -40,8 +46,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public DateTimeOffset? RegistrationDeadline { get; set; }
         /// <summary>Chuỗi rỗng = xóa ảnh</summary>
         public string? ImageUrl { get; set; }
-        /// <summary>Chuỗi rỗng = xóa điều lệ riêng</summary>
+        /// <summary>Chuỗi rỗng = xóa điều lệ riêng. Khóa sau khi giải đã sinh sơ đồ</summary>
         public string? Rules { get; set; }
+        /// <summary>Chuỗi rỗng = xóa file điều lệ. Khóa sau khi giải đã sinh sơ đồ</summary>
+        public string? RulesFileUrl { get; set; }
         /// <summary>Lệ phí bảng đấu: gọi với id của bảng đấu con; chỉ sửa được khi bảng còn mở đăng ký và chưa có ai đăng ký</summary>
         public decimal? EntryFee { get; set; }
     }
@@ -74,6 +82,34 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// <summary>Chỉ dùng cho bảng đấu đội (categoryType = 1): số thành viên tối thiểu / tối đa mỗi đội. Bỏ trống = theo cấu hình môn</summary>
         public int? MinTeamSize { get; set; }
         public int? MaxTeamSize { get; set; }
+    }
+
+    /// <summary>1 ngày thi đấu Ban tổ chức yêu cầu sân</summary>
+    public class RequestedScheduleItem
+    {
+        /// <summary>Ngày thi đấu (giờ Việt Nam), trong khoảng ngày bắt đầu - kết thúc của giải</summary>
+        public DateTime Date { get; set; }
+        /// <summary>MORNING (06:00-12:00) | AFTERNOON (12:00-18:00) | EVENING (18:00-22:00) | FULL_DAY (06:00-22:00)</summary>
+        public string Session { get; set; } = null!;
+        /// <summary>Số sân con cần trong ngày (không quá số sân con cùng môn đang hoạt động của cơ sở)</summary>
+        public int CourtCount { get; set; }
+    }
+
+    /// <summary>Chủ sân đồng ý / từ chối cho tổ chức giải tại cơ sở (từ chối bắt buộc lý do)</summary>
+    public class OwnerTournamentReviewRequest
+    {
+        public string? Note { get; set; }
+    }
+
+    /// <summary>BTC / Admin xử lý khiếu nại kết quả trận</summary>
+    public class ResolveMatchComplaintRequest
+    {
+        /// <summary>KEEP_SCORE (giữ tỉ số, bác khiếu nại) | UPDATE_SCORE (sửa tỉ số theo Score rồi đóng khiếu nại)</summary>
+        public string Action { get; set; } = null!;
+        /// <summary>Tỉ số mới, bắt buộc khi UPDATE_SCORE</summary>
+        public UpdateMatchScoreRequest? Score { get; set; }
+        /// <summary>Ghi chú gửi người khiếu nại (tối đa 2000 ký tự)</summary>
+        public string? Note { get; set; }
     }
 
     public class RegistrationDecisionRequest
