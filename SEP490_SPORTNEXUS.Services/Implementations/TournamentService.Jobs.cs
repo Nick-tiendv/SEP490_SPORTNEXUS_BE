@@ -42,7 +42,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Where(m => !m.IsDeleted && m.Status == "FINISHED" && m.RatingAppliedAt == null && m.FinishedAt != null && m.FinishedAt <= now
                     && m.Tournament.Status != TournamentStatus.CANCELLED
                     && !_context.SystemReports.Any(r => r.TargetType == ReportTargetType.MATCH && r.TargetObjectId == m.Id && !r.IsDeleted
-                        && (r.Status == ReportStatus.PENDING || r.Status == ReportStatus.OWNER_RESPONDED)))
+                        && (r.Status == ReportStatus.PENDING || r.Status == ReportStatus.OWNER_RESPONDED || (r.IsEscalatedToAdmin && r.EscalationClosedAt == null))))
                 .OrderBy(m => m.FinishedAt).Take(200).ToListAsync();
             int done = 0;
             foreach (var m in candidates.Where(m => m.FinishedAt!.Value.AddMinutes(m.Tournament.MatchComplaintMinutes ?? 15) <= now))

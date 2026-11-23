@@ -200,5 +200,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// </summary>
         public bool DeleteCommunityPost { get; set; } = false;
     }
+
+    /// <summary>Biên bản trọng tài cho khiếu nại trận (xác nhận sự việc / thẻ phạt), tối đa 2000 ký tự</summary>
+    public class MatchRefereeNoteRequest
+    {
+        public string? Note { get; set; }
+    }
+
+    /// <summary>Ban tổ chức chốt quyết định khiếu nại trận: ACCEPT (chấp nhận, sửa tỉ số nếu cần) | REJECT (bác, giữ nguyên kết quả)</summary>
+    public class MatchComplaintDecisionRequest
+    {
+        public string? Decision { get; set; }
+        /// <summary>Kết luận của Ban tổ chức (bắt buộc, tối đa 2000 ký tự)</summary>
+        public string? Note { get; set; }
+    }
+
+    /// <summary>Người khiếu nại chuyển khiếu nại trận lên Admin (lý do bắt buộc, tối đa 1000 ký tự)</summary>
+    public class EscalateMatchComplaintRequest
+    {
+        public string? Reason { get; set; }
+    }
 }
 

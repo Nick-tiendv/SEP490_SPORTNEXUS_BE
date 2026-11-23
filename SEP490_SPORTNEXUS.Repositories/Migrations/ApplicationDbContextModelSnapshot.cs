@@ -2520,6 +2520,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
+                    b.Property<DateTimeOffset?>("EscalatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EscalatedReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset?>("EscalationClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("EvidenceImageUrls")
                         .HasColumnType("text");
 
@@ -2528,6 +2538,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
+
+                    b.Property<bool>("IsEscalatedToAdmin")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("OrganizerDecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("OrganizerDecisionNote")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
 
                     b.Property<string>("OwnerEvidenceUrls")
                         .HasColumnType("text");
@@ -2546,6 +2566,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<string>("RefereeNote")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<DateTimeOffset?>("RefereeSubmittedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RefereeUserId")
+                        .HasColumnType("uuid");
 
                     b.Property<decimal?>("RefundedAmount")
                         .HasColumnType("decimal(18,2)");
