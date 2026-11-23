@@ -132,6 +132,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         public string? LockReason { get; set; }
 
         public DateTimeOffset? CancelledAt { get; set; }
+        /// <summary>Lần hủy này bị tính vi phạm của Ban tổ chức (tự hủy giải đã duyệt, đã có người đăng ký): dùng để đếm số lần hủy trong 60 ngày</summary>
+        public DateTimeOffset? OrganizerCancelPenalizedAt { get; set; }
         [MaxLength(500)]
         public string? CancelReason { get; set; }
 

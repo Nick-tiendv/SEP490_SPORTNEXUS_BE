@@ -6,7 +6,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     /// <summary>
     /// Mốc chốt kèo LFG: mặc định 48 giờ trước giờ chơi (một mốc duy nhất), đổi được bằng cấu hình Lfg:LockMinutes.
     /// Kèo phải được tạo trước mốc này.
-    /// - Trước mốc: kèo đang gom người. Chưa đủ người (và trả đủ tiền) tới mốc này thì hệ thống tự hủy, hoàn 100%.
+    /// - Trước mốc: kèo đang gom người. Chưa đủ người (và trả đủ tiền) tới mốc này thì hệ thống tự hủy: người tham gia được hoàn 100%,
+    ///   chủ kèo chỉ được hoàn 50% tiền sân (50% còn lại là phí giữ sân cho chủ sân). Hệ thống nhắc chủ kèo trước mốc 6 giờ;
+    ///   chủ kèo có thể chốt sớm và tự gánh suất trống (confirm-absorb) để kèo không bị hủy.
     ///   Người chơi tự hủy suất được hoàn 100%; chủ kèo tự hủy kèo được (hoàn 100% cho mọi người, chủ kèo bị trừ 10 điểm Fair Play).
     /// - Từ mốc trở đi: kèo đã chốt.
     ///   Người chơi hủy suất (bùng kèo): tiền đang giữ của họ chuyển thẳng vào số dư của chủ kèo để đền bù, bị trừ 10 điểm Fair Play.

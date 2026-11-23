@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SEP490_SPORTNEXUS_BE.Repositories;
@@ -161,10 +161,10 @@ public class VoucherBookingTests(DbFixture fx) : TestBase(fx)
     }
 
     // ---------------- Hủy đơn: trả voucher
-    [Fact, UT("CancelBookingAsync", 'N', "Đơn có voucher, còn 48 giờ tới giờ chơi", "Host hủy", "200; hoàn 80.000đ; voucher về ACTIVE; đơn bỏ liên kết voucher")]
+    [Fact, UT("CancelBookingAsync", 'N', "Đơn có voucher, còn 8 ngày tới giờ chơi", "Host hủy", "200; hoàn 80.000đ; voucher về ACTIVE; đơn bỏ liên kết voucher")]
     public async Task CancelBookingAsync_voucherReleased()
     {
-        var (o, p, _, b, v) = await PaidWithVoucher(48);
+        var (o, p, _, b, v) = await PaidWithVoucher(24 * 8);
         Is(await S.CancelBookingAsync(b, p.Id, new() { Reason = "Bận" }), 200);
         Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
         Assert.Equal(VoucherStatuses.Active, await VoucherStatus(v));
@@ -172,10 +172,10 @@ public class VoucherBookingTests(DbFixture fx) : TestBase(fx)
         await using var db = Db(); Assert.Null((await db.Bookings.FindAsync(b))!.VoucherId);
     }
 
-    [Fact, UT("CancelBookingAsync", 'B', "Đơn có voucher, voucher đã quá hạn trước khi hủy", "Host hủy (còn 48 giờ)", "200; voucher chuyển EXPIRED (không về ACTIVE)")]
+    [Fact, UT("CancelBookingAsync", 'B', "Đơn có voucher, voucher đã quá hạn trước khi hủy", "Host hủy (còn 8 ngày)", "200; voucher chuyển EXPIRED (không về ACTIVE)")]
     public async Task CancelBookingAsync_voucherExpired()
     {
-        var (_, p, _, b, v) = await PaidWithVoucher(48);
+        var (_, p, _, b, v) = await PaidWithVoucher(24 * 8);
         await using (var db = Db()) { var e = await db.Vouchers.FindAsync(v); e!.ExpiredDate = Now.AddMinutes(-1); await db.SaveChangesAsync(); }
         Is(await S.CancelBookingAsync(b, p.Id, null), 200);
         Assert.Equal(VoucherStatuses.Expired, await VoucherStatus(v));

@@ -184,6 +184,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
+        public async Task<ApiResponse<RevenueStatsResponse?>> GetRevenueStatsAsync(Guid ownerId, RevenueStatsRequest request)
+        {
+            request ??= new RevenueStatsRequest();
+            var facilityQuery = _context.Facilities.AsNoTracking().Where(f => f.OwnerId == ownerId && !f.IsDeleted);
+            if (request.FacilityId.HasValue)
+            {
+                var facility = await _context.Facilities.AsNoTracking().FirstOrDefaultAsync(f => f.Id == request.FacilityId.Value && !f.IsDeleted);
+                if (facility == null) return new() { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao" };
+                if (facility.OwnerId != ownerId) return new() { StatusCode = 403, Message = "Bạn không có quyền xem thống kê của cơ sở này" };
+                facilityQuery = facilityQuery.Where(f => f.Id == request.FacilityId.Value);
+            }
+            var facilityIds = await facilityQuery.Select(f => f.Id).ToListAsync();
+            var (data, code, message) = await RevenueStats.BuildAsync(_context, request, ownerId, facilityIds);
+            if (code == 200 && facilityIds.Count == 0) message = "Bạn chưa có cơ sở nào";
+            return new ApiResponse<RevenueStatsResponse?> { StatusCode = code, Message = message, Data = data };
+        }
+
         private static ApiResponse<OwnerDashboardResponse?> Fail(int statusCode, string message) =>
             new() { StatusCode = statusCode, Message = message, Data = null };
     }

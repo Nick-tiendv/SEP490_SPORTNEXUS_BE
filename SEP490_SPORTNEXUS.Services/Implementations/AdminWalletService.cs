@@ -288,10 +288,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var dayBookings = await onlineBookings.Where(b => b.CreatedAt >= fromUtc && b.CreatedAt < toUtc)
                 .Select(b => new { b.TotalAmount, b.CreatedAt }).ToListAsync();
 
-            decimal platformRevenue =
-                (await onlineBookings.Where(b => b.SettledAt >= fromUtc && b.SettledAt < toUtc && b.Status != BookingStatus.CANCELLED).SumAsync(b => (decimal?)b.PlatformFee) ?? 0)
-                + (await onlineBookings.Where(b => b.Status == BookingStatus.CANCELLED
-                    && _context.BookingCancellations.Any(c => c.BookingId == b.Id && c.CreatedAt >= fromUtc && c.CreatedAt < toUtc)).SumAsync(b => (decimal?)b.PlatformFee) ?? 0);
+            // Doanh thu nền tảng: dùng chung định nghĩa với thống kê doanh thu theo kỳ (RevenueStats) để 2 nơi luôn khớp nhau
+            var revenueEvents = await RevenueStats.LoadAsync(_context, fromUtc, toUtc);
+            decimal platformRevenue = revenueEvents
+                .Where(e => e.Source is RevenueStats.SourceSingle or RevenueStats.SourceRecurring or RevenueStats.SourceLfg).Sum(e => e.PlatformFee);
+            decimal tournamentCommission = revenueEvents.Where(e => e.Source == RevenueStats.SourceTournament).Sum(e => e.Revenue);
 
             var data = new AdminCashFlowStatisticsResponse
             {
@@ -313,9 +314,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 BookingRefunds = grouped.Where(g => g.Type == TransactionType.REFUND && g.Status != "PRIZE_FUND_RETURN"
                     && g.Status != LfgEscrowHelper.RefundStatus && !(g.Status == "SUCCESS")).Sum(g => g.Amount),
                 OwnerBookingEarnings = Sum(TransactionType.DEPOSIT, BookingPayoutHelper.EarningStatus) - Sum(TransactionType.PAYOUT, BookingPayoutHelper.ClawbackStatus),
-                PlatformRevenue = platformRevenue + Sum(TransactionType.PAYOUT, PromotionService.PaymentStatus)
-                    + Sum(TransactionType.PAYOUT, WalletTransactionDisplay.OwnerCancelPenaltyStatus),
+                PlatformRevenue = revenueEvents.Sum(e => e.Revenue),
                 BookingCommissionRevenue = platformRevenue,
+                TournamentCommissionRevenue = tournamentCommission,
                 PromotionRevenue = Sum(TransactionType.PAYOUT, PromotionService.PaymentStatus),
                 OwnerCancelPenaltyRevenue = Sum(TransactionType.PAYOUT, WalletTransactionDisplay.OwnerCancelPenaltyStatus),
                 WithdrawalsCompleted = Sum(TransactionType.RELEASE, "WITHDRAWN"),

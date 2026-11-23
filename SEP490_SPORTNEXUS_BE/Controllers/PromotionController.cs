@@ -34,6 +34,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Gợi ý mua gói đẩy tin Admin gửi (mở từ thông báo PROMOTION_RECOMMENDATION): gói + cơ sở để vào màn mua gói đã chọn sẵn</summary>
+        [HttpGet("recommendations/{id:guid}")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> GetRecommendation(Guid id)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var ownerId)) return Unauthorized();
+            var res = await _service.GetRecommendationAsync(ownerId, id);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Các lượt đẩy tin đã mua</summary>
         [HttpGet("mine")]
         [Authorize(Roles = "Owner")]

@@ -85,6 +85,26 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.System
         [Column(TypeName = "decimal(18,2)")]
         public decimal? PendingFairPlayDelta { get; set; }
 
+        // --- Khiếu nại trận giải đấu (TargetType == MATCH) ---
+        /// <summary>Biên bản của trọng tài được phân công cho trận (xác nhận sự việc / thẻ phạt)</summary>
+        [MaxLength(2000)]
+        public string? RefereeNote { get; set; }
+        public DateTimeOffset? RefereeSubmittedAt { get; set; }
+        public Guid? RefereeUserId { get; set; }
+
+        /// <summary>Quyết định của Ban tổ chức: lý do / kết luận; trạng thái đơn chuyển RESOLVED_NO_REFUND (chấp nhận) hoặc REJECTED (bác)</summary>
+        [MaxLength(2000)]
+        public string? OrganizerDecisionNote { get; set; }
+        public DateTimeOffset? OrganizerDecidedAt { get; set; }
+
+        /// <summary>Người khiếu nại không đồng ý quyết định của Ban tổ chức (hoặc Ban tổ chức không xử lý quá 24 giờ) nên chuyển Admin phân xử</summary>
+        public bool IsEscalatedToAdmin { get; set; } = false;
+        [MaxLength(1000)]
+        public string? EscalatedReason { get; set; }
+        public DateTimeOffset? EscalatedAt { get; set; }
+        /// <summary>Admin đã đóng yêu cầu phân xử (lúc đó Elo của trận mới được tính)</summary>
+        public DateTimeOffset? EscalationClosedAt { get; set; }
+
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? UpdatedAt { get; set; }
     }

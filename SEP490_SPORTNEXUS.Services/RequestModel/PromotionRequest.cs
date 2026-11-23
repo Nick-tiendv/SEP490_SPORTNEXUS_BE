@@ -25,4 +25,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// <summary>% hoa hồng nền tảng trên mỗi đơn đặt sân (0 - 50)</summary>
         public decimal BookingFeePercent { get; set; }
     }
+
+    /// <summary>Admin gợi ý chủ sân mua gói đẩy tin cho cơ sở</summary>
+    public class RecommendPromotionRequest
+    {
+        /// <summary>Gói đẩy tin loại FACILITY đang mở bán</summary>
+        public Guid PromotionPackageId { get; set; }
+        /// <summary>Lời nhắn của Admin (tối đa 500 ký tự); bỏ trống thì dùng nội dung mặc định</summary>
+        public string? Message { get; set; }
+    }
 }

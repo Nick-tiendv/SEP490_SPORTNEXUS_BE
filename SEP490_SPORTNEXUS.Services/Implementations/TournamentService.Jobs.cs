@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
@@ -44,7 +44,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Where(m => !m.IsDeleted && m.Status == "FINISHED" && m.RatingAppliedAt == null && m.FinishedAt != null && m.FinishedAt <= now
                     && m.Tournament.Status != TournamentStatus.CANCELLED
                     && !_context.SystemReports.Any(r => r.TargetType == ReportTargetType.MATCH && r.TargetObjectId == m.Id && !r.IsDeleted
-                        && (r.Status == ReportStatus.PENDING || r.Status == ReportStatus.OWNER_RESPONDED)))
+                        && (r.Status == ReportStatus.PENDING || r.Status == ReportStatus.OWNER_RESPONDED || (r.IsEscalatedToAdmin && r.EscalationClosedAt == null))))
                 .OrderBy(m => m.FinishedAt).Take(200).ToListAsync();
             int done = 0;
             foreach (var m in candidates.Where(m => m.FinishedAt!.Value.AddMinutes(m.Tournament.MatchComplaintMinutes ?? 15) <= now))
@@ -83,7 +83,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 else
                 {
                     _context.ChangeTracker.Clear();
-                    await CancelTournamentAsync(t.OrganizerId, t.Id, "Không đủ số lượng đấu thủ và Ban tổ chức không quyết định trong 24 giờ.");
+                    await CancelTournamentCoreAsync(t.OrganizerId, t.Id, "Không đủ số lượng đấu thủ và Ban tổ chức không quyết định trong 24 giờ.", false, organizerFault: false);
                 }
                 done++;
             }
@@ -104,7 +104,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             switch (decision)
             {
                 case "CANCEL":
-                    return await CancelTournamentAsync(actorId, tour.Id, string.IsNullOrWhiteSpace(request!.Reason) ? "Không đủ số lượng đấu thủ." : request.Reason, isAdmin);
+                    // Hủy do thiếu người khi hết hạn đăng ký: không tính vi phạm cho Ban tổ chức
+                    return await CancelTournamentCoreAsync(actorId, tour.Id, string.IsNullOrWhiteSpace(request!.Reason) ? "Không đủ số lượng đấu thủ." : request.Reason, isAdmin, organizerFault: false);
                 case "EXTEND":
                     var deadline = request!.NewDeadline;
                     if (deadline == null || deadline <= DateTimeOffset.UtcNow) return Res(400, "Hạn đăng ký mới phải sau thời điểm hiện tại.");

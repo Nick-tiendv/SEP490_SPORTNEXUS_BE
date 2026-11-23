@@ -1479,6 +1479,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 report.ResolvedByAdminId = adminId;
                 report.ResolvedAt = DateTimeOffset.UtcNow;
                 report.UpdatedAt = DateTimeOffset.UtcNow;
+                // Khiếu nại trận đã chuyển Admin: đóng yêu cầu phân xử, lần chạy job sau mới tính Elo của trận
+                if (report.IsEscalatedToAdmin && report.EscalationClosedAt == null) report.EscalationClosedAt = report.ResolvedAt;
 
                 // Notify Reporter (Player)
                 string reporterNotificationTitle = fairPlayHold
@@ -1675,6 +1677,143 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return query;
         }
 
+        #region Khiếu nại trận giải đấu: biên bản trọng tài, quyết định Ban tổ chức, chuyển Admin
+
+        /// <summary>Người khiếu nại được chuyển Admin trong khoảng này sau khi Ban tổ chức ra quyết định; Ban tổ chức quá khoảng này chưa xử lý cũng được chuyển</summary>
+        public static readonly TimeSpan MatchEscalationWindow = TimeSpan.FromHours(24);
+
+        private static bool IsOpen(SystemReport r) => r.Status is ReportStatus.PENDING or ReportStatus.OWNER_RESPONDED;
+
+        private async Task<(SystemReport? Report, Repositories.Entities.Tournaments.BracketMatch? Match, ApiResponse<ReportDetailResponse?>? Error)> LoadMatchComplaintAsync(Guid reportId)
+        {
+            var report = await _context.SystemReports.FirstOrDefaultAsync(r => r.Id == reportId && !r.IsDeleted);
+            var match = report?.TargetType == ReportTargetType.MATCH && report.TargetObjectId.HasValue
+                ? await _context.BracketMatches.Include(m => m.Tournament).FirstOrDefaultAsync(m => m.Id == report.TargetObjectId.Value)
+                : null;
+            if (report == null || match == null)
+                return (null, null, new ApiResponse<ReportDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy khiếu nại trận đấu." });
+            return (report, match, null);
+        }
+
+        private void AddReportNotification(Guid userId, string title, string body, Guid reportId) =>
+            _context.NotificationLogs.Add(new NotificationLog
+            {
+                Id = Guid.NewGuid(), UserId = userId, Title = title, Body = body, Type = NotificationTypes.Report,
+                ReferenceType = NotificationReferenceTypes.Report, ReferenceId = reportId, IsRead = false, CreatedAt = DateTimeOffset.UtcNow
+            });
+
+        private async Task<ApiResponse<ReportDetailResponse?>> MatchComplaintDetailAsync(Guid reportId, string message)
+        {
+            var res = await GetAdminReportDetailAsync(reportId);
+            res.Message = message;
+            return res;
+        }
+
+        /// <summary>
+        /// Trọng tài được phân công cho trận (MatchOfficial, vai trò REFEREE, có tài khoản) gửi / cập nhật biên bản xác nhận sự việc, thẻ phạt.
+        /// Chỉ khi khiếu nại đang mở hoặc đang chờ Admin phân xử
+        /// </summary>
+        public async Task<ApiResponse<ReportDetailResponse?>> SubmitRefereeNoteAsync(Guid userId, Guid reportId, MatchRefereeNoteRequest request)
+        {
+            var note = request?.Note?.Trim();
+            if (string.IsNullOrEmpty(note)) return new() { StatusCode = 400, Message = "Vui lòng nhập nội dung biên bản trọng tài." };
+            if (note.Length > 2000) return new() { StatusCode = 400, Message = "Biên bản trọng tài tối đa 2000 ký tự." };
+
+            var (report, match, error) = await LoadMatchComplaintAsync(reportId);
+            if (error != null) return error;
+            bool isReferee = await _context.MatchOfficials.AnyAsync(o => o.BracketMatchId == match!.Id && !o.IsDeleted
+                && !o.Staff.IsDeleted && o.Staff.Role == Repositories.Entities.Tournaments.TournamentStaffRoles.Referee && o.Staff.AccountId == userId);
+            if (!isReferee) return new() { StatusCode = 403, Message = "Chỉ trọng tài được phân công cho trận này mới được gửi biên bản." };
+            if (!IsOpen(report!)) return new() { StatusCode = 400, Message = "Khiếu nại đã được xử lý xong, không thể gửi biên bản." };
+
+            bool updated = report!.RefereeSubmittedAt.HasValue;
+            report.RefereeNote = note;
+            report.RefereeSubmittedAt = DateTimeOffset.UtcNow;
+            report.RefereeUserId = userId;
+            report.UpdatedAt = report.RefereeSubmittedAt;
+            var body = $"Trọng tài đã {(updated ? "cập nhật" : "gửi")} biên bản cho khiếu nại trận đấu (Mã: {report.Id}): {note}";
+            AddReportNotification(match!.Tournament.OrganizerId, "Có biên bản trọng tài cho khiếu nại trận", body, report.Id);
+            AddReportNotification(report.ReporterId, "Có biên bản trọng tài cho khiếu nại của bạn", body, report.Id);
+            await _context.SaveChangesAsync();
+            return await MatchComplaintDetailAsync(report.Id, updated ? "Đã cập nhật biên bản trọng tài." : "Đã gửi biên bản trọng tài.");
+        }
+
+        /// <summary>
+        /// Ban tổ chức chốt quyết định khiếu nại trận: ACCEPT (chấp nhận, đơn RESOLVED_NO_REFUND; Ban tổ chức tự sửa tỉ số nếu cần)
+        /// hoặc REJECT (bác, giữ nguyên kết quả). Người khiếu nại được chuyển Admin trong 24 giờ sau quyết định
+        /// </summary>
+        public async Task<ApiResponse<ReportDetailResponse?>> DecideMatchComplaintAsync(Guid userId, Guid reportId, MatchComplaintDecisionRequest request)
+        {
+            var decision = request?.Decision?.Trim().ToUpperInvariant();
+            if (decision is not ("ACCEPT" or "REJECT")) return new() { StatusCode = 400, Message = "Decision chỉ nhận: ACCEPT (chấp nhận khiếu nại) hoặc REJECT (bác khiếu nại)." };
+            var note = request!.Note?.Trim();
+            if (string.IsNullOrEmpty(note)) return new() { StatusCode = 400, Message = "Vui lòng nhập kết luận của Ban tổ chức." };
+            if (note.Length > 2000) return new() { StatusCode = 400, Message = "Kết luận tối đa 2000 ký tự." };
+
+            var (report, match, error) = await LoadMatchComplaintAsync(reportId);
+            if (error != null) return error;
+            if (match!.Tournament.OrganizerId != userId) return new() { StatusCode = 403, Message = "Chỉ Ban tổ chức của giải mới được quyết định khiếu nại trận." };
+            if (report!.IsEscalatedToAdmin) return new() { StatusCode = 400, Message = "Khiếu nại đã được chuyển Admin phân xử, Ban tổ chức không thể thay đổi quyết định." };
+            if (!IsOpen(report)) return new() { StatusCode = 400, Message = $"Khiếu nại đã được xử lý (Trạng thái hiện tại: {report.Status})." };
+
+            var now = DateTimeOffset.UtcNow;
+            report.OrganizerDecisionNote = note;
+            report.OrganizerDecidedAt = now;
+            report.Status = decision == "ACCEPT" ? ReportStatus.RESOLVED_NO_REFUND : ReportStatus.REJECTED;
+            report.UpdatedAt = now;
+            AddReportNotification(report.ReporterId, decision == "ACCEPT" ? "Ban tổ chức đã chấp nhận khiếu nại trận của bạn" : "Ban tổ chức đã bác khiếu nại trận của bạn",
+                $"Kết luận của Ban tổ chức (khiếu nại {report.Id}): {note}. Nếu không đồng ý, bạn có thể yêu cầu Admin phân xử trước {VietnamTime.Format(now + MatchEscalationWindow)}.", report.Id);
+            await _context.SaveChangesAsync();
+            return await MatchComplaintDetailAsync(report.Id, decision == "ACCEPT"
+                ? "Đã chấp nhận khiếu nại. Nếu kết quả trận cần thay đổi, hãy sửa tỉ số trận (Elo sẽ được tính lại)."
+                : "Đã bác khiếu nại, giữ nguyên kết quả trận.");
+        }
+
+        /// <summary>
+        /// Người khiếu nại chuyển khiếu nại trận lên Admin: trong 24 giờ sau khi Ban tổ chức ra quyết định, hoặc khi Ban tổ chức không xử lý quá 24 giờ.
+        /// Đơn mở lại chờ Admin (OWNER_RESPONDED nếu Ban tổ chức đã quyết định, PENDING nếu chưa); Elo của trận chờ tới khi Admin đóng
+        /// </summary>
+        public async Task<ApiResponse<ReportDetailResponse?>> EscalateMatchComplaintAsync(Guid userId, Guid reportId, EscalateMatchComplaintRequest request)
+        {
+            var reason = request?.Reason?.Trim();
+            if (string.IsNullOrEmpty(reason)) return new() { StatusCode = 400, Message = "Vui lòng nhập lý do yêu cầu Admin phân xử." };
+            if (reason.Length > 1000) return new() { StatusCode = 400, Message = "Lý do tối đa 1000 ký tự." };
+
+            var (report, match, error) = await LoadMatchComplaintAsync(reportId);
+            if (error != null) return error;
+            if (report!.ReporterId != userId) return new() { StatusCode = 403, Message = "Chỉ người khiếu nại mới được yêu cầu Admin phân xử." };
+            if (report.IsEscalatedToAdmin) return new() { StatusCode = 400, Message = "Khiếu nại đã được chuyển Admin trước đó." };
+
+            var now = DateTimeOffset.UtcNow;
+            if (report.OrganizerDecidedAt.HasValue)
+            {
+                if (now > report.OrganizerDecidedAt.Value + MatchEscalationWindow)
+                    return new() { StatusCode = 400, Message = $"Đã quá {MatchEscalationWindow.TotalHours:0} giờ kể từ khi Ban tổ chức ra quyết định, không thể chuyển Admin." };
+            }
+            else
+            {
+                if (!IsOpen(report)) return new() { StatusCode = 400, Message = $"Khiếu nại đã đóng (Trạng thái hiện tại: {report.Status}), không thể chuyển Admin." };
+                if (now < report.CreatedAt + MatchEscalationWindow)
+                    return new() { StatusCode = 400, Message = $"Ban tổ chức còn thời hạn xử lý tới {VietnamTime.Format(report.CreatedAt + MatchEscalationWindow)}. Bạn chỉ chuyển Admin được khi Ban tổ chức đã ra quyết định hoặc quá hạn chưa xử lý." };
+            }
+
+            report.IsEscalatedToAdmin = true;
+            report.EscalatedReason = reason;
+            report.EscalatedAt = now;
+            report.Status = report.OrganizerDecidedAt.HasValue ? ReportStatus.OWNER_RESPONDED : ReportStatus.PENDING;
+            report.UpdatedAt = now;
+
+            var body = $"Người chơi yêu cầu Admin phân xử khiếu nại trận đấu trong giải \"{match!.Tournament.Name}\" (Mã: {report.Id}). Lý do: {reason}";
+            var adminIds = await _context.Accounts.AsNoTracking().Where(a => a.RoleId == Repositories.Entities.Identities.RoleIds.Admin && a.IsActive && !a.IsDeleted)
+                .Select(a => a.Id).ToListAsync();
+            foreach (var id in adminIds) AddReportNotification(id, "Khiếu nại trận cần Admin phân xử", body, report.Id);
+            AddReportNotification(match.Tournament.OrganizerId, "Khiếu nại trận đã được chuyển Admin", body, report.Id);
+            await _context.SaveChangesAsync();
+            return await MatchComplaintDetailAsync(report.Id, "Đã chuyển khiếu nại lên Admin phân xử. Elo của trận sẽ được tính sau khi Admin đóng khiếu nại.");
+        }
+
+        #endregion
+
         private static bool IsReportOwnedByCourtOwner(SystemReport report, Guid ownerId)
         {
             if (report.Facility != null && report.Facility.OwnerId == ownerId)
@@ -1773,7 +1912,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 AppliedRefundPercentage = r.AppliedRefundPercentage,
                 RefundedAmount = r.RefundedAmount,
                 CreatedAt = r.CreatedAt,
-                UpdatedAt = r.UpdatedAt
+                UpdatedAt = r.UpdatedAt,
+                RefereeNote = r.RefereeNote,
+                RefereeSubmittedAt = r.RefereeSubmittedAt,
+                RefereeUserId = r.RefereeUserId,
+                OrganizerDecisionNote = r.OrganizerDecisionNote,
+                OrganizerDecidedAt = r.OrganizerDecidedAt,
+                IsEscalatedToAdmin = r.IsEscalatedToAdmin,
+                EscalatedReason = r.EscalatedReason,
+                EscalatedAt = r.EscalatedAt,
+                EscalationClosedAt = r.EscalationClosedAt
             };
         }
     }

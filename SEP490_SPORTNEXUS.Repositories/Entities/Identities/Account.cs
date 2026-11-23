@@ -42,11 +42,18 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         /// <summary>Số lần chủ sân chủ động hủy đơn đặt sân của khách (tăng 1 mỗi lần, dùng để theo dõi / xử phạt chủ sân)</summary>
         public int OwnerCancelCount { get; set; } = 0;
 
+        /// <summary>Số lần Ban tổ chức tự hủy giải đã duyệt và đã có người đăng ký (bị trừ điểm Fair Play)</summary>
+        public int OrganizerCancelCount { get; set; } = 0;
+        /// <summary>Bị cấm tạo giải mới tới thời điểm này do hủy giải liên tục (null hoặc đã qua = không bị cấm)</summary>
+        public DateTimeOffset? TournamentBannedUntil { get; set; }
+
         /// <summary>Admin cấm nhận suất Flash Claim (LFG); hết hạn khi tới ClaimBannedUntil (null = cấm vô thời hạn)</summary>
         public bool IsClaimBanned { get; set; } = false;
         [MaxLength(500)]
         public string? ClaimBanReason { get; set; }
         public DateTimeOffset? ClaimBannedUntil { get; set; }
+        /// <summary>Tự động cấm đặt sân do hủy đơn liên tục (null hoặc đã qua = không bị cấm)</summary>
+        public DateTimeOffset? BookingBannedUntil { get; set; }
         public bool IsPhoneVerified { get; set; } = false;
         /// <summary>Email đã được xác thực (nhập đúng mã OTP gửi qua email, hoặc email do Google / Facebook xác minh)</summary>
         public bool IsEmailVerified { get; set; } = false;

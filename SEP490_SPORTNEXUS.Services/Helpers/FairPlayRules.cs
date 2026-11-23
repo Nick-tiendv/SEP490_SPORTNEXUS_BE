@@ -36,6 +36,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const decimal HostLockedCancelPenalty = -20m;
         /// <summary>Chủ sân hủy đơn của khách dưới 48 giờ trước giờ chơi</summary>
         public const decimal OwnerLateCancelPenalty = -10m;
+        /// <summary>Ban tổ chức tự hủy giải đã duyệt và đã có người đăng ký</summary>
+        public const decimal OrganizerCancelPenalty = -20m;
+        /// <summary>Điểm Fair Play tối thiểu để được tạo giải đấu mới</summary>
+        public const decimal MinOrganizerScore = 80m;
         /// <summary>Check-in sau giờ bắt đầu quá khoảng này tính là trễ</summary>
         public static readonly TimeSpan LateAfter = TimeSpan.FromMinutes(15);
 

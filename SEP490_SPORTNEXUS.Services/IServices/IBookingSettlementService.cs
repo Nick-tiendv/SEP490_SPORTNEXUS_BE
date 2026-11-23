@@ -13,7 +13,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         /// <summary>Hết giờ ca: chuyển tiền đang giữ cho chủ sân; trả về số đơn đã chuyển tiền</summary>
         Task<int> SettleDueAsync(DateTimeOffset now, CancellationToken cancellationToken = default);
 
-        /// <summary>Kèo LFG chưa đủ người khi còn 2 ngày tới giờ chơi: hủy kèo + đơn sân, hoàn 100%</summary>
+        /// <summary>Kèo LFG chưa đủ người tới mốc chốt (48 giờ trước giờ chơi): hủy kèo + đơn sân, hoàn 100% cho người tham gia, chủ kèo được hoàn 50% tiền sân</summary>
         Task<int> ExpireUnfilledLfgAsync(DateTimeOffset now, CancellationToken cancellationToken = default);
+
+        /// <summary>Nhắc chủ kèo khi kèo còn thiếu người và còn 6 giờ tới mốc chốt (54 giờ trước giờ chơi); trả về số kèo đã nhắc</summary>
+        Task<int> RemindUnfilledLfgHostsAsync(DateTimeOffset now, CancellationToken cancellationToken = default);
     }
 }

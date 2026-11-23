@@ -27,6 +27,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<AdminReportStatisticsResponse>> GetAdminReportStatisticsAsync(AdminReportStatisticsFilterRequest filter);
         Task<ApiResponse<ReportDetailResponse?>> GetAdminReportDetailAsync(Guid reportId);
         Task<ApiResponse<object?>> AdminResolveReportAsync(Guid adminId, Guid reportId, AdminResolveReportRequest request);
+
+        // Khiếu nại trận giải đấu
+        Task<ApiResponse<ReportDetailResponse?>> SubmitRefereeNoteAsync(Guid userId, Guid reportId, MatchRefereeNoteRequest request);
+        Task<ApiResponse<ReportDetailResponse?>> DecideMatchComplaintAsync(Guid userId, Guid reportId, MatchComplaintDecisionRequest request);
+        Task<ApiResponse<ReportDetailResponse?>> EscalateMatchComplaintAsync(Guid userId, Guid reportId, EscalateMatchComplaintRequest request);
     }
 }
 

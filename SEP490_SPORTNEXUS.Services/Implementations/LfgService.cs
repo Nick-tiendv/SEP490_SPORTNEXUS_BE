@@ -198,7 +198,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (summary == null) return Fail<LfgCardDetailResponse?>(404, "Không tìm thấy kèo.");
 
             var extra = await _context.LfgCards.AsNoTracking().Where(c => c.Id == cardId)
-                .Select(c => new { c.Booking.TotalAmount, c.CancelledAt, c.CancelReason })
+                .Select(c => new { c.Booking.TotalAmount, c.CancelledAt, c.CancelReason, c.HostAbsorbedAt })
                 .FirstAsync();
 
             var participants = await _context.LfgParticipants.AsNoTracking()
@@ -230,6 +230,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             detail.BookingTotalAmount = extra.TotalAmount;
             detail.CancelledAt = extra.CancelledAt;
             detail.CancelReason = extra.CancelReason;
+            detail.HostAbsorbedAt = extra.HostAbsorbedAt;
             detail.AcceptedCount = participants.Count(p => p.Status == nameof(LfgParticipantStatus.ACCEPTED));
             detail.PendingCount = participants.Count(p => p.Status == nameof(LfgParticipantStatus.PENDING));
             detail.InvitedCount = participants.Count(p => p.Status == nameof(LfgParticipantStatus.INVITED));
@@ -586,6 +587,70 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await tx.RollbackAsync();
                 _logger.LogError(ex, "Cancel LFG {CardId} failed", cardId);
                 return Fail<object?>(500, "Hủy kèo thất bại, vui lòng thử lại sau.");
+            }
+        }
+
+        /// <summary>
+        /// Chủ kèo chốt kèo sớm khi còn thiếu người (chỉ trước mốc chốt): tự gánh phần tiền các suất trống (không thu thêm của ai),
+        /// giữ nguyên người đã vào / đang được giữ chỗ, từ chối các yêu cầu đang chờ duyệt, đóng nhận suất mới.
+        /// Kèo chuyển FILLED nên không bị hủy (và phạt 50% tiền sân) ở mốc chốt
+        /// </summary>
+        public async Task<ApiResponse<object?>> ConfirmAbsorbAsync(Guid hostId, Guid cardId)
+        {
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var card = await _lfgRepo.GetLfgCardForUpdateAsync(cardId);
+                if (card == null || card.IsDeleted) return Fail<object?>(404, "Không tìm thấy kèo.");
+                if (card.HostId != hostId) return Fail<object?>(403, "Chỉ chủ kèo mới có quyền chốt kèo.");
+                if (card.Status == LfgCardStatus.CANCELLED) return Fail<object?>(400, "Kèo đã bị hủy.");
+                if (card.HostAbsorbedAt != null) return Fail<object?>(400, "Kèo đã được chốt sớm trước đó.");
+                if (card.HostTeamId != null) return Fail<object?>(400, "Kèo đội phải chờ đội thách đấu nhận kèo, không thể tự gánh suất trống.");
+                if (card.Status == LfgCardStatus.FILLED || card.SlotsNeeded <= 0) return Fail<object?>(400, "Kèo đã đủ người, không cần chốt sớm.");
+
+                var booking = await _context.Bookings.Include(b => b.CourtSlot).FirstAsync(b => b.Id == card.BookingId);
+                var now = DateTimeOffset.UtcNow;
+                if (booking.Status == BookingStatus.CANCELLED) return Fail<object?>(400, "Đặt sân của kèo đã bị hủy.");
+                if (LfgRules.IsLocked(booking.CourtSlot.StartTime, now))
+                    return Fail<object?>(400, $"Đã qua mốc chốt kèo ({LfgRules.LockLabel} trước giờ chơi), không thể chốt sớm.");
+
+                int absorbed = card.SlotsNeeded;
+                card.HostAbsorbedAt = now;
+                card.SlotsNeeded = 0;
+                card.Status = LfgCardStatus.FILLED;
+
+                // Yêu cầu đang chờ duyệt chưa trả tiền nên chỉ cần từ chối
+                var pending = await _context.LfgParticipants
+                    .Where(p => p.LfgCardId == cardId && !p.IsDeleted && p.Status == LfgParticipantStatus.PENDING).ToListAsync();
+                foreach (var p in pending)
+                {
+                    p.Status = LfgParticipantStatus.REJECTED;
+                    p.RespondedAt = now;
+                }
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+
+                foreach (var id in pending.Where(p => p.UserId.HasValue && p.InvitedById == null).Select(p => p.UserId!.Value).Distinct())
+                    await NotifySafelyAsync(id, "Yêu cầu vào kèo bị từ chối", "Chủ kèo đã chốt kèo sớm nên không nhận thêm người.", NotificationReferenceTypes.LfgCard, cardId);
+                var joiners = await _context.LfgParticipants.AsNoTracking()
+                    .Where(p => p.LfgCardId == cardId && !p.IsDeleted && p.UserId != null && p.UserId != hostId && p.Status == LfgParticipantStatus.ACCEPTED)
+                    .Select(p => p.UserId!.Value).Distinct().ToListAsync();
+                foreach (var id in joiners)
+                    await NotifySafelyAsync(id, "Kèo đã được chốt", $"Chủ kèo đã chốt kèo lúc {VietnamTime.Format(booking.CourtSlot.StartTime)} và tự gánh các suất còn trống. Hẹn gặp bạn ở sân!",
+                        NotificationReferenceTypes.LfgCard, cardId);
+
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = $"Đã chốt kèo. Bạn tự gánh {absorbed} suất còn trống (khoảng {absorbed * card.PricePerPerson:N0}đ không thu được), kèo không nhận thêm người và sẽ không bị hủy ở mốc chốt.",
+                    Data = new { lfgCardId = card.Id, status = card.Status.ToString(), absorbedSlots = absorbed, absorbedAmount = absorbed * card.PricePerPerson, hostAbsorbedAt = card.HostAbsorbedAt, rejectedRequests = pending.Count }
+                };
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                _logger.LogError(ex, "Confirm absorb LFG {CardId} failed", cardId);
+                return Fail<object?>(500, "Chốt kèo thất bại, vui lòng thử lại sau.");
             }
         }
 
@@ -1509,6 +1574,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private static void ReopenSlots(LfgCard card, int count)
         {
+            // Chủ kèo đã chốt sớm và tự gánh suất trống: suất nhả ra cũng do chủ kèo gánh, kèo không mở lại
+            if (card.HostAbsorbedAt != null) return;
             card.SlotsNeeded = Math.Min(card.TotalSlots, card.SlotsNeeded + count);
             if (card.Status == LfgCardStatus.FILLED && card.SlotsNeeded > 0) card.Status = LfgCardStatus.PENDING;
         }

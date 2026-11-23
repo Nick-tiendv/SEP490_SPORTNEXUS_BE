@@ -4,6 +4,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Linq;
@@ -93,6 +94,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     BookingGrossValue = m.BookingGrossValue,
                     PlatformRevenue = m.PlatformRevenue,
                     BookingCommissionRevenue = m.BookingCommissionRevenue,
+                    TournamentCommissionRevenue = m.TournamentCommissionRevenue,
                     PromotionRevenue = m.PromotionRevenue,
                     OwnerBookingEarnings = m.OwnerBookingEarnings,
                     TotalDeposits = m.TotalDeposits,
@@ -135,6 +137,75 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }).ToList()
             };
             return new ApiResponse<AdminDashboardResponse?> { StatusCode = 200, Message = "Success", Data = data };
+        }
+
+        /// <summary>Doanh thu nền tảng theo ngày / tháng / quý / năm, so với kỳ liền trước hoặc cùng kỳ năm trước (định nghĩa chung RevenueStats)</summary>
+        public async Task<ApiResponse<RevenueStatsResponse?>> GetRevenueStatsAsync(RevenueStatsRequest request)
+        {
+            var (data, code, message) = await RevenueStats.BuildAsync(_context, request, null, null);
+            return new ApiResponse<RevenueStatsResponse?> { StatusCode = code, Message = message, Data = data };
+        }
+
+        /// <summary>
+        /// Các cơ sở đang hoạt động (đã duyệt, không khóa, đang mở cửa) có doanh thu thấp nhất trong 'days' ngày gần nhất (tính cả hôm nay),
+        /// cùng doanh thu thì xếp theo tỷ lệ lấp đầy thấp hơn. Doanh thu theo định nghĩa chung RevenueStats (chủ sân thực nhận, ghi nhận lúc tiền chốt);
+        /// tỷ lệ lấp đầy = ca đã đặt / ca mở bán đã qua giờ bắt đầu trong kỳ. Kèm cờ đang chạy gói đẩy tin và lần gợi ý gần nhất
+        /// </summary>
+        public async Task<ApiResponse<LowRevenueFacilitiesResponse?>> GetLowRevenueFacilitiesAsync(int days, int limit)
+        {
+            if (days < 1 || days > 90) return new() { StatusCode = 400, Message = "days phải từ 1 đến 90" };
+            if (limit < 1 || limit > 50) return new() { StatusCode = 400, Message = "limit phải từ 1 đến 50" };
+            var to = VietnamTime.Today;
+            var from = to.AddDays(-(days - 1));
+            var fromUtc = VietnamTime.StartOfDayUtc(from);
+            var toUtc = VietnamTime.StartOfDayUtc(to.AddDays(1));
+            var now = DateTimeOffset.UtcNow;
+
+            var facilities = await _context.Facilities.AsNoTracking()
+                .Where(f => !f.IsDeleted && !f.IsLocked && f.ApprovalStatus == FacilityApprovalStatuses.Approved && f.Status == FacilityStatuses.Active)
+                .Select(f => new { f.Id, f.Name, f.StreetAddress, f.OwnerId, OwnerName = f.Owner.FullName, f.Owner.Email, f.Owner.Phone })
+                .ToListAsync();
+
+            var revenue = (await RevenueStats.LoadAsync(_context, fromUtc, toUtc))
+                .Where(e => e.FacilityId.HasValue).GroupBy(e => e.FacilityId!.Value)
+                .ToDictionary(g => g.Key, g => (Owner: g.Sum(e => e.OwnerEarning), Gross: g.Sum(e => e.Gross), Bookings: g.Sum(e => e.Bookings)));
+            var slots = await _context.CourtSlots.AsNoTracking()
+                .Where(s => !s.IsDeleted && !s.Court.IsDeleted && s.StartTime >= fromUtc && s.StartTime < now
+                    && s.Status != CourtSlotStatus.Maintenance && s.Status != CourtSlotStatus.Reserved)
+                .GroupBy(s => s.Court.FacilityId)
+                .Select(g => new { g.Key, Sellable = g.Count(), Booked = g.Count(x => x.Status == CourtSlotStatus.Booked) })
+                .ToDictionaryAsync(x => x.Key, x => (x.Sellable, x.Booked));
+            var promoted = await _context.Promotions.AsNoTracking()
+                .Where(p => !p.IsDeleted && p.TargetType == PromotionService.Facility && p.StartAt <= now && p.EndAt > now)
+                .GroupBy(p => p.TargetId).Select(g => new { g.Key, End = g.Max(p => p.EndAt) })
+                .ToDictionaryAsync(x => x.Key, x => x.End);
+            var recommended = await _context.PromotionRecommendations.AsNoTracking().Where(r => !r.IsDeleted)
+                .GroupBy(r => r.FacilityId).Select(g => new { g.Key, Last = g.Max(r => r.CreatedAt) })
+                .ToDictionaryAsync(x => x.Key, x => x.Last);
+
+            var items = facilities.Select(f =>
+            {
+                var (owner, gross, bookings) = revenue.TryGetValue(f.Id, out var r) ? r : (0m, 0m, 0);
+                var (sellable, booked) = slots.TryGetValue(f.Id, out var s) ? s : (0, 0);
+                return new LowRevenueFacilityItem
+                {
+                    FacilityId = f.Id, FacilityName = f.Name, Address = f.StreetAddress,
+                    OwnerId = f.OwnerId, OwnerName = f.OwnerName, OwnerEmail = f.Email, OwnerPhone = f.Phone,
+                    Revenue = owner, GrossRevenue = gross, Bookings = bookings,
+                    SellableSlots = sellable, BookedSlots = booked, OccupancyRate = sellable == 0 ? 0 : Math.Round(booked * 100.0 / sellable, 1),
+                    IsPromoted = promoted.ContainsKey(f.Id), PromotionEndsAt = promoted.TryGetValue(f.Id, out var end) ? end : null,
+                    LastRecommendedAt = recommended.TryGetValue(f.Id, out var last) ? last : null
+                };
+            })
+            .OrderBy(i => i.Revenue).ThenBy(i => i.OccupancyRate).ThenBy(i => i.Bookings).ThenBy(i => i.FacilityName)
+            .Take(limit).ToList();
+
+            return new()
+            {
+                StatusCode = 200,
+                Message = items.Count == 0 ? "Chưa có cơ sở nào đang hoạt động" : "Success",
+                Data = new LowRevenueFacilitiesResponse { Days = days, From = from, To = to, Items = items }
+            };
         }
 
         private static ApiResponse<AdminDashboardResponse?> Fail(int statusCode, string message) => new() { StatusCode = statusCode, Message = message };

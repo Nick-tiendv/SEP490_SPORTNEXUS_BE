@@ -9,5 +9,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     {
         /// <summary>Doanh thu, số đơn, tỷ lệ lấp đầy, khung giờ đông khách... của 1 hoặc tất cả cơ sở của chủ sân</summary>
         Task<ApiResponse<OwnerDashboardResponse?>> GetDashboardAsync(Guid ownerId, OwnerDashboardRequest request);
+        /// <summary>Doanh thu thực nhận theo kỳ, có so sánh kỳ liền trước / cùng kỳ năm trước</summary>
+        Task<ApiResponse<RevenueStatsResponse?>> GetRevenueStatsAsync(Guid ownerId, RevenueStatsRequest request);
     }
 }
