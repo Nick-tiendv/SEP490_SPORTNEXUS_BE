@@ -1,6 +1,6 @@
 # SportNexus – Tài liệu API Giải đấu (Tournament)
 
-> Phiên bản API: `v1` · Cập nhật: 23/11/2026 · Nguồn: đối chiếu trực tiếp với code BE (`TournamentController`, `AdminTournamentController`, `MatchComplaintController`, `RatingController`, các service tương ứng).
+> Phiên bản API: `v1` · Cập nhật: 23/11/2026 (sau khi merge `develop`) · Nguồn: đối chiếu trực tiếp với code BE (`TournamentController`, `OwnerTournamentController`, `MatchController`, `AdminTournamentController`, `MatchComplaintController`, `RatingController`, các service tương ứng).
 >
 > Phạm vi: giải đấu, bảng đấu, đăng ký, lời mời, giữ sân, nhân sự / trọng tài, trận đấu & tỉ số, khiếu nại trận, Admin quản lý giải, Elo. API Đội (Team) xem tài liệu riêng.
 
@@ -75,7 +75,8 @@
 |---|---|
 | `categoryType` (thể thức bảng) | `0 = SINGLES` (cá nhân) · `1 = PREMADE_TEAMS` (đội đăng ký sẵn) · `2 = RANDOM_DOUBLES` (đăng ký cá nhân, BTC bốc thăm ghép đôi) |
 | `status` giải / bảng | `OPEN` (mở đăng ký) · `IN_PROGRESS` (đã sinh sơ đồ, đang thi đấu) · `FINISHED` · `CANCELLED` |
-| `approvalStatus` | `APPROVED` · `PENDING` (người chơi gửi yêu cầu tổ chức, chờ Admin duyệt) · `REJECTED` |
+| `approvalStatus` | `APPROVED` · `PENDING_OWNER` (người ngoài gửi yêu cầu, chờ chủ sân đồng ý) · `PENDING_ADMIN` (chủ sân đã đồng ý, chờ Admin duyệt công khai) · `REJECTED` |
+| `session` (lịch sân yêu cầu) | `MORNING` (06:00–12:00) · `AFTERNOON` (12:00–18:00) · `EVENING` (18:00–22:00) · `FULL_DAY` (06:00–22:00) |
 | `tier` | `AMATEUR` (ao làng, không xét Elo, bốc thăm ngẫu nhiên) · `SEMI_PRO` (mặc định Elo ≥ 1200, ≥ 3 trận giải) · `PRO` (mặc định Elo ≥ 1500, ≥ 10 trận giải) |
 | `purpose` | `EXCHANGE` (giao lưu, mặc định) · `COMMERCIAL` · `DEVELOPMENT` (phải từ `SEMI_PRO`) · `INTERNAL` (nội bộ: không công khai, chỉ tham gia qua lời mời; BTC được tự thi đấu) |
 | `format` (sơ đồ) | `KNOCKOUT` · `ROUND_ROBIN` (3–8 đấu thủ) · `GROUP_KNOCKOUT` (vòng bảng → loại trực tiếp, từ 6) |
@@ -94,7 +95,9 @@
 `POST /tournaments` · Quyền: **Owner, Player**
 
 - Chủ sân tạo tại cơ sở của mình → `APPROVED`, mở đăng ký ngay.
-- Người chơi (hoặc chủ sân ở cơ sở người khác) → `PENDING`, chờ Admin duyệt (xem 9.4).
+- Người ngoài (người chơi, hoặc chủ sân ở cơ sở người khác) → duyệt 2 cấp:
+  1. `PENDING_OWNER`: chờ chủ sân của cơ sở đồng ý (2.11).
+  2. `PENDING_ADMIN`: chủ sân đã đồng ý, chờ Admin duyệt công khai (9.4).
 - Cơ sở phải đã được duyệt và không bị khóa.
 
 **Body**
@@ -109,6 +112,12 @@
   "registrationDeadline": "2026-12-18T23:59:00+07:00",
   "imageUrl": "https://cdn.example.com/cover.jpg",
   "rules": "Thi đấu theo luật BWF, mỗi trận 3 set 21 điểm.",
+  "rulesFileUrl": "https://res.cloudinary.com/.../dieu-le.pdf",
+  "defaultBracketFormat": "KNOCKOUT",
+  "requestedSchedule": [
+    { "date": "2026-12-20", "session": "FULL_DAY", "courtCount": 3 },
+    { "date": "2026-12-21", "session": "MORNING", "courtCount": 2 }
+  ],
   "tier": "AMATEUR",
   "purpose": "EXCHANGE",
   "minRating": null,
@@ -137,9 +146,12 @@
 | `facilityId`, `categoryId`, `name` | ✔ | |
 | `startDate` | nên có | Bắt buộc nếu truyền `endDate` / `registrationDeadline` |
 | `endDate` | | Bỏ trống = bằng `startDate`; không trước `startDate` |
-| `registrationDeadline` | | Bỏ trống = 24 giờ trước `startDate`; không sau `startDate` |
+| `registrationDeadline` | | Bỏ trống = **48 giờ** trước `startDate`; không sau `startDate` |
 | `imageUrl` | | Link http/https |
 | `rules` | | Tối đa 8000 ký tự |
+| `rulesFileUrl` | | File điều lệ / nhân sự (PDF / ảnh), link lấy từ `POST /api/v1/uploads/documents` |
+| `defaultBracketFormat` | | Chốt thể thức ngay lúc tạo: `KNOCKOUT` \| `ROUND_ROBIN` \| `GROUP_KNOCKOUT`. Bỏ trống = chọn khi sinh sơ đồ (2.5) |
+| `requestedSchedule[]` | | Lịch sân BTC yêu cầu cho từng ngày thi đấu. Cần có `startDate`. Mỗi dòng: `date` (giờ VN, trong khoảng `startDate`–`endDate`), `session`, `courtCount` (≥ 1, không quá số sân con cùng môn đang hoạt động của cơ sở). Không trùng buổi trong cùng ngày (`FULL_DAY` trùng mọi buổi) |
 | `tier`, `purpose` | | Mặc định `AMATEUR`, `EXCHANGE` |
 | `minRating`, `maxRating`, `minRatedMatches` | | Ghi đè điều kiện Elo mặc định của cấp độ (không áp dụng `AMATEUR`) |
 | `children` | ✔ | ≥ 1 bảng đấu |
@@ -148,7 +160,7 @@
 | `children[].minParticipants` | | 2 … `maxParticipants`, mặc định 2 |
 | `children[].entryFee` | | ≥ 0 |
 | `children[].minTeamSize`, `maxTeamSize` | | Chỉ cho bảng đội, 1–50 |
-| `children[].prizes[]` | | Giải thưởng chỉ để hiển thị, ví không bị giữ tiền |
+| `children[].prizes[]` | | Giải thưởng chỉ để hiển thị: BTC tự trao ngoài hệ thống, SportNexus không giữ quỹ thưởng |
 
 **Response `201`**
 
@@ -156,7 +168,7 @@
 { "parentId": "c7d2...90", "approvalStatus": "APPROVED" }
 ```
 
-Message: `"Tạo Giải đấu thành công."` hoặc `"Đã gửi yêu cầu tổ chức giải, chờ Quản trị viên duyệt."`
+`approvalStatus` = `APPROVED` (chủ sân tự tổ chức) hoặc `PENDING_OWNER` (người ngoài, chờ chủ sân đồng ý).
 
 **Lỗi thường gặp**
 
@@ -220,6 +232,7 @@ Trường bỏ trống = giữ nguyên. Thông tin chung áp dụng cho giải m
   "registrationDeadline": null,
   "imageUrl": "",
   "rules": "",
+  "rulesFileUrl": null,
   "entryFee": 120000
 }
 ```
@@ -227,7 +240,7 @@ Trường bỏ trống = giữ nguyên. Thông tin chung áp dụng cho giải m
 | Trường | Ghi chú |
 |---|---|
 | `startDate`, `endDate`, `registrationDeadline` | Chỉ sửa được khi mọi bảng còn đang mở đăng ký |
-| `imageUrl`, `rules` | Chuỗi rỗng `""` = xóa |
+| `imageUrl`, `rules`, `rulesFileUrl` | Chuỗi rỗng `""` = xóa. `rules` / `rulesFileUrl` bị khóa sau khi giải đã sinh sơ đồ |
 | `entryFee` | Chỉ với **id bảng con**, khi bảng còn mở đăng ký và chưa có ai đăng ký |
 
 **Response `200`** – giống `GET /tournaments/{id}` (xem 3.3).
@@ -247,7 +260,7 @@ Không body. Cần số người chẵn, ≥ 2, bảng đang `OPEN`.
 
 | Query | Ghi chú |
 |---|---|
-| `format` | `KNOCKOUT` \| `ROUND_ROBIN` \| `GROUP_KNOCKOUT`. Bỏ trống: ≤ 8 đấu thủ → `KNOCKOUT`, từ 9 → `GROUP_KNOCKOUT` |
+| `format` | `KNOCKOUT` \| `ROUND_ROBIN` \| `GROUP_KNOCKOUT`. Bỏ trống: dùng `defaultBracketFormat` của giải nếu có; nếu không, ≤ 8 đấu thủ → `KNOCKOUT`, từ 9 → `GROUP_KNOCKOUT`. Giải đã chốt `defaultBracketFormat` lúc tạo thì không đổi được sang thể thức khác (400) |
 
 - Ao làng bốc thăm ngẫu nhiên; bán chuyên / chuyên nghiệp xếp hạt giống theo Elo.
 - Bảng chuyển `IN_PROGRESS`.
@@ -278,7 +291,18 @@ Chỉ dùng khi bảng hết hạn đăng ký mà chưa đủ `minParticipants`.
 ### 2.7 Xóa người tham gia
 `DELETE /tournaments/{id}/participants/{participantId}` · Quyền: BTC · `{id}` = bảng con
 
-Chỉ khi bảng còn `OPEN`. **Response `200`**: `data = null`, message `"Đã xóa '{tên}' khỏi danh sách bảng đấu thành công."`
+Lý do **bắt buộc** (tối đa 500 ký tự), truyền qua body hoặc query:
+
+```json
+{ "reason": "Đăng ký sai hạng mục" }
+```
+
+hoặc `DELETE /tournaments/{id}/participants/{participantId}?reason=Đăng%20ký%20sai%20hạng%20mục`.
+
+- Chỉ khi bảng còn `OPEN`.
+- Luôn hoàn 100% lệ phí về đúng ví đã trả (kể cả sau hạn đăng ký); người bị xóa được báo kèm lý do.
+
+**Response `200`**: `data = null`, message `"Đã xóa '{tên}' khỏi danh sách bảng đấu thành công."`
 
 ---
 
@@ -359,6 +383,34 @@ Truyền `participantId` **hoặc** `qrCode` (quét vé ở 3.6).
   "checkedInAt": "2026-12-20T01:05:00Z"
 }
 ```
+
+---
+
+### 2.11 Chủ sân duyệt yêu cầu tổ chức giải (cấp 1)
+`PATCH /owner/tournaments/{id}/approve` · `PATCH /owner/tournaments/{id}/reject` · Quyền: **Owner** – chủ của cơ sở tổ chức giải · `{id}` = giải mẹ
+
+Danh sách giải chờ duyệt tại cơ sở của mình: `GET /tournaments/my-tournaments?scope=facility` (lọc `approvalStatus = PENDING_OWNER`); chi tiết đầy đủ (lịch sân yêu cầu, file điều lệ...): `GET /tournaments/{id}`.
+
+**Body**
+
+```json
+{ "note": "Đồng ý, cơ sở dành 3 sân cho giải ngày 20/12" }
+```
+
+- `approve`: `note` tùy chọn (body có thể bỏ trống). Giải mẹ và mọi bảng con chuyển `PENDING_ADMIN`; BTC và mọi Admin được báo.
+- `reject`: `note` **bắt buộc** (lý do). Giải chuyển `REJECTED`; BTC được báo.
+- `note` tối đa 500 ký tự. Chỉ khi giải đang `PENDING_OWNER`.
+
+**Response `200`**
+
+```json
+{ "tournamentId": "c7d2...90", "approvalStatus": "PENDING_ADMIN", "ownerApprovedAt": "2026-11-23T03:00:00Z", "ownerNote": "Đồng ý, cơ sở dành 3 sân..." }
+```
+
+| Lỗi | Khi nào |
+|---|---|
+| 403 | Giải không tổ chức tại cơ sở của bạn |
+| 400 | Không phải giải mẹ; giải không ở trạng thái `PENDING_OWNER`; từ chối mà thiếu lý do |
 
 ---
 
@@ -458,6 +510,18 @@ Truyền `participantId` **hoặc** `qrCode` (quét vé ở 3.6).
   "isRegistrationOpen": true,
   "imageUrl": "https://cdn.example.com/cover.jpg",
   "rules": "Thi đấu theo luật BWF...",
+  "rulesFileUrl": "https://res.cloudinary.com/.../dieu-le.pdf",
+  "defaultBracketFormat": "Knockout",
+  "organizerId": "a1b2...",
+  "organizerName": "Nguyễn Văn A",
+  "approvalStatus": "APPROVED",
+  "approvalNote": null,
+  "ownerApprovedAt": "2026-11-23T03:00:00Z",
+  "ownerNote": "Đồng ý, cơ sở dành 3 sân...",
+  "requestedSchedule": [
+    { "date": "2026-12-20", "session": "FULL_DAY", "startTime": "06:00", "endTime": "22:00", "courtCount": 3 }
+  ],
+  "prizeNotice": "Giải thưởng do Ban tổ chức tự trao, SportNexus không giữ quỹ thưởng.",
   "prizes": [ { "id": "p1...", "position": "1", "rewardAmount": 1000000 } ],
   "children": [
     {
@@ -482,7 +546,9 @@ Truyền `participantId` **hoặc** `qrCode` (quét vé ở 3.6).
 ```
 
 - Gọi với id giải mẹ: `children` chứa các bảng con.
-- Gọi với id bảng con: `parentTournamentId` / `parentTournamentName` có giá trị, `children` rỗng.
+- Gọi với id bảng con: `parentTournamentId` / `parentTournamentName` có giá trị, `children` rỗng; `rulesFileUrl` và `requestedSchedule` lấy theo giải mẹ.
+- `defaultBracketFormat` trả theo tên nội bộ (`Knockout` / `RoundRobin` / `GroupKnockout`), `null` = BTC chọn khi sinh sơ đồ.
+- `requestedSchedule`: lịch sân BTC yêu cầu (`date` dạng `yyyy-MM-dd` giờ VN, kèm khung giờ của buổi).
 
 ---
 
@@ -847,10 +913,17 @@ Nhân sự gắn với **giải mẹ** (truyền id bảng con cũng được, h
   "fullName": "Lê Văn Trọng",
   "phone": "0987654321",
   "role": "REFEREE",
-  "accountId": "u5...",
+  "accountId": null,
+  "usernameOrEmail": "trongtai01@gmail.com",
   "note": "Trọng tài chính sân 1"
 }
 ```
+
+| Trường | Ghi chú |
+|---|---|
+| `role` | Bắt buộc: `REFEREE` \| `SCORER` \| `OTHER` |
+| `accountId` / `usernameOrEmail` | Tùy chọn: gắn tài khoản SportNexus (tìm theo id, hoặc theo username / email). Không tìm thấy → 404 (nhân sự cần tự tạo tài khoản trước) |
+| `fullName`, `phone` | Bắt buộc khi **không** gắn tài khoản; có tài khoản thì bỏ trống = lấy theo tài khoản |
 
 **Response `201`**
 
@@ -876,6 +949,37 @@ Nhân sự gắn với **giải mẹ** (truyền id bảng con cũng được, h
 
 ### 6.4 Xóa nhân sự
 `DELETE /tournaments/{id}/staff/{staffId}` · Quyền: BTC · **Response `200`**: `data = null`.
+
+### 6.5 Trận tôi được nhập tỉ số (nhân sự)
+`GET /tournaments/my-staff-matches` · Quyền: Đăng nhập
+
+Các trận của những giải chưa kết thúc mà tôi là nhân sự có tài khoản (trọng tài / người nhập điểm). Dùng làm lối tắt vào trang nhập điểm.
+
+**Response `200`** – mảng `StaffMatchResponse`
+
+```json
+[
+  {
+    "matchId": "m1...",
+    "tournamentId": "d8e3...01",
+    "tournamentName": "Đơn nam",
+    "rootTournamentId": "c7d2...90",
+    "rootTournamentName": "Giải cầu lông mùa đông 2026",
+    "staffRole": "REFEREE",
+    "isAssignedOfficial": true,
+    "roundName": "Tứ kết",
+    "status": "PENDING",
+    "participant1Name": "Trần Thị B",
+    "participant2Name": "Phạm D",
+    "startTime": "2026-12-20T02:00:00Z",
+    "endTime": "2026-12-20T03:00:00Z",
+    "courtName": "Sân 1",
+    "facilityName": "Sân cầu lông ABC"
+  }
+]
+```
+
+`isAssignedOfficial = true`: được phân công trọng tài của đúng trận đó (7.3). Message `"Bạn chưa là trọng tài / người nhập điểm của giải nào"` khi danh sách rỗng.
 
 ---
 
@@ -1135,6 +1239,79 @@ Với khiếu nại trận dùng `RESOLVE_NO_REFUND` (khiếu nại đúng) ho�
 
 (Các trường dành cho khiếu nại đặt sân như `bookingId`, `requestedRefundPercentage`, `refundedAmount`... là `null` với khiếu nại trận.)
 
+### 8.6 Danh sách khiếu nại trận của giải
+`GET /tournaments/{id}/match-complaints?status=OPEN` · Quyền: BTC / Admin (**Owner, Player, Admin**) · `{id}` = giải mẹ (gồm mọi bảng con) hoặc bảng con
+
+| Query | Ghi chú |
+|---|---|
+| `status` | `OPEN` (mặc định: đang mở) \| `ALL` |
+
+**Response `200`** – mảng `MatchComplaintResponse` (message `"Không có khiếu nại"` khi rỗng)
+
+```json
+[
+  {
+    "id": "r1...",
+    "matchId": "m1...",
+    "tournamentId": "d8e3...01",
+    "tournamentName": "Đơn nam",
+    "roundName": "Tứ kết",
+    "participant1Name": "Trần Thị B",
+    "participant2Name": "Phạm D",
+    "winnerName": "Trần Thị B",
+    "reporterId": "a9b8...",
+    "reporterName": "Phạm D",
+    "reason": "WRONG_MATCH_RESULT",
+    "description": "BTC nhập ngược tỉ số set 2",
+    "evidenceImageUrls": ["https://..."],
+    "status": "PENDING",
+    "resolutionNote": null,
+    "createdAt": "2026-12-20T03:10:00Z",
+    "resolvedAt": null
+  }
+]
+```
+
+`resolutionNote` / `resolvedAt`: kết luận của Admin nếu có, nếu không thì là quyết định của BTC (8.3 / 8.7).
+
+### 8.7 BTC / Admin đóng khiếu nại kèm sửa tỉ số
+`POST /match-complaints/{complaintId}/resolve` · Quyền: BTC / Admin (**Owner, Player, Admin**)
+
+Đóng khiếu nại trong 1 bước, có thể sửa tỉ số luôn.
+
+```json
+{
+  "action": "UPDATE_SCORE",
+  "score": { "sets": [ { "setNumber": 1, "scoreP1": 21, "scoreP2": 18 }, { "setNumber": 2, "scoreP1": 21, "scoreP2": 19 } ] },
+  "note": "Đã đối chiếu biên bản, sửa lại tỉ số set 2."
+}
+```
+
+| Trường | Ghi chú |
+|---|---|
+| `action` | `KEEP_SCORE` (giữ tỉ số, bác khiếu nại → `REJECTED`) \| `UPDATE_SCORE` (sửa tỉ số → `RESOLVED_NO_REFUND`) |
+| `score` | Bắt buộc khi `UPDATE_SCORE`; cùng cấu trúc và luật kiểm tra như 7.2 |
+| `note` | Tùy chọn, tối đa 2000 ký tự; bỏ trống = nội dung mặc định. Lưu vào `adminNote` / `resolutionNote` |
+
+Chỉ khi khiếu nại đang mở. Người khiếu nại được báo. Sửa tỉ số thì đặt lại mốc khiếu nại và Elo được tính lại sau.
+
+Ý nghĩa theo người gọi:
+
+| Người gọi | Ghi nhận | Sau đó |
+|---|---|---|
+| BTC | Là **quyết định của BTC** (`organizerDecisionNote`, `organizerDecidedAt`), giống 8.3 nhưng sửa được tỉ số luôn | Người khiếu nại vẫn chuyển Admin được trong 24 giờ (8.4) |
+| Admin (không phải BTC của giải) | Là **phán quyết cuối của Admin** (`adminNote`, `resolvedByAdminId`, `resolvedAt`) | Nếu khiếu nại đang chờ Admin: đóng yêu cầu phân xử (`escalationClosedAt`), Elo của trận được tính ở lần chạy job sau |
+
+Khiếu nại đã chuyển Admin thì BTC không gọi được API này nữa (400); chỉ Admin đóng (bằng 8.7 hoặc 8.5).
+
+**Response `200`**
+
+```json
+{ "complaintId": "r1...", "matchId": "m1...", "status": "RESOLVED_NO_REFUND", "note": "Đã đối chiếu biên bản, sửa lại tỉ số set 2." }
+```
+
+> **Chọn API nào:** BTC dùng `decide` (8.3) khi chỉ cần chấp nhận / bác, dùng `resolve` (8.7) khi muốn sửa tỉ số và đóng trong 1 bước. Cả hai đều là quyết định của BTC, người khiếu nại đều chuyển Admin được. Admin đóng khiếu nại đã chuyển lên bằng 8.7 (có thể sửa tỉ số) hoặc 8.5.
+
 ---
 
 ## 9. Admin quản lý giải
@@ -1150,7 +1327,7 @@ Quyền: **Admin** cho toàn bộ nhóm. Xem chi tiết / sơ đồ dùng API c�
 | `status` | `OPEN` \| `IN_PROGRESS` \| `FINISHED` \| `CANCELLED` |
 | `facilityId`, `ownerId` | |
 | `isLocked` | `true` / `false` |
-| `approvalStatus` | `PENDING` = yêu cầu tổ chức của người chơi đang chờ duyệt |
+| `approvalStatus` | `APPROVED` \| `PENDING_OWNER` \| `PENDING_ADMIN` \| `REJECTED` \| `PENDING` (= đang chờ chủ sân hoặc chờ Admin) |
 | `page`, `pageSize` | Mặc định 1, 20 |
 
 **Response `200`** – `PagedResponse<AdminTournamentItemResponse>`
@@ -1171,8 +1348,12 @@ Quyền: **Admin** cho toàn bộ nhóm. Xem chi tiết / sơ đồ dùng API c�
       "ownerName": "Chủ sân ABC",
       "organizerId": "a1b2...",
       "organizerName": "Nguyễn Văn A",
-      "approvalStatus": "PENDING",
+      "approvalStatus": "PENDING_ADMIN",
       "approvalNote": null,
+      "ownerApprovedAt": "2026-11-23T03:00:00Z",
+      "ownerNote": "Đồng ý, cơ sở dành 3 sân...",
+      "startDate": "2026-12-20T01:00:00Z",
+      "endDate": "2026-12-21T11:00:00Z",
       "categoryId": "9a0b...11",
       "categoryName": "Cầu lông",
       "subTournamentCount": 2,
@@ -1218,11 +1399,15 @@ Quyền: **Admin** cho toàn bộ nhóm. Xem chi tiết / sơ đồ dùng API c�
 
 Khóa: ẩn khỏi danh sách công khai, ngừng nhận đăng ký, BTC không thao tác được. **Response `200`** – `AdminTournamentItemResponse`.
 
-### 9.4 Duyệt / từ chối yêu cầu tổ chức
+### 9.4 Duyệt / từ chối yêu cầu tổ chức (cấp 2)
 `PATCH /admin/tournaments/{id}/approve` – không body
 `PATCH /admin/tournaments/{id}/reject` – body `{ "reason": "Thiếu thông tin điều lệ" }` (bắt buộc)
 
-Chủ sân của cơ sở và người tổ chức được báo. **Response `200`** – `AdminTournamentItemResponse`.
+- `approve`: chỉ khi giải đang `PENDING_ADMIN` (chủ sân đã đồng ý ở 2.11) → `APPROVED`, giải công khai và mở đăng ký.
+- `reject`: được khi giải đang `PENDING_OWNER` hoặc `PENDING_ADMIN` → `REJECTED`.
+- Chủ sân của cơ sở và người tổ chức được báo.
+
+**Response `200`** – `AdminTournamentItemResponse`.
 
 ### 9.5 Admin hủy giải
 `PATCH /admin/tournaments/{id}/cancel` – body `{ "reason": "Vi phạm quy định" }`
@@ -1266,8 +1451,13 @@ Elo tính sau khi hết hạn khiếu nại của trận và không còn khiếu
 
 ## 11. Luật nghiệp vụ quan trọng
 
+**Duyệt giải của người ngoài (2 cấp)**
+- Tạo giải → `PENDING_OWNER` → chủ sân đồng ý (2.11) → `PENDING_ADMIN` → Admin duyệt (9.4) → `APPROVED`.
+- Chủ sân hoặc Admin từ chối → `REJECTED` (bắt buộc lý do).
+- Chủ sân tổ chức tại cơ sở của mình: `APPROVED` ngay.
+
 **Mốc thời gian**
-- Hạn đăng ký mặc định: 24 giờ trước `startDate`.
+- Hạn đăng ký mặc định: 48 giờ trước `startDate`.
 - Bảng hết hạn đăng ký mà thiếu người: BTC có 24 giờ để quyết định (2.6); quá hạn hệ thống tự hủy, hoàn 100%.
 - Khiếu nại trận: trong 15 phút (cấu hình theo giải) sau khi trận kết thúc; chuyển Admin trong 24 giờ sau quyết định của BTC, hoặc khi BTC quá 24 giờ chưa xử lý.
 
@@ -1352,3 +1542,8 @@ Elo tính sau khi hết hạn khiếu nại của trận và không còn khiếu
 | 52 | PATCH | `/admin/tournaments/{id}/cancel` | Admin | 9.5 |
 | 53 | GET | `/ratings/me` | Đăng nhập | 10.1 |
 | 54 | GET | `/ratings/leaderboard` | Public | 10.2 |
+| 55 | PATCH | `/owner/tournaments/{id}/approve` | Owner (chủ cơ sở) | 2.11 |
+| 56 | PATCH | `/owner/tournaments/{id}/reject` | Owner (chủ cơ sở) | 2.11 |
+| 57 | GET | `/tournaments/my-staff-matches` | Đăng nhập | 6.5 |
+| 58 | GET | `/tournaments/{id}/match-complaints` | BTC / Admin | 8.6 |
+| 59 | POST | `/match-complaints/{complaintId}/resolve` | BTC / Admin | 8.7 |

@@ -177,7 +177,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     RoundName = m?.RoundName, Participant1Name = mParticipantDisplayName(m?.Participant1), Participant2Name = mParticipantDisplayName(m?.Participant2),
                     WinnerName = mParticipantDisplayName(m?.Winner), ReporterId = r.ReporterId, ReporterName = r.Reporter?.FullName,
                     Reason = r.Reason, Description = r.Description, EvidenceImageUrls = ParseUrls(r.EvidenceImageUrls),
-                    Status = r.Status.ToString(), ResolutionNote = r.AdminNote, CreatedAt = r.CreatedAt, ResolvedAt = r.ResolvedAt
+                    Status = r.Status.ToString(), ResolutionNote = r.AdminNote ?? r.OrganizerDecisionNote, CreatedAt = r.CreatedAt,
+                    ResolvedAt = r.ResolvedAt ?? r.OrganizerDecidedAt
                 };
             }).ToList();
             return Res(200, data.Count == 0 ? "Không có khiếu nại" : "Success", data);
@@ -201,6 +202,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (match == null) return Res(404, "Trận đấu không tồn tại.");
             if (match.Tournament.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền xử lý khiếu nại của giải này.");
             if (!OpenComplaintStatuses.Contains(report.Status)) return Res(400, "Khiếu nại đã được xử lý trước đó.");
+            // Khiếu nại đã chuyển Admin phân xử: chỉ Admin được đóng
+            if (report.IsEscalatedToAdmin && !isAdmin)
+                return Res(400, "Khiếu nại đã được chuyển Admin phân xử, Ban tổ chức không thể thay đổi quyết định.");
 
             if (action == "UPDATE_SCORE")
             {
@@ -209,19 +213,35 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 report = await _context.SystemReports.FirstAsync(r => r.Id == complaintId);
             }
 
+            var now = DateTimeOffset.UtcNow;
+            var resolutionNote = string.IsNullOrEmpty(note) ? (action == "UPDATE_SCORE" ? "Ban tổ chức đã sửa tỉ số." : "Ban tổ chức giữ nguyên tỉ số.") : note;
             report.Status = action == "UPDATE_SCORE" ? ReportStatus.RESOLVED_NO_REFUND : ReportStatus.REJECTED;
-            report.AdminNote = string.IsNullOrEmpty(note) ? (action == "UPDATE_SCORE" ? "Ban tổ chức đã sửa tỉ số." : "Ban tổ chức giữ nguyên tỉ số.") : note;
-            report.ResolvedByAdminId = actorId;
-            report.ResolvedAt = DateTimeOffset.UtcNow;
-            report.UpdatedAt = DateTimeOffset.UtcNow;
+            report.UpdatedAt = now;
+            bool byAdmin = isAdmin && match.Tournament.OrganizerId != actorId;
+            if (byAdmin)
+            {
+                // Admin phân xử: kết luận cuối cùng; đóng yêu cầu phân xử (nếu có) để Elo của trận được tính
+                report.AdminNote = resolutionNote;
+                report.ResolvedByAdminId = actorId;
+                report.ResolvedAt = now;
+                if (report.IsEscalatedToAdmin && report.EscalationClosedAt == null) report.EscalationClosedAt = now;
+            }
+            else
+            {
+                // Ban tổ chức quyết định: người khiếu nại vẫn được chuyển Admin trong 24 giờ (POST /match-complaints/{id}/escalate)
+                report.OrganizerDecisionNote = resolutionNote;
+                report.OrganizerDecidedAt = now;
+            }
             await _context.SaveChangesAsync();
 
             await NotifyTournamentAsync(new[] { report.ReporterId }, "Khiếu nại kết quả trận đã được xử lý",
                 $"{match.Tournament.Name} - {match.RoundName}: " + (action == "UPDATE_SCORE" ? "tỉ số đã được sửa." : "giữ nguyên tỉ số.")
-                + $" {report.AdminNote}", match.TournamentId);
+                + $" {resolutionNote}"
+                + (byAdmin ? "" : $" Nếu không đồng ý, bạn có thể yêu cầu Admin phân xử trước {VietnamTime.Format(now + ReportService.MatchEscalationWindow)}."),
+                match.TournamentId);
 
             return Res(200, action == "UPDATE_SCORE" ? "Đã sửa tỉ số và đóng khiếu nại." : "Đã giữ nguyên tỉ số và đóng khiếu nại.",
-                new { complaintId = report.Id, matchId = match.Id, status = report.Status.ToString(), note = report.AdminNote });
+                new { complaintId = report.Id, matchId = match.Id, status = report.Status.ToString(), note = resolutionNote });
         }
 
         private static List<string> ParseUrls(string? json)
