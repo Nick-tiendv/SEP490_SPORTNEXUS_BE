@@ -94,7 +94,7 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
         "Ban tổ chức tự hủy", "200; chủ sân và Admin nhận thông báo khẩn; ca giữ cho giải được mở lại")]
     public async Task Outsider_cancelWithin7Days_urgent()
     {
-        var u = await User(); var owner = await Owner(); var f = await Facility(owner); var sport = await TeamSport(); var admin = await User("Admin");
+        var u = await User(); await Verify(u, "APPROVED"); var owner = await Owner(); var f = await Facility(owner); var sport = await TeamSport(); var admin = await User("Admin");
         var name = Uniq("Giải ");
         Is(await S.CreateTournamentAsync(u.Id, new()
         {
@@ -102,6 +102,7 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
             Children = { new() { Name = "Bảng A", CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 } }
         }), 201);
         Guid parent; await using (var db = Db()) parent = await db.Tournaments.Where(t => t.Name == name && t.ParentTournamentId == null).Select(t => t.Id).FirstAsync();
+        Is(await S.OwnerReviewAsync(owner.Id, parent, true, null), 200);
         Is(await Svc<IAdminTournamentService>().ReviewRequestAsync(admin.Id, parent, true, null), 200);
         var sl = await Slot(await Court(f, sport), Hour(96), status: CourtSlotStatus.Reserved);
         await using (var db = Db()) { var s = await db.CourtSlots.FindAsync(sl.Id); s!.TournamentId = parent; await db.SaveChangesAsync(); }
