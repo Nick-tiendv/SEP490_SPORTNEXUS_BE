@@ -114,6 +114,48 @@ public class MatchComplaintFlowTests(DbFixture fx) : TeamBase(fx)
         Is(await R.EscalateMatchComplaintAsync(o.Id, rep, new() { Reason = "x" }), 403);
     }
 
+    [Fact, UT("ResolveMatchComplaintAsync", 'N', "Khiếu nại trận đang mở", "BTC đóng bằng resolve (KEEP_SCORE)",
+        "200; ghi nhận là quyết định của BTC (không phải Admin); người khiếu nại vẫn chuyển Admin được; danh sách khiếu nại hiện kết luận", "Đã giữ nguyên tỉ số và đóng khiếu nại.")]
+    public async Task OrganizerResolve_stillEscalatable()
+    {
+        var (o, _, p2, rep) = await Complaint();
+        Guid tour; await using (var db = Db()) tour = (await db.BracketMatches.FindAsync((await db.SystemReports.FindAsync(rep))!.TargetObjectId))!.TournamentId;
+        Is(await Tours.ResolveMatchComplaintAsync(o.Id, rep, new() { Action = "KEEP_SCORE", Note = "Tỉ số đúng" }), 200);
+        await using (var db = Db())
+        {
+            var r = (await db.SystemReports.FindAsync(rep))!;
+            Assert.Equal(ReportStatus.REJECTED, r.Status); Assert.NotNull(r.OrganizerDecidedAt); Assert.Null(r.ResolvedByAdminId); Assert.Null(r.AdminNote);
+        }
+        var list = (List<SEP490_SPORTNEXUS_BE.Services.ResponseModel.MatchComplaintResponse>)(await Tours.GetMatchComplaintsAsync(o.Id, tour, "ALL")).Data!;
+        Assert.Equal("Tỉ số đúng", list.Single(c => c.Id == rep).ResolutionNote);
+        Is(await R.EscalateMatchComplaintAsync(p2.Id, rep, new() { Reason = "Không đồng ý" }), 200);
+    }
+
+    [Fact, UT("ResolveMatchComplaintAsync", 'A', "Khiếu nại đã chuyển Admin", "BTC đóng bằng resolve", "400", "Khiếu nại đã được chuyển Admin phân xử, Ban tổ chức không thể thay đổi quyết định.")]
+    public async Task OrganizerResolve_afterEscalation_rejected()
+    {
+        var (o, _, p2, rep) = await Complaint();
+        Is(await R.DecideMatchComplaintAsync(o.Id, rep, new() { Decision = "REJECT", Note = "x" }), 200);
+        Is(await R.EscalateMatchComplaintAsync(p2.Id, rep, new() { Reason = "Không đồng ý" }), 200);
+        Is(await Tours.ResolveMatchComplaintAsync(o.Id, rep, new() { Action = "KEEP_SCORE" }), 400, "chuyển Admin");
+    }
+
+    [Fact, UT("ResolveMatchComplaintAsync", 'N', "Khiếu nại đã chuyển Admin", "Admin đóng bằng resolve (KEEP_SCORE)", "200; ghi nhận Admin đã đóng yêu cầu phân xử; job sau tính Elo của trận")]
+    public async Task AdminResolve_closesEscalation_releasesElo()
+    {
+        var (o, m, p2, rep) = await Complaint(); var admin = await User("Admin");
+        Is(await R.DecideMatchComplaintAsync(o.Id, rep, new() { Decision = "REJECT", Note = "x" }), 200);
+        Is(await R.EscalateMatchComplaintAsync(p2.Id, rep, new() { Reason = "Không đồng ý" }), 200);
+        Is(await Tours.ResolveMatchComplaintAsync(admin.Id, rep, new() { Action = "KEEP_SCORE", Note = "Đồng ý với BTC" }, isAdmin: true), 200);
+        await using (var db = Db())
+        {
+            var r = (await db.SystemReports.FindAsync(rep))!;
+            Assert.NotNull(r.EscalationClosedAt); Assert.Equal(admin.Id, r.ResolvedByAdminId);
+        }
+        await Tours.ProcessPendingRatingsAsync(Now.AddHours(1));
+        await using (var db = Db()) Assert.NotNull((await db.BracketMatches.FindAsync(m))!.RatingAppliedAt);
+    }
+
     [Fact, UT("DecideMatchComplaintAsync", 'A', "Khiếu nại đã chuyển Admin", "Ban tổ chức quyết định lại", "400", "Khiếu nại đã được chuyển Admin phân xử, Ban tổ chức không thể thay đổi quyết định.")]
     public async Task Decide_afterEscalation()
     {
