@@ -24,6 +24,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
         [Column(TypeName = "decimal(18,2)")]
         public decimal PenaltyAmount { get; set; }
 
+        /// <summary>Bậc chính sách hoàn tiền khi người đặt tự hủy (BookingCancelPolicy.Tier*); null = chủ sân / Admin / hệ thống hủy</summary>
+        [MaxLength(30)]
+        public string? PolicyTier { get; set; }
+
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     }
 }

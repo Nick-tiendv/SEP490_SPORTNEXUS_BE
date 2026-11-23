@@ -244,6 +244,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Dữ liệu đặt sân không hợp lệ", Data = null };
             }
 
+            // Bị tự động cấm đặt sân do hủy đơn liên tục
+            var bookingBannedUntil = await _context.Accounts.AsNoTracking().Where(a => a.Id == hostId).Select(a => a.BookingBannedUntil).FirstOrDefaultAsync();
+            if (bookingBannedUntil.HasValue && bookingBannedUntil > DateTimeOffset.UtcNow)
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 403,
+                    Message = $"Bạn đã hủy đơn đặt sân quá nhiều lần nên bị tạm khóa quyền đặt sân đến {VietnamTime.Format(bookingBannedUntil.Value)}.",
+                    Data = new { bookingBannedUntil }
+                };
+
             var (sortedSlotIdsToLock, resolveError) = await ResolveTargetSlotIdsAsync(
                 request.CourtSlotId,
                 request.CourtSlotIds,
@@ -1014,13 +1024,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 string finalReason = ResolveCancellationReason(request);
                 bool isWalkIn = ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn;
 
-                // Chính sách hoàn tiền: Hủy trước 24h được hoàn 100%, hủy sau mốc 24h (< 24h) không được hoàn tiền
-                var timeDiff = booking.CourtSlot!.StartTime - DateTimeOffset.UtcNow;
-                // Đơn chia tiền chưa đủ người trả (chưa xác nhận) thì luôn được hoàn 100%
-                bool isEligibleForRefund = booking.Status == BookingStatus.PENDING || timeDiff.TotalHours >= 24;
-                decimal refundPct = isEligibleForRefund ? 1.0m : 0m;
+                // Chính sách hoàn tiền bậc thang (BookingCancelPolicy); đơn chia tiền chưa đủ người trả luôn được hoàn 100%
+                var now = DateTimeOffset.UtcNow;
+                var (_, refundPercent, policyTier) = BookingCancelPolicy.Evaluate(booking.CourtSlot!.StartTime - now, false, booking.Status == BookingStatus.PENDING);
+                bool isEligibleForRefund = refundPercent > 0;
 
-                decimal refundAmount = booking.TotalAmount * refundPct;
+                decimal refundAmount = Math.Round(booking.TotalAmount * refundPercent / 100m, 0);
                 decimal penaltyAmount = booking.TotalAmount - refundAmount;
                 string refundTransactionStatus = isWalkIn
                     ? "WALKIN_CANCELLED"
@@ -1033,17 +1042,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CancelledBy = userId,
                     Reason = finalReason,
                     RefundAmount = isWalkIn ? 0m : refundAmount,
-                    PenaltyAmount = isWalkIn ? 0m : penaltyAmount
+                    PenaltyAmount = isWalkIn ? 0m : penaltyAmount,
+                    PolicyTier = isWalkIn ? null : policyTier
                 };
                 _context.Set<BookingCancellation>().Add(cancelLog);
 
+                CancelBanResult? ban = null;
                 if (!isWalkIn)
                 {
-                    // Hoàn phần được hoàn từ tiền đang giữ của từng người đã trả; phần phí hủy chuyển cho chủ sân
+                    // Hoàn phần được hoàn từ tiền đang giữ của từng người đã trả; phần giữ lại chuyển cho chủ sân (trừ phí nền tảng ghi vào PlatformFee)
                     refundAmount = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, refundAmount, refundTransactionStatus);
                     penaltyAmount = Math.Max(0, booking.PaidAmount - booking.RefundedAmount);
                     cancelLog.RefundAmount = refundAmount;
                     cancelLog.PenaltyAmount = penaltyAmount;
+                    ban = await ApplyCancelBanAsync(userId, policyTier, now);
                 }
 
                 booking.Status = BookingStatus.CANCELLED;
@@ -1058,13 +1070,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     if (cancelInfo != null && cancelInfo.OwnerId != userId)
                         await NotifyBookingAsync(cancelInfo.OwnerId, "Khách đã hủy đơn đặt sân",
                             $"{cancelInfo.HostName} đã hủy đơn tại {cancelInfo.FacilityName} - {cancelInfo.CourtName} ({PlayTime(cancelInfo.StartTime)}). Lý do: {finalReason}. Ca sân đã được mở lại.", booking.Id);
+                    await NotifyCancelBanAsync(userId, ban, booking.Id);
                 }
 
                 string policyMessage = isWalkIn
                     ? "Đã hủy đơn đặt sân vãng lai và mở lại ca sân."
                     : (isEligibleForRefund
-                        ? $"Hủy đơn thành công (trước 24h). Hoàn tiền 100%: {refundAmount:N0}đ."
-                        : $"Hủy đơn thành công (dưới 24h trước giờ chơi nên không được hoàn tiền). Phí phạt: {penaltyAmount:N0}đ.");
+                        ? $"Hủy đơn thành công. Hoàn tiền {refundPercent:0}%: {refundAmount:N0}đ." + (penaltyAmount > 0 ? $" Phí hủy: {penaltyAmount:N0}đ." : "")
+                        : $"Hủy đơn thành công (dưới 48h trước giờ chơi nên không được hoàn tiền). Phí phạt: {penaltyAmount:N0}đ.")
+                      + BanMessage(ban);
 
                 return new ApiResponse<object?>
                 {
@@ -1076,8 +1090,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         status = booking.Status.ToString(),
                         reason = finalReason,
                         refundStatus = refundTransactionStatus,
+                        refundPercent = isWalkIn ? 0m : refundPercent,
+                        policyTier = isWalkIn ? null : policyTier,
                         refundAmount = isWalkIn ? 0m : refundAmount,
-                        penaltyAmount = isWalkIn ? 0m : penaltyAmount
+                        penaltyAmount = isWalkIn ? 0m : penaltyAmount,
+                        bookingBannedUntil = ban?.BannedUntil
                     }
                 };
             }
@@ -1090,8 +1107,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Người đặt hủy gói định kỳ: không hủy lẻ, chỉ hủy được cả gói khi còn ít nhất 48h trước buổi ĐẦU TIÊN của gói,
-        /// khi đó hủy mọi buổi và hoàn 100%. Sau mốc này (hoặc gói đã bắt đầu) thì không hủy được nữa.
+        /// Người đặt hủy gói định kỳ: không hủy lẻ, chỉ hủy được cả gói. Mức hoàn theo bậc thang tính từ buổi ĐẦU TIÊN của gói
+        /// (BookingCancelPolicy); còn dưới 48h (hoặc gói đã bắt đầu) thì không hủy được nữa.
         /// Chạy trong transaction của CancelBookingAsync
         /// </summary>
         private async Task<ApiResponse<object?>> CancelPackageAsync(Booking booking, Guid userId, string reason, Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? tx)
@@ -1101,7 +1118,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Where(b => b.RecurringGroupId == booking.RecurringGroupId && !b.IsDeleted && b.Status != BookingStatus.CANCELLED)
                 .OrderBy(b => b.CourtSlot.StartTime).ToListAsync();
             var first = sessions[0].CourtSlot.StartTime;
-            if (first - now < PackageCancelWindow)
+            var (canCancel, refundPercent, policyTier) = BookingCancelPolicy.Evaluate(first - now, true, false);
+            if (!canCancel)
                 return new ApiResponse<object?>
                 {
                     StatusCode = 400,
@@ -1109,19 +1127,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Data = null
                 };
 
-            const string refundStatus = "REFUNDED";
+            string refundStatus = refundPercent > 0 ? "REFUNDED" : "NO_REFUND_LATE_CANCEL";
             string fullReason = $"Hủy gói định kỳ: {reason}";
 
-            decimal refunded = 0;
+            decimal refunded = 0, penalty = 0;
             foreach (var s in sessions)
             {
-                var log = new BookingCancellation { Id = Guid.NewGuid(), BookingId = s.Id, CancelledBy = userId, Reason = fullReason.Length > 500 ? fullReason[..500] : fullReason };
+                var log = new BookingCancellation { Id = Guid.NewGuid(), BookingId = s.Id, CancelledBy = userId, Reason = fullReason.Length > 500 ? fullReason[..500] : fullReason, PolicyTier = policyTier };
                 _context.BookingCancellations.Add(log);
-                log.RefundAmount = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, s, s.TotalAmount, refundStatus);
+                log.RefundAmount = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, s, Math.Round(s.TotalAmount * refundPercent / 100m, 0), refundStatus);
+                log.PenaltyAmount = Math.Max(0, s.PaidAmount - s.RefundedAmount);
                 refunded += log.RefundAmount;
+                penalty += log.PenaltyAmount;
                 s.Status = BookingStatus.CANCELLED;
                 s.CourtSlot.Status = CourtSlotStatus.Available;
             }
+            var ban = await ApplyCancelBanAsync(userId, policyTier, now);
             await _context.SaveChangesAsync();
             if (tx != null) await tx.CommitAsync();
 
@@ -1129,11 +1150,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (info != null && info.OwnerId != userId)
                 await NotifyBookingAsync(info.OwnerId, "Khách đã hủy gói đặt sân định kỳ",
                     $"{info.HostName} đã hủy gói {sessions.Count} buổi tại {info.FacilityName} - {info.CourtName} (buổi đầu tiên {PlayTime(info.StartTime)}). Lý do: {reason}. Các ca đã được mở lại.", sessions[0].Id);
+            await NotifyCancelBanAsync(userId, ban, sessions[0].Id);
 
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = $"Đã hủy cả gói định kỳ ({sessions.Count} buổi). Hủy trước buổi đầu tiên {PackageCancelWindow.TotalHours:0}h nên được hoàn 100%: {refunded:N0}đ.",
+                Message = $"Đã hủy cả gói định kỳ ({sessions.Count} buổi). Hoàn tiền {refundPercent:0}%: {refunded:N0}đ."
+                    + (penalty > 0 ? $" Phí hủy: {penalty:N0}đ." : "") + BanMessage(ban),
                 Data = new
                 {
                     bookingId = booking.Id,
@@ -1142,8 +1165,127 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     status = BookingStatus.CANCELLED.ToString(),
                     reason,
                     refundStatus,
+                    refundPercent,
+                    policyTier,
                     refundAmount = refunded,
-                    penaltyAmount = 0m
+                    penaltyAmount = penalty,
+                    bookingBannedUntil = ban?.BannedUntil
+                }
+            };
+        }
+
+        private sealed record CancelBanResult(DateTimeOffset BannedUntil, decimal FairPlayApplied, bool IsRepeat, int CancelCount, int LateCancelCount);
+
+        /// <summary>
+        /// Đếm lượt tự hủy của người đặt trong 30 ngày (gói định kỳ tính 1 lượt; chỉ tính các lượt sau lần bị cấm trước, kể cả lượt đang hủy).
+        /// Từ 3 lượt hủy muộn (đơn đã xác nhận, dưới 7 ngày) hoặc từ 5 lượt bất kể -> cấm đặt sân 7 ngày, trừ 15 điểm Fair Play.
+        /// Bị cấm lại trong vòng 90 ngày kể từ lần trước -> tạo ticket cho Admin xem xét khóa tài khoản. Chưa SaveChanges
+        /// </summary>
+        private async Task<CancelBanResult?> ApplyCancelBanAsync(Guid userId, string currentTier, DateTimeOffset now)
+        {
+            var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == userId);
+            if (account == null || (account.BookingBannedUntil.HasValue && account.BookingBannedUntil > now)) return null;
+
+            var prevBanStart = account.BookingBannedUntil?.Subtract(BookingCancelPolicy.BanDuration);
+            var (total, late) = await CountRecentCancelsAsync(userId, now, prevBanStart);
+            total += 1;
+            if (BookingCancelPolicy.IsLateTier(currentTier)) late += 1;
+            if (late < BookingCancelPolicy.LateCancelThreshold && total < BookingCancelPolicy.AnyCancelThreshold) return null;
+
+            account.BookingBannedUntil = now.Add(BookingCancelPolicy.BanDuration);
+            var applied = await FairPlayRules.ApplyAsync(_context, userId, BookingCancelPolicy.BanPenalty, FairPlayRules.SourceCancel,
+                $"Hủy đặt sân liên tục ({total} lượt hủy, {late} lượt hủy dưới 7 ngày trong 30 ngày) - cấm đặt sân 7 ngày");
+
+            bool isRepeat = prevBanStart.HasValue && prevBanStart > now - BookingCancelPolicy.RepeatWindow;
+            if (isRepeat)
+                _context.SystemReports.Add(new Repositories.Entities.System.SystemReport
+                {
+                    Id = Guid.NewGuid(), ReporterId = Repositories.Entities.Identities.SystemAccount.Id, TargetType = ReportTargetType.USER, TargetUserId = userId,
+                    Reason = "Tái phạm hủy đặt sân liên tục",
+                    Description = $"Hệ thống tự tạo: người dùng bị cấm đặt sân lần 2 trong 90 ngày (lần trước từ {VietnamTime.Format(prevBanStart!.Value)}). "
+                        + $"Lần này: {total} lượt hủy, {late} lượt hủy dưới 7 ngày trong 30 ngày. Đã tự cấm đặt sân đến {VietnamTime.Format(account.BookingBannedUntil.Value)}. "
+                        + "Admin xem xét khóa tài khoản (IsActive = false).",
+                    Status = ReportStatus.PENDING
+                });
+            return new CancelBanResult(account.BookingBannedUntil.Value, applied, isRepeat, total, late);
+        }
+
+        /// <summary>Số lượt tự hủy (đã lưu) trong 30 ngày, chỉ tính sau mốc bị cấm lần trước: (tổng, hủy muộn dưới 7 ngày)</summary>
+        private async Task<(int Total, int Late)> CountRecentCancelsAsync(Guid userId, DateTimeOffset now, DateTimeOffset? prevBanStart)
+        {
+            var since = now - BookingCancelPolicy.CountWindow;
+            if (prevBanStart.HasValue && prevBanStart > since) since = prevBanStart.Value;
+            var rows = await _context.BookingCancellations.AsNoTracking()
+                .Where(c => c.CancelledBy == userId && c.PolicyTier != null && c.CreatedAt > since)
+                .Select(c => new { Key = c.Booking.RecurringGroupId ?? c.BookingId, c.PolicyTier })
+                .ToListAsync();
+            var tiers = rows.GroupBy(r => r.Key).Select(g => g.First().PolicyTier).ToList();
+            return (tiers.Count, tiers.Count(BookingCancelPolicy.IsLateTier));
+        }
+
+        private async Task NotifyCancelBanAsync(Guid userId, CancelBanResult? ban, Guid bookingId)
+        {
+            if (ban == null) return;
+            await NotifyBookingAsync(userId, "Tạm khóa quyền đặt sân",
+                $"Bạn đã hủy {ban.CancelCount} đơn đặt sân trong 30 ngày ({ban.LateCancelCount} đơn hủy dưới 7 ngày trước giờ chơi). "
+                + $"Quyền đặt sân bị tạm khóa đến {VietnamTime.Format(ban.BannedUntil)}"
+                + (ban.FairPlayApplied != 0 ? $" và bị trừ {Math.Abs(ban.FairPlayApplied):0.##} điểm Fair Play." : ".")
+                + (ban.IsRepeat ? " Đây là lần vi phạm thứ 2 trong 90 ngày, tài khoản đã được chuyển Quản trị viên xem xét." : ""), bookingId);
+        }
+
+        private static string BanMessage(CancelBanResult? ban) => ban == null ? ""
+            : $" Bạn đã hủy đơn quá nhiều lần nên bị tạm khóa quyền đặt sân đến {VietnamTime.Format(ban.BannedUntil)}.";
+
+        public async Task<ApiResponse<object?>> GetCancelPreviewAsync(Guid bookingId, Guid userId)
+        {
+            var booking = await _context.Bookings.AsNoTracking().Include(b => b.CourtSlot)
+                .FirstOrDefaultAsync(b => b.Id == bookingId);
+            if (booking == null)
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+            if (booking.HostId != userId)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ người tạo đơn (Host) mới có quyền hủy đặt sân", Data = null };
+
+            var now = DateTimeOffset.UtcNow;
+            var bannedUntil = await _context.Accounts.AsNoTracking().Where(a => a.Id == userId).Select(a => a.BookingBannedUntil).FirstOrDefaultAsync();
+            var (cancelCount30d, _) = await CountRecentCancelsAsync(userId, now, null);
+
+            string? blockReason = null;
+            if (booking.Status == BookingStatus.CANCELLED) blockReason = "Đơn đặt sân này đã được hủy trước đó";
+            else if (booking.Status == BookingStatus.CHECKED_IN) blockReason = "Đơn đặt sân đã check-in, không thể hủy";
+            else if (booking.CourtSlot.StartTime <= now) blockReason = "Ca sân đã bắt đầu hoặc đã kết thúc, không thể hủy đơn đặt sân";
+            else if (await _context.LfgCards.AnyAsync(c => c.BookingId == bookingId && !c.IsDeleted && c.Status != LfgCardStatus.CANCELLED))
+                blockReason = "Đơn đặt sân đang dùng cho kèo LFG, vui lòng hủy qua kèo";
+
+            // Gói định kỳ: hủy cả gói, mức hoàn tính theo buổi đầu tiên
+            var sessions = booking.RecurringGroupId.HasValue
+                ? await _context.Bookings.AsNoTracking()
+                    .Where(b => b.RecurringGroupId == booking.RecurringGroupId && !b.IsDeleted && b.Status != BookingStatus.CANCELLED)
+                    .Select(b => new { b.TotalAmount, b.CourtSlot.StartTime }).ToListAsync()
+                : new[] { new { booking.TotalAmount, booking.CourtSlot.StartTime } }.ToList();
+            var startTime = sessions.Count > 0 ? sessions.Min(s => s.StartTime) : booking.CourtSlot.StartTime;
+            var (canCancel, refundPercent, policyTier) = BookingCancelPolicy.Evaluate(startTime - now, booking.RecurringGroupId.HasValue, booking.Status == BookingStatus.PENDING);
+            if (!canCancel && blockReason == null)
+                blockReason = $"Gói đặt sân định kỳ phải hủy trước buổi đầu tiên ít nhất {PackageCancelWindow.TotalHours:0}h";
+
+            bool isWalkIn = BookingPayoutHelper.IsWalkIn(booking.DynamicQRCode);
+            decimal total = sessions.Sum(s => s.TotalAmount);
+            decimal refundAmount = isWalkIn ? 0m : sessions.Sum(s => Math.Round(s.TotalAmount * refundPercent / 100m, 0));
+
+            return new ApiResponse<object?>
+            {
+                StatusCode = 200,
+                Message = blockReason ?? "Success",
+                Data = new
+                {
+                    bookingId = booking.Id,
+                    recurringGroupId = booking.RecurringGroupId,
+                    canCancel = blockReason == null,
+                    refundPercent,
+                    refundAmount,
+                    retainedAmount = isWalkIn ? 0m : total - refundAmount,
+                    policyTier,
+                    cancelCount30d,
+                    bookingBannedUntil = bannedUntil.HasValue && bannedUntil > now ? bannedUntil : null
                 }
             };
         }

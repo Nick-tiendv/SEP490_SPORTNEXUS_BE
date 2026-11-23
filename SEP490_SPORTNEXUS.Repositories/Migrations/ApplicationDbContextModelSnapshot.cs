@@ -197,6 +197,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<decimal>("PenaltyAmount")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<string>("PolicyTier")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
                     b.Property<string>("Reason")
                         .IsRequired()
                         .HasColumnType("text");
@@ -1078,6 +1082,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<string>("Bio")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset?>("BookingBannedUntil")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("ClaimBanReason")
                         .HasMaxLength(500)

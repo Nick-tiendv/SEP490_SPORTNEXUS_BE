@@ -127,6 +127,20 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Xem trước mức hoàn tiền khi hủy (bậc thang 7 ngày / 3 ngày / 48h) và số lượt đã hủy trong 30 ngày
+        /// </summary>
+        [HttpGet("{bookingId:guid}/cancel-preview")]
+        [Authorize]
+        public async Task<IActionResult> GetCancelPreview(Guid bookingId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.GetCancelPreviewAsync(bookingId, userId);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpPost("{bookingId}/cancel")]
         [Authorize]
         public async Task<IActionResult> CancelBooking(Guid bookingId, [FromBody] CancelBookingRequest? request)

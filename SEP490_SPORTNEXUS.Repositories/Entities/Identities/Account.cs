@@ -47,6 +47,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         [MaxLength(500)]
         public string? ClaimBanReason { get; set; }
         public DateTimeOffset? ClaimBannedUntil { get; set; }
+        /// <summary>Tự động cấm đặt sân do hủy đơn liên tục (null hoặc đã qua = không bị cấm)</summary>
+        public DateTimeOffset? BookingBannedUntil { get; set; }
         public bool IsPhoneVerified { get; set; } = false;
         /// <summary>Email đã được xác thực (nhập đúng mã OTP gửi qua email, hoặc email do Google / Facebook xác minh)</summary>
         public bool IsEmailVerified { get; set; } = false;

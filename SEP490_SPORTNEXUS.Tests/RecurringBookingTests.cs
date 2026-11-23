@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -125,10 +125,10 @@ public class RecurringBookingTests(DbFixture fx) : TestBase(fx)
         foreach (var s in slots) Assert.Equal(CourtSlotStatus.Available, await SlotStatus(s.Id));
     }
 
-    [Fact, UT("CancelBookingAsync", 'N', "Gói 4 tuần đã thanh toán 360.000đ, buổi đầu tiên còn 72 giờ", "Hủy buổi tuần 3", "200; hủy cả 4 buổi, hoàn 100% (360.000đ), 4 ca mở lại", "Đã hủy cả gói định kỳ (4 buổi) ... hoàn 100%")]
+    [Fact, UT("CancelBookingAsync", 'N', "Gói 4 tuần đã thanh toán 360.000đ, buổi đầu tiên còn 8 ngày", "Hủy buổi tuần 3", "200; hủy cả 4 buổi, hoàn 100% (360.000đ), 4 ca mở lại", "Đã hủy cả gói định kỳ (4 buổi). Hoàn tiền 100%")]
     public async Task CancelOne_cancelsWholePackage_refund()
     {
-        var (_, slots) = await Weekly(); var u = await User(balance: 500_000);
+        var (_, slots) = await Weekly(firstHours: 24 * 8); var u = await User(balance: 500_000);
         Is(await S.CreateBookingAsync(u.Id, new() { CourtSlotIds = slots.Select(s => s.Id).ToList() }), 201);
         var bs = await BookingsOf(slots);
         Is(await S.CancelBookingAsync(bs[2].Id, u.Id, new() { Reason = "Đổi lịch" }), 200, "cả gói");
@@ -148,5 +148,15 @@ public class RecurringBookingTests(DbFixture fx) : TestBase(fx)
         Assert.All(await BookingsOf(slots), b => Assert.Equal(BookingStatus.PAID, b.Status));
         Assert.Equal(new[] { 140_000m, 360_000m }, await WalletOf(u.Id));
         foreach (var s in slots) Assert.Equal(CourtSlotStatus.Booked, await SlotStatus(s.Id));
+    }
+
+    [Fact, UT("CancelBookingAsync", 'N', "Gói 4 tuần đã thanh toán 360.000đ, buổi đầu tiên còn 5 ngày", "Hủy gói", "200; hủy cả 4 buổi, hoàn 80% (288.000đ)", "Đã hủy cả gói định kỳ (4 buổi). Hoàn tiền 80%")]
+    public async Task CancelPackage_5days_refund80()
+    {
+        var (_, slots) = await Weekly(firstHours: 24 * 5); var u = await User(balance: 500_000);
+        Is(await S.CreateBookingAsync(u.Id, new() { CourtSlotIds = slots.Select(s => s.Id).ToList() }), 201);
+        var bs = await BookingsOf(slots);
+        Is(await S.CancelBookingAsync(bs[0].Id, u.Id, null), 200, "Hoàn tiền 80%");
+        Assert.Equal(new[] { 140_000m + 288_000m, 0m }, await WalletOf(u.Id));
     }
 }
