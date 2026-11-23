@@ -46,7 +46,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const int MaxRange = 5 * 366;
 
         /// <summary>Một khoản ghi nhận doanh thu. Revenue = phần tính vào TotalRevenue của phạm vi đang xem</summary>
-        public sealed record Event(DateTimeOffset At, string Source, decimal Revenue, decimal Gross, decimal Net, decimal PlatformFee, int Bookings);
+        /// <summary>FacilityId / OwnerEarning chỉ có ở khoản đơn đặt sân (OwnerEarning = chủ sân thực nhận của đơn, Booking.OwnerEarning)</summary>
+        public sealed record Event(DateTimeOffset At, string Source, decimal Revenue, decimal Gross, decimal Net, decimal PlatformFee, int Bookings,
+            Guid? FacilityId = null, decimal OwnerEarning = 0);
 
         /// <summary>
         /// Tải các khoản doanh thu trong [fromUtc, toUtc). ownerId != null: phạm vi chủ sân (chỉ các cơ sở facilityIds của chủ sân đó);
@@ -66,7 +68,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var bookings = await online
                 .Select(b => new
                 {
-                    b.Id, b.Status, b.SettledAt, b.RecurringGroupId, b.OriginalAmount, b.TotalAmount, b.OwnerEarning, b.PlatformFee,
+                    b.Id, b.Status, b.SettledAt, b.RecurringGroupId, b.OriginalAmount, b.TotalAmount, b.OwnerEarning, b.PlatformFee, b.CourtSlot.Court.FacilityId,
                     IsLfg = ctx.LfgCards.Any(c => c.BookingId == b.Id),
                     CancelledAt = ctx.BookingCancellations.Where(c => c.BookingId == b.Id).Min(c => (DateTimeOffset?)c.CreatedAt)
                 })
@@ -79,7 +81,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 decimal gross = cancelled ? b.OwnerEarning + b.PlatformFee : (b.OriginalAmount > 0 ? b.OriginalAmount : b.TotalAmount);
                 decimal platform = owner ? 0 : b.PlatformFee;
                 events.Add(new Event(cancelled ? b.CancelledAt!.Value : b.SettledAt!.Value, SourceOf(b.IsLfg, b.RecurringGroupId), platform, gross, platform,
-                    b.PlatformFee, cancelled ? 0 : 1));
+                    b.PlatformFee, cancelled ? 0 : 1, b.FacilityId, b.OwnerEarning));
             }
 
             // Nguồn của các đơn được tham chiếu bởi giao dịch (đơn có thể được ghi nhận ở kỳ khác)

@@ -71,6 +71,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<Voucher> Vouchers { get; set; }
         public DbSet<PromotionPackage> PromotionPackages { get; set; }
         public DbSet<Promotion> Promotions { get; set; }
+        public DbSet<PromotionRecommendation> PromotionRecommendations { get; set; }
         public DbSet<BookingCancellation> BookingCancellations { get; set; }
         public DbSet<NotificationLog> NotificationLogs { get; set; }
         public DbSet<NotificationBroadcast> NotificationBroadcasts { get; set; }
@@ -304,6 +305,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
 
             // Cơ sở / sân con / ca sân chỉ xóa mềm: không bao giờ để DB tự xóa dây chuyền xuống lịch sử đặt sân
             modelBuilder.Entity<Booking>().HasIndex(b => b.RecurringGroupId);
+
+            modelBuilder.Entity<PromotionRecommendation>().HasOne(r => r.Facility).WithMany().HasForeignKey(r => r.FacilityId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<PromotionRecommendation>().HasOne(r => r.Package).WithMany().HasForeignKey(r => r.PackageId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<PromotionRecommendation>().HasIndex(r => new { r.FacilityId, r.CreatedAt });
 
             modelBuilder.Entity<Booking>()
                 .HasOne(b => b.CourtSlot)

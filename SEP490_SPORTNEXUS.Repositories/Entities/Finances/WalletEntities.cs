@@ -92,4 +92,24 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances
         public DateTimeOffset EndAt { get; set; }
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     }
+
+    /// <summary>Admin gợi ý chủ sân mua gói đẩy tin cho 1 cơ sở (thông báo trỏ tới bản ghi này để mở đúng màn mua gói)</summary>
+    public class PromotionRecommendation : Entity<Guid>
+    {
+        public Guid FacilityId { get; set; }
+        [ForeignKey(nameof(FacilityId))]
+        public SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.Facility Facility { get; set; } = null!;
+
+        public Guid PackageId { get; set; }
+        [ForeignKey(nameof(PackageId))]
+        public PromotionPackage Package { get; set; } = null!;
+
+        /// <summary>Chủ sân nhận gợi ý</summary>
+        public Guid OwnerId { get; set; }
+        public Guid AdminId { get; set; }
+
+        [MaxLength(500)]
+        public string? Message { get; set; }
+        public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    }
 }

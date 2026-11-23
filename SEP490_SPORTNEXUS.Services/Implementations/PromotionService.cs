@@ -25,11 +25,74 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
+        private readonly INotificationService _notificationService;
 
-        public PromotionService(ApplicationDbContext context, IWalletRepository walletRepo)
+        public PromotionService(ApplicationDbContext context, IWalletRepository walletRepo, INotificationService notificationService)
         {
             _context = context;
             _walletRepo = walletRepo;
+            _notificationService = notificationService;
+        }
+
+        /// <summary>
+        /// Admin gợi ý chủ sân mua gói đẩy tin (loại FACILITY, đang mở bán) cho 1 cơ sở đang hoạt động: lưu gợi ý và gửi thông báo
+        /// (ReferenceType = PROMOTION_RECOMMENDATION, ReferenceId = id gợi ý để FE mở màn mua gói đã chọn sẵn gói + cơ sở)
+        /// </summary>
+        public async Task<ApiResponse<PromotionRecommendationResponse?>> RecommendAsync(Guid adminId, Guid facilityId, RecommendPromotionRequest request)
+        {
+            if (request == null || request.PromotionPackageId == Guid.Empty) return Fail<PromotionRecommendationResponse?>(400, "Vui lòng chọn gói đẩy tin (promotionPackageId)");
+            var message = string.IsNullOrWhiteSpace(request.Message) ? null : request.Message.Trim();
+            if (message?.Length > 500) return Fail<PromotionRecommendationResponse?>(400, "Lời nhắn tối đa 500 ký tự");
+
+            var facility = await _context.Facilities.AsNoTracking().FirstOrDefaultAsync(f => f.Id == facilityId && !f.IsDeleted);
+            if (facility == null) return Fail<PromotionRecommendationResponse?>(404, "Không tìm thấy cơ sở thể thao");
+            if (facility.ApprovalStatus != FacilityApprovalStatuses.Approved || facility.IsLocked)
+                return Fail<PromotionRecommendationResponse?>(400, "Cơ sở chưa được duyệt hoặc đang bị khóa, không thể mua gói đẩy tin");
+            var package = await _context.PromotionPackages.AsNoTracking().FirstOrDefaultAsync(p => p.Id == request.PromotionPackageId && !p.IsDeleted);
+            if (package == null) return Fail<PromotionRecommendationResponse?>(404, "Không tìm thấy gói đẩy tin");
+            if (!package.IsActive) return Fail<PromotionRecommendationResponse?>(400, "Gói đẩy tin đã ngừng bán");
+            if (package.TargetType != Facility) return Fail<PromotionRecommendationResponse?>(400, "Chỉ gợi ý được gói đẩy tin dành cho cơ sở (FACILITY)");
+
+            var rec = new PromotionRecommendation
+            {
+                Id = Guid.NewGuid(), FacilityId = facility.Id, PackageId = package.Id, OwnerId = facility.OwnerId, AdminId = adminId, Message = message
+            };
+            _context.PromotionRecommendations.Add(rec);
+            await _context.SaveChangesAsync();
+
+            var body = (message ?? $"Cơ sở \"{facility.Name}\" đang có ít lượt đặt sân. Thử gói đẩy tin để được hiển thị nổi bật và thu hút thêm khách.")
+                + $" Gợi ý: gói \"{package.Name}\" ({package.DurationDays} ngày, {package.Price:N0}đ) cho cơ sở \"{facility.Name}\". Bấm để mua gói.";
+            await _notificationService.SendAndLogNotificationAsync(facility.OwnerId, "Gợi ý tăng lượt đặt sân", body,
+                NotificationTypes.System, NotificationReferenceTypes.PromotionRecommendation, rec.Id);
+
+            return new()
+            {
+                StatusCode = 201,
+                Message = "Đã gửi gợi ý gói đẩy tin tới chủ sân",
+                Data = new PromotionRecommendationResponse
+                {
+                    Id = rec.Id, FacilityId = facility.Id, FacilityName = facility.Name, Package = Map(package), Message = message, CreatedAt = rec.CreatedAt,
+                    IsPromoted = await ActiveTargetIds(_context, Facility).AnyAsync(id => id == facility.Id)
+                }
+            };
+        }
+
+        /// <summary>Chủ sân mở gợi ý từ thông báo: gói + cơ sở được gợi ý để vào thẳng màn mua gói</summary>
+        public async Task<ApiResponse<PromotionRecommendationResponse?>> GetRecommendationAsync(Guid ownerId, Guid recommendationId)
+        {
+            var rec = await _context.PromotionRecommendations.AsNoTracking().Include(r => r.Package).Include(r => r.Facility)
+                .FirstOrDefaultAsync(r => r.Id == recommendationId && !r.IsDeleted);
+            if (rec == null || rec.OwnerId != ownerId) return Fail<PromotionRecommendationResponse?>(404, "Không tìm thấy gợi ý");
+            return new()
+            {
+                StatusCode = 200,
+                Message = rec.Package.IsActive && !rec.Package.IsDeleted ? "Success" : "Gói đẩy tin được gợi ý đã ngừng bán, vui lòng chọn gói khác",
+                Data = new PromotionRecommendationResponse
+                {
+                    Id = rec.Id, FacilityId = rec.FacilityId, FacilityName = rec.Facility.Name, Package = Map(rec.Package), Message = rec.Message, CreatedAt = rec.CreatedAt,
+                    IsPromoted = await ActiveTargetIds(_context, Facility).AnyAsync(id => id == rec.FacilityId)
+                }
+            };
         }
 
         /// <summary>Id các cơ sở / giải đang được đẩy tin tại thời điểm hiện tại</summary>
