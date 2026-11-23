@@ -1149,6 +1149,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<DateTimeOffset?>("OnboardingCompletedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("OrganizerCancelCount")
+                        .HasColumnType("integer");
+
                     b.Property<int>("OwnerCancelCount")
                         .HasColumnType("integer");
 
@@ -1165,6 +1168,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset?>("TokenRevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("TournamentBannedUntil")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Username")
@@ -3069,6 +3075,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .IsRequired()
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)");
+
+                    b.Property<DateTimeOffset?>("OrganizerCancelPenalizedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("OrganizerId")
                         .HasColumnType("uuid");

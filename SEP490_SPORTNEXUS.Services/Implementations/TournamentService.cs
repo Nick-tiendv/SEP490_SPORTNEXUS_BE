@@ -174,6 +174,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Cơ sở thể thao không tồn tại." };
             }
 
+            // Ban tổ chức hủy giải liên tục bị cấm tạo giải; điểm Fair Play dưới ngưỡng mất quyền tạo giải (Admin không bị giới hạn)
+            var organizer = await _context.Accounts.AsNoTracking().Where(a => a.Id == ownerId)
+                .Select(a => new { a.RoleId, a.FairPlayScore, a.TournamentBannedUntil }).FirstOrDefaultAsync();
+            if (organizer != null && organizer.RoleId != RoleIds.Admin)
+            {
+                if (organizer.TournamentBannedUntil > DateTimeOffset.UtcNow)
+                    return new ApiResponse<object?>
+                    {
+                        StatusCode = 403,
+                        Message = $"Bạn đã hủy giải đấu nhiều lần nên bị cấm tạo giải mới đến {VietnamTime.Format(organizer.TournamentBannedUntil!.Value)}.",
+                        Data = new { tournamentBannedUntil = organizer.TournamentBannedUntil }
+                    };
+                if (organizer.FairPlayScore < FairPlayRules.MinOrganizerScore)
+                    return new ApiResponse<object?>
+                    {
+                        StatusCode = 403,
+                        Message = $"Điểm Fair Play của bạn ({organizer.FairPlayScore:0.##}) dưới {FairPlayRules.MinOrganizerScore:0} nên không thể tạo giải đấu mới."
+                    };
+            }
+
             // Chủ sân tổ chức tại cơ sở của mình: mở đăng ký ngay. Người khác (người chơi) gửi yêu cầu tổ chức, chờ Admin duyệt
             bool isFacilityOwner = facility.OwnerId == ownerId;
             string approvalStatus = isFacilityOwner ? TournamentApprovalStatuses.Approved : TournamentApprovalStatuses.Pending;
@@ -2235,7 +2255,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// trả chủ sân phần quỹ thưởng chưa dùng, trả các ca sân chưa tới giờ, thông báo cho người tham gia.
         /// Tiền thưởng đã trả cho các trận đã xong được giữ nguyên
         /// </summary>
-        public async Task<ApiResponse<object?>> CancelTournamentAsync(Guid actorId, Guid tournamentId, string? reason, bool isAdmin = false)
+        public Task<ApiResponse<object?>> CancelTournamentAsync(Guid actorId, Guid tournamentId, string? reason, bool isAdmin = false) =>
+            CancelTournamentCoreAsync(actorId, tournamentId, reason, isAdmin, organizerFault: true);
+
+        /// <summary>Ban tổ chức hủy giải đã duyệt, đã có người đăng ký: bị trừ điểm và tính 1 lần vi phạm; từ 2 lần trong khoảng này bị cấm tạo giải</summary>
+        internal static readonly TimeSpan OrganizerCancelWindow = TimeSpan.FromDays(60);
+        internal const int OrganizerCancelBanThreshold = 2;
+        internal static readonly TimeSpan OrganizerBanDuration = TimeSpan.FromDays(90);
+        /// <summary>Ban tổ chức không phải chủ sân hủy giải khi còn không quá khoảng này tới ngày bắt đầu: báo khẩn chủ sân + Admin</summary>
+        internal static readonly TimeSpan UrgentCancelWindow = TimeSpan.FromDays(7);
+
+        /// <summary>
+        /// organizerFault = false: hủy do hệ thống / do thiếu người khi hết hạn đăng ký, không tính vi phạm cho Ban tổ chức
+        /// </summary>
+        private async Task<ApiResponse<object?>> CancelTournamentCoreAsync(Guid actorId, Guid tournamentId, string? reason, bool isAdmin, bool organizerFault)
         {
             reason = reason?.Trim();
             if (string.IsNullOrEmpty(reason)) return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng nhập lý do hủy giải." };
@@ -2255,9 +2288,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var participantIds = await _context.TournamentParticipants.Where(p => targetIds.Contains(p.TournamentId) && !p.IsDeleted).Select(p => p.Id).ToListAsync();
             var userIds = await GetParticipantUserIdsAsync(participantIds);
 
+            var now = DateTimeOffset.UtcNow;
+            // Ban tổ chức tự hủy (không phải Admin hủy hộ, không phải hệ thống hủy do thiếu người)
+            bool selfCancel = organizerFault && !isAdmin && actorId == tour.OrganizerId;
+            bool hasRegistrations = await _context.TournamentParticipants.AnyAsync(p => targetIds.Contains(p.TournamentId) && !p.IsDeleted && p.PaymentStatus != PaymentStatus.REFUNDED);
+            bool penalize = selfCancel && tour.ApprovalStatus == TournamentApprovalStatuses.Approved && hasRegistrations;
+            bool urgent = selfCancel && tour.OrganizerId != tour.Facility.OwnerId && tour.StartDate.HasValue && tour.StartDate.Value - now <= UrgentCancelWindow;
+
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                decimal fairPlayPenalty = 0;
+                int organizerCancelCount = 0;
+                DateTimeOffset? bannedUntil = null;
+                if (penalize)
+                {
+                    var organizer = await _context.Accounts.FirstAsync(a => a.Id == tour.OrganizerId);
+                    organizer.OrganizerCancelCount++;
+                    organizerCancelCount = organizer.OrganizerCancelCount;
+                    tour.OrganizerCancelPenalizedAt = now;
+                    fairPlayPenalty = await FairPlayRules.ApplyAsync(_context, organizer.Id, FairPlayRules.OrganizerCancelPenalty, FairPlayRules.SourceCancel,
+                        $"Ban tổ chức tự hủy giải \"{tour.Name}\" đã có người đăng ký: {reason}", tour.Id);
+                    int recent = 1 + await _context.Tournaments.CountAsync(t => t.OrganizerId == organizer.Id && t.Id != tour.Id
+                        && t.OrganizerCancelPenalizedAt != null && t.OrganizerCancelPenalizedAt > now - OrganizerCancelWindow);
+                    if (recent >= OrganizerCancelBanThreshold && !(organizer.TournamentBannedUntil > now))
+                    {
+                        organizer.TournamentBannedUntil = now + OrganizerBanDuration;
+                        bannedUntil = organizer.TournamentBannedUntil;
+                    }
+                }
+
                 decimal refunded = 0, prizeReturned = 0;
                 foreach (var t in targets)
                 {
@@ -2272,7 +2332,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .ExecuteUpdateAsync(s => s.SetProperty(p => p.PaymentStatus, PaymentStatus.REFUNDED));
                 foreach (var id in targetIds) await CheckInService.CheckOutTournamentAsync(_context, id, null, null, DateTimeOffset.UtcNow);
                 await _context.SaveChangesAsync();
-                foreach (var id in targetIds) await ReleaseTournamentCourtTimeAsync(id);
+                int releasedSlots = 0;
+                foreach (var id in targetIds) releasedSlots += await ReleaseTournamentCourtTimeAsync(id);
                 await tx.CommitAsync();
 
                 var by = isAdmin && tour.OrganizerId != actorId ? "Quản trị viên" : "Ban tổ chức";
@@ -2281,12 +2342,33 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (isAdmin && tour.OrganizerId != actorId)
                     await NotifyTournamentAsync(new[] { tour.OrganizerId }, "Giải đấu của bạn đã bị hủy",
                         $"Quản trị viên đã hủy giải \"{tour.Name}\". Phần quỹ thưởng chưa dùng ({prizeReturned:N0}đ) đã được trả về ví. Lý do: {reason}", tour.Id);
+                if (penalize)
+                    await NotifyTournamentAsync(new[] { tour.OrganizerId }, bannedUntil.HasValue ? "Bị cấm tạo giải đấu" : "Bị trừ điểm Fair Play do hủy giải",
+                        $"Bạn đã hủy giải \"{tour.Name}\" khi đã có người đăng ký" + (fairPlayPenalty != 0 ? $" nên bị trừ {Math.Abs(fairPlayPenalty):0.##} điểm Fair Play." : ".")
+                        + (bannedUntil.HasValue
+                            ? $" Bạn đã hủy từ {OrganizerCancelBanThreshold} giải trong {OrganizerCancelWindow.TotalDays:0} ngày nên bị cấm tạo giải mới đến {VietnamTime.Format(bannedUntil.Value)}."
+                            : $" Điểm Fair Play dưới {FairPlayRules.MinOrganizerScore:0} sẽ không được tạo giải mới."), tour.Id);
+                if (urgent)
+                {
+                    var adminIds = await _context.Accounts.AsNoTracking().Where(a => a.RoleId == RoleIds.Admin && a.IsActive && !a.IsDeleted).Select(a => a.Id).ToListAsync();
+                    var organizerName = await _context.Accounts.AsNoTracking().Where(a => a.Id == tour.OrganizerId).Select(a => a.FullName).FirstOrDefaultAsync();
+                    await NotifyTournamentAsync(adminIds.Append(tour.Facility.OwnerId), "[Khẩn] Ban tổ chức hủy giải sát ngày thi đấu",
+                        $"Ban tổ chức {organizerName} đã hủy giải \"{tour.Name}\" tại {tour.Facility.Name}, chỉ còn {Math.Max(0, (tour.StartDate!.Value - now).TotalDays):0.#} ngày tới ngày bắt đầu "
+                        + $"({VietnamTime.Format(tour.StartDate.Value)}). Đã giải phóng {releasedSlots} ca sân đã giữ cho giải. Lý do: {reason}", tour.Id);
+                }
 
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = "Đã hủy giải đấu, hoàn lệ phí cho người tham gia và trả lại quỹ thưởng chưa dùng.",
-                    Data = new { cancelledTournaments = targetIds, refundedEntryFees = refunded, prizeFundReturned = prizeReturned, notifiedUsers = userIds.Count }
+                    Message = "Đã hủy giải đấu, hoàn lệ phí cho người tham gia và trả lại quỹ thưởng chưa dùng."
+                        + (penalize && fairPlayPenalty != 0 ? $" Bạn bị trừ {Math.Abs(fairPlayPenalty):0.##} điểm Fair Play vì hủy giải đã có người đăng ký." : "")
+                        + (bannedUntil.HasValue ? $" Bạn bị cấm tạo giải mới đến {VietnamTime.Format(bannedUntil.Value)}." : ""),
+                    Data = new
+                    {
+                        cancelledTournaments = targetIds, refundedEntryFees = refunded, prizeFundReturned = prizeReturned, notifiedUsers = userIds.Count,
+                        releasedCourtSlots = releasedSlots, fairPlayPenalty, organizerCancelCount = penalize ? organizerCancelCount : (int?)null,
+                        tournamentBannedUntil = bannedUntil, urgentNotified = urgent
+                    }
                 };
             }
             catch (Exception ex)
@@ -2590,7 +2672,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// Giải (bảng đấu) kết thúc: trả mọi ca chưa tới giờ của giải - ca giữ cho từng trận và khung giờ đã giữ cho giải.
         /// Khung giờ của giải mẹ được trả khi mọi bảng con đều đã kết thúc
         /// </summary>
-        private async Task ReleaseTournamentCourtTimeAsync(Guid tournamentId)
+        /// <summary>Trả các ca sân đã giữ cho giải (court-blocks) chưa tới giờ; trả về số ca giữ chỗ đã được mở lại</summary>
+        private async Task<int> ReleaseTournamentCourtTimeAsync(Guid tournamentId)
         {
             await ReleaseFutureReservedSlotsAsync(_context.BracketMatches.Where(m => m.TournamentId == tournamentId));
 
@@ -2600,7 +2683,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 tournamentIds.Add(parentId.Value);
 
             var now = DateTimeOffset.UtcNow;
-            await _context.CourtSlots
+            return await _context.CourtSlots
                 .Where(s => s.TournamentId != null && tournamentIds.Contains(s.TournamentId.Value) && s.Status == CourtSlotStatus.Reserved && s.StartTime > now
                     && !_context.BracketMatches.Any(m => m.CourtSlotId == s.Id && !m.IsDeleted && m.Status != "FINISHED"
                         && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED && m.Tournament.Status != TournamentStatus.CANCELLED))

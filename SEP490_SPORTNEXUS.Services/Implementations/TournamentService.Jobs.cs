@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
@@ -81,7 +81,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 else
                 {
                     _context.ChangeTracker.Clear();
-                    await CancelTournamentAsync(t.OrganizerId, t.Id, "Không đủ số lượng đấu thủ và Ban tổ chức không quyết định trong 24 giờ.");
+                    await CancelTournamentCoreAsync(t.OrganizerId, t.Id, "Không đủ số lượng đấu thủ và Ban tổ chức không quyết định trong 24 giờ.", false, organizerFault: false);
                 }
                 done++;
             }
@@ -102,7 +102,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             switch (decision)
             {
                 case "CANCEL":
-                    return await CancelTournamentAsync(actorId, tour.Id, string.IsNullOrWhiteSpace(request!.Reason) ? "Không đủ số lượng đấu thủ." : request.Reason, isAdmin);
+                    // Hủy do thiếu người khi hết hạn đăng ký: không tính vi phạm cho Ban tổ chức
+                    return await CancelTournamentCoreAsync(actorId, tour.Id, string.IsNullOrWhiteSpace(request!.Reason) ? "Không đủ số lượng đấu thủ." : request.Reason, isAdmin, organizerFault: false);
                 case "EXTEND":
                     var deadline = request!.NewDeadline;
                     if (deadline == null || deadline <= DateTimeOffset.UtcNow) return Res(400, "Hạn đăng ký mới phải sau thời điểm hiện tại.");
