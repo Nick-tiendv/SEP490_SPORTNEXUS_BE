@@ -182,6 +182,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal BookingGrossValue { get; set; }
         public decimal PlatformRevenue { get; set; }
         public decimal BookingCommissionRevenue { get; set; }
+        public decimal TournamentCommissionRevenue { get; set; }
         public decimal PromotionRevenue { get; set; }
         public decimal OwnerBookingEarnings { get; set; }
         public decimal TotalDeposits { get; set; }

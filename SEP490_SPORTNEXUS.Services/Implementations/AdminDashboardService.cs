@@ -4,6 +4,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Linq;
@@ -93,6 +94,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     BookingGrossValue = m.BookingGrossValue,
                     PlatformRevenue = m.PlatformRevenue,
                     BookingCommissionRevenue = m.BookingCommissionRevenue,
+                    TournamentCommissionRevenue = m.TournamentCommissionRevenue,
                     PromotionRevenue = m.PromotionRevenue,
                     OwnerBookingEarnings = m.OwnerBookingEarnings,
                     TotalDeposits = m.TotalDeposits,
@@ -135,6 +137,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }).ToList()
             };
             return new ApiResponse<AdminDashboardResponse?> { StatusCode = 200, Message = "Success", Data = data };
+        }
+
+        /// <summary>Doanh thu nền tảng theo ngày / tháng / quý / năm, so với kỳ liền trước hoặc cùng kỳ năm trước (định nghĩa chung RevenueStats)</summary>
+        public async Task<ApiResponse<RevenueStatsResponse?>> GetRevenueStatsAsync(RevenueStatsRequest request)
+        {
+            var (data, code, message) = await RevenueStats.BuildAsync(_context, request, null, null);
+            return new ApiResponse<RevenueStatsResponse?> { StatusCode = code, Message = message, Data = data };
         }
 
         private static ApiResponse<AdminDashboardResponse?> Fail(int statusCode, string message) => new() { StatusCode = statusCode, Message = message };

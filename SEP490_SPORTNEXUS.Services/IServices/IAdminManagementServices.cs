@@ -29,5 +29,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     public interface IAdminDashboardService
     {
         Task<ApiResponse<AdminDashboardResponse?>> GetOverviewAsync(DateTime? fromDate, DateTime? toDate);
+        /// <summary>Doanh thu nền tảng theo kỳ, có so sánh kỳ liền trước / cùng kỳ năm trước</summary>
+        Task<ApiResponse<RevenueStatsResponse?>> GetRevenueStatsAsync(RevenueStatsRequest request);
     }
 }

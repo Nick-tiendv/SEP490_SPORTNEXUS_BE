@@ -37,6 +37,21 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             _env = env;
         }
 
+        /// <summary>
+        /// Seed doanh thu lịch sử (1/2025 tới hết quý gần nhất đã qua) cho các cơ sở demo được chỉ định, để biểu đồ so sánh kỳ có số liệu.
+        /// Chạy lại không tạo trùng (bỏ qua tháng đã seed). Chỉ chạy ở Development, hoặc khi bật cấu hình Seed:DemoHistoryEnabled = true
+        /// </summary>
+        [HttpPost("revenue-history")]
+        public async Task<IActionResult> SeedRevenueHistory([FromBody] SEP490_SPORTNEXUS_BE.Services.RequestModel.SeedRevenueHistoryRequest request,
+            [FromServices] SEP490_SPORTNEXUS_BE.Services.IServices.IDemoRevenueSeedService seeder,
+            [FromServices] Microsoft.Extensions.Configuration.IConfiguration configuration)
+        {
+            bool enabled = _env.IsDevelopment() || string.Equals(configuration["Seed:DemoHistoryEnabled"], "true", StringComparison.OrdinalIgnoreCase);
+            if (!enabled) return NotFound();
+            var res = await seeder.SeedAsync(request, DateTimeOffset.UtcNow);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpPost("run")]
         public async Task<IActionResult> RunSeeder()
         {

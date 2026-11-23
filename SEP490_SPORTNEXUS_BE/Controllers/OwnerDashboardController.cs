@@ -32,5 +32,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var res = await _service.GetDashboardAsync(ownerId, request);
             return StatusCode(res.StatusCode, res);
         }
+
+        /// <summary>
+        /// Doanh thu thực nhận theo kỳ: groupBy = day | month | quarter | year, compareMode = previous_period | same_period_last_year.
+        /// Ghi nhận lúc tiền về ví (đơn chơi xong, phí hủy giữ lại, lệ phí giải), không tính đơn vãng lai trả tiền mặt.
+        /// facilityId bỏ trống = gộp mọi cơ sở
+        /// </summary>
+        [HttpGet("revenue-stats")]
+        public async Task<IActionResult> RevenueStats([FromQuery] RevenueStatsRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var ownerId)) return Unauthorized();
+            var res = await _service.GetRevenueStatsAsync(ownerId, request);
+            return StatusCode(res.StatusCode, res);
+        }
     }
 }
