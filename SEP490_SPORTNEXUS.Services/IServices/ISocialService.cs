@@ -16,6 +16,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<LfgCardDetailResponse?>> CreateAsync(Guid hostId, CreateLfgRequest request);
         Task<ApiResponse<LfgCardDetailResponse?>> UpdateAsync(Guid hostId, Guid cardId, UpdateLfgRequest request);
         Task<ApiResponse<object?>> CancelAsync(Guid hostId, Guid cardId, CancelLfgRequest? request);
+        /// <summary>Chủ kèo chốt sớm (trước mốc chốt), tự gánh các suất trống</summary>
+        Task<ApiResponse<object?>> ConfirmAbsorbAsync(Guid hostId, Guid cardId);
         Task<ApiResponse<object?>> ClaimSlotAsync(Guid userId, Guid cardId, ClaimLfgRequest? request = null);
         Task<ApiResponse<object?>> AcceptInvitationAsync(Guid userId, Guid cardId);
         Task<ApiResponse<object?>> DeclineInvitationAsync(Guid userId, Guid cardId);

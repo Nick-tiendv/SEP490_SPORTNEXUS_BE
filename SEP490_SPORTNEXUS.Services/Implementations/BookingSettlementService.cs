@@ -26,6 +26,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     public class BookingSettlementService : IBookingSettlementService
     {
         public static TimeSpan LfgFillDeadline => LfgRules.LockBefore;
+        /// <summary>Kèo hết hạn chốt mà chưa đủ người: chủ kèo bị giữ lại % tiền sân này (phí giữ sân cho chủ sân)</summary>
+        public const decimal LfgExpiredHostPenaltyPercent = 50m;
+        /// <summary>Nhắc chủ kèo trước mốc chốt khoảng này nếu kèo còn thiếu người (mặc định 48h + 6h = 54h trước giờ chơi)</summary>
+        public static readonly TimeSpan LfgAbsorbReminderLead = TimeSpan.FromHours(6);
 
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
@@ -131,7 +135,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             p.RespondedAt = now;
                             p.InviteExpiresAt = null;
                         }
-                        if (card.Status != LfgCardStatus.CANCELLED)
+                        // Kèo chủ kèo đã chốt sớm (tự gánh suất trống): suất nhả ra cũng do chủ kèo gánh, không mở lại
+                        if (card.Status != LfgCardStatus.CANCELLED && card.HostAbsorbedAt == null)
                         {
                             card.SlotsNeeded = Math.Min(card.TotalSlots, card.SlotsNeeded + rows.Count);
                             if (card.Status == LfgCardStatus.FILLED && card.SlotsNeeded > 0) card.Status = LfgCardStatus.PENDING;
@@ -165,6 +170,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex) { _logger.LogWarning(ex, "Send LFG notification to {UserId} failed", userId); }
         }
 
+        /// <summary>
+        /// Kèo còn thiếu người khi còn &lt;= 6 giờ trước mốc chốt (mặc định 54 giờ trước giờ chơi): nhắc chủ kèo rằng tới mốc chốt kèo sẽ
+        /// tự hủy và chủ kèo chỉ được hoàn 50% tiền sân, hoặc có thể tự gánh suất trống (POST /api/v1/lfgs/{id}/confirm-absorb). Mỗi kèo nhắc 1 lần
+        /// </summary>
+        public async Task<int> RemindUnfilledLfgHostsAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
+        {
+            var lockAt = now + LfgFillDeadline;
+            var due = await _context.LfgCards.AsNoTracking()
+                .Where(c => !c.IsDeleted && c.Status == LfgCardStatus.PENDING && c.SlotsNeeded > 0 && c.AbsorbReminderSentAt == null
+                    && c.Booking.Status != BookingStatus.CANCELLED
+                    && c.Booking.CourtSlot.StartTime > lockAt && c.Booking.CourtSlot.StartTime <= lockAt + LfgAbsorbReminderLead)
+                .Select(c => new { c.Id, c.HostId, c.SlotsNeeded, c.PricePerPerson, c.Booking.CourtSlot.StartTime })
+                .Take(200).ToListAsync(cancellationToken);
+
+            int reminded = 0;
+            foreach (var c in due)
+            {
+                // Đánh dấu trước khi gửi: worker chạy song song không nhắc 2 lần
+                int claimed = await _context.LfgCards.Where(x => x.Id == c.Id && x.AbsorbReminderSentAt == null)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.AbsorbReminderSentAt, now), cancellationToken);
+                if (claimed == 0) continue;
+                await SafeNotifyLfgAsync(c.HostId, "Kèo sắp tới hạn chốt nhưng còn thiếu người",
+                    $"Kèo lúc {VietnamTime.Format(c.StartTime)} còn thiếu {c.SlotsNeeded} người. Tới {VietnamTime.Format(c.StartTime - LfgFillDeadline)} nếu chưa đủ, kèo sẽ tự hủy: "
+                    + $"người tham gia được hoàn 100%, bạn chỉ được hoàn {100m - LfgExpiredHostPenaltyPercent:0}% tiền sân. "
+                    + $"Bạn có thể chốt kèo sớm và tự gánh {c.SlotsNeeded} suất trống (khoảng {c.SlotsNeeded * c.PricePerPerson:N0}đ) để vẫn ra sân.", c.Id);
+                reminded++;
+            }
+            return reminded;
+        }
+
         public async Task<int> ExpireUnfilledLfgAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
         {
             // Nhả các lời mời quá hạn trước, để kèo được tính đúng số suất còn trống
@@ -185,7 +220,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     LfgCancellationHelper.Result? result;
                     Guid bookingId;
-                    decimal hostRefund;
+                    decimal hostRefund, hostPenalty;
                     string reason = $"Kèo chưa đủ người trước hạn {LfgRules.LockLabel} so với giờ chơi";
                     using (var tx = await _context.Database.BeginTransactionAsync(cancellationToken))
                     {
@@ -200,19 +235,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         // Hoàn 100% cho người đã vào kèo
                         result = await LfgCancellationHelper.CancelAsync(_context, _walletRepo, _logger, card, reason);
 
-                        // Hủy luôn đơn sân của chủ kèo, hoàn 100% cho người đã trả
+                        // Hủy luôn đơn sân của chủ kèo: chủ kèo chỉ được hoàn 50% tiền sân (phạt giữ sân), 50% còn lại
+                        // chuyển cho chủ sân (trừ phí nền tảng ghi vào PlatformFee) qua BookingPayoutHelper
                         bookingId = card.BookingId;
                         await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {bookingId} FOR UPDATE", cancellationToken);
                         var booking = await _context.Bookings.Include(b => b.CourtSlot).Include(b => b.Participants)
                             .FirstAsync(b => b.Id == bookingId, cancellationToken);
                         hostRefund = 0;
+                        hostPenalty = 0;
                         if (booking.Status != BookingStatus.CANCELLED)
                         {
-                            hostRefund = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, booking.TotalAmount, "LFG_EXPIRED");
+                            var refundTarget = Math.Round(booking.TotalAmount * (100m - LfgExpiredHostPenaltyPercent) / 100m, 0);
+                            hostRefund = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, refundTarget, "LFG_EXPIRED");
+                            hostPenalty = Math.Max(0, booking.PaidAmount - booking.RefundedAmount);
                             _context.BookingCancellations.Add(new BookingCancellation
                             {
                                 Id = Guid.NewGuid(), BookingId = booking.Id, CancelledBy = booking.HostId,
-                                Reason = reason, RefundAmount = hostRefund, PenaltyAmount = 0
+                                Reason = reason, RefundAmount = hostRefund, PenaltyAmount = hostPenalty
                             });
                             booking.Status = BookingStatus.CANCELLED;
                             if (booking.CourtSlot.Status is CourtSlotStatus.Booked or CourtSlotStatus.Locking)
@@ -226,9 +265,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     expired++;
 
                     if (result != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, result, "Hệ thống", reason, bookingCancelled: true);
-                    if (hostRefund > 0 && result != null)
-                        await SafeNotifyAsync(result.HostId, "Đơn sân của kèo đã được hoàn tiền",
-                            $"Kèo chưa đủ người trước hạn {LfgRules.LockLabel} so với giờ chơi nên đơn đặt sân đã tự hủy. Bạn được hoàn {hostRefund:N0}đ.", NotificationReferenceTypes.Booking, bookingId);
+                    if ((hostRefund > 0 || hostPenalty > 0) && result != null)
+                        await SafeNotifyAsync(result.HostId, "Đơn sân của kèo đã bị hủy",
+                            $"Kèo chưa đủ người trước hạn {LfgRules.LockLabel} so với giờ chơi nên đơn đặt sân đã tự hủy. Bạn được hoàn {hostRefund:N0}đ "
+                            + $"({100m - LfgExpiredHostPenaltyPercent:0}% tiền sân), {hostPenalty:N0}đ còn lại là phí giữ sân chuyển cho chủ sân.", NotificationReferenceTypes.Booking, bookingId);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)

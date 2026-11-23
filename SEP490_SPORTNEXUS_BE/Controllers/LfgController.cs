@@ -134,6 +134,21 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Chủ kèo chốt kèo sớm khi còn thiếu người (chỉ trước mốc chốt 48 giờ): tự gánh phần tiền các suất trống,
+        /// giữ nguyên người đã vào, không nhận thêm người. Kèo không bị hệ thống hủy (và phạt 50% tiền sân) ở mốc chốt
+        /// </summary>
+        [HttpPost("{cardId:guid}/confirm-absorb")]
+        [Authorize]
+        public async Task<IActionResult> ConfirmAbsorb(Guid cardId)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+
+            var res = await _service.ConfirmAbsorbAsync(userId.Value, cardId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
         /// Duyệt người chơi đang chờ (kèo bật duyệt): trừ tiền người chơi và cấp vé QR
         /// </summary>
         [HttpPost("{cardId:guid}/participants/{userId:guid}/approve")]

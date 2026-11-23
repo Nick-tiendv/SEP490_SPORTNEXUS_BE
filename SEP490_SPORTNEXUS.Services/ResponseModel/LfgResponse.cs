@@ -93,6 +93,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int PendingCount { get; set; }
         public DateTimeOffset? CancelledAt { get; set; }
         public string? CancelReason { get; set; }
+        /// <summary>Thời điểm chủ kèo chốt sớm và tự gánh suất trống (null = chưa)</summary>
+        public DateTimeOffset? HostAbsorbedAt { get; set; }
         /// <summary>Người xem có phải chủ kèo không</summary>
         public bool IsHost { get; set; }
         /// <summary>Trạng thái của người xem trong kèo (null nếu chưa tham gia)</summary>

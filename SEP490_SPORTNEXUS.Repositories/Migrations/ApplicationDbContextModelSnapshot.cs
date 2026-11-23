@@ -2071,6 +2071,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("AbsorbReminderSentAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("BookingId")
                         .HasColumnType("uuid");
 
@@ -2090,6 +2093,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<string>("Description")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset?>("HostAbsorbedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("HostId")
                         .HasColumnType("uuid");

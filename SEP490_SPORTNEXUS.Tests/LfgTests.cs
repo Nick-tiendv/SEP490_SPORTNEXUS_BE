@@ -53,6 +53,45 @@ public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
 {
     ILfgService S => Lfg;
 
+    // ---------------- ConfirmAbsorbAsync
+    [Fact, UT("ConfirmAbsorbAsync", 'N', "Kèo cần 2 người, 1 người đã vào, còn 72 giờ", "Host chốt sớm", "200; kèo FILLED, không còn suất trống; người khác nhận suất bị 400", "Đã chốt kèo. Bạn tự gánh 1 suất còn trống")]
+    public async Task ConfirmAbsorbAsync_01()
+    {
+        var (h, card, _) = await Card(); await Joined(card);
+        Is(await S.ConfirmAbsorbAsync(h.Id, card), 200, "tự gánh 1 suất");
+        await using (var db = Db()) { var c = (await db.LfgCards.FindAsync(card))!; Assert.Equal(LfgCardStatus.FILLED, c.Status); Assert.Equal(0, c.SlotsNeeded); Assert.NotNull(c.HostAbsorbedAt); }
+        var x = await User(balance: 500_000); Is(await S.ClaimSlotAsync(x.Id, card), 400, "đủ người");
+    }
+
+    [Fact, UT("ConfirmAbsorbAsync", 'A', "Kèo đang mở", "Người gọi không phải chủ kèo", "403", "Chỉ chủ kèo mới có quyền chốt kèo.")]
+    public async Task ConfirmAbsorbAsync_02() { var (_, card, _) = await Card(); var x = await User(); Is(await S.ConfirmAbsorbAsync(x.Id, card), 403); }
+
+    [Fact, UT("ConfirmAbsorbAsync", 'A', "Kèo thiếu người, còn 40 giờ (đã qua mốc chốt)", "Host chốt sớm", "400", "Đã qua mốc chốt kèo")]
+    public async Task ConfirmAbsorbAsync_03() { var (h, card, sl) = await Card(); await Move(sl.Id, 40, 41); Is(await S.ConfirmAbsorbAsync(h.Id, card), 400, "mốc chốt"); }
+
+    [Fact, UT("ConfirmAbsorbAsync", 'B', "Kèo đã chốt sớm, 1 người đã vào", "Người đó rời kèo trước mốc chốt", "Kèo vẫn FILLED, không mở lại suất")]
+    public async Task ConfirmAbsorbAsync_04()
+    {
+        var (h, card, _) = await Card(); var p = await Joined(card);
+        Is(await S.ConfirmAbsorbAsync(h.Id, card), 200);
+        Is(await S.LeaveAsync(p.Id, card, "Bận việc đột xuất"), 200);
+        await using var db = Db(); var c = (await db.LfgCards.FindAsync(card))!;
+        Assert.Equal(LfgCardStatus.FILLED, c.Status); Assert.Equal(0, c.SlotsNeeded);
+    }
+
+    [Fact, UT("ConfirmAbsorbAsync", 'N', "Kèo bật duyệt, 1 yêu cầu đang chờ", "Host chốt sớm", "200; yêu cầu đang chờ bị từ chối")]
+    public async Task ConfirmAbsorbAsync_05()
+    {
+        var (h, card, _) = await Card(approval: true); var x = await User(balance: 500_000);
+        Is(await S.ClaimSlotAsync(x.Id, card), 200);
+        Is(await S.ConfirmAbsorbAsync(h.Id, card), 200);
+        await using var db = Db();
+        Assert.Equal(LfgParticipantStatus.REJECTED, (await db.LfgParticipants.FirstAsync(p => p.LfgCardId == card && p.UserId == x.Id)).Status);
+    }
+
+    [Fact, UT("ConfirmAbsorbAsync", 'A', "Kèo đã chốt sớm", "Host chốt lần 2", "400", "Kèo đã được chốt sớm trước đó.")]
+    public async Task ConfirmAbsorbAsync_06() { var (h, card, _) = await Card(); Is(await S.ConfirmAbsorbAsync(h.Id, card), 200); Is(await S.ConfirmAbsorbAsync(h.Id, card), 400, "chốt sớm"); }
+
     // ---------------- CreateAsync
     [Fact, UT("CreateAsync", 'N', "Host ví 1.000.000đ, ca trống sau 72 giờ (giá 150.000đ)", "SlotsNeeded = 2", "201; host trả tiền sân 150.000đ, kèo PENDING, mỗi người 50.000đ (150.000 / 3)", "Tạo kèo thành công")]
     public async Task CreateAsync_01() { var (h, card, _) = await Card(); Assert.Equal(LfgCardStatus.PENDING, await CardStatus(card)); Assert.Equal(850_000, (await WalletOf(h.Id))[0]); await using var db = Db(); Assert.Equal(50_000, (await db.LfgCards.FindAsync(card))!.PricePerPerson); }
@@ -476,17 +515,61 @@ public class LfgSettlementServiceTests(DbFixture fx) : LfgBase(fx)
 
 public partial class BookingSettlementServiceTests
 {
-    [Fact, UT("ExpireUnfilledLfgAsync", 'N', "Kèo còn thiếu người khi đã tới mốc chốt (48 giờ trước giờ chơi)", "now", "Kèo tự hủy, hoàn 100% cho người tham gia và host")]
+    async Task MoveSlot(Guid slotId, double startH) { await using var db = Db(); var s = await db.CourtSlots.FindAsync(slotId); s!.StartTime = Now.AddHours(startH); s.EndTime = Now.AddHours(startH + 1); await db.SaveChangesAsync(); }
+
+    [Fact, UT("ExpireUnfilledLfgAsync", 'N', "Kèo còn thiếu người khi đã tới mốc chốt (48 giờ trước giờ chơi), tiền sân 100.000đ", "now", "Kèo tự hủy; người tham gia hoàn 100%; host hoàn 50% (50.000đ); chủ sân nhận 50.000đ trừ phí 5% (47.500đ); ca mở lại")]
     public async Task ExpireUnfilledLfgAsync_01()
     {
-        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72));
+        var (o, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72));
         var card = (await Svc<ILfgService>().CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 3 })).Data!.Id;
         var p = await User(balance: 500_000); Is(await Svc<ILfgService>().ClaimSlotAsync(p.Id, card), 200);
-        await using (var db = Db()) { var s = await db.CourtSlots.FindAsync(sl.Id); s!.StartTime = Now.AddHours(40); s.EndTime = Now.AddHours(41); await db.SaveChangesAsync(); }
+        await MoveSlot(sl.Id, 40);
         Assert.True(await S.ExpireUnfilledLfgAsync(Now) >= 1);
         await using var db2 = Db();
         Assert.Equal(LfgCardStatus.CANCELLED, (await db2.LfgCards.FindAsync(card))!.Status);
         Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
+        Assert.Equal(950_000m, (await WalletOf(h.Id))[0]);
+        Assert.Equal(47_500m, (await WalletOf(o.Id))[0]);
+        var b = await db2.Bookings.FirstAsync(x => x.CourtSlotId == sl.Id);
+        Assert.Equal(BookingStatus.CANCELLED, b.Status); Assert.Equal(2_500m, b.PlatformFee);
+        Assert.Equal(b.PaidAmount, b.RefundedAmount + b.OwnerEarning + b.PlatformFee);
+        Assert.Equal(CourtSlotStatus.Available, (await db2.CourtSlots.FindAsync(sl.Id))!.Status);
+    }
+
+    [Fact, UT("ExpireUnfilledLfgAsync", 'B', "Kèo thiếu người nhưng chủ kèo đã chốt sớm (confirm-absorb), đã tới mốc chốt", "now", "Kèo không bị hủy, host không bị trừ tiền")]
+    public async Task ExpireUnfilledLfgAsync_absorbedSkipped()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72));
+        var card = (await Svc<ILfgService>().CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 3 })).Data!.Id;
+        Is(await Svc<ILfgService>().ConfirmAbsorbAsync(h.Id, card), 200);
+        await MoveSlot(sl.Id, 40);
+        await S.ExpireUnfilledLfgAsync(Now);
+        await using var db = Db();
+        Assert.Equal(LfgCardStatus.FILLED, (await db.LfgCards.FindAsync(card))!.Status);
+        Assert.Equal(900_000m, (await WalletOf(h.Id))[0]);
+    }
+
+    [Fact, UT("RemindUnfilledLfgHostsAsync", 'N', "Kèo còn thiếu người, còn 50 giờ tới giờ chơi (trong 6 giờ trước mốc chốt)", "Chạy job 2 lần", "Host nhận đúng 1 thông báo nhắc")]
+    public async Task RemindUnfilledLfgHostsAsync_01()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72));
+        var card = (await Svc<ILfgService>().CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 3 })).Data!.Id;
+        await MoveSlot(sl.Id, 50);
+        Assert.True(await S.RemindUnfilledLfgHostsAsync(Now) >= 1);
+        await S.RemindUnfilledLfgHostsAsync(Now.AddMinutes(1));
+        await using var db = Db();
+        Assert.Equal(1, await db.NotificationLogs.CountAsync(x => x.UserId == h.Id && x.ReferenceId == card && x.Title == "Kèo sắp tới hạn chốt nhưng còn thiếu người"));
+        Assert.NotNull((await db.LfgCards.FindAsync(card))!.AbsorbReminderSentAt);
+    }
+
+    [Fact, UT("RemindUnfilledLfgHostsAsync", 'B', "Kèo còn thiếu người, còn 60 giờ tới giờ chơi", "Chạy job", "Chưa nhắc (chưa tới mốc 54 giờ)")]
+    public async Task RemindUnfilledLfgHostsAsync_02()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72));
+        var card = (await Svc<ILfgService>().CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 3 })).Data!.Id;
+        await MoveSlot(sl.Id, 60);
+        await S.RemindUnfilledLfgHostsAsync(Now);
+        await using var db = Db(); Assert.Null((await db.LfgCards.FindAsync(card))!.AbsorbReminderSentAt);
     }
 
     [Fact, UT("ExpireUnfilledLfgAsync", 'B', "Kèo thiếu người nhưng còn > 48 giờ", "now", "Kèo vẫn mở")]

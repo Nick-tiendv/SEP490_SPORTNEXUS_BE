@@ -57,6 +57,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
 
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? CancelledAt { get; set; }
+
+        /// <summary>Chủ kèo chốt sớm và tự gánh các suất còn trống (kèo chuyển FILLED, không nhận thêm người, không bị hủy ở mốc chốt)</summary>
+        public DateTimeOffset? HostAbsorbedAt { get; set; }
+
+        /// <summary>Đã nhắc chủ kèo (trước mốc chốt 6 giờ) rằng kèo còn thiếu người</summary>
+        public DateTimeOffset? AbsorbReminderSentAt { get; set; }
         [MaxLength(500)]
         public string? CancelReason { get; set; }
 
