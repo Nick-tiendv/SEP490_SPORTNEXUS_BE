@@ -6,6 +6,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -94,6 +95,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return Fail<WithdrawalResponse?>(403, "Chỉ chủ sân được rút tiền. Số dư ví người chơi chỉ dùng để thanh toán trong SportNexus");
             if (string.IsNullOrWhiteSpace(account.BankAccountNumber))
                 return Fail<WithdrawalResponse?>(400, "Vui lòng lưu tài khoản ngân hàng trước khi rút tiền");
+            if (await _context.Facilities.AnyAsync(f => f.OwnerId == userId && !f.IsDeleted && f.IsSuspended))
+                return Fail<WithdrawalResponse?>(400, FacilitySuspensionRules.WithdrawalBlockedMessage);
             if (await _context.WithdrawalRequests.AnyAsync(w => w.UserId == userId && w.Status == Pending && !w.IsDeleted))
                 return Fail<WithdrawalResponse?>(400, "Bạn đang có 1 yêu cầu rút tiền chờ xử lý");
 

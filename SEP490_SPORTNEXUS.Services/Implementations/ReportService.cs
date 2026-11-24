@@ -655,6 +655,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
+            if (await IsSuspensionLockedAsync(report))
+                return new ApiResponse<object?> { StatusCode = 400, Message = FacilitySuspensionRules.CloseReportBlockedMessage };
+
             report.Status = ReportStatus.WITHDRAWN;
             if (!string.IsNullOrWhiteSpace(request?.Note))
             {
@@ -958,6 +961,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Message = "Chức năng đồng ý hoàn tiền chỉ áp dụng cho khiếu nại gắn với đơn đặt sân (TargetType = BOOKING)."
                     };
                 }
+
+                if (await IsSuspensionLockedAsync(report))
+                    return new ApiResponse<object?> { StatusCode = 400, Message = FacilitySuspensionRules.CloseReportBlockedMessage };
 
                 int refundPct = request?.RefundPercentage ?? report.RequestedRefundPercentage ?? 100;
                 if (refundPct < 1 || refundPct > 100)
@@ -1482,6 +1488,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 // Khiếu nại trận đã chuyển Admin: đóng yêu cầu phân xử, lần chạy job sau mới tính Elo của trận
                 if (report.IsEscalatedToAdmin && report.EscalationClosedAt == null) report.EscalationClosedAt = report.ResolvedAt;
 
+                // Nhả tạm ngưng cơ sở khi không còn khiếu nại lỡ hạn phản hồi nào khác của cơ sở đó
+                bool facilityUnsuspended = false;
+                if (report.FacilityId.HasValue)
+                {
+                    var suspended = await _context.Facilities.FirstOrDefaultAsync(f => f.Id == report.FacilityId.Value && f.IsSuspended);
+                    if (suspended != null && !await _context.SystemReports.Where(r => r.FacilityId == suspended.Id && r.Id != report.Id)
+                            .AnyAsync(FacilitySuspensionRules.MissedOwnerDeadline(DateTimeOffset.UtcNow)))
+                    {
+                        suspended.IsSuspended = false;
+                        suspended.ModifiedAt = DateTimeOffset.UtcNow;
+                        facilityUnsuspended = true;
+                        _context.NotificationLogs.Add(new NotificationLog
+                        {
+                            Id = Guid.NewGuid(), UserId = suspended.OwnerId, Title = "Cơ sở đã hoạt động lại",
+                            Body = $"Admin đã phân xử xong khiếu nại nên cơ sở \"{suspended.Name}\" được gỡ tạm ngưng: người chơi đặt sân lại được và bạn có thể rút tiền.",
+                            Type = "REPORT", ReferenceType = "FACILITY", ReferenceId = suspended.Id, IsRead = false, CreatedAt = DateTimeOffset.UtcNow
+                        });
+                    }
+                }
+
                 // Notify Reporter (Player)
                 string reporterNotificationTitle = fairPlayHold
                     ? (decision == "REJECT" ? "Đánh giá Fair Play bất thường đã được gỡ bỏ" : "Admin đã xác nhận đánh giá Fair Play")
@@ -1574,6 +1600,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         DeductedFairPlayPoints = deductedFairPlay,
                         AppliedHeldFairPlayPoints = appliedHeldFairPlay,
                         CommunityPostDeleted = postDeleted,
+                        FacilityUnsuspended = facilityUnsuspended,
                         AdminNote = report.AdminNote,
                         ResolvedByAdminId = adminId,
                         ResolvedAt = report.ResolvedAt
@@ -1681,6 +1708,37 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>Người khiếu nại được chuyển Admin trong khoảng này sau khi Ban tổ chức ra quyết định; Ban tổ chức quá khoảng này chưa xử lý cũng được chuyển</summary>
         public static readonly TimeSpan MatchEscalationWindow = TimeSpan.FromHours(24);
+
+        public async Task<int> SuspendOverdueFacilitiesAsync(DateTimeOffset now, System.Threading.CancellationToken ct = default)
+        {
+            var cutoff = now.AddHours(-FacilitySuspensionRules.OwnerResponseHours);
+            var facilities = await _context.Facilities
+                .Where(f => !f.IsDeleted && !f.IsSuspended && _context.SystemReports.Any(r => r.FacilityId == f.Id && !r.IsDeleted
+                    && (r.TargetType == ReportTargetType.BOOKING || r.TargetType == ReportTargetType.FACILITY)
+                    && r.Status == ReportStatus.PENDING && r.CreatedAt <= cutoff))
+                .ToListAsync(ct);
+            foreach (var f in facilities)
+            {
+                f.IsSuspended = true;
+                f.ModifiedAt = now;
+                _context.NotificationLogs.Add(new NotificationLog
+                {
+                    Id = Guid.NewGuid(), UserId = f.OwnerId, Title = "Cơ sở bị tạm ngưng",
+                    Body = $"Cơ sở \"{f.Name}\" bị tạm ngưng vì có khiếu nại quá {FacilitySuspensionRules.OwnerResponseHours} giờ chưa được phản hồi. "
+                        + "Trong thời gian tạm ngưng, người chơi không đặt sân mới được và bạn chưa rút tiền được. Vui lòng phản hồi khiếu nại; cơ sở sẽ hoạt động lại khi Admin phân xử xong.",
+                    Type = "REPORT", ReferenceType = "FACILITY", ReferenceId = f.Id, IsRead = false, CreatedAt = now
+                });
+            }
+            if (facilities.Count > 0) await _context.SaveChangesAsync(ct);
+            return facilities.Count;
+        }
+
+        /// <summary>Đơn này lỡ hạn phản hồi và cơ sở của nó đang tạm ngưng: chỉ Admin được đóng đơn</summary>
+        private async Task<bool> IsSuspensionLockedAsync(SystemReport report)
+        {
+            if (report.FacilityId == null || !FacilitySuspensionRules.MissedOwnerDeadline(DateTimeOffset.UtcNow).Compile()(report)) return false;
+            return await _context.Facilities.AnyAsync(f => f.Id == report.FacilityId && f.IsSuspended);
+        }
 
         private static bool IsOpen(SystemReport r) => r.Status is ReportStatus.PENDING or ReportStatus.OWNER_RESPONDED;
 

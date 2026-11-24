@@ -28,6 +28,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<ReportDetailResponse?>> GetAdminReportDetailAsync(Guid reportId);
         Task<ApiResponse<object?>> AdminResolveReportAsync(Guid adminId, Guid reportId, AdminResolveReportRequest request);
 
+        /// <summary>Job hằng giờ: tạm ngưng cơ sở có khiếu nại BOOKING / FACILITY mở quá 48 giờ mà chủ sân chưa phản hồi; trả về số cơ sở vừa bị tạm ngưng</summary>
+        Task<int> SuspendOverdueFacilitiesAsync(DateTimeOffset now, System.Threading.CancellationToken ct = default);
+
         // Khiếu nại trận giải đấu
         Task<ApiResponse<ReportDetailResponse?>> SubmitRefereeNoteAsync(Guid userId, Guid reportId, MatchRefereeNoteRequest request);
         Task<ApiResponse<ReportDetailResponse?>> DecideMatchComplaintAsync(Guid userId, Guid reportId, MatchComplaintDecisionRequest request);

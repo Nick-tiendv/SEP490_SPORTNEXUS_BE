@@ -314,6 +314,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         return new ApiResponse<object?> { StatusCode = 400, Message = CourtNotBookableMessage, Data = null };
                     }
 
+                    if (await _context.Courts.AnyAsync(c => c.Id == slot.CourtId && c.Facility.IsSuspended))
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?> { StatusCode = 400, Message = FacilitySuspensionRules.BookingBlockedMessage, Data = null };
+                    }
+
                     lockedSlots.Add(slot);
                 }
 

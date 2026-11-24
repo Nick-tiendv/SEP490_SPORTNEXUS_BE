@@ -59,6 +59,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 ApprovalStatus = f.ApprovalStatus,
                 RejectReason = f.RejectReason,
                 IsLocked = f.IsLocked,
+                IsSuspended = f.IsSuspended,
                 LockedReason = f.LockedReason,
                 CreateAt = f.CreateAt,
                 Images = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).ToList(),

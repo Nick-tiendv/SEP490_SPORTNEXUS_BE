@@ -20,6 +20,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string ApprovalStatus { get; set; } = null!;
         public bool IsLocked { get; set; }
         public string? LockedReason { get; set; }
+        public bool IsSuspended { get; set; }
         public bool IsDeleted { get; set; }
         public DateTimeOffset CreateAt { get; set; }
         public int CourtCount { get; set; }
