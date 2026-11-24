@@ -285,6 +285,8 @@ var app = builder.Build();
 
 // Mốc chốt kèo LFG (phút trước giờ chơi), mặc định 48 giờ
 SEP490_SPORTNEXUS_BE.Services.Helpers.LfgRules.Configure(builder.Configuration["Lfg:LockMinutes"]);
+// Mốc giải đấu (phút): hạn đăng ký mặc định trước giờ bắt đầu (48 giờ), hạn Ban tổ chức quyết định khi thiếu người (24 giờ)
+SEP490_SPORTNEXUS_BE.Services.Helpers.TournamentRules.Configure(builder.Configuration["Tournament:RegistrationLeadMinutes"], builder.Configuration["Tournament:DecisionWindowMinutes"]);
 
 // Cấu hình HTTP request pipeline.
 // Luôn bật Swagger (kể cả trên Render) để dễ test đồ án
