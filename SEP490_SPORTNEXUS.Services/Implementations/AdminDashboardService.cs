@@ -146,6 +146,34 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<RevenueStatsResponse?> { StatusCode = code, Message = message, Data = data };
         }
 
+        public async Task<ApiResponse<QuarterComparisonResponse?>> GetQuarterComparisonAsync()
+        {
+            var today = VietnamTime.Today;
+            var quarterStart = new DateTime(today.Year, (today.Month - 1) / 3 * 3 + 1, 1);
+            // 1 mốc quý, kỳ liền trước: RevenueStats tự lấy cùng số ngày của Quý trước khi Quý này chưa trọn
+            var (stats, code, message) = await RevenueStats.BuildAsync(_context, new RevenueStatsRequest
+            {
+                GroupBy = RevenueStats.GroupQuarter, CompareMode = RevenueStats.ComparePrevious, FromDate = quarterStart, ToDate = today
+            }, null, null);
+            if (stats == null) return new ApiResponse<QuarterComparisonResponse?> { StatusCode = code, Message = message };
+
+            static QuarterRevenueItem Item(RevenueSeriesItem s) => new()
+            {
+                Label = s.Label, From = s.PeriodStart, To = s.PeriodEnd, Revenue = s.Revenue, Bookings = s.Bookings
+            };
+            return new ApiResponse<QuarterComparisonResponse?>
+            {
+                StatusCode = 200,
+                Message = "Success",
+                Data = new QuarterComparisonResponse
+                {
+                    CurrentQuarter = Item(stats.CurrentSeries.Single()),
+                    PreviousQuarter = Item(stats.ComparisonSeries.Single()),
+                    GrowthPercent = stats.GrowthPercent
+                }
+            };
+        }
+
         /// <summary>
         /// Các cơ sở đang hoạt động (đã duyệt, không khóa, đang mở cửa) có doanh thu thấp nhất trong 'days' ngày gần nhất (tính cả hôm nay),
         /// cùng doanh thu thì xếp theo tỷ lệ lấp đầy thấp hơn. Doanh thu theo định nghĩa chung RevenueStats (chủ sân thực nhận, ghi nhận lúc tiền chốt);

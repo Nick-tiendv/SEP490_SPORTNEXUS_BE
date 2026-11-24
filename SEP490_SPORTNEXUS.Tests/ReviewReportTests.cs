@@ -427,7 +427,7 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
     [Fact, UT("RespondToReportAsync", 'A', "", "reportId không tồn tại", "404", "Không tìm thấy đơn báo cáo/khiếu nại.")]
     public async Task RespondToReportAsync_05() => Is(await S.RespondToReportAsync((await Owner()).Id, Guid.NewGuid(), new() { OwnerResponse = "x" }), 404);
 
-    [Fact, UT("OwnerAcceptRefundAsync", 'N', "Khiếu nại đơn đặt sân 100.000đ", "RefundPercentage = 50", "200; hoàn 50.000đ về ví khách, đơn RESOLVED_REFUNDED", "Đã chấp thuận khiếu nại và hoàn 50% (50,000đ) về ví khách hàng thành công.")]
+    [Fact, UT("OwnerAcceptRefundAsync", 'N', "Khiếu nại đơn đặt sân 100.000đ", "RefundPercentage = 50", "200; hoàn 50.000đ về ví khách, đơn RESOLVED_REFUNDED", "Đã chấp thuận khiếu nại và hoàn 50% (50,000 Điểm) về ví khách hàng thành công.")]
     public async Task OwnerAcceptRefundAsync_01() { var (o, _, _, _, r) = await BookingReport(); Is(await S.OwnerAcceptRefundAsync(o.Id, r, new() { RefundPercentage = 50 }), 200, "50%"); }
 
     [Fact, UT("OwnerAcceptRefundAsync", 'B', "Khiếu nại đơn đặt sân", "RefundPercentage = 0", "400", "Mức phần trăm hoàn tiền (RefundPercentage) phải nằm trong khoảng từ 1 đến 100.")]
@@ -494,7 +494,7 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
     [Fact, UT("AdminResolveReportAsync", 'A', "", "AdminNote rỗng", "400", "Vui lòng nhập kết luận / ghi chú phân xử của Admin (AdminNote).")]
     public async Task AdminResolveReportAsync_05() { var (_, _, _, _, r) = await BookingReport(); Is(await S.AdminResolveReportAsync((await User("Admin")).Id, r, new() { Decision = "REJECT", AdminNote = "" }), 400, "AdminNote"); }
 
-    [Fact, UT("AdminResolveReportAsync", 'A', "", "Decision = \"BAN\"", "400", "Decision không hợp lệ. Chỉ hỗ trợ: REFUND, RESOLVE_NO_REFUND, REJECT.")]
+    [Fact, UT("AdminResolveReportAsync", 'A', "", "Decision = \"BAN\"", "400", "Decision không hợp lệ. Chỉ hỗ trợ: REFUND, RESOLVE_NO_REFUND, REJECT, FORCE_MAJEURE.")]
     public async Task AdminResolveReportAsync_06() { var (_, _, _, _, r) = await BookingReport(); Is(await S.AdminResolveReportAsync((await User("Admin")).Id, r, new() { Decision = "BAN", AdminNote = "x" }), 400, "Decision"); }
 
     [Fact, UT("AdminResolveReportAsync", 'B', "Khiếu nại đơn đặt sân", "Decision = REFUND, RefundPercentage = 0", "400", "RefundPercentage phải nằm trong khoảng từ 1 đến 100 khi chọn Decision = REFUND.")]
@@ -508,6 +508,37 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
 
     [Fact, UT("AdminResolveReportAsync", 'A', "", "reportId không tồn tại", "404", "Không tìm thấy đơn báo cáo/khiếu nại.")]
     public async Task AdminResolveReportAsync_10() => Is(await S.AdminResolveReportAsync((await User("Admin")).Id, Guid.NewGuid(), new() { Decision = "REJECT", AdminNote = "x" }), 404);
+
+    [Fact, UT("AdminResolveReportAsync", 'N', "Khiếu nại đơn đặt sân PENDING (đơn PAID 100.000đ, đang giữ escrow)", "Decision = FORCE_MAJEURE, DeductTargetUserFairPlayPoints = 10", "200; RESOLVED_NO_REFUND, không hoàn tiền (đơn vẫn PAID, escrow giữ nguyên cho chủ sân); người khiếu nại nhận 1 mã giảm 5% hạn 30 ngày + thông báo; không ai bị trừ Fair Play", "Admin đã phân xử đơn khiếu nại thành công (Trạng thái: RESOLVED_NO_REFUND).")]
+    public async Task AdminResolveReportAsync_forceMajeure()
+    {
+        var (o, _, p, b, r) = await BookingReport();
+        var res = await S.AdminResolveReportAsync((await User("Admin")).Id, r, new() { Decision = "FORCE_MAJEURE", AdminNote = "Mưa bão lớn, bất khả kháng", DeductTargetUserFairPlayPoints = 10 });
+        Is(res, 200, "RESOLVED_NO_REFUND");
+        Assert.Equal(new[] { 400_000m, 100_000m }, await WalletOf(p.Id));
+        await using var db = Db();
+        var rep = await db.SystemReports.FindAsync(r);
+        Assert.Equal(ReportStatus.RESOLVED_NO_REFUND, rep!.Status); Assert.Equal(0m, rep.RefundedAmount);
+        Assert.Equal(BookingStatus.PAID, (await db.Bookings.FindAsync(b))!.Status);
+        Assert.False(await db.Transactions.AnyAsync(t => t.ReferenceId == b && t.Type == TransactionType.REFUND));
+        var v = await db.Vouchers.SingleAsync(x => x.UserId == p.Id);
+        Assert.Equal(5, v.DiscountPercent); Assert.Equal(VoucherStatuses.Active, v.Status); Assert.Equal(b, v.SourceBookingId);
+        Assert.InRange(v.ExpiredDate, DateTimeOffset.UtcNow.AddDays(29), DateTimeOffset.UtcNow.AddDays(31));
+        Assert.Equal(100m, (await db.Accounts.FindAsync(o.Id))!.FairPlayScore);
+        Assert.Equal(100m, (await db.Accounts.FindAsync(p.Id))!.FairPlayScore);
+        Assert.False(await db.FairPlayAdjustments.AnyAsync(h => h.UserId == o.Id || h.UserId == p.Id));
+        Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == p.Id && n.ReferenceId == r && n.Body.Contains("mã giảm 5%")));
+    }
+
+    [Fact, UT("AdminResolveReportAsync", 'A', "Báo cáo người chơi (không gắn đơn)", "Decision = FORCE_MAJEURE", "400; không cấp mã giảm giá", "Phán quyết FORCE_MAJEURE (bất khả kháng do thời tiết) chỉ áp dụng cho khiếu nại gắn với đơn đặt sân (TargetType = BOOKING).")]
+    public async Task AdminResolveReportAsync_forceMajeureNotBooking()
+    {
+        var reporter = await User();
+        var r = await S.CreateReportAsync(reporter.Id, new() { TargetType = "USER", TargetUserId = (await User()).Id, Reason = "x", Description = "x" });
+        Is(await S.AdminResolveReportAsync((await User("Admin")).Id, r.Data!.Id, new() { Decision = "FORCE_MAJEURE", AdminNote = "x" }), 400, "FORCE_MAJEURE");
+        await using var db = Db();
+        Assert.False(await db.Vouchers.AnyAsync(x => x.UserId == reporter.Id));
+    }
 }
 
 public class PromotionServiceTests(DbFixture fx) : TestBase(fx)
@@ -532,10 +563,10 @@ public class PromotionServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("CreatePackageAsync", 'B', "", "DurationDays = 366", "400", "Thời hạn gói phải từ 1 đến 365 ngày")]
     public async Task CreatePackageAsync_05() => Is(await S.CreatePackageAsync(new() { Name = "G", TargetType = "FACILITY", DurationDays = 366, Price = 1 }), 400, "365");
 
-    [Fact, UT("CreatePackageAsync", 'B', "", "Price = 0", "400", "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000đ")]
+    [Fact, UT("CreatePackageAsync", 'B', "", "Price = 0", "400", "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000 Điểm")]
     public async Task CreatePackageAsync_06() => Is(await S.CreatePackageAsync(new() { Name = "G", TargetType = "FACILITY", DurationDays = 7, Price = 0 }), 400, "Giá gói");
 
-    [Fact, UT("CreatePackageAsync", 'B', "", "Price = 100.000.001", "400", "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000đ")]
+    [Fact, UT("CreatePackageAsync", 'B', "", "Price = 100.000.001", "400", "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000 Điểm")]
     public async Task CreatePackageAsync_07() => Is(await S.CreatePackageAsync(new() { Name = "G", TargetType = "FACILITY", DurationDays = 7, Price = 100_000_001 }), 400, "Giá gói");
 
     [Fact, UT("CreatePackageAsync", 'B', "", "Description 501 ký tự", "400", "Mô tả tối đa 500 ký tự")]
@@ -553,7 +584,7 @@ public class PromotionServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("UpdatePackageAsync", 'A', "", "id không tồn tại", "404", "Không tìm thấy gói đẩy tin")]
     public async Task UpdatePackageAsync_02() => Is(await S.UpdatePackageAsync(Guid.NewGuid(), new() { Name = "G", TargetType = "FACILITY", DurationDays = 7, Price = 1 }), 404);
 
-    [Fact, UT("UpdatePackageAsync", 'B', "Gói tồn tại", "Price = -1", "400", "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000đ")]
+    [Fact, UT("UpdatePackageAsync", 'B', "Gói tồn tại", "Price = -1", "400", "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000 Điểm")]
     public async Task UpdatePackageAsync_03() { var id = await Package(); Is(await S.UpdatePackageAsync(id, new() { Name = "G", TargetType = "FACILITY", DurationDays = 7, Price = -1 }), 400); }
 
     [Fact, UT("DeletePackageAsync", 'N', "Gói tồn tại", "id", "200", "Đã xóa gói đẩy tin (lượt đang chạy vẫn hiệu lực tới khi hết hạn)")]
@@ -573,7 +604,7 @@ public class PromotionServiceTests(DbFixture fx) : TestBase(fx)
         Is(r, 201); Assert.True(r.Data!.EndAt > Now.AddDays(13));
     }
 
-    [Fact, UT("PurchaseAsync", 'B', "Chủ sân ví 199.999đ", "Gói 200.000đ", "400", "Số dư ví không đủ (cần 200,000đ, hiện có 199,999đ)")]
+    [Fact, UT("PurchaseAsync", 'B', "Chủ sân ví 199.999đ", "Gói 200.000đ", "400", "Số dư ví không đủ (cần 200,000 Điểm, hiện có 199,999 Điểm)")]
     public async Task PurchaseAsync_03() { var o = await Owner(balance: 199_999); var f = await Facility(o); Is(await S.PurchaseAsync(o.Id, new() { PackageId = await Package(), TargetId = f.Id }), 400, "Số dư"); }
 
     [Fact, UT("PurchaseAsync", 'A', "", "PackageId = Guid.Empty", "400", "Vui lòng chọn gói và cơ sở / giải đấu cần đẩy tin")]

@@ -458,14 +458,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             res.StatusCode = 201;
             if (teamCard)
             {
-                res.Message = $"Tạo kèo đội {request.SideSize}v{request.SideSize} thành công. Đã thanh toán tiền sân {slot.Price:N0}đ. Khi có 1 đội {request.SideSize} người nhận kèo, "
-                    + $"đội trưởng đội nhận trả {price * request.SideSize.Value:N0}đ cho cả đội ({price:N0}đ/người); thành viên đội bạn không phải trả thêm. Kèo cần có đội nhận trước {VietnamTime.Format(slot.StartTime - LfgRules.LockBefore)}, nếu không sẽ tự hủy và hoàn tiền.";
+                res.Message = $"Tạo kèo đội {request.SideSize}v{request.SideSize} thành công. Đã thanh toán tiền sân {slot.Price:N0} Điểm. Khi có 1 đội {request.SideSize} người nhận kèo, "
+                    + $"đội trưởng đội nhận trả {price * request.SideSize.Value:N0} Điểm cho cả đội ({price:N0} Điểm/người); thành viên đội bạn không phải trả thêm. Kèo cần có đội nhận trước {VietnamTime.Format(slot.StartTime - LfgRules.LockBefore)}, nếu không sẽ tự hủy và hoàn tiền.";
                 return res;
             }
-            res.Message = $"Tạo kèo thành công. Đã thanh toán tiền sân {slot.Price:N0}đ; mỗi người tham gia trả {price:N0}đ. Kèo cần đủ người trước {VietnamTime.Format(slot.StartTime - LfgRules.LockBefore)}, nếu không sẽ tự hủy và hoàn tiền."
+            res.Message = $"Tạo kèo thành công. Đã thanh toán tiền sân {slot.Price:N0} Điểm; mỗi người tham gia trả {price:N0} Điểm. Kèo cần đủ người trước {VietnamTime.Format(slot.StartTime - LfgRules.LockBefore)}, nếu không sẽ tự hủy và hoàn tiền."
                 + (friendIds.Count == 0 ? "" : payMode == PayModePayer
                     ? $" Bạn trả hộ {friendIds.Count} người đi cùng (tự thanh toán với nhau bên ngoài)."
-                    : $" Đã gửi lời mời cho {friendIds.Count} người đi cùng, mỗi người cần xác nhận và trả {price:N0}đ trước {VietnamTime.Format(expires)}.");
+                    : $" Đã gửi lời mời cho {friendIds.Count} người đi cùng, mỗi người cần xác nhận và trả {price:N0} Điểm trước {VietnamTime.Format(expires)}.");
             return res;
         }
 
@@ -568,12 +568,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (result != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, result, "Chủ kèo", reason, bookingCancelled: false);
                 foreach (var id in compensation > 0 ? joinerIds : new List<Guid>())
                     await NotifySafelyAsync(id, "Nhận tiền bồi thường hủy kèo",
-                        $"Chủ kèo hủy kèo đã chốt (dưới {LfgRules.LockLabel} trước giờ chơi). Bạn được hoàn 100% tiền của mình và nhận thêm {share:N0}đ bồi thường vào ví.", NotificationReferenceTypes.LfgCard, cardId);
+                        $"Chủ kèo hủy kèo đã chốt (dưới {LfgRules.LockLabel} trước giờ chơi). Bạn được hoàn 100% tiền của mình và nhận thêm {share:N0} Điểm bồi thường vào ví.", NotificationReferenceTypes.LfgCard, cardId);
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Đã hủy kèo. Hoàn {result?.TotalRefunded ?? 0:N0}đ cho {result?.RefundedCount ?? 0} người tham gia và hoàn {hostRefund:N0}đ tiền sân cho bạn."
-                        + (compensation > 0 ? $" Vì kèo đã chốt (dưới {LfgRules.LockLabel} trước giờ chơi), bạn bị trừ {compensation:N0}đ (50% tiền sân) chia đều bồi thường cho {joinerIds.Count} người tham gia ({share:N0}đ / người)." : "")
+                    Message = $"Đã hủy kèo. Hoàn {result?.TotalRefunded ?? 0:N0} Điểm cho {result?.RefundedCount ?? 0} người tham gia và hoàn {hostRefund:N0} Điểm tiền sân cho bạn."
+                        + (compensation > 0 ? $" Vì kèo đã chốt (dưới {LfgRules.LockLabel} trước giờ chơi), bạn bị trừ {compensation:N0} Điểm (50% tiền sân) chia đều bồi thường cho {joinerIds.Count} người tham gia ({share:N0} Điểm / người)." : "")
                         + (penalty != 0 ? $" Bạn bị trừ {Math.Abs(penalty):0.##} điểm Fair Play vì tự hủy kèo." : ""),
                     Data = new
                     {
@@ -642,7 +642,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Đã chốt kèo. Bạn tự gánh {absorbed} suất còn trống (khoảng {absorbed * card.PricePerPerson:N0}đ không thu được), kèo không nhận thêm người và sẽ không bị hủy ở mốc chốt.",
+                    Message = $"Đã chốt kèo. Bạn tự gánh {absorbed} suất còn trống (khoảng {absorbed * card.PricePerPerson:N0} Điểm không thu được), kèo không nhận thêm người và sẽ không bị hủy ở mốc chốt.",
                     Data = new { lfgCardId = card.Id, status = card.Status.ToString(), absorbedSlots = absorbed, absorbedAmount = absorbed * card.PricePerPerson, hostAbsorbedAt = card.HostAbsorbedAt, rejectedRequests = pending.Count }
                 };
             }
@@ -905,7 +905,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (captainWallet.Balance < Due(userId))
                 {
                     await tx.RollbackAsync();
-                    return Fail<object?>(400, $"Chưa giữ tiền vì đội trưởng {names[userId]} không đủ số dư trong ví (cần {Due(userId):N0}đ cho cả đội {sideSize} người). Cần đủ số dư rồi nhận lại kèo.");
+                    return Fail<object?>(400, $"Chưa giữ tiền vì đội trưởng {names[userId]} không đủ số dư trong ví (cần {Due(userId):N0} Điểm cho cả đội {sideSize} người). Cần đủ số dư rồi nhận lại kèo.");
                 }
 
                 var existing = await _context.LfgParticipants.Where(p => p.LfgCardId == cardId && p.UserId != null && payers.Contains(p.UserId.Value) && !p.IsDeleted).ToListAsync();
@@ -938,13 +938,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 string challengerName = teamNames.GetValueOrDefault(challengerTeamId) ?? "Đội thách đấu";
                 string hostTeamName = teamNames.GetValueOrDefault(card.HostTeamId.Value) ?? "đội chủ kèo";
                 string when = VietnamTime.Format(booking.CourtSlot.StartTime);
-                string challengerPaid = $"giữ {price * sideSize:N0}đ của đội trưởng đội {challengerName} cho cả đội";
+                string challengerPaid = $"giữ {price * sideSize:N0} Điểm của đội trưởng đội {challengerName} cho cả đội";
                 await NotifySafelyAsync(card.HostId, "Có đội nhận kèo",
                     $"Đội {challengerName} đã nhận kèo {sideSize}v{sideSize} của đội {hostTeamName} ({when}). Đã {challengerPaid}.", NotificationReferenceTypes.LfgCard, cardId);
                 foreach (var id in payers)
                     await NotifySafelyAsync(id, "Đội của bạn đã vào kèo",
                         $"Kèo {hostTeamName} vs {challengerName} ({when}) đã chốt đội. "
-                        + (Due(id) == 0 ? "Đội trưởng đã trả phần của bạn" : $"Hệ thống giữ {Due(id):N0}đ cho cả đội") + "; vé QR đã sẵn sàng.", NotificationReferenceTypes.LfgCard, cardId);
+                        + (Due(id) == 0 ? "Đội trưởng đã trả phần của bạn" : $"Hệ thống giữ {Due(id):N0} Điểm cho cả đội") + "; vé QR đã sẵn sàng.", NotificationReferenceTypes.LfgCard, cardId);
                 await NotifyFilledAsync(card, booking.CourtSlot.StartTime);
 
                 decimal totalHeld = Due(userId);
@@ -1008,7 +1008,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 await NotifySafelyAsync(userId, "Bạn đã được duyệt vào kèo",
                     $"Chủ kèo đã duyệt bạn" + (friendRows.Count > 0 ? $" và {friendRows.Count} người đi cùng" : "")
-                    + $". Đã tạm giữ {participant.AmountPaid:N0}đ trong ví của bạn, vé QR đã sẵn sàng.", NotificationReferenceTypes.LfgCard, cardId);
+                    + $". Đã tạm giữ {participant.AmountPaid:N0} Điểm trong ví của bạn, vé QR đã sẵn sàng.", NotificationReferenceTypes.LfgCard, cardId);
                 var userName = await NameAsync(userId);
                 await NotifyFriendsAsync(friendRows.Select(f => f.UserId!.Value).ToList(), payMode, userName, card, card.PricePerPerson, expires);
                 if (card.Status == LfgCardStatus.FILLED) await NotifyFilledAsync(card, startTime);
@@ -1086,7 +1086,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Đã xác nhận vào kèo. Đã tạm giữ {participant.AmountPaid:N0}đ trong ví của bạn; tiền được tính vào tiền sân khi bạn check-in hoặc sau giờ chơi.",
+                    Message = $"Đã xác nhận vào kèo. Đã tạm giữ {participant.AmountPaid:N0} Điểm trong ví của bạn; tiền được tính vào tiền sân khi bạn check-in hoặc sau giờ chơi.",
                     Data = new { lfgCardId = cardId, status = participant.Status.ToString(), amountPaid = participant.AmountPaid, side = participant.Side }
                 };
             }
@@ -1205,12 +1205,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                     await NotifySafelyAsync(card.HostId, "Có người hủy suất",
                         $"{userName} đã hủy suất trong kèo đã chốt. Lý do: {reason}."
-                        + (forfeited > 0 ? $" Bạn được đền bù {forfeited:N0}đ vào số dư ví." : ""), NotificationReferenceTypes.LfgCard, cardId);
+                        + (forfeited > 0 ? $" Bạn được đền bù {forfeited:N0} Điểm vào số dư ví." : ""), NotificationReferenceTypes.LfgCard, cardId);
                     return new ApiResponse<object?>
                     {
                         StatusCode = 200,
                         Message = $"Đã hủy suất. Kèo đã chốt (trong vòng {LfgRules.LockLabel} trước giờ chơi) nên tiền không được hoàn"
-                            + (forfeited > 0 ? $"; {forfeited:N0}đ đã chuyển cho chủ kèo để đền bù." : ".")
+                            + (forfeited > 0 ? $"; {forfeited:N0} Điểm đã chuyển cho chủ kèo để đền bù." : ".")
                             + (penalty != 0 ? $" Bị trừ {Math.Abs(penalty):0.##} điểm Fair Play vì hủy suất kèo đã chốt." : "")
                     };
                 }
@@ -1256,12 +1256,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 foreach (var f in paidFriends)
                     await NotifySafelyAsync(f.UserId!.Value, "Bạn đã rời kèo", $"{userName} (người trả hộ bạn) đã hủy suất nên suất của bạn cũng bị hủy.", NotificationReferenceTypes.LfgCard, cardId);
                 if (participant.PaidById.HasValue)
-                    await NotifySafelyAsync(participant.PaidById.Value, "Bạn bè đã rời kèo", $"{userName} đã hủy suất. Bạn được hoàn {card.PricePerPerson:N0}đ đã trả hộ.", NotificationReferenceTypes.LfgCard, cardId);
+                    await NotifySafelyAsync(participant.PaidById.Value, "Bạn bè đã rời kèo", $"{userName} đã hủy suất. Bạn được hoàn {card.PricePerPerson:N0} Điểm đã trả hộ.", NotificationReferenceTypes.LfgCard, cardId);
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
                     Message = participant.PaidById.HasValue ? "Đã hủy suất. Phần tiền được trả hộ đã hoàn lại cho người trả hộ."
-                        : $"Đã hủy suất và được hoàn {refunded:N0}đ." + (paidFriends.Count > 0 ? $" {paidFriends.Count} người bạn trả hộ cũng đã rời kèo." : "")
+                        : $"Đã hủy suất và được hoàn {refunded:N0} Điểm." + (paidFriends.Count > 0 ? $" {paidFriends.Count} người bạn trả hộ cũng đã rời kèo." : "")
                 };
             }
             catch (Exception ex)
@@ -1308,14 +1308,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     {
                         var err = await RefundToPayerAsync(card, participant);
                         if (err != null) { await tx.RollbackAsync(); return Fail<object?>(400, err); }
-                        if (participant.PaidById != card.HostId) refundNote = $" Hoàn {card.PricePerPerson:N0}đ cho người trả hộ.";
+                        if (participant.PaidById != card.HostId) refundNote = $" Hoàn {card.PricePerPerson:N0} Điểm cho người trả hộ.";
                     }
                     else
                     {
                         // Người tự trả: mở khóa 100% tiền đang tạm giữ (gồm cả phần đã trả hộ bạn bè)
                         var (result, refundError) = await LfgEscrowHelper.RefundAsync(_context, _walletRepo, _logger, participant, card, allowHostNegative: false);
                         if (refundError != null) { await tx.RollbackAsync(); return Fail<object?>(400, refundError); }
-                        refundNote = $" Hoàn {result?.Amount ?? 0:N0}đ cho người chơi.";
+                        refundNote = $" Hoàn {result?.Amount ?? 0:N0} Điểm cho người chơi.";
                     }
                 }
 
@@ -1345,7 +1345,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     await NotifySafelyAsync(f.UserId!.Value, "Bạn đã bị loại khỏi kèo", "Người trả hộ suất của bạn đã bị loại khỏi kèo nên suất của bạn cũng bị hủy.", NotificationReferenceTypes.LfgCard, cardId);
                 await NotifySafelyAsync(userId, wasInvited ? "Lời mời vào kèo đã bị hủy" : "Bạn đã bị loại khỏi kèo",
                     (wasInvited ? $"{actorName} đã hủy lời mời bạn vào kèo." : $"{actorName} đã bỏ bạn khỏi kèo.")
-                    + (participant.PaidById == null && participant.AmountPaid > 0 && !wasInvited ? $" Bạn được hoàn {participant.AmountPaid:N0}đ." : ""), NotificationReferenceTypes.LfgCard, cardId);
+                    + (participant.PaidById == null && participant.AmountPaid > 0 && !wasInvited ? $" Bạn được hoàn {participant.AmountPaid:N0} Điểm." : ""), NotificationReferenceTypes.LfgCard, cardId);
                 if (!asHost)
                     await NotifySafelyAsync(card.HostId, "Kèo được mở lại 1 suất", $"{actorName} đã bỏ bớt 1 người trong nhóm của mình.", NotificationReferenceTypes.LfgCard, cardId);
                 return new ApiResponse<object?> { StatusCode = 200, Message = (wasInvited ? "Đã hủy lời mời, kèo được mở lại 1 suất." : "Đã bỏ người chơi khỏi kèo, kèo được mở lại 1 suất.") + refundNote };
@@ -1538,10 +1538,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static string BuildJoinMessage(LfgCard card, int friends, string payMode, DateTimeOffset expires)
         {
             if (friends == 0)
-                return $"Tham gia kèo thành công. Đã tạm giữ {card.PricePerPerson:N0}đ trong ví của bạn; tiền được tính vào tiền sân khi bạn check-in hoặc sau giờ chơi.";
+                return $"Tham gia kèo thành công. Đã tạm giữ {card.PricePerPerson:N0} Điểm trong ví của bạn; tiền được tính vào tiền sân khi bạn check-in hoặc sau giờ chơi.";
             if (payMode == PayModePayer)
-                return $"Tham gia kèo thành công cho nhóm {friends + 1} người. Đã tạm giữ {card.PricePerPerson * (friends + 1):N0}đ trong ví của bạn (gồm phần trả hộ {friends} người; các bạn tự thanh toán với nhau bên ngoài, hệ thống không chịu trách nhiệm phần này).";
-            return $"Tham gia kèo thành công. Đã tạm giữ {card.PricePerPerson:N0}đ của bạn; đã giữ chỗ và gửi lời mời cho {friends} người đi cùng, mỗi người cần xác nhận và trả {card.PricePerPerson:N0}đ trước {VietnamTime.Format(expires)}.";
+                return $"Tham gia kèo thành công cho nhóm {friends + 1} người. Đã tạm giữ {card.PricePerPerson * (friends + 1):N0} Điểm trong ví của bạn (gồm phần trả hộ {friends} người; các bạn tự thanh toán với nhau bên ngoài, hệ thống không chịu trách nhiệm phần này).";
+            return $"Tham gia kèo thành công. Đã tạm giữ {card.PricePerPerson:N0} Điểm của bạn; đã giữ chỗ và gửi lời mời cho {friends} người đi cùng, mỗi người cần xác nhận và trả {card.PricePerPerson:N0} Điểm trước {VietnamTime.Format(expires)}.";
         }
 
         private async Task NotifyFriendsAsync(List<Guid> friendIds, string payMode, string? inviterName, LfgCard card, decimal price, DateTimeOffset expires)
@@ -1554,7 +1554,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         NotificationReferenceTypes.LfgCard, card.Id);
                 else
                     await NotifySafelyAsync(fid, "Bạn được mời vào kèo",
-                        $"{inviterName} mời bạn vào kèo và đã giữ chỗ cho bạn. Vui lòng xác nhận và trả {price:N0}đ trước {VietnamTime.Format(expires)}, quá hạn suất sẽ được nhả cho người khác.",
+                        $"{inviterName} mời bạn vào kèo và đã giữ chỗ cho bạn. Vui lòng xác nhận và trả {price:N0} Điểm trước {VietnamTime.Format(expires)}, quá hạn suất sẽ được nhả cho người khác.",
                         NotificationReferenceTypes.LfgCard, card.Id);
             }
         }

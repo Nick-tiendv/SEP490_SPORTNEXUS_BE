@@ -48,7 +48,7 @@ public class RevenueStatsTests(DbFixture fx) : TestBase(fx)
         var cash = await Svc<IAdminWalletService>().GetStatisticsAsync(from, Today);
         Assert.True(r.Data!.TotalRevenue >= 5_000m);
         Assert.Equal(cash.Data!.PlatformRevenue, r.Data.TotalRevenue);
-        Assert.Equal(cash.Data.BookingCommissionRevenue + cash.Data.TournamentCommissionRevenue + cash.Data.PromotionRevenue + cash.Data.OwnerCancelPenaltyRevenue, r.Data.TotalRevenue);
+        Assert.Equal(cash.Data.BookingCommissionRevenue + cash.Data.TournamentCommissionRevenue + cash.Data.PromotionRevenue + cash.Data.OwnerCancelPenaltyRevenue + cash.Data.WithdrawalFeeRevenue, r.Data.TotalRevenue);
     }
 
     [Fact, UT("GetRevenueStatsAsync", 'N', "", "groupBy = quarter, 01/01/2026 - 31/12/2026, compareMode = same_period_last_year", "4 mốc 2026-Q1..Q4, so sánh 2025-Q1..Q4")]

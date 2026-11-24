@@ -29,8 +29,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances
         [ForeignKey(nameof(UserId))]
         public Account User { get; set; } = null!;
 
+        /// <summary>Số tiền trừ khỏi ví (đã gồm phí)</summary>
         [Column(TypeName = "decimal(18,2)")]
         public decimal Amount { get; set; }
+        /// <summary>Phí rút tiền nền tảng giữ lại khi Admin xác nhận; số thực chuyển khoản = Amount - Fee</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal Fee { get; set; }
 
         [Required, MaxLength(100)]
         public string BankName { get; set; } = null!;

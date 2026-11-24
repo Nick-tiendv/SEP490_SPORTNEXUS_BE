@@ -6,6 +6,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -18,8 +19,8 @@ using System.Threading.Tasks;
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     /// <summary>
-    /// Rút tiền duyệt thủ công: chủ sân gửi yêu cầu (tiền bị giữ tạm ngay), Admin chuyển khoản tay rồi bấm "Đã chuyển"
-    /// kèm mã giao dịch ngân hàng, hoặc "Từ chối" kèm lý do (tiền trả lại ví)
+    /// Rút tiền duyệt thủ công: chủ sân / người chơi đã eKYC gửi yêu cầu (tiền bị giữ tạm ngay), Admin chuyển khoản tay rồi bấm "Đã chuyển"
+    /// kèm mã giao dịch ngân hàng (chuyển Amount - Fee), hoặc "Từ chối" kèm lý do (trả lại ví toàn bộ, gồm cả phí)
     /// </summary>
     public class WithdrawalService : IWithdrawalService
     {
@@ -27,7 +28,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const string Completed = "COMPLETED";
         public const string Rejected = "REJECTED";
         public const string Cancelled = "CANCELLED";
+        /// <summary>Giao dịch RELEASE ghi phí rút tiền khi Admin xác nhận (doanh thu nền tảng)</summary>
+        public const string FeeStatus = "WITHDRAW_FEE";
         private const decimal DefaultMinWithdrawal = 50_000m;
+        public const decimal PlayerMinWithdrawal = 200_000m;
+        public const decimal PlayerWithdrawalFee = 5_000m;
         private static readonly Regex AccountNumberRegex = new(@"^[0-9]{6,20}$");
 
         private readonly ApplicationDbContext _context;
@@ -84,16 +89,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<WithdrawalResponse?>> CreateAsync(Guid userId, CreateWithdrawalRequest request)
         {
             var amount = request?.Amount ?? 0;
-            if (amount < MinWithdrawal || amount != Math.Floor(amount))
-                return Fail<WithdrawalResponse?>(400, $"Số tiền rút phải là số nguyên, tối thiểu {MinWithdrawal:N0}đ");
-
             var account = await _context.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == userId);
             if (account == null) return Fail<WithdrawalResponse?>(404, "Không tìm thấy tài khoản");
-            // Ví người chơi chỉ dùng để thanh toán trong hệ thống, không rút ra ngoài; chỉ chủ sân rút doanh thu
-            if (account.RoleId != RoleIds.Owner)
-                return Fail<WithdrawalResponse?>(403, "Chỉ chủ sân được rút tiền. Số dư ví người chơi chỉ dùng để thanh toán trong SportNexus");
+            bool isPlayer = account.RoleId == RoleIds.Player;
+            if (!isPlayer && account.RoleId != RoleIds.Owner)
+                return Fail<WithdrawalResponse?>(403, "Chỉ chủ sân và người chơi được rút tiền");
+            // Người chơi rút tiền: phải đã xác minh danh tính (eKYC), tối thiểu 200.000 Điểm và chịu phí cố định mỗi giao dịch
+            if (isPlayer)
+            {
+                var kyc = await _context.OwnerVerifications.AsNoTracking().Where(v => v.UserId == userId && !v.IsDeleted)
+                    .OrderByDescending(v => v.CreatedAt).Select(v => v.Status).FirstOrDefaultAsync();
+                if (kyc != UserProfileService.Approved)
+                    return Fail<WithdrawalResponse?>(403, "Bạn cần xác minh danh tính (eKYC) và được Quản trị viên duyệt trước khi rút tiền");
+            }
+            decimal min = isPlayer ? PlayerMinWithdrawal : MinWithdrawal;
+            decimal fee = isPlayer ? PlayerWithdrawalFee : 0;
+            if (amount < min || amount != Math.Floor(amount))
+                return Fail<WithdrawalResponse?>(400, $"Số tiền rút phải là số nguyên, tối thiểu {min:N0} Điểm");
             if (string.IsNullOrWhiteSpace(account.BankAccountNumber))
                 return Fail<WithdrawalResponse?>(400, "Vui lòng lưu tài khoản ngân hàng trước khi rút tiền");
+            if (await _context.Facilities.AnyAsync(f => f.OwnerId == userId && !f.IsDeleted && f.IsSuspended))
+                return Fail<WithdrawalResponse?>(400, FacilitySuspensionRules.WithdrawalBlockedMessage);
             if (await _context.WithdrawalRequests.AnyAsync(w => w.UserId == userId && w.Status == Pending && !w.IsDeleted))
                 return Fail<WithdrawalResponse?>(400, "Bạn đang có 1 yêu cầu rút tiền chờ xử lý");
 
@@ -107,7 +123,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (wallet.Balance < amount)
             {
                 await tx.RollbackAsync();
-                return Fail<WithdrawalResponse?>(400, $"Số dư không đủ (hiện có {wallet.Balance:N0}đ)");
+                return Fail<WithdrawalResponse?>(400, $"Số dư không đủ (hiện có {wallet.Balance:N0} Điểm)");
             }
 
             var withdrawal = new WithdrawalRequest
@@ -115,6 +131,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Id = Guid.NewGuid(),
                 UserId = userId,
                 Amount = amount,
+                Fee = fee,
                 BankName = account.BankName!,
                 BankAccountNumber = account.BankAccountNumber!,
                 BankAccountHolder = account.BankAccountHolder!,
@@ -132,7 +149,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
             await tx.CommitAsync();
 
-            return new ApiResponse<WithdrawalResponse?> { StatusCode = 201, Message = "Đã gửi yêu cầu rút tiền, vui lòng chờ Quản trị viên xử lý", Data = Map(withdrawal, account.FullName) };
+            var message = "Đã gửi yêu cầu rút tiền, vui lòng chờ Quản trị viên xử lý";
+            if (fee > 0) message += $" (phí rút tiền {fee:N0} Điểm, thực nhận {amount - fee:N0} Điểm)";
+            return new ApiResponse<WithdrawalResponse?> { StatusCode = 201, Message = message, Data = Map(withdrawal, account.FullName) };
         }
 
         public async Task<ApiResponse<PagedResponse<WithdrawalResponse>?>> GetMineAsync(Guid userId, int page, int pageSize)
@@ -170,11 +189,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(w.UserId);
             wallet.FrozenBalance = Math.Max(0, wallet.FrozenBalance - w.Amount);
+            decimal net = w.Amount - w.Fee;
+            // Tách số thực chuyển khoản và phí rút tiền (doanh thu nền tảng) thành 2 giao dịch, cùng giải phóng tiền đang giữ
             _context.Transactions.Add(new Transaction
             {
-                Id = Guid.NewGuid(), WalletId = wallet.Id, Type = TransactionType.RELEASE, Amount = w.Amount,
+                Id = Guid.NewGuid(), WalletId = wallet.Id, Type = TransactionType.RELEASE, Amount = net,
                 Status = "WITHDRAWN", ReferenceId = w.Id, Note = $"Mã giao dịch ngân hàng: {reference}"
             });
+            if (w.Fee > 0)
+                _context.Transactions.Add(new Transaction
+                {
+                    Id = Guid.NewGuid(), WalletId = wallet.Id, Type = TransactionType.RELEASE, Amount = w.Fee,
+                    Status = FeeStatus, ReferenceId = w.Id
+                });
             w.Status = Completed;
             w.BankTransactionRef = reference;
             w.ProcessedById = adminId;
@@ -183,7 +210,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await tx.CommitAsync();
 
             await NotifyAsync(w.UserId, "Rút tiền thành công",
-                $"Đã chuyển {w.Amount:N0}đ về tài khoản {w.BankName} - {w.BankAccountNumber}. Mã giao dịch: {reference}.", w.Id);
+                $"Đã chuyển {net:N0} Điểm về tài khoản {w.BankName} - {w.BankAccountNumber}" + (w.Fee > 0 ? $" (đã trừ phí rút tiền {w.Fee:N0} Điểm)" : "")
+                + $". Mã giao dịch: {reference}.", w.Id);
             return new ApiResponse<WithdrawalResponse?> { StatusCode = 200, Message = "Đã xác nhận chuyển tiền", Data = Map(w, null) };
         }
 
@@ -205,7 +233,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
             await tx.CommitAsync();
 
-            await NotifyAsync(w.UserId, "Yêu cầu rút tiền bị từ chối", $"Yêu cầu rút {w.Amount:N0}đ bị từ chối. Lý do: {reason}. Tiền đã được trả lại ví.", w.Id);
+            await NotifyAsync(w.UserId, "Yêu cầu rút tiền bị từ chối", $"Yêu cầu rút {w.Amount:N0} Điểm bị từ chối. Lý do: {reason}. Tiền đã được trả lại ví.", w.Id);
             return new ApiResponse<WithdrawalResponse?> { StatusCode = 200, Message = "Đã từ chối yêu cầu, tiền đã trả lại ví", Data = Map(w, null) };
         }
 
@@ -265,7 +293,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private static WithdrawalResponse Map(WithdrawalRequest w, string? fullName) => new()
         {
-            Id = w.Id, UserId = w.UserId, FullName = fullName, Amount = w.Amount,
+            Id = w.Id, UserId = w.UserId, FullName = fullName, Amount = w.Amount, Fee = w.Fee, NetAmount = w.Amount - w.Fee,
             BankName = w.BankName, BankAccountNumber = w.BankAccountNumber, BankAccountHolder = w.BankAccountHolder,
             Status = w.Status, RejectReason = w.RejectReason, BankTransactionRef = w.BankTransactionRef,
             ProcessedAt = w.ProcessedAt, CreatedAt = w.CreatedAt

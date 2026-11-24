@@ -187,6 +187,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public double OccupancyRate { get; set; }
     }
 
+    /// <summary>1 cột của biểu đồ doanh thu theo sân con (GET /api/v1/owner/dashboard/revenue-by-court)</summary>
+    public class CourtRevenueItem
+    {
+        public string CourtName { get; set; } = null!;
+        public decimal Revenue { get; set; }
+    }
+
     public class DashboardFacilityItem
     {
         public Guid FacilityId { get; set; }

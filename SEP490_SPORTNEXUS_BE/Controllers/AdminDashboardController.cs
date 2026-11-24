@@ -35,5 +35,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var res = await _service.GetRevenueStatsAsync(request);
             return StatusCode(res.StatusCode, res);
         }
+
+        /// <summary>
+        /// Biểu đồ so sánh doanh thu nền tảng Quý này (đầu quý tới hôm nay) với Quý trước (cùng số ngày tính từ đầu quý),
+        /// kèm % tăng trưởng. Cùng định nghĩa doanh thu với revenue-stats
+        /// </summary>
+        [HttpGet("quarter-comparison")]
+        public async Task<IActionResult> QuarterComparison()
+        {
+            var res = await _service.GetQuarterComparisonAsync();
+            return StatusCode(res.StatusCode, res);
+        }
     }
 }

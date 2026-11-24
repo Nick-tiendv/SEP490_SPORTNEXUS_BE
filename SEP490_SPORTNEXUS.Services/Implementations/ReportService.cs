@@ -655,6 +655,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
+            if (await IsSuspensionLockedAsync(report))
+                return new ApiResponse<object?> { StatusCode = 400, Message = FacilitySuspensionRules.CloseReportBlockedMessage };
+
             report.Status = ReportStatus.WITHDRAWN;
             if (!string.IsNullOrWhiteSpace(request?.Note))
             {
@@ -959,6 +962,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     };
                 }
 
+                if (await IsSuspensionLockedAsync(report))
+                    return new ApiResponse<object?> { StatusCode = 400, Message = FacilitySuspensionRules.CloseReportBlockedMessage };
+
                 int refundPct = request?.RefundPercentage ?? report.RequestedRefundPercentage ?? 100;
                 if (refundPct < 1 || refundPct > 100)
                 {
@@ -997,7 +1003,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 report.AppliedRefundPercentage = refundPct;
                 report.RefundedAmount = refundedAmount;
                 report.ResolvedAt = DateTimeOffset.UtcNow;
-                report.AdminNote = $"[Tự động đóng đơn] Chủ sân đã chủ động đồng ý hoàn {refundPct}% ({refundedAmount:N0}đ) cho người chơi.";
+                report.AdminNote = $"[Tự động đóng đơn] Chủ sân đã chủ động đồng ý hoàn {refundPct}% ({refundedAmount:N0} Điểm) cho người chơi.";
                 report.UpdatedAt = DateTimeOffset.UtcNow;
 
                 var facilityName = report.Facility?.Name ?? report.Booking?.CourtSlot?.Court?.Facility?.Name ?? "Cụm sân";
@@ -1006,7 +1012,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Id = Guid.NewGuid(),
                     UserId = report.ReporterId,
                     Title = "Khiếu nại của bạn đã được chủ sân chấp thuận hoàn tiền",
-                    Body = $"Chủ sân '{facilityName}' đã đồng ý giải quyết khiếu nại và hoàn lại {refundPct}% ({refundedAmount:N0}đ) vào ví của bạn.",
+                    Body = $"Chủ sân '{facilityName}' đã đồng ý giải quyết khiếu nại và hoàn lại {refundPct}% ({refundedAmount:N0} Điểm) vào ví của bạn.",
                     Type = "REPORT",
                     ReferenceType = "REPORT",
                     ReferenceId = report.Id,
@@ -1020,7 +1026,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Đã chấp thuận khiếu nại và hoàn {refundPct}% ({refundedAmount:N0}đ) về ví khách hàng thành công.",
+                    Message = $"Đã chấp thuận khiếu nại và hoàn {refundPct}% ({refundedAmount:N0} Điểm) về ví khách hàng thành công.",
                     Data = new
                     {
                         ReportId = report.Id,
@@ -1334,12 +1340,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             string decision = (request.Decision ?? "REFUND").Trim().ToUpperInvariant();
-            if (decision != "REFUND" && decision != "RESOLVE_NO_REFUND" && decision != "REJECT")
+            if (decision != "REFUND" && decision != "RESOLVE_NO_REFUND" && decision != "REJECT" && decision != "FORCE_MAJEURE")
             {
                 return new ApiResponse<object?>
                 {
                     StatusCode = 400,
-                    Message = "Decision không hợp lệ. Chỉ hỗ trợ: REFUND, RESOLVE_NO_REFUND, REJECT."
+                    Message = "Decision không hợp lệ. Chỉ hỗ trợ: REFUND, RESOLVE_NO_REFUND, REJECT, FORCE_MAJEURE."
                 };
             }
 
@@ -1380,8 +1386,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 int appliedRefundPct = 0;
                 decimal deductedFairPlay = 0m;
                 bool postDeleted = false;
+                bool forceMajeureVoucher = false;
 
-                if (decision == "REFUND")
+                if (decision == "FORCE_MAJEURE")
+                {
+                    if (report.TargetType != ReportTargetType.BOOKING || report.Booking == null)
+                    {
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = "Phán quyết FORCE_MAJEURE (bất khả kháng do thời tiết) chỉ áp dụng cho khiếu nại gắn với đơn đặt sân (TargetType = BOOKING)."
+                        };
+                    }
+
+                    // Bất khả kháng do thời tiết: chủ sân giữ đủ tiền (không hoàn), không ai bị trừ Fair Play;
+                    // hệ thống tặng người khiếu nại 1 mã giảm 5%, Ví Nền Tảng bù phần giảm khi mã được dùng
+                    report.Status = ReportStatus.RESOLVED_NO_REFUND;
+                    report.AppliedRefundPercentage = 0;
+                    report.RefundedAmount = 0m;
+                    _context.Vouchers.Add(new Voucher
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = report.ReporterId,
+                        DiscountPercent = VoucherService.ForceMajeureVoucherPercent,
+                        Status = VoucherStatuses.Active,
+                        ExpiredDate = DateTimeOffset.UtcNow + VoucherService.OwnerCancelVoucherValidity,
+                        SourceBookingId = report.BookingId
+                    });
+                    forceMajeureVoucher = true;
+                }
+                else if (decision == "REFUND")
                 {
                     if (report.TargetType != ReportTargetType.BOOKING || report.Booking == null)
                     {
@@ -1440,8 +1474,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     appliedHeldFairPlay = await FairPlayRules.ApplyAsync(_context, report.TargetUserId!.Value, report.PendingFairPlayDelta!.Value, FairPlayRules.SourceRating,
                         $"Admin xác nhận đánh giá của trận (ticket #{report.Id}): {request.AdminNote.Trim()}", report.TargetObjectId, adminId);
 
-                // Optional penalty: deduct FairPlayScore from TargetUser if decision != REJECT
-                if (decision != "REJECT" && request.DeductTargetUserFairPlayPoints.HasValue && request.DeductTargetUserFairPlayPoints.Value > 0 && report.TargetUser != null)
+                // Optional penalty: deduct FairPlayScore from TargetUser if decision != REJECT (FORCE_MAJEURE: không ai bị trừ Fair Play)
+                if (decision != "REJECT" && decision != "FORCE_MAJEURE" && request.DeductTargetUserFairPlayPoints.HasValue && request.DeductTargetUserFairPlayPoints.Value > 0 && report.TargetUser != null)
                 {
                     deductedFairPlay = -await FairPlayRules.ApplyAsync(_context, report.TargetUser.Id, -request.DeductTargetUserFairPlayPoints.Value,
                         FairPlayRules.SourceReport, $"Phạt khi xử lý khiếu nại: {request.AdminNote?.Trim()}", report.Id, adminId);
@@ -1482,6 +1516,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 // Khiếu nại trận đã chuyển Admin: đóng yêu cầu phân xử, lần chạy job sau mới tính Elo của trận
                 if (report.IsEscalatedToAdmin && report.EscalationClosedAt == null) report.EscalationClosedAt = report.ResolvedAt;
 
+                // Nhả tạm ngưng cơ sở khi không còn khiếu nại lỡ hạn phản hồi nào khác của cơ sở đó
+                bool facilityUnsuspended = false;
+                if (report.FacilityId.HasValue)
+                {
+                    var suspended = await _context.Facilities.FirstOrDefaultAsync(f => f.Id == report.FacilityId.Value && f.IsSuspended);
+                    if (suspended != null && !await _context.SystemReports.Where(r => r.FacilityId == suspended.Id && r.Id != report.Id)
+                            .AnyAsync(FacilitySuspensionRules.MissedOwnerDeadline(DateTimeOffset.UtcNow)))
+                    {
+                        suspended.IsSuspended = false;
+                        suspended.ModifiedAt = DateTimeOffset.UtcNow;
+                        facilityUnsuspended = true;
+                        _context.NotificationLogs.Add(new NotificationLog
+                        {
+                            Id = Guid.NewGuid(), UserId = suspended.OwnerId, Title = "Cơ sở đã hoạt động lại",
+                            Body = $"Admin đã phân xử xong khiếu nại nên cơ sở \"{suspended.Name}\" được gỡ tạm ngưng: người chơi đặt sân lại được và bạn có thể rút tiền.",
+                            Type = "REPORT", ReferenceType = "FACILITY", ReferenceId = suspended.Id, IsRead = false, CreatedAt = DateTimeOffset.UtcNow
+                        });
+                    }
+                }
+
                 // Notify Reporter (Player)
                 string reporterNotificationTitle = fairPlayHold
                     ? (decision == "REJECT" ? "Đánh giá Fair Play bất thường đã được gỡ bỏ" : "Admin đã xác nhận đánh giá Fair Play")
@@ -1489,6 +1543,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     "REFUND" => "Khiếu nại của bạn đã được Admin chấp thuận hoàn tiền",
                     "RESOLVE_NO_REFUND" => "Báo cáo/khiếu nại của bạn đã được Admin xử lý",
+                    "FORCE_MAJEURE" => "Khiếu nại của bạn được xác định là bất khả kháng do thời tiết",
                     _ => "Đơn khiếu nại/báo cáo của bạn đã bị từ chối"
                 };
 
@@ -1498,8 +1553,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         : $"Admin xác nhận các đánh giá trong trận là hợp lệ, bạn bị trừ {Math.Abs(appliedHeldFairPlay):0.##} điểm Fair Play. Kết luận: {report.AdminNote}")
                     : decision switch
                 {
-                    "REFUND" => $"Admin đã ra phán quyết hoàn {appliedRefundPct}% ({refundedAmount:N0}đ) vào ví của bạn cho đơn khiếu nại #{report.Id}. Kết luận: {report.AdminNote}",
+                    "REFUND" => $"Admin đã ra phán quyết hoàn {appliedRefundPct}% ({refundedAmount:N0} Điểm) vào ví của bạn cho đơn khiếu nại #{report.Id}. Kết luận: {report.AdminNote}",
                     "RESOLVE_NO_REFUND" => $"Admin đã xác nhận và xử lý vi phạm cho báo cáo #{report.Id}. Kết luận: {report.AdminNote}",
+                    "FORCE_MAJEURE" => $"Admin xác định khiếu nại #{report.Id} là bất khả kháng do thời tiết nên đơn không được hoàn tiền. Hệ thống tặng bạn mã giảm {VoucherService.ForceMajeureVoucherPercent}% trong ví để bù đắp. Kết luận: {report.AdminNote}",
                     _ => $"Sau khi đối chiếu bằng chứng, Admin đã bác bỏ đơn khiếu nại #{report.Id}. Lý do: {report.AdminNote}"
                 };
 
@@ -1574,6 +1630,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         DeductedFairPlayPoints = deductedFairPlay,
                         AppliedHeldFairPlayPoints = appliedHeldFairPlay,
                         CommunityPostDeleted = postDeleted,
+                        FacilityUnsuspended = facilityUnsuspended,
+                        VoucherIssuedPercent = forceMajeureVoucher ? VoucherService.ForceMajeureVoucherPercent : 0,
                         AdminNote = report.AdminNote,
                         ResolvedByAdminId = adminId,
                         ResolvedAt = report.ResolvedAt
@@ -1681,6 +1739,37 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>Người khiếu nại được chuyển Admin trong khoảng này sau khi Ban tổ chức ra quyết định; Ban tổ chức quá khoảng này chưa xử lý cũng được chuyển</summary>
         public static readonly TimeSpan MatchEscalationWindow = TimeSpan.FromHours(24);
+
+        public async Task<int> SuspendOverdueFacilitiesAsync(DateTimeOffset now, System.Threading.CancellationToken ct = default)
+        {
+            var cutoff = now.AddHours(-FacilitySuspensionRules.OwnerResponseHours);
+            var facilities = await _context.Facilities
+                .Where(f => !f.IsDeleted && !f.IsSuspended && _context.SystemReports.Any(r => r.FacilityId == f.Id && !r.IsDeleted
+                    && (r.TargetType == ReportTargetType.BOOKING || r.TargetType == ReportTargetType.FACILITY)
+                    && r.Status == ReportStatus.PENDING && r.CreatedAt <= cutoff))
+                .ToListAsync(ct);
+            foreach (var f in facilities)
+            {
+                f.IsSuspended = true;
+                f.ModifiedAt = now;
+                _context.NotificationLogs.Add(new NotificationLog
+                {
+                    Id = Guid.NewGuid(), UserId = f.OwnerId, Title = "Cơ sở bị tạm ngưng",
+                    Body = $"Cơ sở \"{f.Name}\" bị tạm ngưng vì có khiếu nại quá {FacilitySuspensionRules.OwnerResponseHours} giờ chưa được phản hồi. "
+                        + "Trong thời gian tạm ngưng, người chơi không đặt sân mới được và bạn chưa rút tiền được. Vui lòng phản hồi khiếu nại; cơ sở sẽ hoạt động lại khi Admin phân xử xong.",
+                    Type = "REPORT", ReferenceType = "FACILITY", ReferenceId = f.Id, IsRead = false, CreatedAt = now
+                });
+            }
+            if (facilities.Count > 0) await _context.SaveChangesAsync(ct);
+            return facilities.Count;
+        }
+
+        /// <summary>Đơn này lỡ hạn phản hồi và cơ sở của nó đang tạm ngưng: chỉ Admin được đóng đơn</summary>
+        private async Task<bool> IsSuspensionLockedAsync(SystemReport report)
+        {
+            if (report.FacilityId == null || !FacilitySuspensionRules.MissedOwnerDeadline(DateTimeOffset.UtcNow).Compile()(report)) return false;
+            return await _context.Facilities.AnyAsync(f => f.Id == report.FacilityId && f.IsSuspended);
+        }
 
         private static bool IsOpen(SystemReport r) => r.Status is ReportStatus.PENDING or ReportStatus.OWNER_RESPONDED;
 

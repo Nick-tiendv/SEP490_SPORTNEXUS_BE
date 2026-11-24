@@ -63,7 +63,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<object?>> DepositAsync(Guid userId, DepositRequest request)
         {
             if (request == null || request.Amount < MinDeposit || request.Amount > MaxDeposit || request.Amount != Math.Floor(request.Amount))
-                return new ApiResponse<object?> { StatusCode = 400, Message = $"Số tiền nạp phải là số nguyên từ {MinDeposit:N0}đ đến {MaxDeposit:N0}đ", Data = null };
+                return new ApiResponse<object?> { StatusCode = 400, Message = $"Số tiền nạp phải là số nguyên từ {MinDeposit:N0} Điểm đến {MaxDeposit:N0} Điểm", Data = null };
 
             if (!_payOs.IsConfigured)
                 return new ApiResponse<object?> { StatusCode = 503, Message = "Chức năng nạp tiền tạm thời chưa sẵn sàng", Data = null };
@@ -177,7 +177,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 try
                 {
                     await _notificationService.SendAndLogNotificationAsync(t.UserId, "Nạp tiền không thành công",
-                        $"Yêu cầu nạp {t.Amount:N0}đ (mã {t.ExternalRef}) đã hết hạn do chưa thanh toán. Nếu bạn đã chuyển khoản, tiền vẫn sẽ được cộng vào ví khi ngân hàng xác nhận.",
+                        $"Yêu cầu nạp {t.Amount:N0} Điểm (mã {t.ExternalRef}) đã hết hạn do chưa thanh toán. Nếu bạn đã chuyển khoản, tiền vẫn sẽ được cộng vào ví khi ngân hàng xác nhận.",
                         NotificationTypes.Wallet, NotificationReferenceTypes.Wallet, t.WalletId);
                 }
                 catch (Exception ex)

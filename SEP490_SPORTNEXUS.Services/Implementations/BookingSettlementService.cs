@@ -194,7 +194,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await SafeNotifyLfgAsync(c.HostId, "Kèo sắp tới hạn chốt nhưng còn thiếu người",
                     $"Kèo lúc {VietnamTime.Format(c.StartTime)} còn thiếu {c.SlotsNeeded} người. Tới {VietnamTime.Format(c.StartTime - LfgFillDeadline)} nếu chưa đủ, kèo sẽ tự hủy: "
                     + $"người tham gia được hoàn 100%, bạn chỉ được hoàn {100m - LfgExpiredHostPenaltyPercent:0}% tiền sân. "
-                    + $"Bạn có thể chốt kèo sớm và tự gánh {c.SlotsNeeded} suất trống (khoảng {c.SlotsNeeded * c.PricePerPerson:N0}đ) để vẫn ra sân.", c.Id);
+                    + $"Bạn có thể chốt kèo sớm và tự gánh {c.SlotsNeeded} suất trống (khoảng {c.SlotsNeeded * c.PricePerPerson:N0} Điểm) để vẫn ra sân.", c.Id);
                 reminded++;
             }
             return reminded;
@@ -267,8 +267,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     if (result != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, result, "Hệ thống", reason, bookingCancelled: true);
                     if ((hostRefund > 0 || hostPenalty > 0) && result != null)
                         await SafeNotifyAsync(result.HostId, "Đơn sân của kèo đã bị hủy",
-                            $"Kèo chưa đủ người trước hạn {LfgRules.LockLabel} so với giờ chơi nên đơn đặt sân đã tự hủy. Bạn được hoàn {hostRefund:N0}đ "
-                            + $"({100m - LfgExpiredHostPenaltyPercent:0}% tiền sân), {hostPenalty:N0}đ còn lại là phí giữ sân chuyển cho chủ sân.", NotificationReferenceTypes.Booking, bookingId);
+                            $"Kèo chưa đủ người trước hạn {LfgRules.LockLabel} so với giờ chơi nên đơn đặt sân đã tự hủy. Bạn được hoàn {hostRefund:N0} Điểm "
+                            + $"({100m - LfgExpiredHostPenaltyPercent:0}% tiền sân), {hostPenalty:N0} Điểm còn lại là phí giữ sân chuyển cho chủ sân.", NotificationReferenceTypes.Booking, bookingId);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
@@ -287,7 +287,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync();
             if (info == null) return;
             await SafeNotifyAsync(info.OwnerId, "Đã nhận tiền đặt sân",
-                $"Bạn nhận {amount:N0}đ cho đơn tại {info.FacilityName} - {info.CourtName} ({VietnamTime.Format(info.StartTime)}).",
+                $"Bạn nhận {amount:N0} Điểm cho đơn tại {info.FacilityName} - {info.CourtName} ({VietnamTime.Format(info.StartTime)}).",
                 NotificationReferenceTypes.Booking, bookingId);
         }
 

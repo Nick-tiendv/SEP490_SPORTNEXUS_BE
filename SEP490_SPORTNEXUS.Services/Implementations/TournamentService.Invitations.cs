@@ -78,7 +78,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 ? await _context.Tournaments.Where(t => t.Id == tour.ParentTournamentId.Value).Select(t => t.Name).FirstAsync() : tour.Name;
             await NotifyTournamentAsync(new[] { inviteeId }, "Lời mời tham gia giải nội bộ",
                 $"Bạn{(teamId.HasValue ? $" (đội trưởng {inviteeLabel})" : "")} được mời tham gia {parentName} - {tour.Name}"
-                + (tour.EntryFee > 0 ? $", lệ phí {tour.EntryFee:N0}đ" : "") + ". Vào mục lời mời giải đấu để chấp nhận hoặc từ chối.", tour.Id);
+                + (tour.EntryFee > 0 ? $", lệ phí {tour.EntryFee:N0} Điểm" : "") + ". Vào mục lời mời giải đấu để chấp nhận hoặc từ chối.", tour.Id);
 
             var data = (await QueryInvitations(i => i.Id == inv.Id).ToListAsync()).First();
             return new ApiResponse<TournamentInvitationResponse?> { StatusCode = 201, Message = $"Đã gửi lời mời tới {inviteeLabel}.", Data = data };

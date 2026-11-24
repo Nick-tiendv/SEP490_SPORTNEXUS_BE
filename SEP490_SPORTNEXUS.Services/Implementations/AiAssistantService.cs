@@ -30,7 +30,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private const string DefaultTitle = "Cuộc trò chuyện mới";
         private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
         private static readonly CultureInfo Vi = new("vi-VN");
-        private static string Money(decimal v) => v.ToString("N0", Vi) + "đ";
+        private static string Money(decimal v) => v.ToString("N0", Vi) + " Điểm";
 
         private readonly ApplicationDbContext _context;
         private readonly IGeminiClient _gemini;
@@ -240,7 +240,7 @@ Kiến thức về SportNexus:
 - Đặt sân: chọn cơ sở → chọn sân con và ca (thời lượng ca tùy môn, thường 60 phút, bóng đá thường 90 phút) → thanh toán bằng ví. Có thể đặt nhiều ca liên tiếp (tối đa 24 ca).
 - Chia tiền: người đặt trả phần của mình, mời bạn bè góp phần còn lại trong 30 phút; quá hạn chưa đủ thì đơn tự hủy và hoàn tiền.
 - Hủy đặt sân: trước giờ chơi từ 24 giờ trở lên hoàn 100%, dưới 24 giờ không hoàn tiền. Tiền được giữ an toàn tới 24 giờ sau khi chơi xong (hạn khiếu nại) mới chuyển cho chủ sân.
-- Ví: nạp tiền qua chuyển khoản / quét mã VietQR (PayOS), tối thiểu 10.000đ. Số dư của người chơi chỉ dùng để thanh toán trong SportNexus, không rút ra ngân hàng; chỉ chủ sân rút doanh thu (tối thiểu 50.000đ, Admin duyệt).
+- Ví: nạp tiền qua chuyển khoản / quét mã VietQR (PayOS), tối thiểu 10.000 Điểm. Rút tiền về ngân hàng (lưu tài khoản ngân hàng trước, Admin duyệt và chuyển khoản thủ công): chủ sân tối thiểu 50.000 Điểm, không mất phí; người chơi phải đã xác minh danh tính (eKYC) được duyệt, tối thiểu 200.000 Điểm, phí 5.000 Điểm / giao dịch trừ vào số rút (rút 200.000 thì nhận 195.000). Bị từ chối hoặc tự hủy yêu cầu thì được trả lại đủ, gồm cả phí.
 - Ghép kèo (LFG): chủ kèo đặt sân rồi mở kèo tìm người (trợ lý có thể gợi ý ca trống và mở kèo giúp khi người dùng xác nhận; kèo phải mở trước giờ chơi ít nhất {LfgRules.LockLabel}); người chơi nhận suất, tiền phần mình được giữ và tính vào tiền sân. Kèo chốt người {LfgRules.LockLabel} trước giờ chơi: chưa đủ thì tự hủy và hoàn tiền; rời kèo trước mốc chốt được hoàn 100%, sau mốc chốt không hoàn. Hệ thống gợi ý kèo hợp với trình độ, lịch rảnh và khu vực bạn khai trong khảo sát.
 - Fair Play: sau trận người chơi chấm nhau 1-5 sao; vắng mặt / đến trễ / hủy sát giờ bị trừ điểm; điểm quá thấp sẽ không nhận được suất ghép kèo.
 - Giải đấu: chủ sân tổ chức tại sân mình, hoặc người chơi gửi yêu cầu tổ chức để Admin duyệt. Giải có cấp Ao làng (không xét Elo), Bán chuyên và Chuyên nghiệp (xét Elo). Đánh đơn đăng ký cá nhân; môn đồng đội và đánh đôi phải có đội. Lệ phí được giữ tới khi giải kết thúc. Elo chỉ thay đổi qua trận giải.

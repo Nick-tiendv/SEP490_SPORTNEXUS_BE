@@ -189,7 +189,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.Latitude.HasValue != request.Longitude.HasValue) return Fail<OnboardingResponse?>(400, "Vị trí phải có cả vĩ độ và kinh độ");
             if (request.Latitude is < -90 or > 90 || request.Longitude is < -180 or > 180) return Fail<OnboardingResponse?>(400, "Vị trí không hợp lệ");
             if (request.RadiusKm is < 1 or > 50) return Fail<OnboardingResponse?>(400, "Bán kính di chuyển phải từ 1 đến 50 km");
-            if (request.MaxPricePerHour is <= 0 or > 10_000_000) return Fail<OnboardingResponse?>(400, "Mức giá mỗi giờ phải lớn hơn 0 và không quá 10.000.000đ");
+            if (request.MaxPricePerHour is <= 0 or > 10_000_000) return Fail<OnboardingResponse?>(400, "Mức giá mỗi giờ phải lớn hơn 0 và không quá 10.000.000 Điểm");
             var goal = string.IsNullOrWhiteSpace(request.Goal) ? null : request.Goal.Trim().ToUpperInvariant();
             if (goal != null && !Goals.Contains(goal)) return Fail<OnboardingResponse?>(400, $"Mục tiêu chỉ nhận: {string.Join(", ", Goals)}");
             var frequency = string.IsNullOrWhiteSpace(request.Frequency) ? null : request.Frequency.Trim().ToUpperInvariant();

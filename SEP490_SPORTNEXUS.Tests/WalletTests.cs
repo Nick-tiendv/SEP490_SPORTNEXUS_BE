@@ -4,6 +4,8 @@ using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
+using SEP490_SPORTNEXUS_BE.Services.Implementations;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using Xunit;
@@ -30,10 +32,10 @@ public class WalletServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("DepositAsync", 'N', "PayOS sẵn sàng", "Amount = 100.000, platform = web", "201 + link thanh toán VietQR; giao dịch DEPOSIT PENDING_PAYMENT", "Đã tạo yêu cầu nạp tiền, vui lòng chuyển khoản theo mã QR trước ...")]
     public async Task DepositAsync_01() { var u = await User(); Is(await S.DepositAsync(u.Id, new() { Amount = 100_000 }), 201, "Đã tạo yêu cầu nạp tiền"); }
 
-    [Fact, UT("DepositAsync", 'B', "PayOS sẵn sàng", "Amount = 9.999", "400", "Số tiền nạp phải là số nguyên từ 10,000đ đến 50,000,000đ")]
+    [Fact, UT("DepositAsync", 'B', "PayOS sẵn sàng", "Amount = 9.999", "400", "Số tiền nạp phải là số nguyên từ 10,000 Điểm đến 50,000,000 Điểm")]
     public async Task DepositAsync_02() { var u = await User(); Is(await S.DepositAsync(u.Id, new() { Amount = 9_999 }), 400, "Số tiền nạp"); }
 
-    [Fact, UT("DepositAsync", 'B', "PayOS sẵn sàng", "Amount = 50.000.001", "400", "Số tiền nạp phải là số nguyên từ 10,000đ đến 50,000,000đ")]
+    [Fact, UT("DepositAsync", 'B', "PayOS sẵn sàng", "Amount = 50.000.001", "400", "Số tiền nạp phải là số nguyên từ 10,000 Điểm đến 50,000,000 Điểm")]
     public async Task DepositAsync_03() { var u = await User(); Is(await S.DepositAsync(u.Id, new() { Amount = 50_000_001 }), 400); }
 
     [Fact, UT("DepositAsync", 'A', "PayOS sẵn sàng", "Amount = 10.000,5 (không nguyên)", "400", "Số tiền nạp phải là số nguyên ...")]
@@ -158,6 +160,29 @@ public class WithdrawalServiceTests(DbFixture fx) : TestBase(fx)
     static BankAccountRequest Bank => new() { BankName = "Vietcombank", BankAccountNumber = "0123456789", BankAccountHolder = "NGUYEN VAN A" };
     async Task<Account> Ready(decimal balance = 500_000) { var u = await User("Owner", balance); Is(await S.UpdateBankAccountAsync(u.Id, Bank), 200); return u; }
     async Task<Guid> Requested(Account u, decimal amount = 100_000) => (await S.CreateAsync(u.Id, new() { Amount = amount })).Data!.Id;
+    async Task<Account> PlayerReady(decimal balance = 500_000, string? kyc = UserProfileService.Approved)
+    {
+        var u = await User(balance: balance);
+        if (kyc != null) await Verify(u, kyc);
+        Is(await S.UpdateBankAccountAsync(u.Id, Bank), 200);
+        return u;
+    }
+    /// <summary>Người chơi đã eKYC, ví nạp 300.000 qua webhook (số dư khớp sổ giao dịch để đối soát)</summary>
+    async Task<Account> FundedPlayer()
+    {
+        var u = await PlayerReady(0);
+        Is(await Svc<IWalletService>().DepositAsync(u.Id, new() { Amount = 300_000 }), 201);
+        await using var db = Db();
+        var o = await db.Transactions.Where(t => t.Wallet.UserId == u.Id).Select(t => t.ExternalRef).FirstAsync();
+        Is(await Svc<IPaymentService>().ProcessPayOsWebhookAsync($"{{\"data\":{{\"orderCode\":{o},\"amount\":300000,\"code\":\"00\"}},\"signature\":\"s\"}}"), 200);
+        return u;
+    }
+    async Task<Dictionary<string, decimal>> ReleasesOf(Guid withdrawalId)
+    {
+        await using var db = Db();
+        return await db.Transactions.Where(t => t.ReferenceId == withdrawalId && t.Type == TransactionType.RELEASE).ToDictionaryAsync(t => t.Status, t => t.Amount);
+    }
+    async Task AssertReconciled(Guid userId) => Assert.Equal(0, (await Svc<IWalletReconciliationService>().ReconcileAsync(userId, true)).Data!.MismatchedWallets);
 
     [Fact, UT("GetBankAccountAsync", 'N', "Đã lưu tài khoản ngân hàng", "userId", "200 + thông tin ngân hàng", "Success")]
     public async Task GetBankAccountAsync_01() { var u = await Ready(); var r = await S.GetBankAccountAsync(u.Id); Is(r, 200, "Success"); Assert.Equal("0123456789", r.Data!.BankAccountNumber); }
@@ -186,7 +211,7 @@ public class WithdrawalServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("CreateAsync", 'N', "Ví 500.000đ, đã lưu tài khoản ngân hàng", "Amount = 100.000", "201; ví 400.000 khả dụng + 100.000 giữ", "Đã gửi yêu cầu rút tiền, vui lòng chờ Quản trị viên xử lý")]
     public async Task CreateAsync_01() { var u = await Ready(); Is(await S.CreateAsync(u.Id, new() { Amount = 100_000 }), 201); Assert.Equal(new[] { 400_000m, 100_000m }, await WalletOf(u.Id)); }
 
-    [Fact, UT("CreateAsync", 'B', "Đã lưu tài khoản ngân hàng", "Amount = 49.999", "400", "Số tiền rút phải là số nguyên, tối thiểu 50,000đ")]
+    [Fact, UT("CreateAsync", 'B', "Đã lưu tài khoản ngân hàng", "Amount = 49.999", "400", "Số tiền rút phải là số nguyên, tối thiểu 50,000 Điểm")]
     public async Task CreateAsync_02() { var u = await Ready(); Is(await S.CreateAsync(u.Id, new() { Amount = 49_999 }), 400, "tối thiểu"); }
 
     [Fact, UT("CreateAsync", 'B', "Ví đúng 50.000đ", "Amount = 50.000", "201 (biên dưới hợp lệ)", "Đã gửi yêu cầu rút tiền")]
@@ -195,13 +220,34 @@ public class WithdrawalServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("CreateAsync", 'A', "Chưa lưu tài khoản ngân hàng", "Amount = 100.000", "400", "Vui lòng lưu tài khoản ngân hàng trước khi rút tiền")]
     public async Task CreateAsync_04() { var u = await User("Owner", 500_000); Is(await S.CreateAsync(u.Id, new() { Amount = 100_000 }), 400, "lưu tài khoản ngân hàng"); }
 
-    [Fact, UT("CreateAsync", 'A', "Người chơi, ví 500.000đ, đã lưu tài khoản ngân hàng", "Amount = 100.000", "403; ví không đổi", "Chỉ chủ sân được rút tiền")]
-    public async Task CreateAsync_04b() { var u = await User(balance: 500_000); Is(await S.UpdateBankAccountAsync(u.Id, Bank), 200); Is(await S.CreateAsync(u.Id, new() { Amount = 100_000 }), 403, "Chỉ chủ sân"); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id)); }
+    [Fact, UT("CreateAsync", 'A', "Người chơi chưa gửi hồ sơ eKYC, ví 500.000 Điểm, đã lưu tài khoản ngân hàng", "Amount = 200.000", "403; ví không đổi", "Bạn cần xác minh danh tính (eKYC) và được Quản trị viên duyệt trước khi rút tiền")]
+    public async Task CreateAsync_04b() { var u = await PlayerReady(kyc: null); Is(await S.CreateAsync(u.Id, new() { Amount = 200_000 }), 403, "eKYC"); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id)); }
+
+    [Fact, UT("CreateAsync", 'A', "Người chơi có hồ sơ eKYC đang chờ duyệt", "Amount = 200.000", "403; ví không đổi", "Bạn cần xác minh danh tính (eKYC) ...")]
+    public async Task CreateAsync_04c() { var u = await PlayerReady(kyc: UserProfileService.Pending); Is(await S.CreateAsync(u.Id, new() { Amount = 200_000 }), 403, "eKYC"); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id)); }
+
+    [Fact, UT("CreateAsync", 'B', "Người chơi đã eKYC", "Amount = 199.999", "400; ví không đổi", "Số tiền rút phải là số nguyên, tối thiểu 200,000 Điểm")]
+    public async Task CreateAsync_04d() { var u = await PlayerReady(); Is(await S.CreateAsync(u.Id, new() { Amount = 199_999 }), 400, "tối thiểu 200"); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id)); }
+
+    [Fact, UT("CreateAsync", 'B', "Người chơi đã eKYC, ví 500.000 Điểm", "Amount = 200.000", "201; Amount 200.000, Fee 5.000, NetAmount 195.000; ví 300.000 khả dụng + 200.000 giữ", "Đã gửi yêu cầu rút tiền ... thực nhận 195,000 Điểm")]
+    public async Task CreateAsync_04e()
+    {
+        var u = await PlayerReady();
+        var r = await S.CreateAsync(u.Id, new() { Amount = 200_000 }); Is(r, 201, "thực nhận");
+        Assert.Equal(200_000m, r.Data!.Amount); Assert.Equal(5_000m, r.Data.Fee); Assert.Equal(195_000m, r.Data.NetAmount);
+        Assert.Equal(new[] { 300_000m, 200_000m }, await WalletOf(u.Id));
+    }
+
+    [Fact, UT("CreateAsync", 'N', "Chủ sân, ví 500.000 Điểm", "Amount = 100.000", "201; không mất phí: Fee 0, NetAmount 100.000")]
+    public async Task CreateAsync_04f() { var u = await Ready(); var r = await S.CreateAsync(u.Id, new() { Amount = 100_000 }); Is(r, 201); Assert.Equal(0m, r.Data!.Fee); Assert.Equal(100_000m, r.Data.NetAmount); }
+
+    [Fact, UT("CreateAsync", 'A', "Tài khoản Admin", "Amount = 200.000", "403", "Chỉ chủ sân và người chơi được rút tiền")]
+    public async Task CreateAsync_04g() { var a = await User("Admin", 500_000); Is(await S.UpdateBankAccountAsync(a.Id, Bank), 200); Is(await S.CreateAsync(a.Id, new() { Amount = 200_000 }), 403); }
 
     [Fact, UT("CreateAsync", 'A', "Đang có 1 yêu cầu chờ xử lý", "Tạo thêm yêu cầu", "400", "Bạn đang có 1 yêu cầu rút tiền chờ xử lý")]
     public async Task CreateAsync_05() { var u = await Ready(); await Requested(u); Is(await S.CreateAsync(u.Id, new() { Amount = 50_000 }), 400, "chờ xử lý"); }
 
-    [Fact, UT("CreateAsync", 'B', "Ví 100.000đ", "Amount = 100.001đ... (số nguyên lớn hơn số dư: 150.000)", "400", "Số dư không đủ (hiện có 100,000đ)")]
+    [Fact, UT("CreateAsync", 'B', "Ví 100.000đ", "Amount = 100.001đ... (số nguyên lớn hơn số dư: 150.000)", "400", "Số dư không đủ (hiện có 100,000 Điểm)")]
     public async Task CreateAsync_06() { var u = await Ready(100_000); Is(await S.CreateAsync(u.Id, new() { Amount = 150_000 }), 400, "Số dư không đủ"); }
 
     [Fact, UT("CreateAsync", 'A', "Ví đang âm -10.000đ", "Amount = 50.000", "400", "Ví đang âm (còn nợ do hoàn tiền cho khách), chưa thể rút tiền")]
@@ -245,6 +291,40 @@ public class WithdrawalServiceTests(DbFixture fx) : TestBase(fx)
 
     [Fact, UT("RejectAsync", 'N', "Yêu cầu đang chờ", "Reason = \"Sai tên chủ TK\"", "200; tiền trả lại ví", "Đã từ chối yêu cầu, tiền đã trả lại ví")]
     public async Task RejectAsync_01() { var u = await Ready(); var id = await Requested(u); var a = await User("Admin"); Is(await S.RejectAsync(a.Id, id, new() { Reason = "Sai tên chủ TK" }), 200); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id)); }
+
+    [Fact, UT("CompleteAsync", 'N', "Người chơi đã eKYC nạp 300.000, yêu cầu rút 200.000 đang chờ", "BankTransactionRef = \"FT777\"", "200; ví 100.000 khả dụng + 0 giữ; RELEASE WITHDRAWN 195.000 + RELEASE WITHDRAW_FEE 5.000; đối soát khớp; doanh thu Admin có phí rút tiền", "Đã xác nhận chuyển tiền")]
+    public async Task CompleteAsync_05()
+    {
+        var u = await FundedPlayer(); var id = await Requested(u, 200_000);
+        await AssertReconciled(u.Id);
+        var a = await User("Admin");
+        var r = await S.CompleteAsync(a.Id, id, new() { BankTransactionRef = "FT777" }); Is(r, 200);
+        Assert.Equal(195_000m, r.Data!.NetAmount);
+        Assert.Equal(new[] { 100_000m, 0m }, await WalletOf(u.Id));
+        var releases = await ReleasesOf(id);
+        Assert.Equal(195_000m, releases["WITHDRAWN"]); Assert.Equal(5_000m, releases[WithdrawalService.FeeStatus]);
+        await AssertReconciled(u.Id);
+        var stats = await Svc<IAdminWalletService>().GetStatisticsAsync(VietnamTime.Today, VietnamTime.Today);
+        Assert.True(stats.Data!.WithdrawalFeeRevenue >= 5_000m);
+        var revenue = await Svc<IAdminDashboardService>().GetRevenueStatsAsync(new() { FromDate = VietnamTime.Today, ToDate = VietnamTime.Today });
+        Assert.Equal(stats.Data.WithdrawalFeeRevenue, revenue.Data!.RevenueBySource.Single(s => s.Source == RevenueStats.SourceWithdrawalFee).Revenue);
+    }
+
+    [Fact, UT("CompleteAsync", 'N', "Chủ sân yêu cầu rút 100.000 đang chờ", "BankTransactionRef = \"FT1\"", "200; chỉ 1 RELEASE WITHDRAWN 100.000, không có phí")]
+    public async Task CompleteAsync_06() { var u = await Ready(); var id = await Requested(u); var a = await User("Admin"); Is(await S.CompleteAsync(a.Id, id, new() { BankTransactionRef = "FT1" }), 200); Assert.Equal(new Dictionary<string, decimal> { ["WITHDRAWN"] = 100_000m }, await ReleasesOf(id)); }
+
+    [Fact, UT("RejectAsync", 'N', "Người chơi đã eKYC nạp 300.000, yêu cầu rút 200.000 đang chờ", "Reason = \"Sai STK\"", "200; trả lại đủ 200.000 (gồm phí): ví 300.000 + 0 giữ; không có giao dịch phí; đối soát khớp", "Đã từ chối yêu cầu, tiền đã trả lại ví")]
+    public async Task RejectAsync_05()
+    {
+        var u = await FundedPlayer(); var id = await Requested(u, 200_000); var a = await User("Admin");
+        Is(await S.RejectAsync(a.Id, id, new() { Reason = "Sai STK" }), 200);
+        Assert.Equal(new[] { 300_000m, 0m }, await WalletOf(u.Id));
+        Assert.Empty(await ReleasesOf(id));
+        await AssertReconciled(u.Id);
+    }
+
+    [Fact, UT("CancelAsync", 'N', "Người chơi đã eKYC, yêu cầu rút 200.000 đang chờ", "withdrawalId", "200; trả lại đủ 200.000 (gồm phí); đối soát khớp", "Đã hủy yêu cầu rút tiền, tiền đã trả lại ví")]
+    public async Task CancelAsync_04() { var u = await FundedPlayer(); var id = await Requested(u, 200_000); Is(await S.CancelAsync(u.Id, id), 200); Assert.Equal(new[] { 300_000m, 0m }, await WalletOf(u.Id)); await AssertReconciled(u.Id); }
 
     [Fact, UT("RejectAsync", 'A', "Yêu cầu đang chờ", "Reason rỗng", "400", "Vui lòng nhập lý do từ chối (tối đa 500 ký tự)")]
     public async Task RejectAsync_02() { var u = await Ready(); var id = await Requested(u); var a = await User("Admin"); Is(await S.RejectAsync(a.Id, id, new() { Reason = "" }), 400); }
@@ -293,13 +373,13 @@ public class AdminWalletServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("AdjustBalanceAsync", 'N', "Ví 50.000đ", "Amount = -50.000", "200; ví 0đ", "Đã điều chỉnh số dư")]
     public async Task AdjustBalanceAsync_02() { var a = await User("Admin"); var u = await User(balance: 50_000); Is(await S.AdjustBalanceAsync(a.Id, u.Id, new() { Amount = -50_000, Reason = "Thu hồi" }), 200); Assert.Equal(0, (await WalletOf(u.Id))[0]); }
 
-    [Fact, UT("AdjustBalanceAsync", 'B', "Ví 50.000đ", "Amount = -50.001", "400", "Số dư hiện tại (50,000đ) không đủ để trừ 50,001đ")]
+    [Fact, UT("AdjustBalanceAsync", 'B', "Ví 50.000đ", "Amount = -50.001", "400", "Số dư hiện tại (50,000 Điểm) không đủ để trừ 50,001 Điểm")]
     public async Task AdjustBalanceAsync_03() { var a = await User("Admin"); var u = await User(balance: 50_000); Is(await S.AdjustBalanceAsync(a.Id, u.Id, new() { Amount = -50_001, Reason = "x" }), 400, "không đủ"); }
 
-    [Fact, UT("AdjustBalanceAsync", 'B', "", "Amount = 0", "400", "Số tiền điều chỉnh phải khác 0 và không vượt quá 100,000,000đ")]
+    [Fact, UT("AdjustBalanceAsync", 'B', "", "Amount = 0", "400", "Số tiền điều chỉnh phải khác 0 và không vượt quá 100,000,000 Điểm")]
     public async Task AdjustBalanceAsync_04() { var a = await User("Admin"); var u = await User(); Is(await S.AdjustBalanceAsync(a.Id, u.Id, new() { Amount = 0, Reason = "x" }), 400, "khác 0"); }
 
-    [Fact, UT("AdjustBalanceAsync", 'B', "", "Amount = 100.000.001", "400", "Số tiền điều chỉnh phải khác 0 và không vượt quá 100,000,000đ")]
+    [Fact, UT("AdjustBalanceAsync", 'B', "", "Amount = 100.000.001", "400", "Số tiền điều chỉnh phải khác 0 và không vượt quá 100,000,000 Điểm")]
     public async Task AdjustBalanceAsync_05() { var a = await User("Admin"); var u = await User(); Is(await S.AdjustBalanceAsync(a.Id, u.Id, new() { Amount = 100_000_001, Reason = "x" }), 400); }
 
     [Fact, UT("AdjustBalanceAsync", 'A', "Production: Wallet:AllowAdminCredit = false", "Amount = +50.000", "403; ví không đổi", "Không được cộng tiền tay vào ví trên hệ thống thật...")]

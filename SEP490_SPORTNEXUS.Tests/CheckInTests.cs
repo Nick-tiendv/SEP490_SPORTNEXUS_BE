@@ -75,7 +75,7 @@ public class CheckInServiceTests(DbFixture fx) : CheckInBase(fx)
     public async Task ScanQrCodeAsync_07() { var (o, _, h, _, _, b) = await Ready(); var f2 = await Facility(o); Is(await S.ScanQrCodeAsync(o.Id, f2.Id, (await Booking.GetDynamicQrTicketAsync(h.Id, b)).Data!), 400, "không thuộc cụm sân"); }
 
     [Fact, UT("ScanQrCodeAsync", 'A', "Đơn đã bị chủ sân hủy sau khi lấy QR", "QR cũ", "400", "Đơn đặt sân này đã bị hủy, không thể check-in!")]
-    public async Task ScanQrCodeAsync_08() { var (o, f, h, _, _, b) = await Ready(); var qr = (await Booking.GetDynamicQrTicketAsync(h.Id, b)).Data!; await Booking.OwnerCancelBookingAsync(o.Id, b, null); Is(await S.ScanQrCodeAsync(o.Id, f.Id, qr), 400, "đã bị hủy"); }
+    public async Task ScanQrCodeAsync_08() { var (o, f, h, _, _, b) = await Ready(); var qr = (await Booking.GetDynamicQrTicketAsync(h.Id, b)).Data!; await Booking.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 1 }); Is(await S.ScanQrCodeAsync(o.Id, f.Id, qr), 400, "đã bị hủy"); }
 
     // ---------------- GetMyHistoryAsync
     [Fact, UT("GetMyHistoryAsync", 'N', "Người chơi đã check-in 1 lần (đặt sân)", "type = null, page 1", "200 + 1 lượt check-in kèm cơ sở, sân, giờ", "Success")]
@@ -211,7 +211,7 @@ public partial class BookingServiceTests
     public async Task OwnerEndSessionAsync_05() { var (_, b, _) = await Playing(); var other = await Owner(); Is(await S.OwnerEndSessionAsync(other.Id, b), 403); }
 
     [Fact, UT("OwnerEndSessionAsync", 'A', "Đơn đã hủy", "bookingId", "400", "Đơn đặt sân đã bị hủy")]
-    public async Task OwnerEndSessionAsync_06() { var (o, b, _) = await Playing(); await S.OwnerCancelBookingAsync(o.Id, b, null); Is(await S.OwnerEndSessionAsync(o.Id, b), 400, "đã bị hủy"); }
+    public async Task OwnerEndSessionAsync_06() { var (o, b, _) = await Playing(); await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 1 }); Is(await S.OwnerEndSessionAsync(o.Id, b), 400, "đã bị hủy"); }
 
     [Fact, UT("OwnerEndSessionAsync", 'A', "", "bookingId không tồn tại", "404", "Không tìm thấy đơn đặt sân")]
     public async Task OwnerEndSessionAsync_07() { var o = await Owner(); Is(await S.OwnerEndSessionAsync(o.Id, Guid.NewGuid()), 404); }

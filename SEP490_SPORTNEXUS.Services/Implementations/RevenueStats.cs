@@ -20,7 +20,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// - Phí giải đấu: tại lúc quyết toán lệ phí (giao dịch DEPOSIT TOURNAMENT_FEE của Ban tổ chức); phí nền tảng = Tournament.PlatformFee.
     /// - Chủ sân thực nhận = đúng các giao dịch trong ví chủ sân (BOOKING_EARNING / BOOKING_CLAWBACK / VOUCHER_SUBSIDY / VOUCHER_SUBSIDY_CLAWBACK,
     ///   TOURNAMENT_FEE) theo ngày giao dịch, nên khớp với sổ giao dịch mà WalletReconciliationService đối soát.
-    /// - Nền tảng = hoa hồng đặt sân + hoa hồng giải + gói đẩy tin (PAYOUT PROMOTION) + phạt chủ sân hủy đơn (PAYOUT OWNER_CANCEL_PENALTY);
+    /// - Nền tảng = hoa hồng đặt sân + hoa hồng giải + gói đẩy tin (PAYOUT PROMOTION) + phạt chủ sân hủy đơn (PAYOUT OWNER_CANCEL_PENALTY)
+    ///   + phí rút tiền người chơi (RELEASE WITHDRAW_FEE);
     ///   thực thu = trừ tiền trợ giá voucher Ví Nền Tảng đã chi (SYSTEM_SUBSIDY).
     /// </summary>
     public static class RevenueStats
@@ -31,6 +32,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const string SourceTournament = "TOURNAMENT_FEE";
         public const string SourcePromotion = "PROMOTION";
         public const string SourceOwnerCancelPenalty = "OWNER_CANCEL_PENALTY";
+        public const string SourceWithdrawalFee = "WITHDRAWAL_FEE";
         public const string TournamentFeeStatus = "TOURNAMENT_FEE";
 
         public static readonly IReadOnlyList<(string Code, string Label)> OwnerSources = new[]
@@ -38,7 +40,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             (SourceSingle, "Đặt lẻ"), (SourceRecurring, "Gói định kỳ"), (SourceLfg, "LFG"), (SourceTournament, "Phí giải đấu")
         };
         public static readonly IReadOnlyList<(string Code, string Label)> AdminSources = OwnerSources
-            .Concat(new[] { (SourcePromotion, "Gói đẩy tin"), (SourceOwnerCancelPenalty, "Phạt chủ sân hủy đơn") }).ToList();
+            .Concat(new[] { (SourcePromotion, "Gói đẩy tin"), (SourceOwnerCancelPenalty, "Phạt chủ sân hủy đơn"), (SourceWithdrawalFee, "Phí rút tiền") }).ToList();
 
         public const string GroupDay = "day", GroupMonth = "month", GroupQuarter = "quarter", GroupYear = "year";
         public const string ComparePrevious = "previous_period", CompareLastYear = "same_period_last_year";
@@ -139,6 +141,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Select(t => new { t.Status, t.Amount, t.CreatedAt }).ToListAsync();
             foreach (var p in payouts)
                 events.Add(new Event(p.CreatedAt, p.Status == PromotionService.PaymentStatus ? SourcePromotion : SourceOwnerCancelPenalty, p.Amount, p.Amount, p.Amount, 0, 0));
+
+            // Phí rút tiền của người chơi: ghi nhận lúc Admin xác nhận đã chuyển khoản
+            var withdrawalFees = await ctx.Transactions.AsNoTracking()
+                .Where(t => t.Type == TransactionType.RELEASE && t.Status == WithdrawalService.FeeStatus && t.CreatedAt >= fromUtc && t.CreatedAt < toUtc)
+                .Select(t => new { t.Amount, t.CreatedAt }).ToListAsync();
+            foreach (var f in withdrawalFees)
+                events.Add(new Event(f.CreatedAt, SourceWithdrawalFee, f.Amount, f.Amount, f.Amount, 0, 0));
 
             // Trợ giá voucher Ví Nền Tảng chi ra / thu về: chỉ ảnh hưởng doanh thu thực thu
             var subsidies = await ctx.Transactions.AsNoTracking()

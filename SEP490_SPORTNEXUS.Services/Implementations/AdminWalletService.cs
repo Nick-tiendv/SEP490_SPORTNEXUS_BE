@@ -176,7 +176,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var reason = request?.Reason?.Trim();
             if (string.IsNullOrWhiteSpace(reason)) return Fail<WalletResponse?>(400, "Vui lòng nhập lý do điều chỉnh");
             if (request!.Amount == 0 || Math.Abs(request.Amount) > MaxAdjust)
-                return Fail<WalletResponse?>(400, $"Số tiền điều chỉnh phải khác 0 và không vượt quá {MaxAdjust:N0}đ");
+                return Fail<WalletResponse?>(400, $"Số tiền điều chỉnh phải khác 0 và không vượt quá {MaxAdjust:N0} Điểm");
             if (request.Amount > 0 && !AllowAdminCredit)
                 return Fail<WalletResponse?>(403, "Không được cộng tiền tay vào ví trên hệ thống thật. Hoàn tiền cho người dùng qua hủy đơn hoặc xử lý khiếu nại.");
             if (!await _context.Accounts.AnyAsync(a => a.Id == userId))
@@ -187,7 +187,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.Amount < 0 && wallet.Balance + request.Amount < 0)
             {
                 await tx.RollbackAsync();
-                return Fail<WalletResponse?>(400, $"Số dư hiện tại ({wallet.Balance:N0}đ) không đủ để trừ {-request.Amount:N0}đ");
+                return Fail<WalletResponse?>(400, $"Số dư hiện tại ({wallet.Balance:N0} Điểm) không đủ để trừ {-request.Amount:N0} Điểm");
             }
 
             wallet.Balance += request.Amount;
@@ -207,7 +207,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             try
             {
                 await _notificationService.SendAndLogNotificationAsync(userId, "Số dư ví được điều chỉnh",
-                    $"Quản trị viên đã {(request.Amount > 0 ? "cộng" : "trừ")} {Math.Abs(request.Amount):N0}đ vào ví của bạn. Lý do: {reason}. Số dư hiện tại: {wallet.Balance:N0}đ.",
+                    $"Quản trị viên đã {(request.Amount > 0 ? "cộng" : "trừ")} {Math.Abs(request.Amount):N0} Điểm vào ví của bạn. Lý do: {reason}. Số dư hiện tại: {wallet.Balance:N0} Điểm.",
                     NotificationTypes.Wallet, NotificationReferenceTypes.Wallet, wallet.Id);
             }
             catch (Exception ex)
@@ -319,6 +319,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 TournamentCommissionRevenue = tournamentCommission,
                 PromotionRevenue = Sum(TransactionType.PAYOUT, PromotionService.PaymentStatus),
                 OwnerCancelPenaltyRevenue = Sum(TransactionType.PAYOUT, WalletTransactionDisplay.OwnerCancelPenaltyStatus),
+                WithdrawalFeeRevenue = Sum(TransactionType.RELEASE, WithdrawalService.FeeStatus),
                 WithdrawalsCompleted = Sum(TransactionType.RELEASE, "WITHDRAWN"),
                 WithdrawalsPending = await _context.WithdrawalRequests.AsNoTracking().Where(w => !w.IsDeleted && w.Status == WithdrawalService.Pending).SumAsync(w => (decimal?)w.Amount) ?? 0,
                 PendingDeposits = await _context.Transactions.AsNoTracking().Where(t => t.Type == TransactionType.DEPOSIT && t.Status == PaymentService.PendingStatus).SumAsync(t => (decimal?)t.Amount) ?? 0,

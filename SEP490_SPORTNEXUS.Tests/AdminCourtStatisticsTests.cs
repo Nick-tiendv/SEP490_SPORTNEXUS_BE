@@ -20,7 +20,7 @@ public class AdminCourtStatisticsTests(DbFixture fx) : TestBase(fx)
         Is(await bs.CreateBookingAsync(p.Id, new() { CourtSlotId = sl1.Id }), 201);
         Is(await bs.CreateBookingAsync(p.Id, new() { CourtSlotId = sl2.Id }), 201);
         Guid b2; await using (var db = Db()) b2 = await db.Bookings.Where(x => x.CourtSlotId == sl2.Id).Select(x => x.Id).FirstAsync();
-        Is(await bs.OwnerCancelBookingAsync(o.Id, b2, new() { Reason = "Sân hỏng" }), 200);
+        Is(await bs.OwnerCancelBookingAsync(o.Id, b2, new() { CancelReasonId = 1, Reason = "Sân hỏng" }), 200);
         return (o.Id, f.Id, c1.Id, c2.Id, s.Name);
     }
 

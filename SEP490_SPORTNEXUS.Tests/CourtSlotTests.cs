@@ -42,7 +42,7 @@ public class CourtServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("CreateCourtAsync", 'B', "Chủ sân sở hữu cơ sở", "DefaultPrice = 0", "400", "Giá mặc định phải lớn hơn 0")]
     public async Task CreateCourtAsync_05() { var (o, f, _, s) = await Venue(); var r = New(s.Id); r.DefaultPrice = 0; Is(await S.CreateCourtAsync(f.Id, o.Id, r), 400, "lớn hơn 0"); }
 
-    [Fact, UT("CreateCourtAsync", 'B', "Chủ sân sở hữu cơ sở", "DefaultPrice = 100.000.001đ", "400", "Giá mặc định không được vượt quá 100,000,000đ")]
+    [Fact, UT("CreateCourtAsync", 'B', "Chủ sân sở hữu cơ sở", "DefaultPrice = 100.000.001đ", "400", "Giá mặc định không được vượt quá 100,000,000 Điểm")]
     public async Task CreateCourtAsync_06() { var (o, f, _, s) = await Venue(); var r = New(s.Id); r.DefaultPrice = 100_000_001; Is(await S.CreateCourtAsync(f.Id, o.Id, r), 400, "vượt quá"); }
 
     [Fact, UT("CreateCourtAsync", 'A', "Chủ sân sở hữu cơ sở", "Name rỗng", "400", "Vui lòng nhập tên sân con")]
@@ -140,7 +140,7 @@ public class CourtSlotServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("GenerateCourtSlotsAsync", 'B', "", "DurationMinutes = 14", "400", "Thời lượng mỗi ca phải từ 15 đến 480 phút")]
     public async Task GenerateCourtSlotsAsync_07() { var (o, _, c, _) = await Venue(); var g = Gen(); g.DurationMinutes = 14; Is(await S.GenerateCourtSlotsAsync(c.Id, o.Id, g), 400, "Thời lượng"); }
 
-    [Fact, UT("GenerateCourtSlotsAsync", 'B', "", "Price = 0", "400", "Giá ca phải lớn hơn 0 và không vượt quá 100,000,000đ")]
+    [Fact, UT("GenerateCourtSlotsAsync", 'B', "", "Price = 0", "400", "Giá ca phải lớn hơn 0 và không vượt quá 100,000,000 Điểm")]
     public async Task GenerateCourtSlotsAsync_08() { var (o, _, c, _) = await Venue(); var g = Gen(); g.Price = 0; Is(await S.GenerateCourtSlotsAsync(c.Id, o.Id, g), 400, "Giá ca"); }
 
     [Fact, UT("GenerateCourtSlotsAsync", 'A', "", "OpenTime 10:00 >= CloseTime 06:00", "400", "OpenTime phải nhỏ hơn CloseTime")]
@@ -202,7 +202,7 @@ public class CourtSlotServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("UpdateSlotStatusAsync", 'A', "Ca đang có khách đặt", "Status = Maintenance", "400", "Ca sân này đang có khách đặt.")]
     public async Task UpdateSlotStatusAsync_05() { var (o, _, c, _) = await Venue(); var sl = await Slot(c, Hour(10), status: CourtSlotStatus.Booked); Is(await S.UpdateSlotStatusAsync(sl.Id, o.Id, new() { Status = CourtSlotStatus.Maintenance }), 400, "có khách đặt"); }
 
-    [Fact, UT("UpdateSlotStatusAsync", 'B', "Ca trống", "Price = 0", "400", "Giá ca sân phải lớn hơn 0 và không vượt quá 100,000,000đ")]
+    [Fact, UT("UpdateSlotStatusAsync", 'B', "Ca trống", "Price = 0", "400", "Giá ca sân phải lớn hơn 0 và không vượt quá 100,000,000 Điểm")]
     public async Task UpdateSlotStatusAsync_06() { var (o, _, c, _) = await Venue(); var sl = await Slot(c, Hour(10)); Is(await S.UpdateSlotStatusAsync(sl.Id, o.Id, new() { Status = CourtSlotStatus.Available, Price = 0 }), 400, "Giá ca"); }
 
     [Fact, UT("UpdateSlotStatusAsync", 'A', "Ca của chủ sân khác", "ownerId khác", "403", "Bạn không có quyền chỉnh sửa ca sân này")]

@@ -16,7 +16,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? FullName { get; set; }
         public string? Email { get; set; }
         public string? Phone { get; set; }
+        /// <summary>Số tiền trừ khỏi ví (đã gồm phí)</summary>
         public decimal Amount { get; set; }
+        /// <summary>Phí rút tiền (người chơi 5.000 Điểm / giao dịch, chủ sân 0)</summary>
+        public decimal Fee { get; set; }
+        /// <summary>Số tiền thực nhận về ngân hàng = Amount - Fee</summary>
+        public decimal NetAmount { get; set; }
         public string BankName { get; set; } = null!;
         public string BankAccountNumber { get; set; } = null!;
         public string BankAccountHolder { get; set; } = null!;

@@ -214,7 +214,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// [Admin] Ra phán quyết giải quyết khiếu nại/báo cáo (REFUND: Hoàn tiền tự động về ví khách theo %, RESOLVE_NO_REFUND: Xử lý vi phạm / trừ điểm FairPlay / xóa bài viết không hoàn tiền, REJECT: Bác bỏ khiếu nại).
+        /// [Admin] Ra phán quyết giải quyết khiếu nại/báo cáo (REFUND: Hoàn tiền tự động về ví khách theo %, RESOLVE_NO_REFUND: Xử lý vi phạm / trừ điểm FairPlay / xóa bài viết không hoàn tiền, REJECT: Bác bỏ khiếu nại, FORCE_MAJEURE: Bất khả kháng do thời tiết, chủ sân giữ tiền, khách nhận mã giảm 5%).
         /// </summary>
         [HttpPost("admin/{reportId:guid}/resolve")]
         [Authorize(Roles = "Admin")]

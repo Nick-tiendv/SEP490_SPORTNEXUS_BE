@@ -45,5 +45,17 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var res = await _service.GetRevenueStatsAsync(ownerId, request);
             return StatusCode(res.StatusCode, res);
         }
+
+        /// <summary>
+        /// Biểu đồ doanh thu theo sân con: [{ courtName, revenue }], xếp doanh thu giảm dần.
+        /// Cùng cách tính và tham số (facilityId, from, to) với RevenueByCourt của GET /api/v1/owner/dashboard
+        /// </summary>
+        [HttpGet("revenue-by-court")]
+        public async Task<IActionResult> RevenueByCourt([FromQuery] OwnerDashboardRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var ownerId)) return Unauthorized();
+            var res = await _service.GetRevenueByCourtAsync(ownerId, request);
+            return StatusCode(res.StatusCode, res);
+        }
     }
 }

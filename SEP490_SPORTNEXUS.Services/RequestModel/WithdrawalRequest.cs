@@ -11,7 +11,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
     public class CreateWithdrawalRequest
     {
-        /// <summary>Số tiền rút (tối thiểu Wallet:MinWithdrawal, mặc định 50.000đ)</summary>
+        /// <summary>Số tiền trừ khỏi ví, đã gồm phí (chủ sân tối thiểu Wallet:MinWithdrawal, mặc định 50.000 Điểm; người chơi tối thiểu 200.000 Điểm, phí 5.000 Điểm)</summary>
         public decimal Amount { get; set; }
     }
 

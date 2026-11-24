@@ -189,6 +189,15 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Danh sách lý do chủ sân hủy đơn (dùng cho CancelReasonId). isJustified = false: lý do không chính đáng, bị trừ Fair Play nặng hơn; isCustom = true: bắt buộc nhập reason</summary>
+        [HttpGet("owner/cancellation-reasons")]
+        [Authorize(Roles = "Owner")]
+        public IActionResult GetOwnerCancellationReasons()
+        {
+            var res = _service.GetOwnerCancellationReasons();
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpPost("owner/{bookingId:guid}/cancel")]
         [Authorize(Roles = "Owner")]
         public async Task<IActionResult> OwnerCancelBooking(Guid bookingId, [FromBody] OwnerCancelBookingRequest? request)

@@ -21,6 +21,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<string?>> GetDynamicQrTicketAsync(Guid userId, Guid bookingId);
         Task<ApiResponse<object?>> CancelBookingAsync(Guid bookingId, Guid userId, CancelBookingRequest? request);
         ApiResponse<object> GetCancellationReasons();
+        /// <summary>Lý do chủ sân hủy đơn (CancelReasonId) kèm cờ chính đáng / tự nhập</summary>
+        ApiResponse<object> GetOwnerCancellationReasons();
         /// <summary>Xem trước mức hoàn tiền nếu người đặt hủy đơn ngay lúc này</summary>
         Task<ApiResponse<object?>> GetCancelPreviewAsync(Guid bookingId, Guid userId);
         Task<ApiResponse<IEnumerable<BookingSummaryResponse>>> GetMyBookingsAsync(Guid userId, string? status);

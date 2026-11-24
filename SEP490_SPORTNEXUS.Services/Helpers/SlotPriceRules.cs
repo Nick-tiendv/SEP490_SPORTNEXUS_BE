@@ -33,7 +33,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
                 if (rule.StartTime < TimeSpan.Zero || rule.EndTime > TimeSpan.FromHours(24) || rule.StartTime >= rule.EndTime)
                     return "Khung giờ của bảng giá không hợp lệ (StartTime phải trước EndTime, trong khoảng 00:00 - 24:00)";
                 if (rule.Price <= 0 || rule.Price > MaxPrice)
-                    return $"Giá trong bảng giá phải lớn hơn 0 và không vượt quá {MaxPrice:N0}đ";
+                    return $"Giá trong bảng giá phải lớn hơn 0 và không vượt quá {MaxPrice:N0} Điểm";
                 if (rule.DaysOfWeek != null && rule.DaysOfWeek.Any(d => !Enum.IsDefined(d)))
                     return "Thứ trong bảng giá chỉ nhận 0 (Chủ nhật) đến 6 (Thứ 7)";
             }

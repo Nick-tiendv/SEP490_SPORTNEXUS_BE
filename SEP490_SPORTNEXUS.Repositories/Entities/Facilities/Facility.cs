@@ -89,6 +89,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
         public DateTimeOffset? LockedAt { get; set; }
         public Guid? LockedById { get; set; }
 
+        /// <summary>
+        /// Tạm ngưng tự động (khác IsLocked của Admin): bật khi có khiếu nại BOOKING / FACILITY mở quá 48 giờ mà chủ sân chưa phản hồi.
+        /// Đang tạm ngưng: chặn người chơi đặt sân mới và chặn chủ sân rút tiền. Chỉ nhả khi Admin phân xử xong khiếu nại đó
+        /// </summary>
+        public bool IsSuspended { get; set; } = false;
+
         public DateTimeOffset CreateAt { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? ModifiedAt { get; set; }
 

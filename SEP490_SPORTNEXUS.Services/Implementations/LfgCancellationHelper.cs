@@ -95,10 +95,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 try
                 {
                     string body = isHost
-                        ? $"{cancelledBy} {what} bạn tạo; kèo bị hủy và {result.RefundedCount} người tham gia đã được hoàn {result.TotalRefunded:N0}đ"
-                            + (result.ChargedFromHost > 0 ? $" (trong đó {result.ChargedFromHost:N0}đ trừ từ ví của bạn vì bạn đã được hoàn phần đó trước đó)" : " từ tiền đang tạm giữ")
+                        ? $"{cancelledBy} {what} bạn tạo; kèo bị hủy và {result.RefundedCount} người tham gia đã được hoàn {result.TotalRefunded:N0} Điểm"
+                            + (result.ChargedFromHost > 0 ? $" (trong đó {result.ChargedFromHost:N0} Điểm trừ từ ví của bạn vì bạn đã được hoàn phần đó trước đó)" : " từ tiền đang tạm giữ")
                             + $". Lý do: {reason}"
-                        : $"{cancelledBy} {what} bạn tham gia." + (amount > 0 ? $" Bạn được hoàn {amount:N0}đ." : "") + $" Lý do: {reason}";
+                        : $"{cancelledBy} {what} bạn tham gia." + (amount > 0 ? $" Bạn được hoàn {amount:N0} Điểm." : "") + $" Lý do: {reason}";
                     await notificationService.SendAndLogNotificationAsync(userId, "Kèo đã bị hủy", body, "LFG", NotificationReferenceTypes.LfgCard, result.CardId);
                 }
                 catch (Exception ex)

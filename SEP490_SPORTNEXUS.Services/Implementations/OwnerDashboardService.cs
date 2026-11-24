@@ -201,6 +201,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<RevenueStatsResponse?> { StatusCode = code, Message = message, Data = data };
         }
 
+        public async Task<ApiResponse<List<CourtRevenueItem>?>> GetRevenueByCourtAsync(Guid ownerId, OwnerDashboardRequest request)
+        {
+            var res = await GetDashboardAsync(ownerId, request);
+            return new ApiResponse<List<CourtRevenueItem>?>
+            {
+                StatusCode = res.StatusCode,
+                Message = res.Message,
+                Data = res.Data?.RevenueByCourt.Select(c => new CourtRevenueItem { CourtName = c.CourtName, Revenue = c.Revenue }).ToList()
+            };
+        }
+
         private static ApiResponse<OwnerDashboardResponse?> Fail(int statusCode, string message) =>
             new() { StatusCode = statusCode, Message = message, Data = null };
     }

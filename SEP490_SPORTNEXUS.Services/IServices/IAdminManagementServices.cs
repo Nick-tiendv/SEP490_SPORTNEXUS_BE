@@ -31,6 +31,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<AdminDashboardResponse?>> GetOverviewAsync(DateTime? fromDate, DateTime? toDate);
         /// <summary>Doanh thu nền tảng theo kỳ, có so sánh kỳ liền trước / cùng kỳ năm trước</summary>
         Task<ApiResponse<RevenueStatsResponse?>> GetRevenueStatsAsync(RevenueStatsRequest request);
+        /// <summary>Doanh thu nền tảng Quý này (đầu quý tới hôm nay) so với cùng số ngày của Quý trước</summary>
+        Task<ApiResponse<QuarterComparisonResponse?>> GetQuarterComparisonAsync();
         /// <summary>Cơ sở đang hoạt động có doanh thu / tỷ lệ lấp đầy thấp nhất trong 'days' ngày gần nhất</summary>
         Task<ApiResponse<LowRevenueFacilitiesResponse?>> GetLowRevenueFacilitiesAsync(int days, int limit);
     }

@@ -8,10 +8,10 @@ using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.API.Controllers
 {
-    /// <summary>Chủ sân lưu tài khoản ngân hàng, rút doanh thu từ ví (Admin duyệt thủ công). Người chơi không rút tiền: số dư chỉ dùng để thanh toán trong hệ thống</summary>
+    /// <summary>Chủ sân / người chơi đã eKYC lưu tài khoản ngân hàng, rút tiền từ ví (Admin duyệt thủ công)</summary>
     [Route("api/v1/wallet")]
     [ApiController]
-    [Authorize(Roles = "Owner")]
+    [Authorize(Roles = "Owner,Player")]
     public class WithdrawalController : ControllerBase
     {
         private readonly IWithdrawalService _service;
@@ -37,8 +37,9 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Gửi yêu cầu rút tiền về tài khoản đã lưu: tối thiểu 50.000đ, không rút khi ví âm, mỗi lúc chỉ 1 yêu cầu chờ xử lý.
-        /// Tiền bị giữ tạm ngay tới khi Admin xác nhận đã chuyển hoặc từ chối
+        /// Gửi yêu cầu rút tiền về tài khoản đã lưu: chủ sân tối thiểu 50.000 Điểm, không phí; người chơi phải đã eKYC, tối thiểu 200.000 Điểm,
+        /// phí 5.000 Điểm (thực nhận = Amount - Fee). Không rút khi ví âm, mỗi lúc chỉ 1 yêu cầu chờ xử lý.
+        /// Tiền bị giữ tạm ngay tới khi Admin xác nhận đã chuyển hoặc từ chối / hủy (trả lại đủ, gồm cả phí)
         /// </summary>
         [HttpPost("withdrawals")]
         public async Task<IActionResult> Create([FromBody] CreateWithdrawalRequest request)

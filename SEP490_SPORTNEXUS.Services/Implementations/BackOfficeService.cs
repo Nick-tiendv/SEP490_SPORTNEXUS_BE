@@ -87,8 +87,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 try
                 {
-                    await _notificationService.SendAndLogNotificationAsync(userId, "Nạp tiền thành công",
-                        $"Bạn đã nạp {tx.Amount:N0}đ vào ví qua chuyển khoản. Số dư hiện tại: {newBalance:N0}đ.",
+                    await _notificationService.SendAndLogNotificationAsync(userId, "Nạp Điểm thành công",
+                        $"Bạn đã nạp thành công {tx.Amount:N0} Điểm vào ví qua chuyển khoản. Số dư hiện tại: {newBalance:N0} Điểm.",
                         NotificationTypes.Wallet, NotificationReferenceTypes.Wallet, wallet.Id);
                 }
                 catch (Exception ex)

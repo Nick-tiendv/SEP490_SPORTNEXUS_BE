@@ -608,7 +608,7 @@ public class AdminLfgServiceTests(DbFixture fx) : LfgBase(fx)
     [Fact, UT("GetStatisticsAsync", 'N', "Có kèo trong hệ thống", "", "200 + số kèo theo trạng thái")]
     public async Task GetStatisticsAsync_01() { await Card(); Is(await S.GetStatisticsAsync(), 200); }
 
-    [Fact, UT("CancelCardAsync", 'N', "Kèo mở, 1 người đã vào", "Reason, CancelBooking = false", "200; hoàn tiền người tham gia, giữ đơn đặt sân của host", "Đã hủy kèo, hoàn 50,000đ cho 1 người tham gia. Đơn đặt sân của chủ kèo được giữ nguyên.")]
+    [Fact, UT("CancelCardAsync", 'N', "Kèo mở, 1 người đã vào", "Reason, CancelBooking = false", "200; hoàn tiền người tham gia, giữ đơn đặt sân của host", "Đã hủy kèo, hoàn 50,000 Điểm cho 1 người tham gia. Đơn đặt sân của chủ kèo được giữ nguyên.")]
     public async Task CancelCardAsync_01() { var a = await User("Admin"); var (_, card, _) = await Card(); var p = await Joined(card); Is(await S.CancelCardAsync(a.Id, card, new() { Reason = "Vi phạm" }), 200, "giữ nguyên"); Assert.Equal(500_000, (await WalletOf(p.Id))[0]); }
 
     [Fact, UT("CancelCardAsync", 'N', "Kèo mở", "CancelBooking = true, hoàn 100%", "200; hủy cả kèo và đơn đặt sân", "Đã hủy kèo và đơn đặt sân.")]
