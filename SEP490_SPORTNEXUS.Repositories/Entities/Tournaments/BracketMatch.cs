@@ -20,7 +20,24 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [MaxLength(50)]
         public string RoundName { get; set; } = null!;
 
-        public int MatchIndex { get; set; } // The Binary Tree Index (1 = Final, 2 = Semifinal 1, 3 = Semifinal 2...)
+        public int MatchIndex { get; set; } // The Binary Tree Index (1 = Final, 2 = Semifinal 1, 3 = Semifinal 2...); trận vòng bảng từ 1000
+
+        /// <summary>KNOCKOUT (loại trực tiếp, cây nhị phân theo MatchIndex) | GROUP (vòng bảng / vòng tròn)</summary>
+        [MaxLength(10)]
+        public string Stage { get; set; } = BracketStages.Knockout;
+        /// <summary>Tên bảng (A, B, ...) với trận vòng bảng</summary>
+        [MaxLength(5)]
+        public string? GroupName { get; set; }
+
+        /// <summary>NORMAL | WALKOVER (một bên không ra sân / thiếu người) | RETIRED (bỏ cuộc giữa trận, tỉ số dở dang) | DRAW (hòa, chỉ vòng bảng bóng đá; WinnerId = null)</summary>
+        [MaxLength(10)]
+        public string ResultType { get; set; } = MatchResultTypes.Normal;
+
+        /// <summary>Thời điểm nhập kết quả gần nhất (mốc tính hạn khiếu nại kết quả trận)</summary>
+        public DateTimeOffset? FinishedAt { get; set; }
+
+        /// <summary>Đã cộng / trừ Elo cho kết quả hiện tại (null = chưa, chờ hết hạn khiếu nại và không còn khiếu nại đang mở)</summary>
+        public DateTimeOffset? RatingAppliedAt { get; set; }
 
         public Guid? Participant1Id { get; set; }
         [ForeignKey(nameof(Participant1Id))]
@@ -38,5 +55,19 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         public string Status { get; set; } = "SCHEDULED";
 
         public ICollection<MatchScoreDetail> Scores { get; set; } = new List<MatchScoreDetail>();
+    }
+
+    public static class MatchResultTypes
+    {
+        public const string Normal = "NORMAL";
+        public const string Walkover = "WALKOVER";
+        public const string Retired = "RETIRED";
+        public const string Draw = "DRAW";
+    }
+
+    public static class BracketStages
+    {
+        public const string Knockout = "KNOCKOUT";
+        public const string Group = "GROUP";
     }
 }

@@ -23,7 +23,15 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
 
         [MaxLength(500)]
         public string? Comment { get; set; }
+
+        /// <summary>Lý do bắt buộc khi đánh giá 1-2 sao (FairPlayRules.ReviewReasons): 1 Bỏ về giữa chừng, 2 Chửi thề, 3 Cố ý phạm lỗi, 4 Khác</summary>
+        public int? ReasonId { get; set; }
         
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+        /// <summary>Admin ẩn đánh giá ác ý: không tính vào điểm Fair Play</summary>
+        public bool IsHidden { get; set; } = false;
+        [MaxLength(500)]
+        public string? HiddenReason { get; set; }
     }
 }

@@ -1,4 +1,5 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
@@ -22,6 +23,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<Role> Roles { get; set; }
         public DbSet<OtpVerification> OtpVerifications { get; set; }
         public DbSet<RefreshToken> RefreshTokens { get; set; }
+        public DbSet<DeviceToken> DeviceTokens { get; set; }
         public DbSet<Court> Courts { get; set; }
         public DbSet<CourtSlot> CourtSlots { get; set; }
         public DbSet<Booking> Bookings { get; set; }
@@ -32,17 +34,44 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<LfgParticipant> LfgParticipants { get; set; }
         public DbSet<CommunityPost> CommunityPosts { get; set; }
         public DbSet<PostComment> PostComments { get; set; }
+        public DbSet<ContentEditHistory> ContentEditHistories { get; set; }
         public DbSet<PostReaction> PostReactions { get; set; }
         public DbSet<Tournament> Tournaments { get; set; }
         public DbSet<TournamentPrize> TournamentPrizes { get; set; }
         public DbSet<TournamentParticipant> TournamentParticipants { get; set; }
+        public DbSet<TournamentInvitation> TournamentInvitations { get; set; }
         public DbSet<BracketMatch> BracketMatches { get; set; }
         public DbSet<MatchScoreDetail> MatchScoreDetails { get; set; }
         public DbSet<CheckInLog> CheckInLogs { get; set; }
         public DbSet<FairPlayRating> FairPlayRatings { get; set; }
+        public DbSet<FairPlayAdjustment> FairPlayAdjustments { get; set; }
+        public DbSet<FairPlayContextSettlement> FairPlayContextSettlements { get; set; }
+        public DbSet<LfgCancelRequest> LfgCancelRequests { get; set; }
+        public DbSet<LfgCancelVote> LfgCancelVotes { get; set; }
         public DbSet<AiChatSession> AiChatSessions { get; set; }
         public DbSet<AiPromptLog> AiPromptLogs { get; set; }
         public DbSet<PaymentGatewayLog> PaymentGatewayLogs { get; set; }
+        public DbSet<SystemSetting> SystemSettings { get; set; }
+        public DbSet<UserSportProfile> UserSportProfiles { get; set; }
+        public DbSet<UserAvailability> UserAvailabilities { get; set; }
+        public DbSet<UserPreference> UserPreferences { get; set; }
+        public DbSet<SportRating> SportRatings { get; set; }
+        public DbSet<SportRatingHistory> SportRatingHistories { get; set; }
+        public DbSet<SkillAssessment> SkillAssessments { get; set; }
+        public DbSet<SkillFeedback> SkillFeedbacks { get; set; }
+        public DbSet<SkillQuestion> SkillQuestions { get; set; }
+        public DbSet<SkillQuestionOption> SkillQuestionOptions { get; set; }
+        public DbSet<TournamentStaff> TournamentStaffs { get; set; }
+        public DbSet<MatchOfficial> MatchOfficials { get; set; }
+        public DbSet<UserActivityLog> UserActivityLogs { get; set; }
+        public DbSet<Product> Products { get; set; }
+        public DbSet<ProductOrder> ProductOrders { get; set; }
+        public DbSet<OwnerVerification> OwnerVerifications { get; set; }
+        public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
+        public DbSet<Voucher> Vouchers { get; set; }
+        public DbSet<PromotionPackage> PromotionPackages { get; set; }
+        public DbSet<Promotion> Promotions { get; set; }
+        public DbSet<PromotionRecommendation> PromotionRecommendations { get; set; }
         public DbSet<BookingCancellation> BookingCancellations { get; set; }
         public DbSet<NotificationLog> NotificationLogs { get; set; }
         public DbSet<NotificationBroadcast> NotificationBroadcasts { get; set; }
@@ -58,7 +87,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<TeamInvitation> TeamInvitations { get; set; }
         public DbSet<SportCategory> SportCategories { get; set; }
         public DbSet<Amenity> Amenities { get; set; }
+        public DbSet<Province> Provinces { get; set; }
+        public DbSet<Ward> Wards { get; set; }
         public DbSet<Facility> Facilities { get; set; }
+        public DbSet<FacilityPricePeriod> FacilityPricePeriods { get; set; }
         public DbSet<FacilityImage> FacilityImages { get; set; }
         public DbSet<FacilityAmenity> FacilityAmenities { get; set; }
         public DbSet<FacilityReview> FacilityReviews { get; set; }
@@ -66,6 +98,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+            // Đọc vĩ độ / kinh độ của cột geography trong truy vấn: ST_Y / ST_X(geometry(x))
+            modelBuilder.HasDbFunction(typeof(GeoSql).GetMethod(nameof(GeoSql.Latitude))!).HasTranslation(args => GeoCoordinate("ST_Y", args[0]));
+            modelBuilder.HasDbFunction(typeof(GeoSql).GetMethod(nameof(GeoSql.Longitude))!).HasTranslation(args => GeoCoordinate("ST_X", args[0]));
+            modelBuilder.HasDbFunction(typeof(GeoSql).GetMethod(nameof(GeoSql.DistanceMeters))!).HasTranslation(args => GeoDistance(args[0], args[1], args[2]));
             modelBuilder.Entity<Role>()
                 .HasIndex(r => r.Name)
                 .IsUnique();
@@ -87,6 +123,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
             modelBuilder.Entity<Account>()
                 .HasIndex(a => a.Username)
                 .IsUnique();
+            modelBuilder.Entity<RefreshToken>().HasIndex(r => new { r.AccountId, r.SessionId });
+            modelBuilder.Entity<DeviceToken>().HasIndex(t => t.Token).IsUnique();
+            modelBuilder.Entity<FairPlayContextSettlement>().HasIndex(s => s.ContextId).IsUnique();
+            modelBuilder.Entity<FairPlayAdjustment>().HasIndex(a => new { a.UserId, a.CreatedAt });
+            modelBuilder.Entity<LfgCancelRequest>().HasIndex(r => new { r.LfgCardId, r.Status });
+            modelBuilder.Entity<LfgCancelVote>().HasIndex(v => new { v.RequestId, v.UserId }).IsUnique();
+            modelBuilder.Entity<LfgCancelVote>().HasOne(v => v.User).WithMany().HasForeignKey(v => v.UserId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<LfgCancelRequest>().HasOne(r => r.RequestedBy).WithMany().HasForeignKey(r => r.RequestedById).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<Account>().HasIndex(a => a.GoogleId).IsUnique().HasFilter("\"GoogleId\" IS NOT NULL");
+            modelBuilder.Entity<Account>().HasIndex(a => a.FacebookId).IsUnique().HasFilter("\"FacebookId\" IS NOT NULL");
             modelBuilder.Entity<Account>()
                 .HasOne(a => a.Role)
                 .WithMany(r => r.Accounts)
@@ -133,14 +179,83 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
 
             modelBuilder.Entity<TeamInvitation>()
                 .HasIndex(ti => new { ti.InviteeId, ti.Status });
+
+            modelBuilder.Entity<TournamentInvitation>(e =>
+            {
+                e.HasOne(i => i.Tournament).WithMany().HasForeignKey(i => i.TournamentId).OnDelete(DeleteBehavior.Cascade);
+                e.HasOne(i => i.Invitee).WithMany().HasForeignKey(i => i.InviteeId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne(i => i.InvitedBy).WithMany().HasForeignKey(i => i.InvitedById).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne(i => i.Team).WithMany().HasForeignKey(i => i.TeamId).OnDelete(DeleteBehavior.Restrict);
+                e.HasIndex(i => new { i.InviteeId, i.Status });
+                e.HasIndex(i => new { i.TournamentId, i.Status });
+            });
             modelBuilder.Entity<FacilityAmenity>()
                 .HasKey(fa => new { fa.FacilityId, fa.AmenityId });
 
-            modelBuilder.Entity<Facility>()
-                .HasOne(f => f.Owner)
-                .WithMany()
-                .HasForeignKey(f => f.OwnerId)
-                .OnDelete(DeleteBehavior.Restrict);
+            // ===== Provinces & Wards =====
+            modelBuilder.Entity<Province>(entity =>
+            {
+                entity.ToTable("Provinces");
+                entity.HasKey(e => e.Code);
+                entity.Property(e => e.Code).HasMaxLength(10);
+                entity.Property(e => e.Name).HasMaxLength(100).IsRequired();
+            });
+
+            modelBuilder.Entity<Ward>(entity =>
+            {
+                entity.ToTable("Wards");
+                entity.HasKey(e => e.Code);
+                entity.Property(e => e.Code).HasMaxLength(10);
+                entity.Property(e => e.ProvinceCode).HasMaxLength(10).IsRequired();
+                entity.Property(e => e.Name).HasMaxLength(100).IsRequired();
+
+                entity.HasOne(e => e.Province)
+                      .WithMany(p => p.Wards)
+                      .HasForeignKey(e => e.ProvinceCode)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasIndex(e => e.ProvinceCode);
+            });
+
+            // Facility – quan hệ mới
+
+            modelBuilder.Entity<Facility>(entity =>
+            {
+                // Address properties
+                entity.Property(e => e.ProvinceCode)
+                      .HasMaxLength(10)
+                      .IsRequired();
+
+                entity.Property(e => e.WardCode)
+                      .HasMaxLength(10)
+                      .IsRequired();
+
+                entity.Property(e => e.StreetAddress)
+                      .HasMaxLength(250);
+
+                // Province relationship
+                entity.HasOne(e => e.Province)
+                      .WithMany()
+                      .HasForeignKey(e => e.ProvinceCode)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                // Ward relationship
+                entity.HasOne(e => e.Ward)
+                      .WithMany()
+                      .HasForeignKey(e => e.WardCode)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                // Owner relationship
+                entity.HasOne(e => e.Owner)
+                      .WithMany()
+                      .HasForeignKey(e => e.OwnerId)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                // PostgreSQL PostGIS spatial index
+                entity.HasIndex(e => e.Location)
+                      .HasMethod("gist");
+            });
+
 
             modelBuilder.Entity<FacilityReview>()
                 .HasOne(fr => fr.User)
@@ -164,13 +279,45 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .Property(c => c.Status)
                 .HasConversion<string>();
 
+            modelBuilder.Entity<CheckInLog>()
+                .Property(c => c.CheckOutType)
+                .HasConversion<string>();
+
+            // Job tự check-out chỉ quét các lượt còn mở
+            modelBuilder.Entity<CheckInLog>()
+                .HasIndex(c => c.CheckedOutAt);
+
+            modelBuilder.Entity<CourtSlot>()
+                .HasOne(s => s.Tournament)
+                .WithMany()
+                .HasForeignKey(s => s.TournamentId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<CourtSlot>()
+                .HasIndex(s => new { s.CourtId, s.StartTime })
+                .IsUnique()
+                .HasFilter("\"IsDeleted\" = false");
+
             modelBuilder.Entity<CourtSlot>()
                 .HasOne(c => c.Court)
                 .WithMany()
                 .HasForeignKey(c => c.CourtId)
                 .OnDelete(DeleteBehavior.Restrict);
 
+            modelBuilder.Entity<FacilityPricePeriod>()
+                .HasOne(p => p.Facility)
+                .WithMany()
+                .HasForeignKey(p => p.FacilityId)
+                .OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<FacilityPricePeriod>().HasIndex(p => new { p.FacilityId, p.FromDate });
+
             // Cơ sở / sân con / ca sân chỉ xóa mềm: không bao giờ để DB tự xóa dây chuyền xuống lịch sử đặt sân
+            modelBuilder.Entity<Booking>().HasIndex(b => b.RecurringGroupId);
+
+            modelBuilder.Entity<PromotionRecommendation>().HasOne(r => r.Facility).WithMany().HasForeignKey(r => r.FacilityId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<PromotionRecommendation>().HasOne(r => r.Package).WithMany().HasForeignKey(r => r.PackageId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<PromotionRecommendation>().HasIndex(r => new { r.FacilityId, r.CreatedAt });
+
             modelBuilder.Entity<Booking>()
                 .HasOne(b => b.CourtSlot)
                 .WithMany()
@@ -194,6 +341,67 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasIndex(w => w.UserId)
                 .IsUnique();
 
+            // Mã đơn PayOS (orderCode) để webhook tìm đúng giao dịch nạp tiền
+            modelBuilder.Entity<Transaction>()
+                .HasIndex(t => t.ExternalRef)
+                .IsUnique()
+                .HasFilter("\"ExternalRef\" IS NOT NULL");
+
+            modelBuilder.Entity<FairPlayAdjustment>().HasIndex(a => a.UserId);
+            modelBuilder.Entity<FairPlayRating>().HasIndex(r => r.RevieweeId);
+
+            modelBuilder.Entity<UserSportProfile>()
+                .HasIndex(p => new { p.UserId, p.SportCategoryId })
+                .IsUnique()
+                .HasFilter("\"IsDeleted\" = false");
+
+            modelBuilder.Entity<UserAvailability>()
+                .HasIndex(a => a.UserId);
+
+            modelBuilder.Entity<UserPreference>()
+                .HasIndex(p => p.UserId)
+                .IsUnique();
+
+            modelBuilder.Entity<SportRating>()
+                .HasIndex(r => new { r.OwnerType, r.OwnerId, r.SportCategoryId, r.RatingType })
+                .IsUnique();
+            modelBuilder.Entity<SportRating>()
+                .HasIndex(r => new { r.SportCategoryId, r.RatingType, r.Rating });
+            modelBuilder.Entity<SkillAssessment>()
+                .HasIndex(a => new { a.UserId, a.SportCategoryId, a.CreatedAt });
+            modelBuilder.Entity<SkillAssessment>()
+                .HasIndex(a => a.EvidenceStatus);
+            modelBuilder.Entity<SkillFeedback>()
+                .HasIndex(f => new { f.ReviewerId, f.RevieweeId, f.ContextId })
+                .IsUnique();
+            modelBuilder.Entity<SkillFeedback>()
+                .HasIndex(f => new { f.RevieweeId, f.SportCategoryId, f.AppliedAt });
+            modelBuilder.Entity<SkillQuestion>()
+                .HasIndex(q => new { q.ScoringRule, q.Code });
+            modelBuilder.Entity<ContentEditHistory>()
+                .HasIndex(h => new { h.TargetType, h.TargetId, h.EditedAt });
+            modelBuilder.Entity<SkillQuestionOption>()
+                .HasOne(o => o.Question).WithMany(q => q.Options).HasForeignKey(o => o.QuestionId).OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<UserActivityLog>()
+                .HasIndex(l => new { l.UserId, l.CreatedAt });
+
+            modelBuilder.Entity<OwnerVerification>()
+                .HasIndex(v => new { v.UserId, v.CreatedAt });
+            modelBuilder.Entity<OwnerVerification>()
+                .HasIndex(v => v.Status);
+
+            modelBuilder.Entity<WithdrawalRequest>()
+                .HasIndex(w => new { w.Status, w.CreatedAt });
+
+            modelBuilder.Entity<Voucher>()
+                .HasIndex(v => new { v.UserId, v.Status, v.ExpiredDate });
+            modelBuilder.Entity<Voucher>()
+                .HasOne(v => v.User).WithMany().HasForeignKey(v => v.UserId).OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Promotion>()
+                .HasIndex(p => new { p.TargetType, p.TargetId, p.EndAt });
+
             modelBuilder.Entity<LfgCard>()
                 .Property(c => c.Status)
                 .HasConversion<string>();
@@ -211,6 +419,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .WithMany()
                 .HasForeignKey(c => c.HostId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            // Kèo đội: đội chủ kèo (HostTeamId) và đội thách đấu (ChallengerTeamId)
+            modelBuilder.Entity<LfgCard>()
+                .HasOne(c => c.HostTeam).WithMany().HasForeignKey(c => c.HostTeamId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<LfgCard>()
+                .HasOne(c => c.ChallengerTeam).WithMany().HasForeignKey(c => c.ChallengerTeamId).OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<LfgParticipant>()
                 .HasOne(p => p.LfgCard)
@@ -345,5 +559,19 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 new Role { Id = RoleIds.Admin, Name = "Admin" }
             );
         }
+
+        private static SqlExpression GeoDistance(SqlExpression location, SqlExpression latitude, SqlExpression longitude)
+        {
+            var geometryType = typeof(NetTopologySuite.Geometries.Geometry);
+            var point = new SqlFunctionExpression("ST_MakePoint", new[] { longitude, latitude }, true, new[] { true, true }, geometryType, location.TypeMapping);
+            var withSrid = new SqlFunctionExpression("ST_SetSRID", new SqlExpression[] { point, new SqlFragmentExpression("4326") }, true, new[] { true, false }, geometryType, location.TypeMapping);
+            var geography = new SqlFunctionExpression("geography", new SqlExpression[] { withSrid }, true, new[] { true }, geometryType, location.TypeMapping);
+            return new SqlFunctionExpression("ST_Distance", new SqlExpression[] { location, geography }, true, new[] { true, true }, typeof(double), null);
+        }
+
+        private static SqlExpression GeoCoordinate(string function, SqlExpression point) =>
+            new SqlFunctionExpression(function,
+                new SqlExpression[] { new SqlFunctionExpression("geometry", new[] { point }, true, new[] { true }, typeof(NetTopologySuite.Geometries.Geometry), point.TypeMapping) },
+                true, new[] { true }, typeof(double), null);
     }
 }

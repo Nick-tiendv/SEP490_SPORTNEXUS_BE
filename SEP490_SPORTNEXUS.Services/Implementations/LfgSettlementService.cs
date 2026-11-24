@@ -151,10 +151,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Thông báo là phụ: lỗi gửi thông báo không làm hỏng việc chuyển tiền
             var total = released.Sum(r => r.Amount);
             var targets = released.Where(r => r.Amount > 0)
-                .Select(r => (r.UserId, Body: $"Kèo bạn tham gia đã kết thúc. Khoản {r.Amount:N0}đ tạm giữ đã được chuyển cho chủ kèo."))
+                .Select(r => (r.UserId, Body: $"Kèo bạn tham gia đã kết thúc. Khoản {r.Amount:N0} Điểm tạm giữ đã được tính vào tiền sân và sẽ chuyển cho chủ sân."))
                 .ToList();
             if (total > 0)
-                targets.Add((hostId, $"Bạn đã nhận {total:N0}đ từ {released.Count(r => r.Amount > 0)} người tham gia kèo sau khi kèo kết thúc."));
+                targets.Add((hostId, $"Bạn được hoàn {total:N0} Điểm tiền sân do {released.Count(r => r.Amount > 0)} người tham gia kèo đã góp phần của họ."));
 
             foreach (var (userId, body) in targets)
             {

@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using System.Security.Cryptography;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -17,23 +17,50 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
-    public class AuthService : IAuthService
+    public partial class AuthService : IAuthService
     {
+        private readonly IUserProfileService _userProfileService;
         private readonly ApplicationDbContext _context;
         private readonly IConfiguration _configuration;
         private readonly ILogger<AuthService> _logger;
         private readonly IFileStorageService _fileStorage;
+        private readonly System.Net.Http.IHttpClientFactory _httpClientFactory;
+        private readonly IEmailSender _emailSender;
+        private readonly IFirebasePhoneVerifier _firebasePhone;
 
         private const long MaxAvatarBytes = 5 * 1024 * 1024;
+
+        private const string ForgotPasswordSentMessage = "Nếu thông tin khớp với một tài khoản, mã OTP đặt lại mật khẩu đã được gửi về số điện thoại của tài khoản đó. Mã có hiệu lực trong 5 phút.";
+
+        /// <summary>
+        /// Trả mã OTP trong response (devOtp) để test khi chưa có cổng SMS / email. Chỉ bật khi Auth:ExposeDevOtp = true
+        /// (appsettings.Development.json đã bật). Không bật trên môi trường thật: ai cũng đọc được OTP của người khác.
+        /// </summary>
+        private bool ExposeDevOtp => string.Equals(_configuration["Auth:ExposeDevOtp"], "true", StringComparison.OrdinalIgnoreCase);
+        /// <summary>
+        /// Auth:AllowLegacyOtp (mặc định true): còn nhận luồng OTP cũ (send-otp + otpCode). Luồng này không gửi SMS, chỉ dùng được khi bật
+        /// Auth:ExposeDevOtp để test. Khi app đã dùng Firebase Phone Auth thì đặt false: chỉ nhận firebaseIdToken
+        /// </summary>
+        private bool AllowLegacyOtp => !string.Equals(_configuration["Auth:AllowLegacyOtp"], "false", StringComparison.OrdinalIgnoreCase);
+        /// <summary>Auth:RequirePhoneVerification (mặc định true): đăng ký phải kèm firebaseIdToken hoặc otpCode</summary>
+        private bool RequirePhoneVerification => !string.Equals(_configuration["Auth:RequirePhoneVerification"], "false", StringComparison.OrdinalIgnoreCase);
+        private const string LegacyOtpDisabledMessage = "Hệ thống đã chuyển sang xác thực số điện thoại qua Firebase. Vui lòng cập nhật ứng dụng và xác thực lại (gửi firebaseIdToken).";
+
         private static readonly string[] AllowedAvatarTypes = { "image/jpeg", "image/png", "image/webp" };
 
-        public AuthService(ApplicationDbContext context, IConfiguration configuration, ILogger<AuthService> logger, IFileStorageService fileStorage)
+        public AuthService(ApplicationDbContext context, IConfiguration configuration, ILogger<AuthService> logger, IFileStorageService fileStorage, IUserProfileService userProfileService, System.Net.Http.IHttpClientFactory httpClientFactory, IEmailSender emailSender,
+            IFirebasePhoneVerifier firebasePhone)
         {
+            _firebasePhone = firebasePhone;
+            _emailSender = emailSender;
+            _httpClientFactory = httpClientFactory;
+            _userProfileService = userProfileService;
             _context = context;
             _configuration = configuration;
             _logger = logger;
@@ -42,96 +69,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> RegisterAsync(RegisterRequest request)
         {
-            // 1. Validate Username (Instagram-like: letters, numbers, '.', '_', no spaces, 3-30 chars)
-            if (string.IsNullOrWhiteSpace(request.Username) || !Regex.IsMatch(request.Username, @"^[a-zA-Z0-9._]{3,30}$"))
-            {
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 400,
-                    Message = "Tên đăng nhập không hợp lệ. Phải viết liền không dấu, từ 3-30 ký tự, chỉ chứa chữ cái, số, dấu chấm (.) hoặc gạch dưới (_).",
-                    Data = null
-                };
-            }
-
-            // 2. Validate Phone (Vietnam phone number: 03x, 05x, 07x, 08x, 09x or +84 / 84)
+            // 1-4. Định dạng username, số điện thoại, email, họ tên, mật khẩu
             var cleanPhone = StandardizePhone(request.Phone);
-            if (string.IsNullOrWhiteSpace(cleanPhone) || !Regex.IsMatch(cleanPhone, @"^0(3|5|7|8|9)[0-9]{8}$"))
+            var formatError = AccountRules.ValidateNewAccount(request.Username, cleanPhone, request.Email, request.FullName, request.Password);
+            if (formatError != null)
             {
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 400,
-                    Message = "Số điện thoại không đúng định dạng Việt Nam (ví dụ: 0912345678 hoặc +84912345678).",
-                    Data = null
-                };
+                return new ApiResponse<object?> { StatusCode = 400, Message = formatError, Data = null };
             }
 
-            // 3. Validate Email (must have @ and valid domain extension like .com)
-            if (string.IsNullOrWhiteSpace(request.Email) || !Regex.IsMatch(request.Email.Trim(), @"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"))
+            // 5. Trùng username / số điện thoại / email
+            var duplicateError = await AccountRules.FindDuplicateAsync(_context, request.Username, cleanPhone, request.Email);
+            if (duplicateError != null)
             {
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 400,
-                    Message = "Email không đúng định dạng (phải chứa ký tự '@' và tên miền hợp lệ như .com).",
-                    Data = null
-                };
+                return new ApiResponse<object?> { StatusCode = 400, Message = duplicateError, Data = null };
             }
 
-            // 4. Validate FullName and Password
-            if (string.IsNullOrWhiteSpace(request.FullName))
-            {
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 400,
-                    Message = "Họ và tên không được để trống.",
-                    Data = null
-                };
-            }
-
-            if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6)
-            {
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 400,
-                    Message = "Mật khẩu phải có ít nhất 6 ký tự.",
-                    Data = null
-                };
-            }
-
-            // 5. Check Duplicates (Username, Phone, Email)
-            if (await _context.Accounts.AnyAsync(a => a.Username == request.Username))
-            {
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 400,
-                    Message = "Tên đăng nhập đã tồn tại.",
-                    Data = null
-                };
-            }
-
-            if (await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone))
-            {
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 400,
-                    Message = "Số điện thoại này đã được sử dụng.",
-                    Data = null
-                };
-            }
-
-            if (await _context.Accounts.AnyAsync(a => a.Email.ToLower() == request.Email.Trim().ToLower()))
-            {
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 400,
-                    Message = "Email này đã được sử dụng.",
-                    Data = null
-                };
-            }
-
-            // 6. Check Phone OTP if provided
+            // 6. Xác thực SĐT (bắt buộc, tắt bằng Auth:RequirePhoneVerification = false): Firebase Phone Auth hoặc mã OTP
             bool isPhoneVerified = false;
-            if (!string.IsNullOrWhiteSpace(request.OtpCode))
+            if (RequirePhoneVerification && string.IsNullOrWhiteSpace(request.FirebaseIdToken) && string.IsNullOrWhiteSpace(request.OtpCode))
             {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng xác thực số điện thoại trước khi đăng ký.", Data = null };
+            }
+            if (!string.IsNullOrWhiteSpace(request.FirebaseIdToken))
+            {
+                var phoneError = await VerifyFirebasePhoneAsync(request.FirebaseIdToken, cleanPhone);
+                if (phoneError != null) return new ApiResponse<object?> { StatusCode = 400, Message = phoneError, Data = null };
+                isPhoneVerified = true;
+            }
+            else if (!string.IsNullOrWhiteSpace(request.OtpCode))
+            {
+                if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
                 var otp = await _context.OtpVerifications
                     .Where(o => o.PhoneNumber == cleanPhone && o.Type == "REGISTER" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
                     .OrderByDescending(o => o.CreatedAt)
@@ -149,6 +116,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 otp.IsUsed = true;
                 isPhoneVerified = true;
             }
+
+            // Môn yêu thích + trình độ tự đánh giá (không bắt buộc)
+            var sportsError = await _userProfileService.ValidateSportsAsync(request.Sports);
+            if (sportsError != null)
+                return new ApiResponse<object?> { StatusCode = 400, Message = sportsError, Data = null };
 
             Guid targetRoleId = RoleIds.Player;
             if (!string.IsNullOrWhiteSpace(request.Role))
@@ -181,12 +153,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Phone = cleanPhone,
                 Email = request.Email.Trim().ToLower(),
                 RoleId = assignedRole.Id,
-                WalletBalance = 0,
                 IsActive = true,
                 IsPhoneVerified = isPhoneVerified,
                 CreateAt = DateTimeOffset.UtcNow
             };
             _context.Accounts.Add(newAccount);
+            if (request.Sports != null && request.Sports.Count > 0)
+                await _userProfileService.ReplaceSportsAsync(accountId, request.Sports);
 
             // Tự động tạo Ví cho tài khoản mới
             _context.Wallets.Add(new Wallet
@@ -211,35 +184,31 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> RegisterAdminAsync(RegisterRequest request, ClaimsPrincipal currentUser)
         {
-            // BẢO MẬT: Kiểm tra xem hệ thống đã có Admin nào chưa
-            var hasAdmin = await _context.Accounts.AnyAsync(a => a.RoleId == RoleIds.Admin);
-            if (hasAdmin)
-            {
-                // Nếu hệ thống ĐÃ CÓ Admin, bắt buộc người gọi phải là Admin đã đăng nhập
-                var isCallerAdmin = currentUser?.Identity?.IsAuthenticated == true &&
-                                    (currentUser.IsInRole("Admin") || currentUser.HasClaim(ClaimTypes.Role, "Admin"));
-
-                if (!isCallerAdmin)
-                {
-                    return new ApiResponse<object?>
-                    {
-                        StatusCode = 403,
-                        Message = "Bạn không có quyền tạo tài khoản Quản trị viên (Chỉ Admin mới có thể thực hiện thao tác này).",
-                        Data = null
-                    };
-                }
-            }
-
-            var cleanPhone = StandardizePhone(request.Phone);
-            var exist = await _context.Accounts.FirstOrDefaultAsync(x => x.Username == request.Username || x.Email == request.Email || x.Phone == cleanPhone);
-            if (exist != null)
+            // BẢO MẬT: chỉ Admin đã đăng nhập mới tạo được Admin (controller cũng chặn bằng [Authorize(Roles = "Admin")]).
+            // Admin đầu tiên được tạo bằng dữ liệu seed, không còn mở endpoint khi hệ thống chưa có Admin
+            var isCallerAdmin = currentUser?.Identity?.IsAuthenticated == true &&
+                                (currentUser.IsInRole("Admin") || currentUser.HasClaim(ClaimTypes.Role, "Admin"));
+            if (!isCallerAdmin)
             {
                 return new ApiResponse<object?>
                 {
-                    StatusCode = 400,
-                    Message = "Tên đăng nhập, email hoặc số điện thoại đã tồn tại trong hệ thống.",
+                    StatusCode = 403,
+                    Message = "Bạn không có quyền tạo tài khoản Quản trị viên (Chỉ Admin mới có thể thực hiện thao tác này).",
                     Data = null
                 };
+            }
+
+            // Cùng luật định dạng và kiểm tra trùng như đăng ký thường
+            var cleanPhone = StandardizePhone(request.Phone);
+            var formatError = AccountRules.ValidateNewAccount(request.Username, cleanPhone, request.Email, request.FullName, request.Password);
+            if (formatError != null)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = formatError, Data = null };
+            }
+            var duplicateError = await AccountRules.FindDuplicateAsync(_context, request.Username, cleanPhone, request.Email);
+            if (duplicateError != null)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = duplicateError, Data = null };
             }
 
             var adminRole = await _context.Roles.FirstOrDefaultAsync(r => r.Id == RoleIds.Admin || r.Name == "Admin");
@@ -259,9 +228,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Id = adminId,
                 Username = request.Username,
                 PasswordHash = HashPassword(request.Password),
-                FullName = request.FullName,
+                FullName = request.FullName.Trim(),
                 Phone = cleanPhone,
-                Email = request.Email,
+                Email = AccountRules.NormalizeEmail(request.Email),
                 RoleId = adminRole.Id,
                 IsActive = true,
                 IsPhoneVerified = true,
@@ -295,9 +264,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Hỗ trợ đăng nhập linh hoạt bằng Username, Email hoặc Số điện thoại
             var account = await _context.Accounts
                 .Include(a => a.Role)
-                .FirstOrDefaultAsync(a => a.Username == identifier ||
+                .FirstOrDefaultAsync(a => !a.IsDeleted && (a.Username == identifier ||
                                          a.Email.ToLower() == identifier.ToLower() ||
-                                         a.Phone == cleanPhone);
+                                         a.Phone == cleanPhone));
 
             if (account == null || account.IsDeleted || account.PasswordHash != HashPassword(request.Password))
             {
@@ -320,20 +289,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
-            var (token, expiresInSeconds) = GenerateJwtToken(account);
-
-            // Sinh Refresh Token ngẫu nhiên và lưu vào DB
-            var refreshTokenString = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
-            var refreshToken = new RefreshToken
-            {
-                Id = Guid.NewGuid(),
-                AccountId = account.Id,
-                Token = refreshTokenString,
-                ExpiresAt = DateTimeOffset.UtcNow.AddDays(7),
-                IsRevoked = false,
-                CreatedAt = DateTimeOffset.UtcNow
-            };
-            _context.RefreshTokens.Add(refreshToken);
+            // Mỗi lần đăng nhập là một phiên mới (một máy)
+            var (token, expiresInSeconds, refreshTokenString) = IssueTokens(account, Guid.NewGuid());
             await _context.SaveChangesAsync();
 
             return new ApiResponse<LoginResponse?>
@@ -351,13 +308,40 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Role = account.Role?.Name ?? "Player",
                     Phone = account.Phone,
                     Email = account.Email,
-                    IsPhoneVerified = account.IsPhoneVerified
+                    IsPhoneVerified = account.IsPhoneVerified,
+                    IsEmailVerified = account.IsEmailVerified,
+                    NeedsPhone = string.IsNullOrEmpty(account.Phone),
+                    NeedsOnboarding = account.RoleId == RoleIds.Player && account.OnboardingCompletedAt == null,
+                    HasPassword = account.HasPassword
                 }
+            };
+        }
+
+        /// <summary>Các loại OTP gửi qua SĐT mà hệ thống đang dùng</summary>
+        private static readonly HashSet<string> AllowedPhoneOtpTypes = new() { "REGISTER", "FORGOT_PASSWORD" };
+
+        /// <summary>
+        /// Form đăng ký: SĐT đã được dùng chưa (cùng luật trùng như đăng ký: bỏ qua tài khoản đã xóa, tính cả tài khoản bị khóa).
+        /// Chỉ trả có / không, không trả thông tin tài khoản
+        /// </summary>
+        public async Task<ApiResponse<PhoneCheckResponse?>> CheckPhoneAsync(string? phone)
+        {
+            var cleanPhone = StandardizePhone(phone);
+            if (!AccountRules.IsValidPhone(cleanPhone))
+                return new ApiResponse<PhoneCheckResponse?> { StatusCode = 400, Message = AccountRules.InvalidPhone, Data = null };
+
+            var exists = await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone && !a.IsDeleted);
+            return new ApiResponse<PhoneCheckResponse?>
+            {
+                StatusCode = 200,
+                Message = exists ? "Số điện thoại này đã được sử dụng." : "Số điện thoại có thể dùng để đăng ký.",
+                Data = new PhoneCheckResponse { Exists = exists }
             };
         }
 
         public async Task<ApiResponse<object?>> SendOtpAsync(SendOtpRequest request)
         {
+            if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
             var cleanPhone = StandardizePhone(request.Phone);
             if (string.IsNullOrWhiteSpace(cleanPhone) || !Regex.IsMatch(cleanPhone, @"^0(3|5|7|8|9)[0-9]{8}$"))
             {
@@ -370,10 +354,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             var type = (request.Type ?? "REGISTER").Trim().ToUpperInvariant();
+            if (!AllowedPhoneOtpTypes.Contains(type))
+                return new ApiResponse<object?> { StatusCode = 400, Message = "type chỉ nhận: REGISTER, FORGOT_PASSWORD.", Data = null };
 
             if (type == "REGISTER")
             {
-                if (await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone))
+                if (await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone && !a.IsDeleted))
                 {
                     return new ApiResponse<object?>
                     {
@@ -385,16 +371,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             else if (type == "FORGOT_PASSWORD")
             {
-                var userExists = await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone);
-                if (!userExists)
-                {
-                    return new ApiResponse<object?>
-                    {
-                        StatusCode = 404,
-                        Message = "Không tìm thấy tài khoản nào gắn với số điện thoại này.",
-                        Data = null
-                    };
-                }
+                // Không cho biết số điện thoại có tài khoản hay không (chống dò tài khoản)
+                var userExists = await _context.Accounts.AnyAsync(a => a.Phone == cleanPhone && !a.IsDeleted);
+                if (!userExists) return ForgotPasswordSent(null);
             }
 
             // Chống spam: Giới hạn tối thiểu 60 giây giữa 2 lần gửi OTP
@@ -404,6 +383,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (recentOtp != null)
             {
+                if (type == "FORGOT_PASSWORD") return ForgotPasswordSent(null);
                 return new ApiResponse<object?>
                 {
                     StatusCode = 429,
@@ -437,7 +417,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context.OtpVerifications.Add(otpEntity);
             await _context.SaveChangesAsync();
 
-            _logger.LogInformation("[OTP SERVICE] Sent OTP {OtpCode} to phone {Phone} for {Type}", otpCode, cleanPhone, type);
+            // Chưa có cổng SMS: mã chỉ được ghi log và trả về (devOtp) khi bật Auth:ExposeDevOtp
+            if (ExposeDevOtp) _logger.LogInformation("[OTP SERVICE] OTP {OtpCode} for phone {Phone} ({Type})", otpCode, cleanPhone, type);
+            else _logger.LogInformation("[OTP SERVICE] OTP created for phone {Phone} ({Type})", cleanPhone, type);
+
+            if (type == "FORGOT_PASSWORD") return ForgotPasswordSent(otpCode);
 
             return new ApiResponse<object?>
             {
@@ -448,35 +432,58 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     phone = cleanPhone,
                     type = type,
                     expiresInSeconds = 300,
-                    devOtp = otpCode // Cung cấp devOtp để Tester / Frontend test dễ dàng khi chưa có cổng SMS vật lý
+                    devOtp = ExposeDevOtp ? otpCode : null
                 }
             };
         }
 
+        /// <summary>Cùng một câu trả lời cho mọi yêu cầu quên mật khẩu, dù tài khoản có tồn tại hay không</summary>
+        private ApiResponse<object?> ForgotPasswordSent(string? otpCode) => new()
+        {
+            StatusCode = 200,
+            Message = ForgotPasswordSentMessage,
+            Data = new { expiresInSeconds = 300, devOtp = ExposeDevOtp ? otpCode : null }
+        };
+
         public async Task<ApiResponse<VerifyOtpResponse?>> VerifyOtpAsync(VerifyOtpRequest request)
         {
-            var cleanPhone = StandardizePhone(request.Phone);
             var type = (request.Type ?? "REGISTER").Trim().ToUpperInvariant();
+            if (!AllowedPhoneOtpTypes.Contains(type))
+                return new ApiResponse<VerifyOtpResponse?> { StatusCode = 400, Message = "type chỉ nhận: REGISTER, FORGOT_PASSWORD.", Data = null };
+            // Quên mật khẩu: trường phone nhận số điện thoại hoặc email đã nhập ở bước quên mật khẩu
+            var cleanPhone = type == "FORGOT_PASSWORD"
+                ? (await FindByPhoneOrEmailAsync(request.Phone))?.Phone ?? StandardizePhone(request.Phone)
+                : StandardizePhone(request.Phone);
 
-            var otp = await _context.OtpVerifications
-                .Where(o => o.PhoneNumber == cleanPhone && o.Type == type && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
-                .OrderByDescending(o => o.CreatedAt)
-                .FirstOrDefaultAsync();
-
-            if (otp == null || otp.OtpCode != request.OtpCode.Trim())
+            if (!string.IsNullOrWhiteSpace(request.FirebaseIdToken))
             {
-                return new ApiResponse<VerifyOtpResponse?>
+                var phoneError = await VerifyFirebasePhoneAsync(request.FirebaseIdToken, cleanPhone);
+                if (phoneError != null) return new ApiResponse<VerifyOtpResponse?> { StatusCode = 400, Message = phoneError, Data = null };
+            }
+            else
+            {
+                if (!AllowLegacyOtp) return new ApiResponse<VerifyOtpResponse?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
+                var otp = await _context.OtpVerifications
+                    .Where(o => o.PhoneNumber == cleanPhone && o.Type == type && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
+                    .OrderByDescending(o => o.CreatedAt)
+                    .FirstOrDefaultAsync();
+
+                if (otp == null || string.IsNullOrWhiteSpace(request.OtpCode) || otp.OtpCode != request.OtpCode.Trim())
                 {
-                    StatusCode = 400,
-                    Message = "Mã OTP không chính xác hoặc đã hết hạn.",
-                    Data = null
-                };
+                    return new ApiResponse<VerifyOtpResponse?>
+                    {
+                        StatusCode = 400,
+                        Message = "Mã OTP không chính xác hoặc đã hết hạn.",
+                        Data = null
+                    };
+                }
+
+                // Mã quên mật khẩu chỉ được kiểm tra ở đây, còn dùng tiếp ở bước reset-password
+                if (type != "FORGOT_PASSWORD") otp.IsUsed = true;
             }
 
-            otp.IsUsed = true;
-
             // Nếu tài khoản đã tồn tại, đánh dấu đã xác thực SĐT
-            var existingAccount = await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == cleanPhone);
+            var existingAccount = await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == cleanPhone && !a.IsDeleted);
             if (existingAccount != null)
             {
                 existingAccount.IsPhoneVerified = true;
@@ -504,19 +511,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> ForgotPasswordAsync(ForgotPasswordRequest request)
         {
+            if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
             var identifier = request.Identifier.Trim();
             var cleanPhone = StandardizePhone(identifier);
 
-            var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == cleanPhone || a.Email.ToLower() == identifier.ToLower());
-            if (account == null)
-            {
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 404,
-                    Message = "Không tìm thấy tài khoản nào khớp với số điện thoại hoặc email đã cung cấp.",
-                    Data = null
-                };
-            }
+            var account = await FindByPhoneOrEmailAsync(identifier);
+            // Không cho biết số điện thoại / email có tài khoản hay không (chống dò tài khoản)
+            if (account == null || string.IsNullOrEmpty(account.Phone)) return ForgotPasswordSent(null);
 
             return await SendOtpAsync(new SendOtpRequest
             {
@@ -547,13 +548,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
-            var cleanPhone = StandardizePhone(request.Phone);
-            var otp = await _context.OtpVerifications
-                .Where(o => o.PhoneNumber == cleanPhone && o.Type == "FORGOT_PASSWORD" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
-                .OrderByDescending(o => o.CreatedAt)
-                .FirstOrDefaultAsync();
+            // Trường phone nhận số điện thoại hoặc email đã dùng ở bước quên mật khẩu
+            var target = await FindByPhoneOrEmailAsync(request.Phone);
+            var cleanPhone = target?.Phone ?? StandardizePhone(request.Phone);
+            OtpVerification? otp = null;
+            if (!string.IsNullOrWhiteSpace(request.FirebaseIdToken))
+            {
+                var phoneError = await VerifyFirebasePhoneAsync(request.FirebaseIdToken, cleanPhone);
+                if (phoneError != null) return new ApiResponse<object?> { StatusCode = 400, Message = phoneError, Data = null };
+            }
+            else
+            {
+                if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
+                otp = await _context.OtpVerifications
+                    .Where(o => o.PhoneNumber == cleanPhone && o.Type == "FORGOT_PASSWORD" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
+                    .OrderByDescending(o => o.CreatedAt)
+                    .FirstOrDefaultAsync();
+            }
 
-            if (otp == null || otp.OtpCode != request.OtpCode.Trim())
+            if (string.IsNullOrWhiteSpace(request.FirebaseIdToken) && (otp == null || string.IsNullOrWhiteSpace(request.OtpCode) || otp.OtpCode != request.OtpCode.Trim()))
             {
                 return new ApiResponse<object?>
                 {
@@ -563,21 +576,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
-            var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == cleanPhone);
+            var account = target ?? await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == cleanPhone && !a.IsDeleted);
             if (account == null)
             {
                 return new ApiResponse<object?>
                 {
-                    StatusCode = 404,
-                    Message = "Không tìm thấy tài khoản để đặt lại mật khẩu.",
+                    StatusCode = 400,
+                    Message = "Mã OTP không chính xác hoặc đã hết hạn.",
                     Data = null
                 };
             }
 
-            otp.IsUsed = true;
+            if (otp != null) otp.IsUsed = true;
             account.PasswordHash = HashPassword(request.NewPassword);
+            account.HasPassword = true;
             account.TokenRevokedAt = DateTimeOffset.UtcNow; // Thu hồi toàn bộ token cũ
             account.ModifiedAt = DateTimeOffset.UtcNow;
+
+            await _context.DeviceTokens.Where(t => t.AccountId == account.Id).ExecuteDeleteAsync();
 
             // Thu hồi toàn bộ Refresh Tokens
             var refreshTokens = await _context.RefreshTokens.Where(r => r.AccountId == account.Id && !r.IsRevoked).ToListAsync();
@@ -627,6 +643,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Message = "Không tìm thấy thông tin tài khoản.",
                     Data = null
                 };
+            }
+
+            if (!account.HasPassword)
+            {
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Tài khoản đăng nhập bằng Google/Facebook chưa có mật khẩu. Vui lòng dùng chức năng đặt mật khẩu.", Data = null };
             }
 
             if (account.PasswordHash != HashPassword(request.OldPassword))
@@ -700,19 +721,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Thu hồi token cũ (Token Rotation)
             storedToken.IsRevoked = true;
 
-            // Cấp Access Token mới và Refresh Token mới
-            var (newToken, expiresInSeconds) = GenerateJwtToken(account);
-            var newRefreshTokenString = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
-
-            _context.RefreshTokens.Add(new RefreshToken
-            {
-                Id = Guid.NewGuid(),
-                AccountId = account.Id,
-                Token = newRefreshTokenString,
-                ExpiresAt = DateTimeOffset.UtcNow.AddDays(7),
-                IsRevoked = false,
-                CreatedAt = DateTimeOffset.UtcNow
-            });
+            // Cấp Access Token mới và Refresh Token mới, vẫn thuộc phiên (máy) cũ
+            var (newToken, expiresInSeconds, newRefreshTokenString) = IssueTokens(account, storedToken.SessionId);
 
             await _context.SaveChangesAsync();
 
@@ -731,18 +741,39 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Role = account.Role?.Name ?? "Player",
                     Phone = account.Phone,
                     Email = account.Email,
-                    IsPhoneVerified = account.IsPhoneVerified
+                    IsPhoneVerified = account.IsPhoneVerified,
+                    IsEmailVerified = account.IsEmailVerified,
+                    NeedsPhone = string.IsNullOrEmpty(account.Phone),
+                    NeedsOnboarding = account.RoleId == RoleIds.Player && account.OnboardingCompletedAt == null,
+                    HasPassword = account.HasPassword
                 }
             };
         }
 
-        public async Task<ApiResponse<object?>> LogoutAsync(Guid userId)
+        public async Task<ApiResponse<object?>> LogoutAsync(Guid userId, Guid? sessionId, string? refreshToken, bool allDevices = false)
         {
+            if (!allDevices)
+            {
+                // Chỉ đăng xuất máy hiện tại: phiên lấy từ claim "sid" của access token; token cũ (chưa có sid) thì lấy theo refresh token gửi lên
+                if (sessionId == null && !string.IsNullOrWhiteSpace(refreshToken))
+                    sessionId = await _context.RefreshTokens.Where(r => r.AccountId == userId && r.Token == refreshToken)
+                        .Select(r => (Guid?)r.SessionId).FirstOrDefaultAsync();
+                if (sessionId == null)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Không xác định được phiên đăng nhập. Vui lòng gửi refreshToken hoặc dùng đăng xuất khỏi mọi thiết bị (logout-all).", Data = null };
+
+                foreach (var rt in await _context.RefreshTokens.Where(r => r.AccountId == userId && r.SessionId == sessionId && !r.IsRevoked).ToListAsync())
+                    rt.IsRevoked = true;
+                await _context.SaveChangesAsync();
+                return new ApiResponse<object?> { StatusCode = 200, Message = "Đăng xuất thành công.", Data = null };
+            }
+
             var account = await _context.Accounts.FindAsync(userId);
             if (account != null)
             {
                 account.TokenRevokedAt = DateTimeOffset.UtcNow;
             }
+            // Ngừng gửi push tới mọi thiết bị
+            await _context.DeviceTokens.Where(t => t.AccountId == userId).ExecuteDeleteAsync();
 
             // Thu hồi toàn bộ Refresh Tokens
             var tokens = await _context.RefreshTokens.Where(r => r.AccountId == userId && !r.IsRevoked).ToListAsync();
@@ -756,7 +787,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = "Đăng xuất thành công. Phiên làm việc đã được hủy.",
+                Message = "Đã đăng xuất khỏi tất cả thiết bị.",
                 Data = null
             };
         }
@@ -778,6 +809,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == userId);
+            var stats = await GetPlayStatsAsync(userId);
 
             return new ApiResponse<UserProfileResponse?>
             {
@@ -788,19 +820,60 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Id = account.Id,
                     Username = account.Username,
                     FullName = account.FullName,
+                    Bio = account.Bio,
                     Phone = account.Phone,
                     Email = account.Email,
                     AvatarUrl = account.AvatarUrl,
                     FairPlayScore = account.FairPlayScore,
-                    WalletBalance = wallet?.Balance ?? account.WalletBalance,
+                    WalletBalance = wallet?.Balance ?? 0,
                     RoleId = account.RoleId,
                     RoleName = account.Role?.Name ?? "Player",
                     IsActive = account.IsActive,
                     IsPhoneVerified = account.IsPhoneVerified,
+                    IsEmailVerified = account.IsEmailVerified,
+                    HasPassword = account.HasPassword,
+                    HasGoogle = account.GoogleId != null,
+                    HasFacebook = account.FacebookId != null,
                     CreatedAt = account.CreateAt,
-                    ModifiedAt = account.ModifiedAt
+                    ModifiedAt = account.ModifiedAt,
+                    Sports = await _userProfileService.GetSportsListAsync(userId),
+                    MatchesPlayed = stats.Played,
+                    TournamentMatches = stats.TournamentMatches,
+                    TournamentWins = stats.TournamentWins,
+                    WinRate = stats.TournamentMatches == 0 ? null : Math.Round(stats.TournamentWins * 100.0 / stats.TournamentMatches, 1),
+                    LateCount = stats.Late,
+                    NoShowCount = stats.NoShow,
+                    OnTimeRate = stats.Played + stats.NoShow == 0 ? null : Math.Round(Math.Max(0, stats.Played - stats.Late) * 100.0 / (stats.Played + stats.NoShow), 1),
+                    OwnerVerificationStatus = account.RoleId == RoleIds.Owner ? await _userProfileService.GetVerificationStatusAsync(userId) ?? "NOT_SUBMITTED" : null
                 }
             };
+        }
+
+        /// <summary>
+        /// Thống kê thi đấu cho hồ sơ: số lần check-in, trận giải có kết quả / thắng (cá nhân hoặc đội đang là thành viên),
+        /// số lần muộn / vắng theo lịch sử điểm Fair Play
+        /// </summary>
+        private async Task<(int Played, int TournamentMatches, int TournamentWins, int Late, int NoShow)> GetPlayStatsAsync(Guid userId)
+        {
+            int played = await _context.CheckInLogs.CountAsync(c => !c.IsDeleted && (
+                (c.BookingParticipantId != null && c.BookingParticipant!.UserId == userId)
+                || (c.LfgParticipantId != null && c.LfgParticipant!.UserId == userId)
+                || (c.TournamentParticipantId != null && c.TournamentParticipant!.UserId == userId)));
+
+            var teamIds = _context.TeamMembers.Where(m => m.AccountId == userId && !m.IsDeleted).Select(m => m.TeamId);
+            var mine = await _context.TournamentParticipants.AsNoTracking()
+                .Where(p => !p.IsDeleted && (p.UserId == userId || (p.TeamId != null && teamIds.Contains(p.TeamId.Value))))
+                .Select(p => p.Id).ToListAsync();
+            var finished = _context.BracketMatches.AsNoTracking().Where(m => !m.IsDeleted && m.FinishedAt != null
+                && m.Participant1Id != null && m.Participant2Id != null
+                && (mine.Contains(m.Participant1Id.Value) || mine.Contains(m.Participant2Id.Value)));
+            int matches = mine.Count == 0 ? 0 : await finished.CountAsync();
+            int wins = mine.Count == 0 ? 0 : await finished.CountAsync(m => m.WinnerId != null && mine.Contains(m.WinnerId.Value));
+
+            var adjustments = _context.FairPlayAdjustments.AsNoTracking().Where(a => a.UserId == userId && !a.IsDeleted);
+            int late = await adjustments.CountAsync(a => a.Source == FairPlayRules.SourceLate);
+            int noShow = await adjustments.CountAsync(a => a.Source == FairPlayRules.SourceNoShow);
+            return (played, matches, wins, late, noShow);
         }
 
         public async Task<ApiResponse<UserProfileResponse?>> UpdateProfileAsync(Guid userId, UpdateProfileRequest request)
@@ -819,16 +892,41 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
-            if (!string.IsNullOrWhiteSpace(request.FullName))
+            var before = new { AccountId = userId, account.FullName, account.Username, account.Bio, account.AvatarUrl };
+            if (request.FullName != null && AccountRules.ValidateFullName(request.FullName) is string nameError)
+            {
+                return new ApiResponse<UserProfileResponse?> { StatusCode = 400, Message = nameError, Data = null };
+            }
+            if (AccountRules.ValidateAvatarUrl(request.AvatarUrl) is string avatarError)
+            {
+                return new ApiResponse<UserProfileResponse?> { StatusCode = 400, Message = avatarError, Data = null };
+            }
+            if (request.Bio != null && request.Bio.Trim().Length > 500)
+                return new ApiResponse<UserProfileResponse?> { StatusCode = 400, Message = "Giới thiệu bản thân tối đa 500 ký tự.", Data = null };
+            var newUsername = request.Username?.Trim().TrimStart('@');
+            bool usernameChanged = !string.IsNullOrEmpty(newUsername) && newUsername != account.Username;
+            if (usernameChanged)
+            {
+                if (!AccountRules.IsValidUsername(newUsername))
+                    return new ApiResponse<UserProfileResponse?> { StatusCode = 400, Message = AccountRules.InvalidUsername, Data = null };
+                if (await AccountRules.FindDuplicateAsync(_context, newUsername, null, null, userId) is string duplicate)
+                    return new ApiResponse<UserProfileResponse?> { StatusCode = 409, Message = duplicate, Data = null };
+                account.Username = newUsername!;
+            }
+            if (request.Bio != null) account.Bio = string.IsNullOrWhiteSpace(request.Bio) ? null : request.Bio.Trim();
+
+            if (request.FullName != null)
             {
                 account.FullName = request.FullName.Trim();
             }
 
             if (request.AvatarUrl != null)
             {
-                account.AvatarUrl = request.AvatarUrl.Trim();
+                account.AvatarUrl = string.IsNullOrWhiteSpace(request.AvatarUrl) ? null : request.AvatarUrl.Trim();
             }
 
+            var after = new { AccountId = userId, account.FullName, account.Username, account.Bio, account.AvatarUrl };
+            if (!before.Equals(after)) AuditTrail.Add(_context, userId, AuditTrail.UpdateProfile, "Accounts", before, after);
             account.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
@@ -837,21 +935,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<UserProfileResponse?>
             {
                 StatusCode = 200,
-                Message = "Cập nhật thông tin tài khoản thành công.",
+                Message = usernameChanged
+                    ? $"Cập nhật thông tin tài khoản thành công. Từ nay đăng nhập bằng tên đăng nhập mới: {account.Username}."
+                    : "Cập nhật thông tin tài khoản thành công.",
                 Data = new UserProfileResponse
                 {
                     Id = account.Id,
                     Username = account.Username,
                     FullName = account.FullName,
+                    Bio = account.Bio,
                     Phone = account.Phone,
                     Email = account.Email,
                     AvatarUrl = account.AvatarUrl,
                     FairPlayScore = account.FairPlayScore,
-                    WalletBalance = wallet?.Balance ?? account.WalletBalance,
+                    WalletBalance = wallet?.Balance ?? 0,
                     RoleId = account.RoleId,
                     RoleName = account.Role?.Name ?? "Player",
                     IsActive = account.IsActive,
                     IsPhoneVerified = account.IsPhoneVerified,
+                    IsEmailVerified = account.IsEmailVerified,
+                    HasPassword = account.HasPassword,
+                    HasGoogle = account.GoogleId != null,
+                    HasFacebook = account.FacebookId != null,
                     CreatedAt = account.CreateAt,
                     ModifiedAt = account.ModifiedAt
                 }
@@ -881,6 +986,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<UserProfileResponse?> { StatusCode = 404, Message = "Không tìm thấy thông tin tài khoản.", Data = null };
             }
 
+            var oldAvatar = account.AvatarUrl;
             try
             {
                 // Dùng cố định publicId theo userId để ảnh mới ghi đè ảnh cũ, tránh rác trên Cloudinary
@@ -892,6 +998,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<UserProfileResponse?> { StatusCode = 500, Message = "Tải ảnh lên thất bại, vui lòng thử lại sau.", Data = null };
             }
 
+            AuditTrail.Add(_context, userId, AuditTrail.UpdateAvatar, "Accounts",
+                new { AccountId = userId, AvatarUrl = oldAvatar }, new { AccountId = userId, account.AvatarUrl });
             account.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
@@ -913,7 +1021,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Tài khoản Quản trị viên không thể tự xóa.", Data = null };
             }
 
-            if (string.IsNullOrEmpty(request.Password) || account.PasswordHash != HashPassword(request.Password))
+            if (account.HasPassword && (string.IsNullOrEmpty(request.Password) || account.PasswordHash != HashPassword(request.Password)))
             {
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Mật khẩu xác nhận không chính xác.", Data = null };
             }
@@ -944,10 +1052,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             // Xóa mềm: giữ lại lịch sử booking/giao dịch, vô hiệu hóa đăng nhập và thu hồi mọi phiên
-            account.IsDeleted = true;
-            account.IsActive = false;
-            account.TokenRevokedAt = now;
-            account.ModifiedAt = now;
+            AccountRules.MarkDeleted(account, now);
 
             var tokens = await _context.RefreshTokens.Where(r => r.AccountId == userId && !r.IsRevoked).ToListAsync();
             foreach (var rt in tokens)
@@ -961,9 +1066,31 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<object?> { StatusCode = 200, Message = "Tài khoản của bạn đã được xóa thành công.", Data = null };
         }
 
-        private (string token, int expiresInSeconds) GenerateJwtToken(Account account)
+        /// <summary>Claim chứa id phiên đăng nhập (dùng để đăng xuất riêng từng máy)</summary>
+        public const string SessionClaim = "sid";
+
+        /// <summary>Cấp access token + refresh token mới cho một phiên (chưa SaveChanges)</summary>
+        private (string token, int expiresInSeconds, string refreshToken) IssueTokens(Account account, Guid sessionId)
         {
-            var jwtKey = _configuration["Jwt:Key"] ?? "SportNexus_Super_Secret_Key_SEP490_FPTU_2026_Secure_JWT_Key_!@#$%";
+            var refreshDays = int.TryParse(_configuration["Jwt:RefreshTokenDays"], out var rd) && rd > 0 ? rd : 30;
+            var refreshTokenString = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
+            _context.RefreshTokens.Add(new RefreshToken
+            {
+                Id = Guid.NewGuid(),
+                AccountId = account.Id,
+                Token = refreshTokenString,
+                SessionId = sessionId,
+                ExpiresAt = DateTimeOffset.UtcNow.AddDays(refreshDays),
+                IsRevoked = false,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            var (token, expiresInSeconds) = GenerateJwtToken(account, sessionId);
+            return (token, expiresInSeconds, refreshTokenString);
+        }
+
+        private (string token, int expiresInSeconds) GenerateJwtToken(Account account, Guid sessionId)
+        {
+            var jwtKey = _configuration["Jwt:Key"] ?? throw new InvalidOperationException("Thiếu cấu hình Jwt:Key");
             var jwtIssuer = _configuration["Jwt:Issuer"] ?? "SportNexusAPI";
             var jwtAudience = _configuration["Jwt:Audience"] ?? "SportNexusClients";
             var expireDays = 7;
@@ -977,7 +1104,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var roleName = account.Role?.Name ?? "Player";
             var now = DateTime.UtcNow;
-            var expires = now.AddDays(expireDays);
+            // Jwt:AccessTokenMinutes (khuyên dùng 15-60 phút, client tự gọi refresh-token khi gặp 401); không cấu hình thì dùng Jwt:ExpireDays như cũ
+            var expires = int.TryParse(_configuration["Jwt:AccessTokenMinutes"], out var minutes) && minutes > 0
+                ? now.AddMinutes(minutes)
+                : now.AddDays(expireDays);
             var expiresInSeconds = (int)(expires - now).TotalSeconds;
 
             var claims = new List<Claim>
@@ -989,6 +1119,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 new Claim("fullName", account.FullName ?? ""),
                 new Claim("phone", account.Phone ?? ""),
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+                new Claim(SessionClaim, sessionId.ToString()),
                 new Claim(JwtRegisteredClaimNames.Iat, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64)
             };
 
@@ -1003,6 +1134,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return (new JwtSecurityTokenHandler().WriteToken(token), expiresInSeconds);
         }
 
+        /// <summary>Kiểm tra Firebase ID token và SĐT trong token trùng SĐT cần xác thực; trả về lỗi hoặc null</summary>
+        private async Task<string?> VerifyFirebasePhoneAsync(string idToken, string cleanPhone)
+        {
+            var result = await _firebasePhone.VerifyAsync(idToken);
+            if (!result.Success) return result.Error;
+            return result.Phone == cleanPhone ? null : "Số điện thoại đã xác thực qua Firebase không khớp với số điện thoại đã nhập.";
+        }
+
         private string HashPassword(string password)
         {
             using var sha256 = SHA256.Create();
@@ -1010,19 +1149,97 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return BitConverter.ToString(hashedBytes).Replace("-", "").ToLowerInvariant();
         }
 
-        private static string StandardizePhone(string? phone)
+        private static string StandardizePhone(string? phone) => AccountRules.NormalizePhone(phone);
+
+        private async Task<Account?> FindByPhoneOrEmailAsync(string? identifier)
         {
-            if (string.IsNullOrWhiteSpace(phone)) return string.Empty;
-            var clean = phone.Trim().Replace(" ", "").Replace("-", "").Replace(".", "");
-            if (clean.StartsWith("+84"))
+            if (string.IsNullOrWhiteSpace(identifier)) return null;
+            var cleanPhone = StandardizePhone(identifier);
+            var email = AccountRules.NormalizeEmail(identifier);
+            return await _context.Accounts.FirstOrDefaultAsync(a => !a.IsDeleted && (a.Phone == cleanPhone || a.Email.ToLower() == email));
+        }
+
+        private const string EmailOtpType = "EMAIL_VERIFY";
+
+        public async Task<ApiResponse<object?>> SendEmailOtpAsync(Guid userId)
+        {
+            var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == userId && !a.IsDeleted);
+            if (account == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin tài khoản.", Data = null };
+            if (account.IsEmailVerified) return new ApiResponse<object?> { StatusCode = 400, Message = "Email của tài khoản đã được xác thực.", Data = null };
+            if (!AccountRules.IsValidEmail(account.Email) || account.Email.EndsWith("@social.sportnexus.local"))
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Tài khoản chưa có email hợp lệ để xác thực.", Data = null };
+            if (!_emailSender.IsConfigured && !ExposeDevOtp)
+                return new ApiResponse<object?> { StatusCode = 503, Message = "Chức năng gửi email chưa được cấu hình, vui lòng thử lại sau.", Data = null };
+
+            var now = DateTimeOffset.UtcNow;
+            if (await _context.OtpVerifications.AnyAsync(o => o.Email == account.Email && o.Type == EmailOtpType && o.CreatedAt >= now.AddSeconds(-60)))
+                return new ApiResponse<object?> { StatusCode = 429, Message = "Vui lòng chờ ít nhất 60 giây trước khi yêu cầu mã OTP mới.", Data = null };
+
+            foreach (var old in await _context.OtpVerifications.Where(o => o.Email == account.Email && o.Type == EmailOtpType && !o.IsUsed).ToListAsync())
+                old.IsUsed = true;
+
+            var otpCode = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+            _context.OtpVerifications.Add(new OtpVerification
             {
-                clean = "0" + clean.Substring(3);
-            }
-            else if (clean.StartsWith("84") && clean.Length > 9)
+                Id = Guid.NewGuid(),
+                PhoneNumber = account.Phone ?? string.Empty,
+                Email = account.Email,
+                OtpCode = otpCode,
+                Type = EmailOtpType,
+                ExpiredAt = now.AddMinutes(10),
+                IsUsed = false,
+                CreatedAt = now
+            });
+
+            if (_emailSender.IsConfigured)
             {
-                clean = "0" + clean.Substring(2);
+                try
+                {
+                    await _emailSender.SendAsync(account.Email, "Mã xác thực email Sport Nexus",
+                        $"<p>Xin chào {System.Net.WebUtility.HtmlEncode(account.FullName)},</p><p>Mã xác thực email của bạn là <b style=\"font-size:20px\">{otpCode}</b>.</p><p>Mã có hiệu lực trong 10 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>");
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Send verification email failed for {UserId}", userId);
+                    return new ApiResponse<object?> { StatusCode = 502, Message = "Không gửi được email, vui lòng thử lại sau.", Data = null };
+                }
             }
-            return clean;
+
+            await _context.SaveChangesAsync();
+            return new ApiResponse<object?>
+            {
+                StatusCode = 200,
+                Message = $"Mã xác thực đã được gửi đến {MaskEmail(account.Email)}. Mã có hiệu lực trong 10 phút.",
+                Data = new { email = MaskEmail(account.Email), expiresInSeconds = 600, devOtp = ExposeDevOtp ? otpCode : null }
+            };
+        }
+
+        public async Task<ApiResponse<object?>> VerifyEmailAsync(Guid userId, VerifyEmailRequest request)
+        {
+            if (string.IsNullOrWhiteSpace(request?.OtpCode)) return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng nhập mã OTP.", Data = null };
+            var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == userId && !a.IsDeleted);
+            if (account == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin tài khoản.", Data = null };
+            if (account.IsEmailVerified) return new ApiResponse<object?> { StatusCode = 400, Message = "Email của tài khoản đã được xác thực.", Data = null };
+
+            var otp = await _context.OtpVerifications
+                .Where(o => o.Email == account.Email && o.Type == EmailOtpType && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
+                .OrderByDescending(o => o.CreatedAt)
+                .FirstOrDefaultAsync();
+            if (otp == null || otp.OtpCode != request.OtpCode.Trim())
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Mã OTP không chính xác hoặc đã hết hạn.", Data = null };
+
+            otp.IsUsed = true;
+            account.IsEmailVerified = true;
+            account.ModifiedAt = DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Xác thực email thành công.", Data = new { email = account.Email, isEmailVerified = true } };
+        }
+
+        private static string MaskEmail(string email)
+        {
+            var at = email.IndexOf('@');
+            if (at <= 1) return email;
+            return email[0] + new string('*', Math.Min(at - 1, 6)) + email[at..];
         }
     }
 }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
@@ -170,7 +170,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     public class AdminResolveReportRequest
     {
         /// <summary>
-        /// Phán quyết của Admin: "REFUND" (Chấp thuận hoàn tiền cho đơn đặt sân), "RESOLVE_NO_REFUND" (Chấp thuận báo cáo & xử lý vi phạm nhưng không hoàn tiền), hoặc "REJECT" (Bác bỏ khiếu nại).
+        /// Phán quyết của Admin: "REFUND" (Chấp thuận hoàn tiền cho đơn đặt sân), "RESOLVE_NO_REFUND" (Chấp thuận báo cáo & xử lý vi phạm nhưng không hoàn tiền), "REJECT" (Bác bỏ khiếu nại),
+        /// hoặc "FORCE_MAJEURE" (khiếu nại đơn đặt sân bất khả kháng do thời tiết: chủ sân giữ tiền, người khiếu nại nhận mã giảm 5%, không ai bị trừ Fair Play).
         /// </summary>
         public string Decision { get; set; } = "REFUND";
 
@@ -195,9 +196,30 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public decimal? DeductTargetUserFairPlayPoints { get; set; }
 
         /// <summary>
-        /// Nếu true và TargetType = COMMUNITY_POST, tự động xóa mềm (IsDeleted = true) bài viết cộng đồng vi phạm.
+        /// Nếu true và TargetType = COMMUNITY_POST / POST_COMMENT: ẩn bài viết / bình luận vi phạm (IsHidden = true, lý do = AdminNote)
+        /// và báo tác giả. Admin bỏ ẩn được qua /api/v1/admin/community.
         /// </summary>
         public bool DeleteCommunityPost { get; set; } = false;
+    }
+
+    /// <summary>Biên bản trọng tài cho khiếu nại trận (xác nhận sự việc / thẻ phạt), tối đa 2000 ký tự</summary>
+    public class MatchRefereeNoteRequest
+    {
+        public string? Note { get; set; }
+    }
+
+    /// <summary>Ban tổ chức chốt quyết định khiếu nại trận: ACCEPT (chấp nhận, sửa tỉ số nếu cần) | REJECT (bác, giữ nguyên kết quả)</summary>
+    public class MatchComplaintDecisionRequest
+    {
+        public string? Decision { get; set; }
+        /// <summary>Kết luận của Ban tổ chức (bắt buộc, tối đa 2000 ký tự)</summary>
+        public string? Note { get; set; }
+    }
+
+    /// <summary>Người khiếu nại chuyển khiếu nại trận lên Admin (lý do bắt buộc, tối đa 1000 ký tự)</summary>
+    public class EscalateMatchComplaintRequest
+    {
+        public string? Reason { get; set; }
     }
 }
 

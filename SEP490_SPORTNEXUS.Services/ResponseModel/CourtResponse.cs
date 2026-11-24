@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
@@ -11,5 +13,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Name { get; set; } = null!;
         public string Status { get; set; } = null!;
         public decimal DefaultPrice { get; set; }
+        public string? CourtType { get; set; }
+        public bool? IsIndoor { get; set; }
+        public string? SurfaceType { get; set; }
+        public int? MaxPlayers { get; set; }
+        /// <summary>Thể thức sân: số người mỗi đội</summary>
+        public int? TeamSize { get; set; }
+        /// <summary>Thời lượng ca chủ sân chọn (null = theo môn)</summary>
+        public int? SlotMinutes { get; set; }
+        /// <summary>Thời lượng ca đang áp dụng khi sinh ca (phút)</summary>
+        public int EffectiveSlotMinutes { get; set; }
+        /// <summary>Bảng giá theo khung giờ / thứ đã lưu (rỗng = mọi ca theo DefaultPrice)</summary>
+        public List<SlotPriceRule> PriceRules { get; set; } = new();
     }
 }

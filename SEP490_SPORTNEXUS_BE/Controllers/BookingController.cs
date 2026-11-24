@@ -29,6 +29,25 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Người tạo đơn chia tiền trả nốt phần của những người chưa góp để xác nhận đơn ngay
+        /// (những người chưa góp được bỏ khỏi đơn)
+        /// </summary>
+        [HttpPost("{bookingId:guid}/pay-remaining")]
+        [Authorize]
+        public async Task<IActionResult> PayRemaining(Guid bookingId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.PayRemainingAsync(userId, bookingId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Người được mời trả phần của mình cho đơn chia tiền (tiền tạm giữ trong ví của chính họ tới khi chơi xong).
+        /// Đủ người trả thì đơn được xác nhận; quá hạn 30 phút mà chưa đủ thì đơn tự hủy và hoàn tiền
+        /// </summary>
         [HttpPost("{bookingId}/join")]
         [Authorize]
         public async Task<IActionResult> JoinBooking(Guid bookingId)
@@ -108,6 +127,20 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Xem trước mức hoàn tiền khi hủy (bậc thang 7 ngày / 3 ngày / 48h) và số lượt đã hủy trong 30 ngày
+        /// </summary>
+        [HttpGet("{bookingId:guid}/cancel-preview")]
+        [Authorize]
+        public async Task<IActionResult> GetCancelPreview(Guid bookingId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.GetCancelPreviewAsync(bookingId, userId);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpPost("{bookingId}/cancel")]
         [Authorize]
         public async Task<IActionResult> CancelBooking(Guid bookingId, [FromBody] CancelBookingRequest? request)
@@ -156,6 +189,15 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Danh sách lý do chủ sân hủy đơn (dùng cho CancelReasonId). isJustified = false: lý do không chính đáng, bị trừ Fair Play nặng hơn; isCustom = true: bắt buộc nhập reason</summary>
+        [HttpGet("owner/cancellation-reasons")]
+        [Authorize(Roles = "Owner")]
+        public IActionResult GetOwnerCancellationReasons()
+        {
+            var res = _service.GetOwnerCancellationReasons();
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpPost("owner/{bookingId:guid}/cancel")]
         [Authorize(Roles = "Owner")]
         public async Task<IActionResult> OwnerCancelBooking(Guid bookingId, [FromBody] OwnerCancelBookingRequest? request)
@@ -175,6 +217,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
 
             var res = await _service.OwnerManualCheckInAsync(ownerId, bookingId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Kết thúc ca sớm: check-out mọi người chơi đang check-in của đơn (kể cả vé kèo LFG). Không hoàn tiền</summary>
+        [HttpPost("owner/{bookingId:guid}/end")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> OwnerEndSession(Guid bookingId)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
+
+            var res = await _service.OwnerEndSessionAsync(ownerId, bookingId);
             return StatusCode(res.StatusCode, res);
         }
 

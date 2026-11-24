@@ -1,10 +1,16 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
     public class PostResponse
     {
+        /// <summary>ACTIVE | DELETED (tác giả đã xóa) | HIDDEN (Admin ẩn); bài khác ACTIVE chỉ thấy ở "bài viết của tôi"</summary>
+        public string Status { get; set; } = "ACTIVE";
+        /// <summary>Lý do Admin ẩn (chỉ tác giả thấy)</summary>
+        public string? HiddenReason { get; set; }
+        /// <summary>Đã từng sửa (xem lịch sử: GET /api/v1/community/posts/{id}/edits)</summary>
+        public bool IsEdited { get; set; }
         public Guid Id { get; set; }
         public Guid AuthorId { get; set; }
         public string AuthorName { get; set; } = null!;
@@ -54,8 +60,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int MaxParticipants { get; set; }
     }
 
+    public class ContentEditResponse
+    {
+        /// <summary>Nội dung trước lần sửa này</summary>
+        public string OldContent { get; set; } = null!;
+        public List<string>? OldMediaUrls { get; set; }
+        public DateTimeOffset EditedAt { get; set; }
+    }
+
     public class CommentResponse
     {
+        /// <summary>Đã từng sửa (xem lịch sử: GET /api/v1/community/comments/{id}/edits)</summary>
+        public bool IsEdited { get; set; }
+        /// <summary>Còn sửa được (của tôi và trong 15 phút sau khi đăng)</summary>
+        public bool CanEdit { get; set; }
         public Guid Id { get; set; }
         public Guid PostId { get; set; }
         public Guid? ParentCommentId { get; set; }
@@ -72,6 +90,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 
     public class UploadImageResponse
     {
+        /// <summary>Link file đầu tiên (giữ cho FE upload 1 file)</summary>
         public string Url { get; set; } = null!;
+        /// <summary>Link tất cả file theo đúng thứ tự gửi lên (chỉ có ở API nhận nhiều file)</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public List<string>? Urls { get; set; }
     }
 }

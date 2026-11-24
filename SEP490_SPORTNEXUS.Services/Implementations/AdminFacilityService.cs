@@ -22,13 +22,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly IBookingService _bookingService;
         private readonly INotificationService _notificationService;
         private readonly ILogger<AdminFacilityService> _logger;
+        private readonly IOwnerDashboardService _ownerDashboard;
 
-        public AdminFacilityService(ApplicationDbContext context, IBookingService bookingService, INotificationService notificationService, ILogger<AdminFacilityService> logger)
+        public AdminFacilityService(ApplicationDbContext context, IBookingService bookingService, INotificationService notificationService, ILogger<AdminFacilityService> logger,
+            IOwnerDashboardService ownerDashboard)
         {
             _context = context;
             _bookingService = bookingService;
             _notificationService = notificationService;
             _logger = logger;
+            _ownerDashboard = ownerDashboard;
         }
 
         public async Task<ApiResponse<PagedResponse<AdminFacilityListItemResponse>?>> GetFacilitiesAsync(AdminFacilityFilterRequest filter)
@@ -58,7 +61,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var keyword = filter.Keyword.Trim();
                 var pattern = $"%{keyword}%";
                 query = query.Where(f => EF.Functions.ILike(f.Name, pattern)
-                    || (f.Address != null && EF.Functions.ILike(f.Address, pattern))
+                    || (f.StreetAddress != null && EF.Functions.ILike(f.StreetAddress, pattern))
                     || EF.Functions.ILike(f.Owner.FullName, pattern)
                     || EF.Functions.ILike(f.Owner.Email, pattern)
                     || f.Owner.Phone.Contains(keyword));
@@ -87,7 +90,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     {
                         Id = f.Id,
                         Name = f.Name,
-                        Address = f.Address,
+                        StreetAddress = f.StreetAddress,
+                        ProvinceCode = f.ProvinceCode,
+                        WardCode = f.WardCode,
+                        ProvinceName = f.Province.Name,
+                        WardName = f.Ward.Name,
                         ThumbnailUrl = f.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault(),
                         OwnerId = f.OwnerId,
                         OwnerName = f.Owner.FullName,
@@ -95,6 +102,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Status = f.Status,
                         ApprovalStatus = f.ApprovalStatus,
                         IsLocked = f.IsLocked,
+                        IsSuspended = f.IsSuspended,
                         LockedReason = f.LockedReason,
                         IsDeleted = f.IsDeleted,
                         CreateAt = f.CreateAt,
@@ -121,6 +129,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Admin xem được cả cơ sở đã xóa
             var f = await _context.Facilities.AsNoTracking()
                 .Include(x => x.Owner)
+                .Include(x => x.Province)
+                .Include(x => x.Ward)
                 .Include(x => x.Images.Where(i => !i.IsDeleted))
                 .Include(x => x.FacilityAmenities).ThenInclude(fa => fa.Amenity)
                 .Include(x => x.Courts.Where(c => !c.IsDeleted)).ThenInclude(c => c.Category)
@@ -140,23 +150,37 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Id = f.Id,
                 OwnerId = f.OwnerId,
                 Name = f.Name,
-                Address = f.Address,
+                StreetAddress = f.StreetAddress,
+                ProvinceCode = f.ProvinceCode,
+                WardCode = f.WardCode,
+                ProvinceName = f.Province?.Name,          // nếu Include Province
+                WardName = f.Ward?.Name,                  // nếu Include Ward
                 Latitude = f.Location?.Y,
                 Longitude = f.Location?.X,
+                Description = f.Description,
+                Rules = f.Rules,
+                AutoGenerateSlots = f.AutoGenerateSlots,
+                Phone = f.Phone,
+                OpenTime = f.OpenTime,
+                CloseTime = f.CloseTime,
                 Status = f.Status,
                 ApprovalStatus = f.ApprovalStatus,
                 RejectReason = f.RejectReason,
                 IsLocked = f.IsLocked,
+                IsSuspended = f.IsSuspended,
                 LockedReason = f.LockedReason,
                 CreateAt = f.CreateAt,
                 ModifiedAt = f.ModifiedAt,
                 IsDeleted = f.IsDeleted,
                 Images = f.Images.OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).ToList(),
+                ImageItems = f.Images.OrderByDescending(i => i.IsThumbnail).Select(i => new FacilityImageResponse { Id = i.Id, Url = i.ImageUrl, IsThumbnail = i.IsThumbnail }).ToList(),
                 Amenities = f.FacilityAmenities.Select(fa => new AmenityResponse { Id = fa.AmenityId, Name = fa.Amenity.Name, IconCode = fa.Amenity.IconCode }).ToList(),
                 Courts = f.Courts.OrderBy(c => c.Name).Select(c => new CourtResponse
                 {
                     Id = c.Id, FacilityId = c.FacilityId, CategoryId = c.CategoryId, CategoryName = c.Category?.Name ?? "",
-                    Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice
+                    Name = c.Name, Status = c.Status, DefaultPrice = c.DefaultPrice,
+                    CourtType = c.CourtType, IsIndoor = c.IsIndoor, SurfaceType = c.SurfaceType, MaxPlayers = c.MaxPlayers, TeamSize = c.TeamSize,
+                    SlotMinutes = c.SlotMinutes, EffectiveSlotMinutes = c.SlotMinutes ?? (c.Category.DefaultSlotMinutes > 0 ? c.Category.DefaultSlotMinutes : 120)
                 }).ToList(),
                 OwnerName = f.Owner.FullName,
                 OwnerEmail = f.Owner.Email,
@@ -185,6 +209,33 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<AdminFacilityDetailResponse?> { StatusCode = 200, Message = "Success", Data = res };
         }
 
+        /// <summary>
+        /// Thống kê từng sân con của cơ sở trong kỳ: dùng lại đúng cách tính của dashboard chủ sân (đơn tính theo ngày chơi, giờ Việt Nam;
+        /// doanh thu = đơn đã thanh toán / check-in + phí hủy giữ lại) để số liệu Admin và chủ sân khớp nhau
+        /// </summary>
+        public async Task<ApiResponse<AdminCourtStatisticsResponse?>> GetCourtStatisticsAsync(Guid facilityId, DateTime? from, DateTime? to)
+        {
+            var facility = await _context.Facilities.AsNoTracking().Where(f => f.Id == facilityId)
+                .Select(f => new { f.OwnerId, f.Name, f.IsDeleted }).FirstOrDefaultAsync();
+            if (facility == null) return new() { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao" };
+            if (facility.IsDeleted) return new() { StatusCode = 400, Message = "Cơ sở đã bị xóa, không có thống kê sân con" };
+
+            var res = await _ownerDashboard.GetDashboardAsync(facility.OwnerId, new OwnerDashboardRequest { FacilityId = facilityId, From = from, To = to });
+            if (res.StatusCode != 200 || res.Data == null) return new() { StatusCode = res.StatusCode, Message = res.Message };
+            var d = res.Data;
+            return new()
+            {
+                StatusCode = 200,
+                Message = d.RevenueByCourt.Count == 0 ? "Cơ sở chưa có sân con" : "Success",
+                Data = new AdminCourtStatisticsResponse
+                {
+                    FacilityId = facilityId, FacilityName = facility.Name, From = d.From, To = d.To,
+                    TotalBookings = d.TotalBookings, CancelledBookings = d.CancelledBookings, TotalRevenue = d.TotalRevenue, OccupancyRate = d.OccupancyRate,
+                    Courts = d.RevenueByCourt
+                }
+            };
+        }
+
         public async Task<ApiResponse<AdminFacilityStatisticsResponse>> GetStatisticsAsync()
         {
             var all = _context.Facilities.AsNoTracking();
@@ -192,14 +243,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var vnNow = DateTimeOffset.UtcNow.ToOffset(VietnamTime.Offset);
             var monthStart = VietnamTime.StartOfDayUtc(new DateTime(vnNow.Year, vnNow.Month, 1));
 
-            var addresses = await alive.Select(f => f.Address).ToListAsync();
-            var byArea = addresses
-                .Select(a => string.IsNullOrWhiteSpace(a) ? "Không rõ" : a.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "Không rõ")
-                .GroupBy(a => a, StringComparer.OrdinalIgnoreCase)
-                .Select(g => new FacilityAreaStatItem { Area = g.First(), Count = g.Count() })
+            var byArea = await alive
+                .GroupBy(f => f.Province.Name)
+                .Select(g => new FacilityAreaStatItem { Area = g.Key, Count = g.Count() })
                 .OrderByDescending(x => x.Count).ThenBy(x => x.Area)
                 .Take(10)
-                .ToList();
+                .ToListAsync();
 
             var topRevenue = await _context.Bookings.AsNoTracking()
                 .Where(b => !b.IsDeleted && (b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN) && !b.CourtSlot.Court.Facility.IsDeleted)
@@ -338,7 +387,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 $"Cơ sở \"{facility.Name}\" đã bị Quản trị viên khóa. Lý do: {reason}. Cơ sở tạm ẩn khỏi tìm kiếm và không nhận đặt mới."
                 + (cancelled > 0 ? $" {cancelled} đơn đặt sắp tới đã được hủy và hoàn tiền cho khách." : ""), facility.Id);
 
+            // Giải chưa kết thúc tại cơ sở: tạm hoãn (khóa) theo cơ sở, mở khóa cơ sở thì mở lại
+            int postponed = await SetFacilityTournamentsLockAsync(facility, true, reason);
+
             var message = "Đã khóa cơ sở";
+            if (postponed > 0) message += $", tạm hoãn {postponed} giải đấu tại cơ sở";
             if (request.CancelUpcomingBookings) message += $", hủy và hoàn tiền {cancelled} đơn sắp tới" + (failed > 0 ? $" ({failed} đơn hủy lỗi, vui lòng xử lý thủ công)" : "");
             else if (upcomingIds.Count > 0) message += $". Còn {upcomingIds.Count} đơn sắp tới vẫn giữ nguyên";
 
@@ -346,7 +399,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 StatusCode = 200,
                 Message = message,
-                Data = new { facility.Id, facility.IsLocked, facility.LockedReason, UpcomingBookings = upcomingIds.Count, CancelledBookings = cancelled, FailedCancellations = failed }
+                Data = new { facility.Id, facility.IsLocked, facility.LockedReason, UpcomingBookings = upcomingIds.Count, CancelledBookings = cancelled, FailedCancellations = failed, PostponedTournaments = postponed }
             };
         }
 
@@ -365,7 +418,54 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             await NotifyOwnerAsync(facility.OwnerId, "Cơ sở đã được mở khóa",
                 $"Cơ sở \"{facility.Name}\" đã được Quản trị viên mở khóa và có thể nhận đặt sân trở lại.", facility.Id);
-            return new ApiResponse<object?> { StatusCode = 200, Message = "Đã mở khóa cơ sở", Data = new { facility.Id, facility.IsLocked } };
+            int resumed = await SetFacilityTournamentsLockAsync(facility, false, null);
+            return new ApiResponse<object?>
+            {
+                StatusCode = 200,
+                Message = resumed > 0 ? $"Đã mở khóa cơ sở, mở lại {resumed} giải đấu đã tạm hoãn" : "Đã mở khóa cơ sở",
+                Data = new { facility.Id, facility.IsLocked, ResumedTournaments = resumed }
+            };
+        }
+
+        /// <summary>Lý do khóa giải khi cơ sở bị khóa; mở khóa cơ sở chỉ mở lại các giải bị khóa theo lý do này</summary>
+        public const string FacilityLockPrefix = "Tạm hoãn do cơ sở bị khóa";
+
+        /// <summary>
+        /// Khóa cơ sở: khóa (tạm hoãn) các giải tổng chưa kết thúc tại cơ sở, chưa bị khóa. Mở khóa cơ sở: mở lại các giải bị khóa theo cơ sở.
+        /// Báo ban tổ chức và người đã đăng ký. Trả về số giải đã đổi
+        /// </summary>
+        private async Task<int> SetFacilityTournamentsLockAsync(Facility facility, bool locked, string? reason)
+        {
+            var tours = locked
+                ? await _context.Tournaments.Where(t => t.FacilityId == facility.Id && !t.IsDeleted && t.ParentTournamentId == null && !t.IsLocked
+                    && (t.Status == TournamentStatus.OPEN || t.Status == TournamentStatus.IN_PROGRESS)).ToListAsync()
+                : await _context.Tournaments.Where(t => t.FacilityId == facility.Id && !t.IsDeleted && t.ParentTournamentId == null && t.IsLocked
+                    && t.LockReason != null && t.LockReason.StartsWith(FacilityLockPrefix)).ToListAsync();
+            if (tours.Count == 0) return 0;
+            foreach (var t in tours)
+            {
+                t.IsLocked = locked;
+                t.LockReason = locked ? $"{FacilityLockPrefix}: {reason}" : null;
+            }
+            await _context.SaveChangesAsync();
+
+            foreach (var t in tours)
+            {
+                var userIds = await _context.TournamentParticipants.AsNoTracking()
+                    .Where(p => !p.IsDeleted && p.UserId != null && (p.TournamentId == t.Id || p.Tournament.ParentTournamentId == t.Id))
+                    .Select(p => p.UserId!.Value).Distinct().ToListAsync();
+                if (!userIds.Contains(t.OrganizerId)) userIds.Add(t.OrganizerId);
+                string title = locked ? "Giải đấu tạm hoãn" : "Giải đấu tiếp tục";
+                string body = locked
+                    ? $"Giải \"{t.Name}\" tạm hoãn vì cơ sở \"{facility.Name}\" bị Quản trị viên khóa (lý do: {reason}). Giải tạm ẩn và ngừng nhận đăng ký cho tới khi cơ sở mở lại."
+                    : $"Cơ sở \"{facility.Name}\" đã mở lại, giải \"{t.Name}\" tiếp tục và hiển thị trở lại.";
+                foreach (var userId in userIds)
+                {
+                    try { await _notificationService.SendAndLogNotificationAsync(userId, title, body, NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, t.Id); }
+                    catch (Exception ex) { _logger.LogWarning(ex, "Notify {UserId} about tournament {TournamentId} failed", userId, t.Id); }
+                }
+            }
+            return tours.Count;
         }
 
         private async Task NotifyOwnerAsync(Guid ownerId, string title, string body, Guid facilityId)

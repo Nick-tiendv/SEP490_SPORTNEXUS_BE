@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel.DataAnnotations;
 using SEP490_SPORTNEXUS_BE.Repositories.Abstraction;
 
@@ -11,5 +11,19 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData
         public string Name { get; set; } = null!;
 
         public string? RulesDescription { get; set; }
+
+        /// <summary>
+        /// Luật tính điểm trận đấu: BADMINTON | PICKLEBALL | TABLE_TENNIS | TENNIS | VOLLEYBALL | FOOTBALL | BASKETBALL
+        /// | GENERIC_SETS (thắng theo số hiệp) | GENERIC_TOTAL (thắng theo tổng điểm). null = tự nhận theo tên môn
+        /// </summary>
+        [MaxLength(30)]
+        public string? ScoringRule { get; set; }
+
+        /// <summary>Thời lượng một ca mặc định khi chủ sân sinh ca (phút), mặc định 120 (1 ca = 2 tiếng)</summary>
+        public int DefaultSlotMinutes { get; set; } = 120;
+
+        /// <summary>Số người tối thiểu / tối đa của một đội khi đăng ký giải đấu đội (null = không giới hạn)</summary>
+        public int? MinTeamSize { get; set; }
+        public int? MaxTeamSize { get; set; }
     }
 }

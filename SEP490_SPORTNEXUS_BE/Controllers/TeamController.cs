@@ -57,7 +57,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpGet("{id:guid}")]
         public async Task<IActionResult> GetTeamDetail(Guid id)
         {
-            var res = await _service.GetTeamDetailAsync(id);
+            Guid? viewerId = Guid.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var vid) ? vid : null;
+            var res = await _service.GetTeamDetailAsync(id, viewerId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 
@@ -67,7 +68,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpGet("{id:guid}/members")]
         public async Task<IActionResult> GetTeamMembers(Guid id)
         {
-            var res = await _service.GetTeamMembersAsync(id);
+            Guid? viewerId = Guid.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var vid) ? vid : null;
+            var res = await _service.GetTeamMembersAsync(id, viewerId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 

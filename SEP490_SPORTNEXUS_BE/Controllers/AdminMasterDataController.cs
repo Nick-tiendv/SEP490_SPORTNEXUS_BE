@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -20,6 +20,17 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         public AdminMasterDataController(IAdminMasterDataService service)
         {
             _service = service;
+        }
+
+        /// <summary>
+        /// Chạy 1 lần sau khi đổi thời lượng ca (1 ca = 120 phút): gộp các ca trống sắp tới ngắn hơn thời lượng của môn thành ca đúng
+        /// thời lượng (giá = tổng giá các ca gộp). Ca đã có người đặt / đang khóa / giữ cho giải giữ nguyên. Chạy lại không đổi gì thêm.
+        /// </summary>
+        [HttpPost("court-slots/merge-to-sport-length")]
+        public async Task<IActionResult> MergeCourtSlots()
+        {
+            var res = await _service.MergeCourtSlotsToSportLengthAsync();
+            return StatusCode(res.StatusCode, res);
         }
 
         /// <summary>Danh sách môn thể thao kèm số sân con / giải đấu đang dùng (includeDeleted = true để xem cả môn đã xóa)</summary>

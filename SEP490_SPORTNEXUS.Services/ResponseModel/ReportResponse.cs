@@ -57,6 +57,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid? ResolvedByAdminId { get; set; }
         public string? ResolvedByAdminName { get; set; }
         public DateTimeOffset? ResolvedAt { get; set; }
+
+        // Khiếu nại trận giải đấu
+        public string? RefereeNote { get; set; }
+        public DateTimeOffset? RefereeSubmittedAt { get; set; }
+        public Guid? RefereeUserId { get; set; }
+        public string? OrganizerDecisionNote { get; set; }
+        public DateTimeOffset? OrganizerDecidedAt { get; set; }
+        public bool IsEscalatedToAdmin { get; set; }
+        public string? EscalatedReason { get; set; }
+        public DateTimeOffset? EscalatedAt { get; set; }
+        public DateTimeOffset? EscalationClosedAt { get; set; }
     }
 
     public class OwnerReportListResponse

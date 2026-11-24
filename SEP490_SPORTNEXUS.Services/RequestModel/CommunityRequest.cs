@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 
@@ -47,6 +47,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? SortBy { get; set; }
         public int Page { get; set; } = 1;
         public int PageSize { get; set; } = 10;
+        /// <summary>Chỉ áp dụng cho bài viết của chính mình: gồm cả bài đã xóa / bị Admin ẩn (xem Status)</summary>
+        public bool IncludeRemoved { get; set; }
     }
 
     public class CreateCommentRequest

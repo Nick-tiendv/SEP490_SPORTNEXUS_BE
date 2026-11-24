@@ -27,5 +27,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
         [Required]
         [MaxLength(20)]
         public CourtSlotStatus Status { get; set; } = CourtSlotStatus.Available;
+
+        /// <summary>
+        /// Giải đấu đang giữ khung giờ này (Status = Reserved). Null nếu ca chỉ được giữ cho 1 trận đấu cụ thể
+        /// </summary>
+        public Guid? TournamentId { get; set; }
+        [ForeignKey(nameof(TournamentId))]
+        public SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.Tournament? Tournament { get; set; }
     }
 }

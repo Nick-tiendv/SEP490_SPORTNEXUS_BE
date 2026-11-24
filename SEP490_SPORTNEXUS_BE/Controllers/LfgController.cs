@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -32,13 +32,23 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpGet]
         public async Task<IActionResult> Search([FromQuery] LfgSearchRequest request)
         {
-            var res = await _service.SearchAsync(request);
+            var res = await _service.SearchAsync(request, GetCurrentUserId());
             return StatusCode(res.StatusCode, res);
         }
 
         /// <summary>
         /// Kèo tôi tạo. status: OPEN | FILLED | CANCELLED (bỏ trống = tất cả)
         /// </summary>
+        /// <summary>Kèo đang mở phù hợp nhất với tôi (theo khảo sát: môn, trình độ, lịch rảnh, khu vực, nội dung hay chơi; và hành vi), kèm lý do</summary>
+        [HttpGet("recommended")]
+        [Authorize]
+        public async Task<IActionResult> Recommended([FromQuery] int limit = 20)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.GetRecommendedAsync(userId, limit);
+            return StatusCode(res.StatusCode, res);
+        }
+
         [HttpGet("my-cards")]
         [Authorize]
         public async Task<IActionResult> GetMyCards([FromQuery] string? status)
@@ -55,12 +65,13 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// </summary>
         [HttpGet("joined")]
         [Authorize]
-        public async Task<IActionResult> GetJoined([FromQuery] string? status)
+        public async Task<IActionResult> GetJoined([FromQuery] string? status, [FromQuery] string? sort)
         {
             var userId = GetCurrentUserId();
             if (!userId.HasValue) return Unauthorized();
 
-            var res = await _service.GetJoinedCardsAsync(userId.Value, status);
+            // sort: play_time (mặc định) | joined | created
+            var res = await _service.GetJoinedCardsAsync(userId.Value, status, sort);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -107,8 +118,9 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Chủ kèo hủy kèo: hoàn 100% tiền cho người tham gia, hủy đặt sân theo chính sách đặt sân
-        /// (hủy trước 24h hoàn tiền sân cho chủ kèo), gửi thông báo
+        /// Chủ kèo hủy kèo (trước giờ chơi): hủy luôn đơn sân, hoàn 100% cho người tham gia và hoàn tiền sân cho chủ kèo.
+        /// Kèo chưa chốt (trước 48 giờ so với giờ chơi): hoàn 100% tiền sân, chủ kèo bị trừ 10 điểm Fair Play.
+        /// Kèo đã chốt (dưới 48 giờ): chủ kèo mất 50% tiền sân, chia đều bồi thường cho người đã vào kèo, và bị trừ 20 điểm Fair Play
         /// </summary>
         [HttpPost("{cardId:guid}/cancel")]
         [Authorize]
@@ -118,6 +130,21 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (!userId.HasValue) return Unauthorized();
 
             var res = await _service.CancelAsync(userId.Value, cardId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Chủ kèo chốt kèo sớm khi còn thiếu người (chỉ trước mốc chốt 48 giờ): tự gánh phần tiền các suất trống,
+        /// giữ nguyên người đã vào, không nhận thêm người. Kèo không bị hệ thống hủy (và phạt 50% tiền sân) ở mốc chốt
+        /// </summary>
+        [HttpPost("{cardId:guid}/confirm-absorb")]
+        [Authorize]
+        public async Task<IActionResult> ConfirmAbsorb(Guid cardId)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+
+            var res = await _service.ConfirmAbsorbAsync(userId.Value, cardId);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -166,31 +193,78 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         // ============================== NGƯỜI CHƠI ==============================
 
         /// <summary>
-        /// Nhận 1 suất trong kèo. Kèo không cần duyệt: trừ tiền ngay và có vé QR.
-        /// Kèo cần duyệt: gửi yêu cầu, chỉ trừ tiền khi chủ kèo duyệt
+        /// Nhận suất trong kèo (body không bắt buộc). Có thể kéo theo bạn bè (friendIds): friendPayMode SELF = mỗi bạn tự xác nhận
+        /// và trả trong 24 giờ; PAYER = bạn trả hộ cả nhóm. Kèo đối kháng chọn phe A / B (side).
+        /// Kèo không cần duyệt: trừ tiền ngay và có vé QR. Kèo cần duyệt: gửi yêu cầu cho cả nhóm, chỉ trừ tiền khi chủ kèo duyệt
         /// </summary>
         [HttpPost("{cardId:guid}/claim")]
         [Authorize]
-        public async Task<IActionResult> ClaimSlot(Guid cardId)
+        public async Task<IActionResult> ClaimSlot(Guid cardId, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] ClaimLfgRequest? request)
         {
             var userId = GetCurrentUserId();
             if (!userId.HasValue) return Unauthorized();
 
-            var res = await _service.ClaimSlotAsync(userId.Value, cardId);
+            var res = await _service.ClaimSlotAsync(userId.Value, cardId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Người được mời đi cùng xác nhận vào kèo: tạm giữ phần tiền của mình và nhận vé QR</summary>
+        [HttpPost("{cardId:guid}/invitation/accept")]
+        [Authorize]
+        public async Task<IActionResult> AcceptInvitation(Guid cardId)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var res = await _service.AcceptInvitationAsync(userId.Value, cardId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Người được mời đi cùng từ chối: suất giữ chỗ được mở lại cho người khác</summary>
+        [HttpPost("{cardId:guid}/invitation/decline")]
+        [Authorize]
+        public async Task<IActionResult> DeclineInvitation(Guid cardId)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var res = await _service.DeclineInvitationAsync(userId.Value, cardId);
             return StatusCode(res.StatusCode, res);
         }
 
         /// <summary>
-        /// Rời kèo (hoàn 100% tiền) hoặc rút yêu cầu đang chờ duyệt. Không được rời trong vòng 2 tiếng trước giờ chơi
+        /// Người đã mời bạn bè (chủ kèo hoặc người nhận nhiều suất) bỏ bớt một người trong nhóm của mình:
+        /// đang chờ xác nhận thì hủy lời mời; đã vào thì hoàn tiền (cho người trả hộ hoặc cho chính người đó)
+        /// </summary>
+        [HttpDelete("{cardId:guid}/group/{friendId:guid}")]
+        [Authorize]
+        public async Task<IActionResult> RemoveGroupMember(Guid cardId, Guid friendId)
+        {
+            var userId = GetCurrentUserId();
+            if (!userId.HasValue) return Unauthorized();
+            var res = await _service.RemoveGroupMemberAsync(userId.Value, cardId, friendId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Hủy suất (bắt buộc lý do: chọn từ GET /cancel-reasons hoặc tự nhập), hoặc rút yêu cầu đang chờ duyệt / từ chối lời mời.
+        /// Kèo chưa chốt (trước 48 giờ): hoàn 100%, suất được mở lại. Kèo đã chốt (từ 48 giờ trở xuống): không hoàn tiền,
+        /// tiền đang giữ chuyển thẳng vào số dư của chủ kèo để đền bù, bị trừ 10 điểm Fair Play
         /// </summary>
         [HttpPost("{cardId:guid}/leave")]
         [Authorize]
-        public async Task<IActionResult> Leave(Guid cardId)
+        public async Task<IActionResult> Leave(Guid cardId, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] LeaveLfgRequest? request)
         {
             var userId = GetCurrentUserId();
             if (!userId.HasValue) return Unauthorized();
 
-            var res = await _service.LeaveAsync(userId.Value, cardId);
+            var res = await _service.LeaveAsync(userId.Value, cardId, request?.Reason);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Lý do hủy có sẵn (hủy suất, xin hủy kèo)</summary>
+        [HttpGet("cancel-reasons")]
+        public IActionResult GetCancelReasons()
+        {
+            var res = _service.GetCancelReasons();
             return StatusCode(res.StatusCode, res);
         }
 

@@ -21,6 +21,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
             return await _context.Facilities
                 .Where(f => !f.IsDeleted && f.Status == FacilityStatuses.Active && f.ApprovalStatus == FacilityApprovalStatuses.Approved && !f.IsLocked)
                 .Where(f => f.Location != null && EF.Functions.IsWithinDistance(f.Location, location, radiusInKm * 1000, true))
+                .Include(f => f.Province)
+                .Include(f => f.Ward)
                 .Include(f => f.Images.Where(i => !i.IsDeleted))
                 .Include(f => f.FacilityAmenities).ThenInclude(fa => fa.Amenity)
                 .Include(f => f.Courts.Where(c => !c.IsDeleted)).ThenInclude(c => c.Category)
@@ -32,6 +34,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
         {
             // Chỉ lấy cơ sở chưa xóa; ảnh / sân con đã xóa mềm không trả về
             return await _context.Facilities
+                .Include(f => f.Province)
+                .Include(f => f.Ward)
                 .Include(f => f.Images.Where(i => !i.IsDeleted))
                 .Include(f => f.FacilityAmenities)
                     .ThenInclude(fa => fa.Amenity)
@@ -45,6 +49,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
         {
             var query = _context.Facilities
                 .Where(f => !f.IsDeleted && f.Status == FacilityStatuses.Active && f.ApprovalStatus == FacilityApprovalStatuses.Approved && !f.IsLocked)
+                .Include(f => f.Province)
+                .Include(f => f.Ward)
                 .Include(f => f.Images.Where(i => !i.IsDeleted))
                 .Include(f => f.FacilityAmenities).ThenInclude(fa => fa.Amenity)
                 .Include(f => f.Courts.Where(c => !c.IsDeleted)).ThenInclude(c => c.Category)

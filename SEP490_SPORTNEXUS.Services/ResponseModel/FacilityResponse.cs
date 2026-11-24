@@ -8,9 +8,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid Id { get; set; }
         public Guid OwnerId { get; set; }
         public string Name { get; set; } = null!;
-        public string? Address { get; set; }
+        public string? StreetAddress { get; set; }
+        public string? ProvinceCode { get; set; }
+        public string? WardCode { get; set; }
+        public string? ProvinceName { get; set; }
+        public string? WardName { get; set; }
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
+        public string? Description { get; set; }
+        /// <summary>Nội quy riêng của cơ sở</summary>
+        public string? Rules { get; set; }
+        public bool AutoGenerateSlots { get; set; }
+        /// <summary>Cơ sở có ưu đãi gói định kỳ (RecurringDiscountPercent > 0)</summary>
+        public bool IsBulkDiscountEnabled { get; set; }
+        /// <summary>% giảm mỗi buổi cho gói định kỳ (0 = không giảm, ẩn nhãn ưu đãi)</summary>
+        public int RecurringDiscountPercent { get; set; }
+        public string? Phone { get; set; }
+        /// <summary>Giờ mở / đóng cửa (giờ Việt Nam)</summary>
+        public TimeSpan? OpenTime { get; set; }
+        public TimeSpan? CloseTime { get; set; }
         public string Status { get; set; } = null!;
         /// <summary>PENDING | APPROVED | REJECTED (Admin duyệt)</summary>
         public string ApprovalStatus { get; set; } = null!;
@@ -18,12 +34,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Admin đã khóa cơ sở</summary>
         public bool IsLocked { get; set; }
         public string? LockedReason { get; set; }
+        /// <summary>Tự động tạm ngưng do khiếu nại quá 48 giờ chưa phản hồi: chặn đặt sân mới và rút tiền</summary>
+        public bool IsSuspended { get; set; }
         public DateTimeOffset CreateAt { get; set; }
         public List<string> Images { get; set; } = new List<string>();
+        /// <summary>Ảnh kèm Id (dùng để xóa / đặt ảnh đại diện); ảnh đại diện đứng đầu</summary>
+        public List<FacilityImageResponse> ImageItems { get; set; } = new List<FacilityImageResponse>();
         public List<AmenityResponse> Amenities { get; set; } = new List<AmenityResponse>();
         public List<CourtResponse> Courts { get; set; } = new List<CourtResponse>();
         public double AverageRating { get; set; }
         public int ReviewCount { get; set; }
+    }
+
+    public class FacilityImageResponse
+    {
+        public Guid Id { get; set; }
+        public string Url { get; set; } = null!;
+        public bool IsThumbnail { get; set; }
     }
 
     public class FacilityBookingResponse
@@ -65,22 +92,51 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<T> Items { get; set; } = new();
     }
 
+    /// <summary>Tỉnh / thành có cơ sở đang hoạt động, kèm danh sách phường/xã</summary>
+    public class FacilityLocationResponse
+    {
+        public string ProvinceCode { get; set; } = null!;
+        public string ProvinceName { get; set; } = null!;
+        public int FacilityCount { get; set; }
+        public List<WardLocationDto> Wards { get; set; } = new();
+    }
+
+    public class WardLocationDto
+    {
+        public string WardCode { get; set; } = null!;
+        public string WardName { get; set; } = null!;
+    }
+
     public class FacilitySearchItemResponse
     {
         public Guid Id { get; set; }
         public string Name { get; set; } = null!;
-        public string? Address { get; set; }
+
+        public string? StreetAddress { get; set; }
+        public string? ProvinceCode { get; set; }
+        public string? WardCode { get; set; }
+        public string? ProvinceName { get; set; }
+        public string? WardName { get; set; }
+
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
         public string Status { get; set; } = null!;
         public string? ThumbnailUrl { get; set; }
-        /// <summary>Khoảng cách tới vị trí người dùng (km), chỉ có khi truyền lat/lng</summary>
+        public bool IsPromoted { get; set; }
+        /// <summary>Cơ sở có ưu đãi gói định kỳ (RecurringDiscountPercent > 0)</summary>
+        public bool IsBulkDiscountEnabled { get; set; }
+        /// <summary>% giảm gói định kỳ, hiển thị nhãn "-X%" (0 = ẩn nhãn)</summary>
+        public int RecurringDiscountPercent { get; set; }
+        public TimeSpan? OpenTime { get; set; }
+        public TimeSpan? CloseTime { get; set; }
         public double? DistanceKm { get; set; }
         public decimal? MinPrice { get; set; }
         public decimal? MaxPrice { get; set; }
         public double AverageRating { get; set; }
         public int ReviewCount { get; set; }
         public int CourtCount { get; set; }
+        public int? AvailableSlotCount { get; set; }
+        public List<CourtResponse> Courts { get; set; } = new();
         public List<SportCategoryResponse> Sports { get; set; } = new();
         public List<AmenityResponse> Amenities { get; set; } = new();
     }

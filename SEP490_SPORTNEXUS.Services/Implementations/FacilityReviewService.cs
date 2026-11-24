@@ -38,7 +38,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             RepliedAt = r.RepliedAt,
             FacilityId = r.FacilityId,
             FacilityName = r.Facility.Name,
-            FacilityAddress = r.Facility.Address,
+            FacilityAddress = r.Facility.StreetAddress,
             FacilityThumbnailUrl = r.Facility.Images.Where(i => !i.IsDeleted).OrderByDescending(i => i.IsThumbnail).Select(i => i.ImageUrl).FirstOrDefault(),
             IsHidden = r.IsHidden,
             HiddenReason = r.HiddenReason

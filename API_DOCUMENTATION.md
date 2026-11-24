@@ -7,18 +7,26 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 ## 1. Authentication & Quản lý Tài khoản (Auth & Accounts)
 
 ### A. Xác thực người dùng (`/api/auth`)
-- `POST /api/auth/register`: Đăng ký tài khoản (Hỗ trợ xác thực SĐT qua OTP, mặc định Role: Player hoặc CourtOwner, tự động khởi tạo Ví).
-- `POST /api/auth/register-admin`: Tạo tài khoản Quản trị viên (Chỉ Admin mới có quyền gọi, chặn truy cập trái phép).
+- `POST /api/auth/register`: Đăng ký tài khoản (**Bắt buộc** xác thực SĐT: gửi `firebaseIdToken` hoặc `otpCode`, thiếu trả 400; tắt bằng `Auth:RequirePhoneVerification = false`; mặc định Role: Player hoặc CourtOwner, tự động khởi tạo Ví).
+- `POST /api/auth/register-admin`: Tạo tài khoản Quản trị viên (Chỉ Admin mới có quyền gọi; kiểm tra định dạng và trùng lặp giống hệt `register`).
 - `POST /api/auth/login`: Đăng nhập hệ thống (Hỗ trợ Username / Số điện thoại / Email + Mật khẩu, chặn tài khoản bị khóa `isActive == false`, cấp Access Token + Refresh Token).
-- `POST /api/auth/send-otp`: Gửi mã OTP xác thực SĐT (Hỗ trợ loại `REGISTER` và `FORGOT_PASSWORD`, tự động chặn spam gửi liên tục < 60s, OTP hiệu lực 5 phút).
-- `POST /api/auth/verify-otp`: Xác thực mã OTP (Kiểm tra tính hợp lệ, trả về `verificationToken` và đánh dấu số điện thoại đã xác thực).
-- `POST /api/auth/forgot-password`: Yêu cầu gửi OTP quên mật khẩu về SĐT hoặc Email.
-- `POST /api/auth/reset-password`: Đặt lại mật khẩu mới bằng mã OTP (Tự động thu hồi và đăng xuất tất cả các phiên đăng nhập cũ).
+- `POST /api/auth/send-otp`: Gửi mã OTP xác thực SĐT (Hỗ trợ loại `REGISTER` và `FORGOT_PASSWORD`, tự động chặn spam gửi liên tục < 60s, OTP hiệu lực 5 phút). Chưa có cổng SMS: mã chỉ trả trong `data.devOtp` khi server bật `Auth:ExposeDevOtp` (Development đã bật), còn lại `devOtp = null`.
+- `POST /api/auth/verify-otp`: Xác thực mã OTP (Kiểm tra tính hợp lệ, trả về `verificationToken` và đánh dấu số điện thoại đã xác thực). Với `FORGOT_PASSWORD`: `phone` nhận số điện thoại hoặc email, mã không bị tiêu (còn dùng cho `reset-password`).
+- `POST /api/auth/forgot-password`: Yêu cầu gửi OTP quên mật khẩu (nhập SĐT hoặc Email, mã gửi về SĐT của tài khoản). **Luôn trả 200 cùng một câu** dù tài khoản có tồn tại hay không, để không ai dò được SĐT / email đã đăng ký.
+- `POST /api/auth/reset-password`: Đặt lại mật khẩu mới bằng mã OTP (trường `phone` nhận SĐT hoặc Email đã nhập ở bước quên mật khẩu; tự động thu hồi và đăng xuất tất cả các phiên đăng nhập cũ).
 - `POST /api/auth/refresh-token`: Làm mới mã truy cập JWT bằng Refresh Token (Cơ chế Rotating Refresh Token).
 - `POST /api/auth/change-password`: Đổi mật khẩu cho người dùng hiện tại (`[Authorize]`, yêu cầu mật khẩu cũ).
 - `POST /api/auth/logout`: Đăng xuất (`[Authorize]`, thu hồi Refresh Token và vô hiệu hóa JWT trên máy chủ thông qua sự kiện `OnTokenValidated`).
 - `GET /api/auth/me`: Lấy thông tin hồ sơ của tài khoản đang đăng nhập (`[Authorize]`).
-- `PUT /api/auth/me`: Cập nhật thông tin hồ sơ của tài khoản đang đăng nhập (`[Authorize]`, cho phép cập nhật FullName, AvatarUrl).
+- `PUT /api/auth/me`: Cập nhật thông tin hồ sơ của tài khoản đang đăng nhập (`[Authorize]`, cho phép cập nhật FullName tối đa 100 ký tự, AvatarUrl phải là link http/https).
+- `POST /api/auth/me/email/send-otp`: (`[Authorize]`) Gửi mã OTP 6 số (hiệu lực 10 phút) về email của tài khoản để xác thực email. Cần cấu hình SMTP (`Email__SmtpHost`, `Email__SmtpPort`, `Email__SmtpUser`, `Email__SmtpPassword`, `Email__FromAddress`), chưa cấu hình trả 503.
+- `POST /api/auth/me/email/verify`: (`[Authorize]`) Body `{ "otpCode": "123456" }`, xác thực email. `login` và `GET /api/auth/me` trả thêm `isEmailVerified`.
+- Đăng nhập Google / Facebook chỉ tự liên kết vào tài khoản có cùng email khi email đó **đã xác thực**; chưa xác thực trả 409, người dùng phải đăng nhập mật khẩu và xác thực email trước.
+
+**🛡️ Giới hạn số lần gọi (theo IP):**
+- `login`, `register`, `verify-otp`, `reset-password`, `refresh-token`, đăng nhập Google / Facebook: tối đa **10 lần / 1 phút**.
+- `send-otp`, `forgot-password`, `me/email/send-otp`: tối đa **5 lần / 10 phút**; `me/email/verify`: 10 lần / phút.
+- Vượt giới hạn trả **HTTP 429**: `{ "statusCode": 429, "message": "Bạn thao tác quá nhiều lần, vui lòng thử lại sau ít phút." }`. FE nên hiện thông báo này và chờ rồi thử lại.
 
 ### B. Quản trị & Tra cứu Tài khoản (`/api/accounts`)
 - `GET /api/accounts/lookup?phone={phone}`: **Người dùng / Khách** tra cứu bạn bè bằng SĐT để mời vào đội, chia tiền đặt sân (SĐT trả về đã được che `phoneMasked`: `******1234` để bảo vệ quyền riêng tư, an toàn cho người dùng thông thường).
@@ -80,12 +88,12 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
   - `POST /api/v1/teams`: Tạo đội thi đấu mới (người trong `memberAccountIds` / `memberPhones` nhận lời mời, không bị thêm thẳng).
   - `GET /api/v1/teams?keyword=`: Tìm kiếm đội theo tên đội / tên đội trưởng (phân trang).
   - `GET /api/v1/teams/my-teams`: Lấy danh sách các đội của tôi (làm đội trưởng hoặc thành viên).
-  - `GET /api/v1/teams/{id}`: Xem chi tiết đội và danh sách thành viên.
+  - `GET /api/v1/teams/{id}`: Xem chi tiết đội và danh sách thành viên. `phone` của thành viên chỉ hiện với người trong đội (đội trưởng / thành viên) và Admin; người khác hoặc chưa đăng nhập nhận `null`.
   - `PUT /api/v1/teams/{id}`: (Đội trưởng) Sửa tên, mô tả, logo.
   - `DELETE /api/v1/teams/{id}`: (Đội trưởng) Giải tán đội — bị chặn nếu đội đang tham gia giải chưa kết thúc.
   - `POST /api/v1/teams/{id}/logo`: (Đội trưởng) Upload logo (multipart, field `file`).
   - `PUT /api/v1/teams/{id}/captain`: (Đội trưởng) Chuyển quyền đội trưởng cho thành viên khác.
-  - `GET /api/v1/teams/{id}/members`: Lấy danh sách thành viên trong đội.
+  - `GET /api/v1/teams/{id}/members`: Lấy danh sách thành viên trong đội. `phone` của thành viên chỉ hiện với người trong đội (đội trưởng / thành viên) và Admin; người khác hoặc chưa đăng nhập nhận `null`.
   - `DELETE /api/v1/teams/{id}/members/{accountId}`: (Đội trưởng) Xóa thành viên khỏi đội.
   - `POST /api/v1/teams/{id}/leave`: Thành viên rời đội.
   - `GET /api/v1/teams/{id}/tournaments`: Lịch sử giải đấu của đội.
@@ -105,14 +113,14 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
   - `GET /api/v1/tournaments`: Xem danh sách giải đấu công khai (lọc `facilityId`, `categoryId`, `status`).
   - `GET /api/v1/facilities/{facilityId}/tournaments`: Xem các giải đấu tại cụm sân cụ thể.
   - `GET /api/v1/tournaments/{id}`: Xem chi tiết giải, luật môn, bảng con, giải thưởng, chỗ trống còn lại.
-  - `GET /api/v1/tournaments/{id}/participants`: Xem danh sách VĐV đã đăng ký, thanh toán, trạng thái điểm danh.
-  - `POST /api/v1/tournaments/{id}/join`: Đăng ký tham gia (đấu đơn hoặc đấu đội kèm `teamId`), trừ tiền ví `FrozenBalance`, tự động đồng bộ vé cho từng thành viên.
+  - `GET /api/v1/tournaments/{id}/participants`: Xem danh sách VĐV đã đăng ký, thanh toán, trạng thái điểm danh. `phone` chỉ trả về cho chủ sân của giải / Admin / chính VĐV đó và đồng đội; `qrCode` chỉ trả về cho chủ sân của giải / Admin / chính VĐV đó (người khác nhận `null`).
+  - `POST /api/v1/tournaments/{id}/join`: Đăng ký tham gia (đấu đơn hoặc đấu đội kèm `teamId`), trừ tiền ví `FrozenBalance`, tự động đồng bộ vé cho từng thành viên. Nhiều người đăng ký cùng lúc được xếp hàng, không bao giờ vượt `maxParticipants` hay đăng ký trùng.
   - `GET /api/v1/tournaments/{id}/qr-ticket`: Lấy mã QR vé tham dự của VĐV.
   - `POST /api/v1/tournaments/{id}/cancel`: Hủy đăng ký rút lui và hoàn lệ phí về ví (khi giải còn `OPEN`).
   - `GET /api/v1/tournaments/my-registrations`: Lịch sử các giải tôi / đội tôi đã đăng ký.
   - `GET /api/v1/tournaments/{id}/bracket`: Xem sơ đồ nhánh đấu trực tiếp Knockout.
 - **MatchController**:
-  - `GET /api/v1/matches/{matchId}`: Xem chi tiết trận đấu (đối thủ, tỉ số, sân đấu).
+  - `GET /api/v1/matches/{matchId}`: Xem chi tiết trận đấu (đối thủ, tỉ số, sân đấu). `participant1Phone` / `participant2Phone` chỉ trả về cho chủ sân của giải / Admin / 2 người thi đấu.
   - `PUT /api/v1/matches/{matchId}/score`: (Owner) Nhập điểm trận đấu, thẩm định luật môn thể thao (Cầu lông max 30 theo BWF, bóng rổ, bóng đá,...), tự động tiến đội thắng lên vòng sau và tự động giải ngân giải thưởng khi xong trận Chung kết.
   - `PUT /api/v1/matches/{matchId}/assign-court`: (Owner) Phân sân thi đấu (`courtSlotId`) cho trận đấu.
 
@@ -120,14 +128,19 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 
 ## 6. Check-In bằng QR Code & Fair Play
 - **CheckInController**:
-  - `POST /api/v1/checkin/scan`: Quét mã QR tại sân.
+  - `POST /api/v1/checkin/scan?facilityId={facilityId}&qrCode={qrCode}`: (`Owner`) Quét mã QR tại sân.
 - **Fair Play (Nằm chung CheckIn / Social)**: Đánh giá thái độ người chơi.
 
 **🔄 Luồng hoạt động Check-In:**
-1. Khi đơn đặt sân thành công, hệ thống sinh ra một QR Code (Polymorphic QR).
-2. Tới sân, Chủ sân dùng app quét QR.
-3. Hệ thống ghi nhận `IsCheckedIn = true`. 
-4. **Lưu ý:** User chỉ được phép đánh giá (Review/Fair Play) những người có cùng trạng thái `IsCheckedIn = true` trong trận đó để chống spam.
+1. Khi đơn đặt sân / kèo LFG / đăng ký giải thành công, hệ thống sinh ra một QR Code (Polymorphic QR). Người chơi lấy vé qua API `qr-ticket`.
+2. Tới sân, Chủ sân chọn cơ sở của mình rồi dùng app quét QR.
+3. Hệ thống kiểm tra:
+   - Người quét phải là **chủ của cơ sở** `facilityId`, nếu không trả **403** `"Bạn không phải chủ của cơ sở này nên không thể check-in tại đây."`.
+   - Vé phải thuộc đúng cơ sở đó (vé đặt sân / kèo của sân khác, vé giải của cơ sở khác trả **400**).
+   - Vé đặt sân và vé kèo LFG chỉ check-in được **từ 1 tiếng trước giờ chơi cho tới khi hết ca**. Quét sớm trả **400** `"Chưa tới giờ check-in. Chỉ được check-in từ HH:mm dd/MM/yyyy (trước giờ chơi 60 phút)."`; quét sau khi hết ca trả **400** `"Ca chơi đã kết thúc, không thể check-in."`.
+   - Vé đã quét rồi trả **400** (không check-in 2 lần).
+4. Hợp lệ thì ghi nhận `IsCheckedIn = true` và ghi `CheckInLog`. Với kèo LFG, check-in là lúc tiền tạm giữ của người tham gia được chuyển cho chủ kèo.
+5. **Lưu ý:** User chỉ được phép đánh giá (Review/Fair Play) những người có cùng trạng thái `IsCheckedIn = true` trong trận đó để chống spam.
 
 ---
 
@@ -140,7 +153,19 @@ Tài liệu này mô tả danh sách các API chính và luồng hoạt động 
 ## 8. Development Tools (Môi trường Dev)
 - **SeederController**:
   - `POST /api/v1/seeder/run`: Tạo dữ liệu ảo 29 bảng.
-  - Mã bảo mật: Cần truyền `?secret=SEP490_ADMIN_SECRET_KEY`
+  - Chỉ tài khoản **Admin** gọi được (gửi token Admin), và chỉ chạy khi server ở môi trường **Development** (Production trả 404). Không còn dùng `?secret=`. API này được ẩn khỏi Swagger.
+
+### Cấu hình bí mật (Secrets)
+`appsettings.json` **không chứa** chuỗi kết nối DB và JWT key. Server đọc từ:
+- **Máy dev:** file `SEP490_SPORTNEXUS_BE/appsettings.Local.json` (đã gitignore, xin file này từ nhóm qua kênh riêng):
+  ```json
+  {
+    "ConnectionStrings": { "DefaultConnection": "Host=...;Port=5432;Database=...;Username=...;Password=...;SSL Mode=Require" },
+    "Jwt": { "Key": "chuỗi ngẫu nhiên tối thiểu 32 ký tự" }
+  }
+  ```
+- **Render / server:** biến môi trường `ConnectionStrings__DefaultConnection`, `Jwt__Key` và PayOS: `PayOS__ClientId`, `PayOS__ApiKey`, `PayOS__ChecksumKey`, `PayOS__ReturnUrl`, `PayOS__CancelUrl` (trang FE sau khi thanh toán / hủy), `PayOS__MobileReturnUrl`, `PayOS__MobileCancelUrl` (deep link app, vd `sportnexus://wallet/deposit-success` / `sportnexus://wallet/deposit-cancel`; thiếu thì dùng link web). Webhook PayOS trỏ về `/api/v1/payments/payos/webhook`. Hệ thống chỉ nạp tiền thật, không có nạp giả lập.
+- Thiếu một trong hai giá trị trên thì server dừng ngay khi khởi động kèm thông báo thiếu cấu hình nào.
 
 ---
 *Tài liệu này được tạo tự động để hỗ trợ team Frontend và Giám khảo hiểu luồng đi của dữ liệu trong đồ án SEP490.*
@@ -169,7 +194,7 @@ Dưới đây là danh sách toàn bộ các API đã được code trong Backen
 ### 🔐 AuthController
 - **POST** `/api/auth/register` : Đăng ký User
 - **POST** `/api/auth/register-admin` : Đăng ký Admin
-- **POST** `/api/auth/login` : Đăng nhập (Trả về JWT)
+- **POST** `/api/auth/login` : Đăng nhập (Trả về JWT). Giới hạn 10 lần / phút / IP, vượt trả 429
 
 ### 💳 PaymentController & NotificationController (Xử lý giao dịch & Thông báo)
 - **POST** `/api/v1/payments/webhook` : Nhận Webhook từ cổng thanh toán
@@ -187,11 +212,12 @@ Dưới đây là danh sách toàn bộ các API đã được code trong Backen
 
 ### 💰 WalletController (Ví tiền)
 - **GET** `/api/v1/wallet` : Xem số dư ví của tôi (`balance`, `frozenBalance`, `availableBalance`)
-- **POST** `/api/v1/wallet/deposit` : Nạp tiền vào ví (giả lập, từ 10.000đ đến 50.000.000đ). Body: `{ "amount": 200000 }`. Có thể tắt bằng cấu hình `Wallet:AllowMockDeposit`
+- **POST** `/api/v1/wallet/deposit` : Nạp tiền thật vào ví qua PayOS (từ 10.000đ đến 50.000.000đ, số nguyên). Body: `{ "amount": 200000, "platform": "web" }` (`platform` không bắt buộc: `web` mặc định | `mobile` → PayOS quay về deep link app; giá trị khác trả 400). Trả 201 kèm `orderCode`, `checkoutUrl`, `qrCode`; tiền vào ví khi PayOS gọi webhook, FE hỏi lại `GET /api/v1/wallet/deposits/{orderCode}`. Chưa cấu hình PayOS trả 503 `"Chức năng nạp tiền tạm thời chưa sẵn sàng"`
+  - **Ghi chú FE / mobile:** Web không cần đổi gì (không gửi `platform` vẫn như cũ). App mobile gửi `"platform": "mobile"` và đăng ký deep link `sportnexus://wallet/deposit-success`, `sportnexus://wallet/deposit-cancel`. Mở lại app chưa có nghĩa là đã nạp xong: luôn gọi `GET /api/v1/wallet/deposits/{orderCode}` để lấy trạng thái.
 - **GET** `/api/v1/wallet/transactions?page=1&pageSize=20` : Lịch sử giao dịch ví (DEPOSIT / PAYOUT / REFUND...)
 
 ### 📸 CheckInController
-- **POST** `/api/v1/checkin/scan` : Quét mã QR tại sân
+- **POST** `/api/v1/checkin/scan` : (Owner) Quét mã QR tại sân. Chỉ chủ của cơ sở, vé phải thuộc cơ sở đó, vé đặt sân / kèo chỉ quét từ 1 tiếng trước giờ chơi tới khi hết ca
 - **POST** `/api/v1/checkin/fair-play` : Đánh giá người chơi sau trận
 - **POST** `/api/v1/checkin/facility` : Đánh giá chất lượng sân
 
@@ -219,7 +245,7 @@ Dưới đây là danh sách toàn bộ các API đã được code trong Backen
 - **GET** `/api/v1/master-data/amenities` : Danh sách tiện ích (Wifi, Trà đá...)
 
 ### 🛠️ SeederController
-- **POST** `/api/v1/seeder/run` : Sinh dữ liệu ảo (Yêu cầu Secret Key)
+- **POST** `/api/v1/seeder/run` : Sinh dữ liệu ảo (Chỉ Admin, chỉ môi trường Development)
 
 ### 🤝 SocialController (Mạng xã hội & LFG)
 - **POST** `/api/v1/lfgs` : Tạo thẻ Tìm nhóm (LFG)

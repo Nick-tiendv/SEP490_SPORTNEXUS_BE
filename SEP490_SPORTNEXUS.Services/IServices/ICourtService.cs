@@ -9,6 +9,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     public interface ICourtService
     {
         Task<ApiResponse<IEnumerable<CourtResponse>>> GetCourtsByFacilityAsync(Guid facilityId);
+        Task<ApiResponse<CourtDetailResponse?>> GetCourtDetailAsync(Guid facilityId, Guid courtId);
         Task<ApiResponse<CourtResponse?>> CreateCourtAsync(Guid facilityId, Guid ownerId, CreateCourtRequest request);
         Task<ApiResponse<CourtResponse?>> UpdateCourtAsync(Guid facilityId, Guid courtId, Guid ownerId, UpdateCourtRequest request, bool isAdmin = false);
         Task<ApiResponse<object?>> DeleteCourtAsync(Guid facilityId, Guid courtId, Guid ownerId, bool isAdmin = false);

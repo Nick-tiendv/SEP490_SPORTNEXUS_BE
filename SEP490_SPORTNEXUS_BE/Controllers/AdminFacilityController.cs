@@ -47,6 +47,29 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Cơ sở đang hoạt động có doanh thu (chủ sân thực nhận) và tỷ lệ lấp đầy thấp nhất trong 'days' ngày gần nhất (1 - 90, mặc định 30),
+        /// tối đa 'limit' cơ sở (1 - 50, mặc định 10). Kèm thông tin chủ sân, số đơn, cờ đang chạy gói đẩy tin, lần gợi ý gần nhất
+        /// </summary>
+        [HttpGet("low-revenue")]
+        public async Task<IActionResult> GetLowRevenue([FromServices] IAdminDashboardService dashboard, [FromQuery] int days = 30, [FromQuery] int limit = 10)
+        {
+            var res = await dashboard.GetLowRevenueFacilitiesAsync(days, limit);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Gợi ý chủ sân mua gói đẩy tin (loại FACILITY) cho cơ sở: gửi thông báo có deep-link
+        /// (ReferenceType = PROMOTION_RECOMMENDATION; FE gọi GET /api/v1/promotions/recommendations/{referenceId} để mở màn mua gói)
+        /// </summary>
+        [HttpPost("{facilityId:guid}/recommend-promotion")]
+        public async Task<IActionResult> RecommendPromotion(Guid facilityId, [FromBody] RecommendPromotionRequest request, [FromServices] IPromotionService promotions)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var adminId)) return Unauthorized();
+            var res = await promotions.RecommendAsync(adminId, facilityId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
         /// Chi tiết cơ sở (kể cả đã xóa): chủ sân, sân con, tiện ích, ảnh, thông tin duyệt / khóa,
         /// thống kê đơn đặt, doanh thu, khiếu nại, giải đấu
         /// </summary>
@@ -96,6 +119,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         {
             if (!TryGetAdminId(out var adminId)) return Unauthorized();
             var res = await _service.UnlockAsync(adminId, facilityId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Thống kê từng sân con của cơ sở trong kỳ (from / to: yyyy-MM-dd giờ Việt Nam, mặc định 30 ngày gần nhất, tối đa 366 ngày):
+        /// mỗi sân con có môn, số đơn (không hủy / đã hủy / sắp tới), doanh thu (đơn đã thanh toán / check-in + phí hủy giữ lại),
+        /// số ca mở bán / đã đặt, tỷ lệ lấp đầy. Cùng cách tính với dashboard chủ sân
+        /// </summary>
+        [HttpGet("{facilityId:guid}/courts/statistics")]
+        public async Task<IActionResult> GetCourtStatistics(Guid facilityId, [FromQuery] DateTime? from, [FromQuery] DateTime? to)
+        {
+            var res = await _service.GetCourtStatisticsAsync(facilityId, from, to);
             return StatusCode(res.StatusCode, res);
         }
 

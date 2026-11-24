@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
@@ -23,6 +23,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         private const int MaxMediaPerPost = 10;
         private const int HotWindowDays = 7;
+        /// <summary>Bình luận chỉ sửa được trong 15 phút sau khi đăng</summary>
+        public static readonly TimeSpan CommentEditWindow = TimeSpan.FromMinutes(15);
         private const long MaxImageBytes = 5 * 1024 * 1024;
         private static readonly string[] AllowedImageTypes = { "image/jpeg", "image/png", "image/webp" };
 
@@ -43,11 +45,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Bài đang hiển thị: chưa xóa, không bị ẩn</summary>
         private IQueryable<CommunityPost> VisiblePosts => _context.CommunityPosts.Where(p => !p.IsDeleted && !p.IsHidden);
 
-        private static Expression<Func<CommunityPost, PostResponse>> ToPostResponse(Guid? currentUserId)
+        private Expression<Func<CommunityPost, PostResponse>> ToPostResponse(Guid? currentUserId)
         {
             var now = DateTimeOffset.UtcNow;
             return p => new PostResponse
             {
+                Status = p.IsDeleted ? "DELETED" : p.IsHidden ? "HIDDEN" : "ACTIVE",
+                HiddenReason = currentUserId != null && p.AuthorId == currentUserId ? p.HiddenReason : null,
+                IsEdited = _context.ContentEditHistories.Any(h => h.TargetType == ContentEditTargets.Post && h.TargetId == p.Id),
                 Id = p.Id,
                 AuthorId = p.AuthorId,
                 AuthorName = p.Author.FullName,
@@ -102,7 +107,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             int page = r.Page < 1 ? 1 : r.Page;
             int pageSize = r.PageSize < 1 ? 10 : Math.Min(r.PageSize, 50);
 
-            var query = VisiblePosts.AsNoTracking();
+            // Bài viết của tôi: includeRemoved = true thì gồm cả bài đã xóa / bị Admin ẩn (xem trạng thái)
+            bool removedToo = r.IncludeRemoved && r.AuthorId.HasValue && r.AuthorId == currentUserId;
+            var query = (removedToo ? _context.CommunityPosts : VisiblePosts).AsNoTracking();
             if (r.SportCategoryId.HasValue) query = query.Where(p => p.SportCategoryId == r.SportCategoryId.Value);
             if (r.AuthorId.HasValue) query = query.Where(p => p.AuthorId == r.AuthorId.Value);
             if (!string.IsNullOrWhiteSpace(r.Keyword))
@@ -196,6 +203,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.Content == null && request.MediaUrls == null && request.SportCategoryId == null && !request.ClearSportCategory)
                 return Fail<PostResponse?>(400, "Vui lòng nhập thông tin cần sửa.");
 
+            // Lưu nội dung / ảnh cũ để người khác biết bài đã bị chỉnh
+            var history = new ContentEditHistory { Id = Guid.NewGuid(), TargetType = ContentEditTargets.Post, TargetId = post.Id, EditorId = userId,
+                OldContent = post.Content, OldMediaUrls = post.MediaUrls.ToList() };
             if (request.Content != null)
             {
                 if (string.IsNullOrWhiteSpace(request.Content)) return Fail<PostResponse?>(400, "Nội dung bài viết không được để trống.");
@@ -215,6 +225,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 post.SportCategoryId = request.SportCategoryId;
             }
 
+            if (post.Content != history.OldContent || !post.MediaUrls.SequenceEqual(history.OldMediaUrls!)) _context.ContentEditHistories.Add(history);
             post.UpdatedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
@@ -390,8 +401,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 && !c.Post.IsDeleted && !c.Post.IsHidden);
             if (comment == null) return Fail<CommentResponse?>(404, "Không tìm thấy bình luận.");
             if (comment.UserId != userId) return Fail<CommentResponse?>(403, "Bạn chỉ có thể sửa bình luận của chính mình.");
+            if (DateTimeOffset.UtcNow > comment.CreatedAt + CommentEditWindow)
+                return Fail<CommentResponse?>(400, $"Chỉ sửa được bình luận trong {CommentEditWindow.TotalMinutes:0} phút sau khi đăng.");
 
-            comment.Content = request.Content.Trim();
+            var newContent = request.Content.Trim();
+            if (newContent != comment.Content)
+                _context.ContentEditHistories.Add(new ContentEditHistory { Id = Guid.NewGuid(), TargetType = ContentEditTargets.Comment, TargetId = comment.Id, EditorId = userId, OldContent = comment.Content });
+            comment.Content = newContent;
             comment.UpdatedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
@@ -432,8 +448,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         // HELPERS
         // =========================================================================
 
-        private static Expression<Func<PostComment, CommentResponse>> ToCommentResponse(Guid? currentUserId) => c => new CommentResponse
+        private Expression<Func<PostComment, CommentResponse>> ToCommentResponse(Guid? currentUserId)
         {
+            var editableFrom = DateTimeOffset.UtcNow - CommentEditWindow;
+            return c => new CommentResponse
+        {
+            IsEdited = _context.ContentEditHistories.Any(h => h.TargetType == ContentEditTargets.Comment && h.TargetId == c.Id),
+            CanEdit = currentUserId != null && c.UserId == currentUserId && c.CreatedAt >= editableFrom,
             Id = c.Id,
             PostId = c.PostId,
             ParentCommentId = c.ParentCommentId,
@@ -445,6 +466,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             UpdatedAt = c.UpdatedAt,
             IsMine = currentUserId != null && c.UserId == currentUserId
         };
+        }
+
+        /// <summary>Lịch sử sửa bài viết / bình luận (mới nhất trước): ai xem được bài / bình luận thì xem được lịch sử; tác giả xem được cả khi đã xóa</summary>
+        public async Task<ApiResponse<List<ContentEditResponse>?>> GetEditHistoryAsync(string targetType, Guid targetId, Guid? currentUserId)
+        {
+            bool visible = targetType == ContentEditTargets.Post
+                ? await _context.CommunityPosts.AnyAsync(p => p.Id == targetId && ((!p.IsDeleted && !p.IsHidden) || p.AuthorId == currentUserId))
+                : await _context.PostComments.AnyAsync(c => c.Id == targetId && ((!c.IsDeleted && !c.IsHidden && !c.Post.IsDeleted && !c.Post.IsHidden) || c.UserId == currentUserId));
+            if (!visible) return Fail<List<ContentEditResponse>?>(404, targetType == ContentEditTargets.Post ? "Không tìm thấy bài viết." : "Không tìm thấy bình luận.");
+            var data = await _context.ContentEditHistories.AsNoTracking().Where(h => h.TargetType == targetType && h.TargetId == targetId)
+                .OrderByDescending(h => h.EditedAt)
+                .Select(h => new ContentEditResponse { OldContent = h.OldContent, OldMediaUrls = h.OldMediaUrls, EditedAt = h.EditedAt }).ToListAsync();
+            return new ApiResponse<List<ContentEditResponse>?> { StatusCode = 200, Message = data.Count == 0 ? "Chưa chỉnh sửa lần nào" : "Success", Data = data };
+        }
 
         private static (List<string> Media, string? Error) NormalizeMedia(List<string>? urls)
         {

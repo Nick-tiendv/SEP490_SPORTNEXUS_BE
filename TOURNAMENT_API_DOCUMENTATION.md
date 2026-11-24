@@ -110,10 +110,12 @@ stateDiagram-v2
 - **Endpoint**: `GET /api/v1/teams/{id}`
 - **Quyền**: `Public` / `Authorize`
 - **Response** (`200 OK`): Trả về thông tin đội, thông tin đội trưởng và danh sách toàn bộ thành viên.
+- **Bảo vệ thông tin cá nhân**: `phone` của thành viên chỉ hiện với người trong đội (đội trưởng / thành viên) và Admin; người khác hoặc chưa đăng nhập nhận `null`.
 
 ### 1.4. Lấy danh sách thành viên trong đội
 - **Endpoint**: `GET /api/v1/teams/{id}/members`
 - **Quyền**: `Public` / `Authorize`
+- **Bảo vệ thông tin cá nhân**: `phone` của thành viên chỉ hiện với người trong đội (đội trưởng / thành viên) và Admin; người khác hoặc chưa đăng nhập nhận `null`.
 
 ### 1.5. Mời thành viên vào đội
 > API thêm thẳng thành viên `POST /api/v1/teams/{id}/members` **đã bị bỏ**. Thành viên chỉ vào đội qua lời mời.
@@ -301,6 +303,9 @@ stateDiagram-v2
 - **Endpoint**: `GET /api/v1/tournaments/{id}/participants`
 - **Quyền**: `Public`
 - **Response** (`200 OK`): Trả về danh sách người tham gia, tên đội, trạng thái thanh toán, `isCheckedIn` (đã có mặt hay chưa), và danh sách `teamMembers` nếu là đấu đội.
+- **Bảo vệ thông tin cá nhân** (gửi token để thấy đủ):
+  - `phone` (của VĐV và của thành viên đội): chỉ hiện với chủ sân của giải, Admin, chính VĐV đó và đồng đội cùng đội. Người khác / chưa đăng nhập nhận `null`.
+  - `qrCode` (vé check-in): chỉ hiện với chủ sân của giải, Admin và chính VĐV đó. Người khác nhận `null`, để không ai lấy được vé của người khác.
 
 ### 3.5. Đăng ký tham gia giải đấu
 - **Endpoint**: `POST /api/v1/tournaments/{id}/join`
@@ -310,7 +315,7 @@ stateDiagram-v2
 - **Logic**:
   - Khấu trừ `entryFee` từ ví chính (`Balance`) và chuyển vào `FrozenBalance` (đóng băng).
   - Tự động đồng bộ toàn bộ thành viên trong `TeamMember` vào `TournamentParticipant` để mỗi thành viên đều có vé QR riêng.
-  - Chống đăng ký trùng lặp và chống overbooking (vượt quá `maxParticipants`).
+  - Chống đăng ký trùng lặp và chống overbooking (vượt quá `maxParticipants`). Khi nhiều người bấm đăng ký cùng lúc, hệ thống khóa bảng đấu và xếp hàng từng lượt, nên chỉ đúng số suất còn lại được nhận; người đến sau nhận 400 `"Bảng đấu đã đủ số lượng ..."` và không bị giữ tiền.
 - **Response** (`200 OK`): Trả về `participantId`, `qrCode`, `entryFee`.
 
 ### 3.6. Lấy mã QR vé tham dự
@@ -407,6 +412,11 @@ stateDiagram-v2
   - `facilityId` (Guid): Mã cơ sở thể thao
   - `qrCode` (string): Chuỗi mã QR quét được từ camera
 - **Đặc điểm**: Nhận diện đa năng cả Booking, Kèo LFG và Giải đấu. Tự động cập nhật `IsCheckedIn = true`, `PaymentStatus = CHECKED_IN` và ghi `CheckInLog`. VĐV chỉ cần quét **1 lần duy nhất** tại đây hoặc tại bàn giải.
+- **Điều kiện hợp lệ**:
+  - Người quét phải là **chủ của cơ sở** `facilityId` → nếu không: `403` `"Bạn không phải chủ của cơ sở này nên không thể check-in tại đây."`
+  - Vé giải đấu phải thuộc giải tổ chức tại cơ sở này → nếu không: `400` `"Vé giải đấu này không thuộc cụm sân hiện tại!"`
+  - Vé đặt sân / kèo LFG chỉ quét được **từ 1 tiếng trước giờ chơi tới khi hết ca** → quét sớm hoặc trễ: `400` kèm giờ được phép check-in.
+  - Vé đã check-in rồi → `400`.
 
 ---
 

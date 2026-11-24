@@ -1,11 +1,15 @@
-namespace SEP490_SPORTNEXUS_BE.Repositories.Enums
+﻿namespace SEP490_SPORTNEXUS_BE.Repositories.Enums
 {
     public enum ReportTargetType
     {
         BOOKING,
         FACILITY,
         USER,
-        COMMUNITY_POST
+        COMMUNITY_POST,
+        /// <summary>Bình luận trong bài viết cộng đồng (TargetObjectId = id bình luận)</summary>
+        POST_COMMENT,
+        /// <summary>Kết quả trận đấu giải (TargetObjectId = id trận)</summary>
+        MATCH
     }
 
     public enum ReportStatus

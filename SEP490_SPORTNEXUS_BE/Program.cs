@@ -6,17 +6,56 @@ using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
+using SEP490_SPORTNEXUS_BE.API;
 
 using System.Security.Claims;
 using System.IdentityModel.Tokens.Jwt;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Secret (chuỗi kết nối DB, JWT key...) KHÔNG để trong appsettings.json. Máy dev: appsettings.Local.json (đã gitignore);
+// server (Render): biến môi trường ConnectionStrings__DefaultConnection, Jwt__Key. Nạp lại biến môi trường để luôn ưu tiên hơn file local
+builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true).AddEnvironmentVariables();
+
+if (string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("DefaultConnection")))
+    throw new InvalidOperationException("Thiếu cấu hình ConnectionStrings:DefaultConnection (đặt biến môi trường ConnectionStrings__DefaultConnection hoặc file appsettings.Local.json).");
+
 // Add services to the container.
-builder.Services.AddControllers();
+// Thời gian client gửi lên (body và query) luôn được đổi sang UTC trước khi tới service / DB
+builder.Services.AddControllers(options => options.ModelBinderProviders.Insert(0, new UtcDateTimeOffsetModelBinderProvider()))
+    .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new UtcDateTimeOffsetJsonConverter()));
+
+// Giới hạn số lần gọi các API đăng nhập / OTP theo IP (chống dò mật khẩu, spam OTP)
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, token) =>
+    {
+        context.HttpContext.Response.ContentType = "application/json";
+        await context.HttpContext.Response.WriteAsJsonAsync(new SEP490_SPORTNEXUS_BE.Services.ResponseModel.ApiResponse<object?>
+        {
+            StatusCode = 429,
+            Message = "Bạn thao tác quá nhiều lần, vui lòng thử lại sau ít phút.",
+            Data = null
+        }, token);
+    };
+    // Đăng nhập, đăng ký, xác thực OTP, đặt lại mật khẩu: 10 lần / phút / IP
+    options.AddPolicy(RateLimitPolicies.Auth, ctx => RateLimitPartition.GetFixedWindowLimiter(RateLimitPolicies.ClientIp(ctx),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Gửi OTP / quên mật khẩu (tốn SMS, email): 5 lần / 10 phút / IP
+    options.AddPolicy(RateLimitPolicies.Otp, ctx => RateLimitPartition.GetFixedWindowLimiter(RateLimitPolicies.ClientIp(ctx),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(10), QueueLimit = 0 }));
+    // Tra cứu người dùng theo SĐT: 20 lần / phút / tài khoản (chống dò SĐT ra họ tên)
+    options.AddPolicy(RateLimitPolicies.Lookup, ctx => RateLimitPartition.GetFixedWindowLimiter(RateLimitPolicies.UserOrIp(ctx),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+});
 
 // Configure JWT Authentication
-var jwtKey = builder.Configuration["Jwt:Key"] ?? "SportNexus_Super_Secret_Key_SEP490_FPTU_2026_Secure_JWT_Key_!@#$%";
+var jwtKey = builder.Configuration["Jwt:Key"];
+if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32)
+    throw new InvalidOperationException("Thiếu cấu hình Jwt:Key hoặc key ngắn hơn 32 byte (đặt biến môi trường Jwt__Key hoặc file appsettings.Local.json).");
 var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "SportNexusAPI";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "SportNexusClients";
 
@@ -38,7 +77,8 @@ builder.Services.AddAuthentication(options =>
         ValidIssuer = jwtIssuer,
         ValidAudience = jwtAudience,
         IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
-        ClockSkew = TimeSpan.Zero
+        // Cho lệch 1 phút: đồng hồ điện thoại thường không khớp tuyệt đối với máy chủ
+        ClockSkew = TimeSpan.FromMinutes(1)
     };
     options.Events = new JwtBearerEvents
     {
@@ -60,6 +100,15 @@ builder.Services.AddAuthentication(options =>
                 if (account == null || !account.IsActive)
                 {
                     context.Fail("Tài khoản của bạn đã bị vô hiệu hóa hoặc không tồn tại.");
+                    return;
+                }
+
+                // Đăng xuất riêng từng máy: phiên (claim sid) phải còn ít nhất một refresh token chưa bị thu hồi
+                var sidClaim = context.Principal?.FindFirst(SEP490_SPORTNEXUS_BE.Services.Implementations.AuthService.SessionClaim)?.Value;
+                if (Guid.TryParse(sidClaim, out var sessionId)
+                    && !await dbContext.RefreshTokens.AsNoTracking().AnyAsync(r => r.AccountId == userId && r.SessionId == sessionId && !r.IsRevoked))
+                {
+                    context.Fail("Phiên đăng nhập đã hết hạn hoặc đã bị đăng xuất.");
                     return;
                 }
 
@@ -107,6 +156,8 @@ builder.Services.AddAuthentication(options =>
 });
 builder.Services.AddScoped<IFileStorageService, CloudinaryStorageService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+builder.Services.AddScoped<IUserProfileService, UserProfileService>();
 builder.Services.AddScoped<IAccountService, AccountService>();
 builder.Services.AddScoped<IMasterDataRepository, MasterDataRepository>();
 builder.Services.AddScoped<IFacilityRepository, FacilityRepository>();
@@ -116,8 +167,12 @@ builder.Services.AddScoped<IMasterDataService, MasterDataService>();
 builder.Services.AddScoped<IFacilityService, FacilityService>();
 builder.Services.AddScoped<ICourtService, CourtService>();
 builder.Services.AddScoped<ICourtSlotService, CourtSlotService>();
+builder.Services.AddScoped<IPricePeriodService, PricePeriodService>();
 builder.Services.AddScoped<IAdminFacilityService, AdminFacilityService>();
 builder.Services.AddScoped<IAdminMasterDataService, AdminMasterDataService>();
+builder.Services.AddScoped<IOwnerDashboardService, OwnerDashboardService>();
+builder.Services.AddScoped<IDemoRevenueSeedService, DemoRevenueSeedService>();
+builder.Services.AddScoped<IDemoDataSeedService, SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed.DemoDataSeedService>();
 builder.Services.AddScoped<IBookingRepository, BookingRepository>();
 builder.Services.AddScoped<IWalletRepository, WalletRepository>();
 builder.Services.AddScoped<IBookingService, BookingService>();
@@ -127,25 +182,50 @@ builder.Services.AddScoped<ICommunityPostRepository, CommunityPostRepository>();
 builder.Services.AddScoped<ILfgService, LfgService>();
 builder.Services.AddScoped<IAdminLfgService, AdminLfgService>();
 builder.Services.AddScoped<ILfgSettlementService, LfgSettlementService>();
+builder.Services.AddScoped<IVoucherService, VoucherService>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.LfgEscrowReleaseWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.NotificationBroadcastWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.BookingReminderWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.BookingSettlementWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.DepositExpiryWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.SlotAutoGenerateWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.FairPlayWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.TournamentWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.FacilitySuspensionWorker>();
 builder.Services.AddScoped<ICommunityService, CommunityService>();
 builder.Services.AddScoped<ITournamentRepository, TournamentRepository>();
 builder.Services.AddScoped<IBracketMatchRepository, BracketMatchRepository>();
 builder.Services.AddScoped<ITournamentService, TournamentService>();
+builder.Services.AddScoped<ITournamentCourtService, TournamentCourtService>();
 builder.Services.AddScoped<ITeamService, TeamService>();
+builder.Services.AddScoped<IRatingService, RatingService>();
+builder.Services.AddScoped<ISkillRatingService, SkillRatingService>();
+builder.Services.AddScoped<IRecommendationService, RecommendationService>();
+builder.Services.AddScoped<IShopService, ShopService>();
 builder.Services.AddScoped<IAdminTeamService, AdminTeamService>();
 builder.Services.AddScoped<ICheckInService, CheckInService>();
+builder.Services.AddScoped<IFairPlayService, FairPlayService>();
 builder.Services.AddScoped<IFacilityReviewService, FacilityReviewService>();
 builder.Services.AddScoped<IOwnerFacilityReviewService, OwnerFacilityReviewService>();
 builder.Services.AddScoped<IAdminFacilityReviewService, AdminFacilityReviewService>();
 builder.Services.AddScoped<IAiAssistantService, AiAssistantService>();
+builder.Services.AddHttpClient<IPayOsClient, PayOsClient>();
+builder.Services.AddHttpClient<IGeminiClient, GeminiClient>(c => c.Timeout = TimeSpan.FromSeconds(40));
+builder.Services.AddHttpClient("social", c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddScoped<IPaymentService, PaymentService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<IAdminNotificationService, AdminNotificationService>();
 builder.Services.AddScoped<IBookingReminderService, BookingReminderService>();
+builder.Services.AddScoped<IBookingSettlementService, BookingSettlementService>();
+builder.Services.AddScoped<IAdminWalletService, AdminWalletService>();
+builder.Services.AddScoped<IWalletReconciliationService, WalletReconciliationService>();
+builder.Services.AddScoped<IWithdrawalService, WithdrawalService>();
+builder.Services.AddScoped<IPromotionService, PromotionService>();
 builder.Services.AddScoped<IReportService, ReportService>();
+builder.Services.AddScoped<IAdminFairPlayService, AdminFairPlayService>();
+builder.Services.AddScoped<IAdminCommunityService, AdminCommunityService>();
+builder.Services.AddScoped<IAdminTournamentService, AdminTournamentService>();
+builder.Services.AddScoped<IAdminDashboardService, AdminDashboardService>();
 
 // Configure Swagger/OpenAPI
 builder.Services.AddEndpointsApiExplorer();
@@ -194,9 +274,20 @@ builder.Services.AddCors(options =>
 
 // Thông báo realtime
 builder.Services.AddSignalR();
-builder.Services.AddSingleton<INotificationPusher, SEP490_SPORTNEXUS_BE.API.Hubs.SignalRNotificationPusher>();
+// Thông báo tới app: SignalR (đang mở app) + push FCM (app chạy nền / đã tắt, cấu hình Firebase__ServiceAccountJson)
+builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.API.Hubs.SignalRNotificationPusher>();
+builder.Services.AddSingleton<INotificationPusher, SEP490_SPORTNEXUS_BE.API.Hubs.PushNotificationPusher>();
+builder.Services.AddHttpClient<IFcmClient, FcmClient>(c => c.Timeout = TimeSpan.FromSeconds(15));
+// Xác thực SĐT bằng Firebase Phone Auth (Firebase__ProjectId hoặc project_id trong Firebase__ServiceAccountJson)
+builder.Services.AddHttpClient<IFirebasePhoneVerifier, FirebasePhoneVerifier>(c => c.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddScoped<IDeviceTokenService, DeviceTokenService>();
 
 var app = builder.Build();
+
+// Mốc chốt kèo LFG (phút trước giờ chơi), mặc định 48 giờ
+SEP490_SPORTNEXUS_BE.Services.Helpers.LfgRules.Configure(builder.Configuration["Lfg:LockMinutes"]);
+// Mốc giải đấu (phút): hạn đăng ký mặc định trước giờ bắt đầu (48 giờ), hạn Ban tổ chức quyết định khi thiếu người (24 giờ)
+SEP490_SPORTNEXUS_BE.Services.Helpers.TournamentRules.Configure(builder.Configuration["Tournament:RegistrationLeadMinutes"], builder.Configuration["Tournament:DecisionWindowMinutes"]);
 
 // Cấu hình HTTP request pipeline.
 // Luôn bật Swagger (kể cả trên Render) để dễ test đồ án
@@ -210,6 +301,8 @@ app.UseCors("AllowAll");
 
 // Khai báo xác thực (Authentication) trước phân quyền (Authorization)
 app.UseAuthentication();
+// Đặt sau Authentication để các chính sách giới hạn theo tài khoản đọc được người dùng đang đăng nhập
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();

@@ -1,0 +1,1663 @@
+{
+ "AccountRules.FindDuplicateAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Kiểm tra trùng username / số điện thoại / email (email không phân biệt hoa thường), bỏ qua tài khoản exceptId"
+ },
+ "AccountRules": {
+  "module": "Xác thực & Tài khoản"
+ },
+ "AccountRules.IsValidEmail": {
+  "module": "Xác thực & Tài khoản",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Kiểm tra định dạng email (có @, tên miền, tối đa độ dài cho phép)"
+ },
+ "AccountRules.IsValidPhone": {
+  "module": "Xác thực & Tài khoản",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Kiểm tra số điện thoại Việt Nam 10 chữ số, đầu số hợp lệ"
+ },
+ "AccountRules.IsValidUsername": {
+  "module": "Xác thực & Tài khoản",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Kiểm tra tên đăng nhập 3 - 30 ký tự, không dấu, không khoảng trắng"
+ },
+ "AccountRules.MarkDeleted": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Xóa mềm tài khoản: giữ lịch sử, khóa đăng nhập. SĐT / email được nhả ra (các kiểm tra trùng bỏ qua tài khoản đã xóa) để đăng ký lại được; bỏ liên kết Google / Facebook vì 2 cột này có ràng buộc duy nhất",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "AccountRules.NormalizeEmail": {
+  "module": "Xác thực & Tài khoản",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Chuẩn hóa email: bỏ khoảng trắng, chuyển chữ thường"
+ },
+ "AccountRules.NormalizePhone": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Chuẩn hóa số điện thoại Việt Nam: bỏ dấu cách / - / ., đổi +84 / 84 thành 0",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "AccountRules.ValidateAvatarUrl": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Link ảnh đại diện: bỏ trống hoặc link http/https tối đa 1000 ký tự",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "AccountRules.ValidateFullName": {
+  "module": "Xác thực & Tài khoản",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Kiểm tra họ tên bắt buộc, tối đa 100 ký tự"
+ },
+ "AccountRules.ValidateNewAccount": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Kiểm tra định dạng thông tin tài khoản mới (phone đã chuẩn hóa); trả lỗi đầu tiên hoặc null",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "AccountRules.ValidatePassword": {
+  "module": "Xác thực & Tài khoản",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Kiểm tra mật khẩu bắt buộc, tối thiểu 6 ký tự"
+ },
+ "AccountService.CreateAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Admin tạo tài khoản mới (kiểm tra trùng username / SĐT / email, gán vai trò)"
+ },
+ "AccountService": {
+  "module": "Xác thực & Tài khoản"
+ },
+ "AccountService.DeleteAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Admin xóa mềm tài khoản"
+ },
+ "AccountService.GetAllAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Admin xem danh sách tài khoản, lọc theo vai trò / trạng thái / từ khóa, phân trang"
+ },
+ "AccountService.GetByIdAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Admin xem chi tiết 1 tài khoản"
+ },
+ "AccountService.GetByPhoneAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Tìm tài khoản theo số điện thoại"
+ },
+ "AccountService.LookupByPhoneAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Tra cứu nhanh người chơi theo SĐT (thêm bạn vào đơn / kèo)"
+ },
+ "AccountService.ToggleStatusAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Admin khóa / mở khóa tài khoản"
+ },
+ "AccountService.UpdateAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Admin cập nhật thông tin tài khoản"
+ },
+ "AdminDashboardService.GetOverviewAsync": {
+  "module": "Thống kê Admin",
+  "desc": "Số liệu tổng quan cho Admin (người dùng, cơ sở, đơn đặt, doanh thu) theo khoảng ngày"
+ },
+ "AdminDashboardService": {
+  "module": "Thống kê Admin"
+ },
+ "AdminFacilityReviewService.GetByIdAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Admin xem chi tiết 1 đánh giá sân"
+ },
+ "AdminFacilityReviewService": {
+  "module": "Cộng đồng & Đánh giá"
+ },
+ "AdminFacilityReviewService.GetReviewsAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Admin xem danh sách đánh giá sân, lọc theo sao / trạng thái / ngày / từ khóa"
+ },
+ "AdminFacilityReviewService.GetStatisticsAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Thống kê đánh giá toàn hệ thống"
+ },
+ "AdminFacilityReviewService.HideAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Admin ẩn đánh giá vi phạm (bắt buộc lý do)"
+ },
+ "AdminFacilityReviewService.UnhideAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Admin hiển thị lại đánh giá đã ẩn"
+ },
+ "AdminFacilityService.ApproveAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin duyệt cơ sở chờ duyệt"
+ },
+ "AdminFacilityService": {
+  "module": "Cơ sở & Sân"
+ },
+ "AdminFacilityService.GetFacilitiesAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin xem danh sách cơ sở, lọc theo trạng thái duyệt / khóa"
+ },
+ "AdminFacilityService.GetFacilityDetailAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin xem chi tiết cơ sở"
+ },
+ "AdminFacilityService.GetStatisticsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Thống kê số cơ sở theo trạng thái"
+ },
+ "AdminFacilityService.LockAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin khóa cơ sở (bắt buộc lý do)"
+ },
+ "AdminFacilityService.RejectAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin từ chối cơ sở (bắt buộc lý do)"
+ },
+ "AdminFacilityService.UnlockAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin mở khóa cơ sở"
+ },
+ "AdminFairPlayService.AdjustAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Admin cộng / trừ điểm Fair Play của người chơi (tối đa 100 điểm mỗi lần, bắt buộc lý do)"
+ },
+ "AdminFairPlayService": {
+  "module": "Ghép kèo (LFG) & Fair Play"
+ },
+ "AdminFairPlayService.GetRatingsAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Admin xem danh sách đánh giá Fair Play giữa người chơi"
+ },
+ "AdminFairPlayService.GetSettingsAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Xem cấu hình điểm tối thiểu để nhận suất"
+ },
+ "AdminFairPlayService.GetStatisticsAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Thống kê phân bố điểm Fair Play"
+ },
+ "AdminFairPlayService.GetUserDetailAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Admin xem điểm, lịch sử và đánh giá của 1 người chơi"
+ },
+ "AdminFairPlayService.GetUsersAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Admin xem danh sách người chơi theo điểm Fair Play"
+ },
+ "AdminFairPlayService.SetClaimBanAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Admin cấm / gỡ cấm người chơi nhận suất ghép kèo"
+ },
+ "AdminFairPlayService.SetRatingHiddenAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Admin ẩn / hiện đánh giá Fair Play"
+ },
+ "AdminFairPlayService.UpdateSettingsAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Admin đổi điểm tối thiểu để nhận suất (0 - 100)"
+ },
+ "AdminLfgService.CancelCardAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Admin hủy kèo vi phạm, hoàn tiền người tham gia, tùy chọn hủy cả đơn đặt sân"
+ },
+ "AdminLfgService": {
+  "module": "Ghép kèo (LFG) & Fair Play"
+ },
+ "AdminLfgService.GetCardDetailAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Admin xem chi tiết kèo"
+ },
+ "AdminLfgService.GetCardsAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Admin xem danh sách kèo, lọc theo trạng thái / chủ kèo / ngày"
+ },
+ "AdminLfgService.GetStatisticsAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Thống kê số kèo theo trạng thái"
+ },
+ "AdminMasterDataService.CreateAmenityAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin thêm tiện ích"
+ },
+ "AdminMasterDataService": {
+  "module": "Cơ sở & Sân"
+ },
+ "AdminMasterDataService.CreateSportAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin thêm môn thể thao"
+ },
+ "AdminMasterDataService.DeleteAmenityAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Tiện ích chỉ là nhãn: xóa thì gỡ luôn khỏi các cơ sở đang gắn"
+ },
+ "AdminMasterDataService.DeleteSportAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin xóa mềm môn thể thao"
+ },
+ "AdminMasterDataService.GetAmenitiesAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin xem danh sách tiện ích (kể cả đã xóa)"
+ },
+ "AdminMasterDataService.GetSportsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin xem danh sách môn thể thao (kể cả đã xóa)"
+ },
+ "AdminMasterDataService.RestoreAmenityAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin khôi phục tiện ích đã xóa"
+ },
+ "AdminMasterDataService.RestoreSportAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin khôi phục môn thể thao đã xóa"
+ },
+ "AdminMasterDataService.UpdateAmenityAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin sửa tiện ích"
+ },
+ "AdminMasterDataService.UpdateSportAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Admin sửa môn thể thao (tên, thời lượng ca mặc định, luật tính điểm)"
+ },
+ "AdminNotificationService.CancelOrRecallAsync": {
+  "module": "Thông báo",
+  "desc": "Hủy đợt hẹn giờ chưa gửi, hoặc thu hồi đợt đã gửi (ẩn khỏi hộp thư người nhận)"
+ },
+ "AdminNotificationService": {
+  "module": "Thông báo"
+ },
+ "AdminNotificationService.CreateBroadcastAsync": {
+  "module": "Thông báo",
+  "desc": "Admin gửi / hẹn giờ thông báo hàng loạt theo nhóm (ALL / PLAYER / OWNER / danh sách người dùng)"
+ },
+ "AdminNotificationService.DispatchDueBroadcastsAsync": {
+  "module": "Thông báo",
+  "desc": "Gửi các đợt hẹn giờ đã tới giờ (job nền gọi định kỳ). Trả về số đợt đã gửi"
+ },
+ "AdminNotificationService.GetBroadcastAsync": {
+  "module": "Thông báo",
+  "desc": "Admin xem chi tiết 1 đợt thông báo"
+ },
+ "AdminNotificationService.GetBroadcastsAsync": {
+  "module": "Thông báo",
+  "desc": "Admin xem danh sách đợt thông báo theo trạng thái"
+ },
+ "AdminNotificationService.GetStatisticsAsync": {
+  "module": "Thông báo",
+  "desc": "Thống kê thông báo đã gửi / đã đọc trong N ngày"
+ },
+ "AdminTeamService.DisbandTeamAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Admin giải tán đội (không cho khi đội đang thi đấu)"
+ },
+ "AdminTeamService": {
+  "module": "Đội & Giải đấu"
+ },
+ "AdminTeamService.GetStatisticsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Thống kê số đội theo trạng thái"
+ },
+ "AdminTeamService.GetTeamDetailAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Admin xem chi tiết đội, thành viên, lời mời"
+ },
+ "AdminTeamService.GetTeamsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Admin xem danh sách đội, lọc theo đội trưởng / trạng thái"
+ },
+ "AdminTeamService.LockTeamAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Admin khóa đội, hủy các lời mời đang chờ"
+ },
+ "AdminTeamService.UnlockTeamAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Admin mở khóa đội"
+ },
+ "AdminTournamentService.GetStatisticsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Thống kê số giải theo trạng thái"
+ },
+ "AdminTournamentService": {
+  "module": "Đội & Giải đấu"
+ },
+ "AdminTournamentService.GetTournamentsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Admin xem danh sách giải, lọc theo trạng thái / cơ sở / chủ sân / khóa"
+ },
+ "AdminTournamentService.SetLockAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Admin khóa / mở khóa giải tổng (bảng con khóa theo)"
+ },
+ "AdminWalletService.AdjustBalanceAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin điều chỉnh số dư ví (cộng / trừ, bắt buộc lý do)"
+ },
+ "AdminWalletService": {
+  "module": "Ví & Thanh toán"
+ },
+ "AdminWalletService.GetCommissionAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Xem % hoa hồng nền tảng trên đơn đặt sân"
+ },
+ "AdminWalletService.GetStatisticsAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Thống kê dòng tiền toàn hệ thống"
+ },
+ "AdminWalletService.GetTransactionsAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin xem giao dịch, lọc theo loại / trạng thái / ngày"
+ },
+ "AdminWalletService.GetWalletDetailAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin xem chi tiết ví và giao dịch của 1 người dùng"
+ },
+ "AdminWalletService.GetWalletsAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin xem danh sách ví"
+ },
+ "AdminWalletService.RunSettlementAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Chạy ngay việc chuyển tiền đặt sân đến hạn cho chủ sân (bình thường worker chạy định kỳ)"
+ },
+ "AdminWalletService.UpdateCommissionAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin đổi % hoa hồng nền tảng (0 - 100)"
+ },
+ "AiAssistantService.ChatAsync": {
+  "module": "Trợ lý AI",
+  "desc": "sessionId = null: tạo phiên mới"
+ },
+ "AiAssistantService": {
+  "module": "Trợ lý AI"
+ },
+ "AiAssistantService.CreateSessionAsync": {
+  "module": "Trợ lý AI",
+  "desc": "Tạo cuộc trò chuyện mới với trợ lý AI"
+ },
+ "AiAssistantService.DeleteSessionAsync": {
+  "module": "Trợ lý AI",
+  "desc": "Xóa cuộc trò chuyện của mình"
+ },
+ "AiAssistantService.GetMessagesAsync": {
+  "module": "Trợ lý AI",
+  "desc": "Xem tin nhắn trong cuộc trò chuyện"
+ },
+ "AiAssistantService.GetSessionsAsync": {
+  "module": "Trợ lý AI",
+  "desc": "Xem danh sách cuộc trò chuyện của mình"
+ },
+ "AuthService.AddPhoneAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Tài khoản mạng xã hội bổ sung số điện thoại (bắt buộc OTP loại REGISTER đã gửi tới số đó)"
+ },
+ "AuthService": {
+  "module": "Xác thực & Tài khoản"
+ },
+ "AuthService.ChangePasswordAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Đổi mật khẩu (kiểm tra mật khẩu cũ)"
+ },
+ "AuthService.DeleteMyAccountAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Người dùng tự xóa tài khoản (xác nhận mật khẩu)"
+ },
+ "AuthService.ForgotPasswordAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Gửi OTP đặt lại mật khẩu qua email / SĐT"
+ },
+ "AuthService.GetProfileAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Xem hồ sơ của mình"
+ },
+ "AuthService.LoginAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Đăng nhập bằng username / SĐT / email và mật khẩu, trả JWT + refresh token"
+ },
+ "AuthService.LoginWithFacebookAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Đăng nhập / đăng ký bằng Facebook access token"
+ },
+ "AuthService.LoginWithGoogleAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Đăng nhập / đăng ký bằng Google ID token"
+ },
+ "AuthService.LogoutAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Đăng xuất, thu hồi refresh token"
+ },
+ "AuthService.RefreshTokenAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Cấp lại access token từ refresh token"
+ },
+ "AuthService.RegisterAdminAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Tạo tài khoản Admin (chỉ Admin)"
+ },
+ "AuthService.RegisterAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Đăng ký tài khoản người chơi / chủ sân (SĐT đã xác thực Firebase)"
+ },
+ "AuthService.ResetPasswordAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Đặt lại mật khẩu bằng OTP"
+ },
+ "AuthService.SendEmailOtpAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Gửi OTP xác thực email"
+ },
+ "AuthService.SendOtpAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Gửi OTP theo mục đích (đăng ký, quên mật khẩu)"
+ },
+ "AuthService.SetPasswordAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Tài khoản mạng xã hội tự đặt mật khẩu lần đầu để đăng nhập thường được"
+ },
+ "AuthService.UpdateProfileAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Cập nhật hồ sơ (họ tên, ngày sinh, giới tính, ảnh, mô tả)"
+ },
+ "AuthService.UploadAvatarAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Tải ảnh đại diện lên Cloudinary"
+ },
+ "AuthService.VerifyEmailAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Xác thực email bằng OTP"
+ },
+ "AuthService.VerifyOtpAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Kiểm tra OTP còn hiệu lực"
+ },
+ "BookingReminderService.SendDueRemindersAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Nhắc lịch các đơn đã thanh toán sắp bắt đầu trong leadTime tới (mỗi đơn chỉ nhắc 1 lần). Trả về số đơn đã nhắc."
+ },
+ "BookingReminderService": {
+  "module": "Đặt sân & Check-in"
+ },
+ "BookingService.AddParticipantsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Chủ đơn thêm bạn vào đơn chia tiền"
+ },
+ "BookingService": {
+  "module": "Đặt sân & Check-in"
+ },
+ "BookingService.AdminCancelBookingAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Admin hủy đơn, hoàn tiền theo tỷ lệ chỉ định"
+ },
+ "BookingService.CancelBookingAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Người chơi hủy đơn, hoàn tiền theo chính sách thời gian"
+ },
+ "BookingService.CreateBookingAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Đặt sân: trả đủ hoặc chia tiền với bạn, giữ tiền (escrow)"
+ },
+ "BookingService.CreateWalkInBookingAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Chủ sân tạo đơn cho khách vãng lai tại quầy"
+ },
+ "BookingService.ExpireUnpaidSplitBookingsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Đơn chia tiền quá hạn mà chưa đủ người trả: hủy đơn, hoàn tiền người đã trả, mở lại ca"
+ },
+ "BookingService.GetAdminBookingDetailAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Admin xem chi tiết đơn"
+ },
+ "BookingService.GetAdminBookingsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Admin xem danh sách đơn toàn hệ thống"
+ },
+ "BookingService.GetAdminBookingStatisticsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Thống kê đơn đặt sân cho Admin"
+ },
+ "BookingService.GetBookingDetailAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Xem chi tiết đơn (chủ đơn / thành viên / chủ sân)"
+ },
+ "BookingService.GetCancellationReasons": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Danh sách lý do hủy đơn mẫu"
+ },
+ "BookingService.GetDynamicQrTicketAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Lấy vé QR động (đổi theo khung thời gian) để check-in"
+ },
+ "BookingService.GetMyBookingsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Xem lịch sử đơn của mình theo trạng thái"
+ },
+ "BookingService.GetOwnerBookingsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Chủ sân xem đơn tại cơ sở của mình"
+ },
+ "BookingService.GetUpcomingBookingsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Xem các đơn sắp diễn ra"
+ },
+ "BookingService.JoinBookingAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Thành viên xác nhận tham gia và trả phần tiền của đơn chia tiền"
+ },
+ "BookingService.OwnerCancelBookingAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Chủ sân hủy đơn, hoàn 100% cho người chơi"
+ },
+ "BookingService.OwnerEndSessionAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Chủ sân kết thúc ca sớm (khách về sớm): check-out mọi lượt check-in còn mở của đơn, gồm cả vé kèo LFG gắn với đơn. Không hoàn tiền, không đổi trạng thái đơn / ca sân; sau đó không check-in thêm được vào ca này"
+ },
+ "BookingService.OwnerManualCheckInAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Chủ sân check-in thủ công cho người chơi"
+ },
+ "BookingService.PayRemainingAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Người tạo đơn trả nốt phần của những người chưa góp để xác nhận đơn ngay"
+ },
+ "BookingSettlementService.ExpireUnfilledLfgAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Kèo LFG chưa đủ người khi còn 2 ngày tới giờ chơi: hủy kèo + đơn sân, hoàn 100%"
+ },
+ "BookingSettlementService": {
+  "module": "Đặt sân & Check-in"
+ },
+ "BookingSettlementService.SettleDueAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Hết giờ ca: chuyển tiền đang giữ cho chủ sân; trả về số đơn đã chuyển tiền"
+ },
+ "CheckInService.AutoCheckOutAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Hết giờ ca: tự check-out các lượt vé đặt sân / vé kèo LFG còn mở, giờ check-out = giờ kết thúc ca. Vé giải đấu được check-out theo kết quả trận (CheckOutTournamentAsync)"
+ },
+ "CheckInService": {
+  "module": "Đặt sân & Check-in"
+ },
+ "CheckInService.GetMyHistoryAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Lịch sử check-in của chính người chơi (mới nhất trước): vé đặt sân, vé kèo LFG và vé giải đấu (giải đấu đội: lượt check-in của đội mà người chơi đang là thành viên). type lọc theo một loại vé"
+ },
+ "CheckInService.RateFairPlayAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Đánh giá Fair Play người chơi cùng trận sau khi kết thúc"
+ },
+ "CheckInService.ScanQrCodeAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Chủ sân quét QR vé để check-in (đơn đặt / kèo / giải)"
+ },
+ "CloudinaryStorageService.UploadImageAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Tải ảnh lên Cloudinary, trả về đường dẫn https"
+ },
+ "CloudinaryStorageService": {
+  "module": "Cơ sở & Sân"
+ },
+ "CommunityService.CreateCommentAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Bình luận / trả lời bình luận bài viết"
+ },
+ "CommunityService": {
+  "module": "Cộng đồng & Đánh giá"
+ },
+ "CommunityService.CreatePostAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Đăng bài cộng đồng (ảnh, môn, đính kèm kèo / giải)"
+ },
+ "CommunityService.DeleteCommentAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Xóa bình luận (của mình hoặc trong bài của mình), xóa kèm câu trả lời"
+ },
+ "CommunityService.DeletePostAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Xóa bài viết của mình"
+ },
+ "CommunityService.GetCommentsAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Xem bình luận của bài viết, phân trang"
+ },
+ "CommunityService.GetFeedAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Xem bảng tin cộng đồng, lọc theo môn / tác giả / từ khóa, sắp xếp mới / nổi bật"
+ },
+ "CommunityService.GetPostAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Xem chi tiết bài viết"
+ },
+ "CommunityService.LikeAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Thích bài viết"
+ },
+ "CommunityService.UnlikeAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Bỏ thích bài viết"
+ },
+ "CommunityService.UpdateCommentAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Sửa bình luận của mình"
+ },
+ "CommunityService.UpdatePostAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Sửa bài viết của mình"
+ },
+ "CommunityService.UploadImageAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Tải ảnh cho bài viết (JPG / PNG / WEBP, tối đa 5MB)"
+ },
+ "CourtService.CreateCourtAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân thêm sân con vào cơ sở"
+ },
+ "CourtService": {
+  "module": "Cơ sở & Sân"
+ },
+ "CourtService.DeleteCourtAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân xóa sân con (không cho khi còn đơn sắp tới)"
+ },
+ "CourtService.GetCourtDetailAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Xem chi tiết sân con"
+ },
+ "CourtService.GetCourtsByFacilityAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Xem danh sách sân con của cơ sở"
+ },
+ "CourtService.UpdateCourtAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân sửa sân con (tên, giá, trạng thái)"
+ },
+ "CourtSlotService.AutoGenerateUpcomingSlotsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Tự sinh ca cho các ngày sắp tới (giờ Việt Nam, từ hôm nay tới hôm nay + days - 1) của mọi sân con đang nhận đặt thuộc cơ sở bật AutoGenerateSlots. Chỉ sinh cho ngày sân chưa có ca nào (kể cả ca chủ sân đã xóa, để không sinh lại ngày chủ sân cố ý đóng). Khung ca và giá lấy theo cùng thứ của tuần trước (giữ giá giờ vàng); không có thì theo giờ mở cửa của cơ sở, thời lượng mặc định của môn và giá mặc định của sân con. Không bao giờ sửa ca có sẵn."
+ },
+ "CourtSlotService": {
+  "module": "Cơ sở & Sân"
+ },
+ "CourtSlotService.BulkDeleteSlotsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân xóa nhiều ca trống cùng lúc"
+ },
+ "CourtSlotService.BulkUpdateSlotsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân đổi giá / trạng thái nhiều ca cùng lúc"
+ },
+ "CourtSlotService.DeleteSlotAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân xóa 1 ca trống"
+ },
+ "CourtSlotService.GenerateCourtSlotsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Sinh ca cho 1 sân con theo khung giờ và khoảng ngày"
+ },
+ "CourtSlotService.GenerateFacilitySlotsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Sinh ca cho mọi sân con của cơ sở"
+ },
+ "CourtSlotService.GetFacilityAvailabilityAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Xem ca còn trống của cơ sở theo ngày (người chơi)"
+ },
+ "CourtSlotService.GetFacilityCalendarAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân xem lịch ca theo ngày"
+ },
+ "CourtSlotService.GetFacilityCalendarRangeAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân xem lịch ca theo khoảng ngày"
+ },
+ "CourtSlotService.GetTimeGridAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Lưới khung giờ của sân con theo ngày"
+ },
+ "CourtSlotService.UpdateSlotStatusAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân đổi trạng thái 1 ca (Available / Locked / Maintenance)"
+ },
+ "DeviceTokenService.RegisterAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Đăng ký token FCM của thiết bị để nhận push"
+ },
+ "DeviceTokenService": {
+  "module": "Xác thực & Tài khoản"
+ },
+ "DeviceTokenService.RemoveAllAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Xóa mọi thiết bị của tài khoản (đăng xuất khỏi tất cả thiết bị, đổi mật khẩu)"
+ },
+ "DeviceTokenService.UnregisterAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Gỡ token FCM khi đăng xuất"
+ },
+ "FacilityReviewService.CheckEligibilityAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Kiểm tra người chơi có được đánh giá cơ sở không (đã check-in, chưa đánh giá)"
+ },
+ "FacilityReviewService": {
+  "module": "Cộng đồng & Đánh giá"
+ },
+ "FacilityReviewService.CreateAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Người chơi đánh giá cơ sở (1 - 5 sao, nội dung)"
+ },
+ "FacilityReviewService.DeleteAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Xóa đánh giá của mình (Admin xóa mọi đánh giá)"
+ },
+ "FacilityReviewService.GetByIdAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Xem chi tiết 1 đánh giá"
+ },
+ "FacilityReviewService.GetMyReviewsAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Xem các đánh giá mình đã viết"
+ },
+ "FacilityReviewService.UpdateAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Sửa đánh giá của mình"
+ },
+ "FacilityService.CloseFacilityAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân đóng (xóa mềm) cơ sở; bị chặn khi còn đơn đặt sắp tới hoặc giải đấu chưa kết thúc"
+ },
+ "FacilityService": {
+  "module": "Cơ sở & Sân"
+ },
+ "FacilityService.CreateFacilityAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân tạo cơ sở mới (chờ Admin duyệt)"
+ },
+ "FacilityService.DeleteImageAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân xóa ảnh cơ sở"
+ },
+ "FacilityService.GetFacilityBookingsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân xem đơn của cơ sở"
+ },
+ "FacilityService.GetFacilityDetailsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Cơ sở chưa duyệt / bị từ chối / bị khóa chỉ chủ sân và Admin xem được"
+ },
+ "FacilityService.GetFacilityReviewsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Xem đánh giá công khai của cơ sở"
+ },
+ "FacilityService.GetLocationsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Danh sách tỉnh / quận có cơ sở"
+ },
+ "FacilityService.GetMyFacilitiesAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân xem các cơ sở của mình"
+ },
+ "FacilityService.SearchFacilitiesAdvancedAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Tìm cơ sở nâng cao (môn, khoảng giá, bán kính, giờ trống)"
+ },
+ "FacilityService.SearchFacilitiesAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Tìm cơ sở theo từ khóa / môn / vị trí"
+ },
+ "FacilityService.SetThumbnailAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân chọn ảnh đại diện cơ sở"
+ },
+ "FacilityService.UpdateAmenitiesAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân cập nhật tiện ích của cơ sở"
+ },
+ "FacilityService.UpdateFacilityAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân sửa thông tin cơ sở"
+ },
+ "FacilityService.UploadImagesAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Chủ sân tải ảnh cơ sở (tối đa 10 ảnh)"
+ },
+ "FairPlayRules.ApplyAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Cộng / trừ điểm cho người chơi và ghi lịch sử (chưa SaveChanges). Điểm luôn nằm trong 0 - 100; maxScore giới hạn thêm mức trần (vd tự hồi chỉ tới 40). Trả về số điểm thực tế đã cộng / trừ (0 nếu không đổi, khi đó không ghi lịch sử)"
+ },
+ "FairPlayRules": {
+  "module": "Ghép kèo (LFG) & Fair Play"
+ },
+ "FairPlayRules.GetClaimBlockReasonAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Lý do không được tạo kèo / nhận suất LFG, null = được phép"
+ },
+ "FairPlayRules.GetMinClaimScoreAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Đọc điểm Fair Play tối thiểu để nhận suất (mặc định 30)"
+ },
+ "FairPlayRules.RatingDelta": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Điểm cộng / trừ theo trung bình số sao nhận được trong 1 trận",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "FairPlayService.GetMyHistoryAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Xem điểm Fair Play hiện tại và lịch sử thay đổi của mình"
+ },
+ "FairPlayService": {
+  "module": "Ghép kèo (LFG) & Fair Play"
+ },
+ "FairPlayService.GetPendingRatingsAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Các trận mình đã check-in, đang trong hạn đánh giá, còn người cùng chơi chưa được mình đánh giá"
+ },
+ "FairPlayService.ProcessDueAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Job: nhắc đánh giá, phạt không đến, chốt điểm theo đánh giá, tự hồi điểm"
+ },
+ "FcmClient.SendAsync": {
+  "module": "Thông báo",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật",
+  "desc": "Gửi push FCM tới 1 thiết bị (OAuth bằng service account), nhận biết token hết hiệu lực"
+ },
+ "FcmClient": {
+  "module": "Thông báo"
+ },
+ "FirebasePhoneVerifier.VerifyAsync": {
+  "module": "Xác thực & Tài khoản",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật",
+  "desc": "Xác minh Firebase ID token, trả về SĐT đã xác thực OTP"
+ },
+ "FirebasePhoneVerifier": {
+  "module": "Xác thực & Tài khoản"
+ },
+ "LfgRules.IsLateCancel": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Đang trong 24 giờ cuối trước giờ chơi",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "LfgRules": {
+  "module": "Ghép kèo (LFG) & Fair Play"
+ },
+ "LfgRules.IsLocked": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Kèo đã chốt (đã qua mốc 48 giờ trước giờ chơi)",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "LfgRules.Representative": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Kèo đối kháng: người đi cùng nhóm do người khác mời thì người mời là người đại diện chịu điểm Fair Play",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "LfgRules.ValidateReason": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Lý do hủy: bắt buộc, tối đa 500 ký tự",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "LfgService.AcceptInvitationAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Người được mời (INVITED) tự xác nhận: tạm giữ phần tiền của mình và nhận vé"
+ },
+ "LfgService": {
+  "module": "Ghép kèo (LFG) & Fair Play"
+ },
+ "LfgService.ApproveAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Chủ kèo duyệt người xin vào, tạm giữ tiền của người đó"
+ },
+ "LfgService.CancelAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Chủ kèo hủy kèo chưa chốt, hoàn tiền mọi người"
+ },
+ "LfgService.ClaimSlotAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Người chơi nhận suất (kèm bạn đi cùng), tạm giữ tiền"
+ },
+ "LfgService.CreateAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Tạo kèo ghép: đặt ca sân (host trả 100%), chia phần mỗi người"
+ },
+ "LfgService.CreateCancelRequestAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Chủ kèo gửi yêu cầu hủy kèo đã chốt để mọi người bỏ phiếu"
+ },
+ "LfgService.DeclineInvitationAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Người được mời từ chối: trả suất giữ chỗ lại cho kèo"
+ },
+ "LfgService.ExpireCancelRequestsAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Yêu cầu hủy quá hạn bỏ phiếu mà chưa đủ người đồng ý: kèo vẫn diễn ra (job định kỳ)"
+ },
+ "LfgService.GetCancelReasons": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Danh sách lý do hủy kèo mẫu"
+ },
+ "LfgService.GetCancelRequestAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Xem yêu cầu hủy kèo đang bỏ phiếu"
+ },
+ "LfgService.GetDetailAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Xem chi tiết kèo, người tham gia, phe"
+ },
+ "LfgService.GetJoinedCardsAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Xem các kèo mình đã tham gia theo trạng thái"
+ },
+ "LfgService.GetMyCardsAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Xem các kèo mình tạo theo trạng thái"
+ },
+ "LfgService.GetQrTicketAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Lấy vé QR check-in của người tham gia kèo"
+ },
+ "LfgService.LeaveAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Rời kèo (hoàn tiền nếu chưa chốt, phạt điểm nếu hủy muộn)"
+ },
+ "LfgService.RejectAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Chủ kèo từ chối người xin vào"
+ },
+ "LfgService.RemoveGroupMemberAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Người đã mời bạn bè (chủ kèo hoặc người nhận nhiều suất) bỏ bớt một người trong nhóm của mình"
+ },
+ "LfgService.RemoveParticipantAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Chủ kèo loại người chơi khi kèo chưa chốt, hoàn tiền"
+ },
+ "LfgService.SearchAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Tìm kèo đang mở (môn, giờ, giá, bán kính, từ khóa)"
+ },
+ "LfgService.UpdateAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Chủ kèo sửa kèo (số người, trình độ, mô tả)"
+ },
+ "LfgService.VoteCancelRequestAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Thành viên bỏ phiếu đồng ý / không đồng ý hủy kèo"
+ },
+ "LfgSettlementService.ReleaseDueAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Chuyển tiền đang tạm giữ (HELD) cho chủ kèo với các người chơi mà ca sân đã kết thúc quá thời gian chờ (người không đến vẫn phải trả), trừ kèo / đơn đặt sân đang có báo cáo chưa xử lý. Trả về số người đã chuyển."
+ },
+ "LfgSettlementService": {
+  "module": "Ghép kèo (LFG) & Fair Play"
+ },
+ "MasterDataService.GetAllAmenitiesAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Danh sách tiện ích đang dùng"
+ },
+ "MasterDataService": {
+  "module": "Cơ sở & Sân"
+ },
+ "MasterDataService.GetAllSportCategoriesAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Danh sách môn thể thao đang dùng"
+ },
+ "NotificationService.DeleteAllReadAsync": {
+  "module": "Thông báo",
+  "desc": "Xóa mọi thông báo đã đọc"
+ },
+ "NotificationService": {
+  "module": "Thông báo"
+ },
+ "NotificationService.DeleteAsync": {
+  "module": "Thông báo",
+  "desc": "Xóa 1 thông báo của mình"
+ },
+ "NotificationService.GetMyNotificationsAsync": {
+  "module": "Thông báo",
+  "desc": "Xem thông báo của mình, lọc theo nhóm / chưa đọc"
+ },
+ "NotificationService.GetSettingsAsync": {
+  "module": "Thông báo",
+  "desc": "Xem cài đặt bật / tắt từng nhóm thông báo"
+ },
+ "NotificationService.GetUnreadCountAsync": {
+  "module": "Thông báo",
+  "desc": "Đếm thông báo chưa đọc theo nhóm"
+ },
+ "NotificationService.MarkAllAsReadAsync": {
+  "module": "Thông báo",
+  "desc": "Đánh dấu đã đọc tất cả (hoặc theo nhóm)"
+ },
+ "NotificationService.MarkAsReadAsync": {
+  "module": "Thông báo",
+  "desc": "Đánh dấu 1 thông báo đã đọc"
+ },
+ "NotificationService.SendAndLogNotificationAsync": {
+  "module": "Thông báo",
+  "desc": "Ghi 1 thông báo cho người dùng. type được chuẩn hóa về NotificationTypes; referenceType / referenceId (xem NotificationReferenceTypes) giúp FE mở đúng màn hình. Bỏ qua nếu người dùng đã tắt nhóm thông báo này (trừ nhóm bắt buộc)."
+ },
+ "NotificationService.UpdateSettingsAsync": {
+  "module": "Thông báo",
+  "desc": "Tắt các nhóm thông báo không bắt buộc"
+ },
+ "OwnerDashboardService.GetDashboardAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Doanh thu, số đơn, tỷ lệ lấp đầy, khung giờ đông khách... của 1 hoặc tất cả cơ sở của chủ sân"
+ },
+ "OwnerDashboardService": {
+  "module": "Cơ sở & Sân"
+ },
+ "OwnerFacilityReviewService.DeleteReplyAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Chủ sân xóa phản hồi đánh giá"
+ },
+ "OwnerFacilityReviewService": {
+  "module": "Cộng đồng & Đánh giá"
+ },
+ "OwnerFacilityReviewService.GetReviewsAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Chủ sân xem đánh giá các cơ sở của mình, lọc theo sao / đã phản hồi"
+ },
+ "OwnerFacilityReviewService.GetStatisticsAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Chủ sân xem điểm trung bình và phân bố sao"
+ },
+ "OwnerFacilityReviewService.ReplyAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Chủ sân phản hồi đánh giá"
+ },
+ "OwnerFacilityReviewService.UpdateReplyAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Chủ sân sửa phản hồi"
+ },
+ "PaymentService.ProcessPayOsWebhookAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "PayOS gọi khi người dùng chuyển khoản xong: kiểm tra chữ ký, đánh dấu giao dịch nạp tiền thành công và cộng ví. Gọi lặp nhiều lần cũng chỉ cộng 1 lần"
+ },
+ "PaymentService": {
+  "module": "Ví & Thanh toán"
+ },
+ "PayOsClient.CancelPaymentLinkAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Hủy link thanh toán chưa trả trên PayOS (không ném lỗi, trả về false nếu PayOS từ chối)",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật"
+ },
+ "PayOsClient": {
+  "module": "Ví & Thanh toán"
+ },
+ "PayOsClient.CreatePaymentLinkAsync": {
+  "module": "Ví & Thanh toán",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật",
+  "desc": "Tạo link thanh toán PayOS (ký HMAC), trả checkoutUrl và mã QR"
+ },
+ "PayOsClient.Sign": {
+  "module": "Ví & Thanh toán",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật",
+  "desc": "Tính chữ ký HMAC-SHA256 bằng ChecksumKey"
+ },
+ "PayOsClient.VerifyWebhook": {
+  "module": "Ví & Thanh toán",
+  "desc": "Chữ ký webhook = HMAC-SHA256(ChecksumKey, các trường của \"data\" sắp theo tên, nối dạng key=value&...); giá trị null ghi là chuỗi rỗng",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật"
+ },
+ "PlatformSettings.GetBookingFeePercentAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "% hoa hồng nền tảng trên đơn đặt sân: DB, nếu chưa có thì Wallet:BookingFeePercent, mặc định 5%"
+ },
+ "PlatformSettings": {
+  "module": "Ví & Thanh toán"
+ },
+ "PlatformSettings.SetAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Lưu / cập nhật 1 cấu hình nền tảng trong SystemSettings"
+ },
+ "PromotionService.CreatePackageAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin tạo gói đẩy tin (cơ sở / giải đấu)"
+ },
+ "PromotionService": {
+  "module": "Ví & Thanh toán"
+ },
+ "PromotionService.DeletePackageAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin xóa gói đẩy tin"
+ },
+ "PromotionService.GetPackagesAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Xem các gói đẩy tin theo loại"
+ },
+ "PromotionService.GetPromotionsAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Xem các lượt đẩy tin đã mua"
+ },
+ "PromotionService.PurchaseAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Chủ sân mua gói đẩy tin cho cơ sở / giải của mình (trừ ví, nối thời hạn)"
+ },
+ "PromotionService.UpdatePackageAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin sửa gói đẩy tin"
+ },
+ "PushNotificationPusher.NotificationCreatedAsync": {
+  "module": "Thông báo",
+  "desc": "Đẩy thông báo mới qua SignalR và push FCM tới mọi thiết bị của người dùng"
+ },
+ "PushNotificationPusher": {
+  "module": "Thông báo"
+ },
+ "PushNotificationPusher.NotificationsBroadcastAsync": {
+  "module": "Thông báo",
+  "desc": "Đẩy thông báo hàng loạt qua SignalR và FCM theo lô"
+ },
+ "PushNotificationPusher.UnreadCountChangedAsync": {
+  "module": "Thông báo",
+  "desc": "Đẩy số thông báo chưa đọc qua SignalR"
+ },
+ "QrTokens.Dynamic": {
+  "module": "Đặt sân & Check-in",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Sinh mã QR động có chữ ký theo khung thời gian"
+ },
+ "QrTokens": {
+  "module": "Đặt sân & Check-in"
+ },
+ "QrTokens.New": {
+  "module": "Đặt sân & Check-in",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Sinh mã QR tĩnh ngẫu nhiên có tiền tố"
+ },
+ "QrTokens.TryParseDynamic": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Tách mã động; trả về false nếu sai định dạng",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "QrTokens.VerifyDynamic": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Mã động hợp lệ trong khung hiện tại hoặc khung liền trước (tối đa khoảng 60 giây)",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "ReportService.AdminResolveReportAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Admin phân xử khiếu nại: hoàn tiền / không hoàn / bác bỏ, trừ điểm, gỡ bài"
+ },
+ "ReportService": {
+  "module": "Báo cáo & Khiếu nại"
+ },
+ "ReportService.CreateReportAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Gửi báo cáo / khiếu nại (đơn đặt sân, cơ sở, người chơi, bài viết)"
+ },
+ "ReportService.GetAdminReportDetailAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Admin xem chi tiết khiếu nại"
+ },
+ "ReportService.GetAdminReportsAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Admin xem danh sách khiếu nại toàn hệ thống"
+ },
+ "ReportService.GetAdminReportStatisticsAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Thống kê khiếu nại cho Admin"
+ },
+ "ReportService.GetMyReportsAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Xem các khiếu nại mình đã gửi"
+ },
+ "ReportService.GetOwnerReportDetailAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Chủ sân xem chi tiết khiếu nại về cơ sở"
+ },
+ "ReportService.GetOwnerReportsAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Chủ sân xem khiếu nại về cơ sở của mình"
+ },
+ "ReportService.GetReportDetailAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Xem chi tiết khiếu nại (người gửi / chủ sân / Admin)"
+ },
+ "ReportService.GetReportReasons": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Danh sách lý do báo cáo theo loại"
+ },
+ "ReportService.OwnerAcceptRefundAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Chủ sân chấp nhận khiếu nại và hoàn tiền cho khách"
+ },
+ "ReportService.RespondToReportAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Chủ sân gửi giải trình khiếu nại"
+ },
+ "ReportService.UpdateReportAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Người gửi sửa khiếu nại đang chờ"
+ },
+ "ReportService.WithdrawReportAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Người gửi rút khiếu nại"
+ },
+ "SignalRNotificationPusher.NotificationCreatedAsync": {
+  "module": "Thông báo",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật",
+  "desc": "Gửi thông báo mới và số chưa đọc tới người dùng qua SignalR"
+ },
+ "SignalRNotificationPusher": {
+  "module": "Thông báo"
+ },
+ "SignalRNotificationPusher.NotificationsBroadcastAsync": {
+  "module": "Thông báo",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật",
+  "desc": "Gửi thông báo tới nhiều người dùng qua SignalR theo lô 500"
+ },
+ "SignalRNotificationPusher.UnreadCountChangedAsync": {
+  "module": "Thông báo",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật",
+  "desc": "Gửi số thông báo chưa đọc qua SignalR"
+ },
+ "SlotHoldRules.IsHeldByMatchAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Ca đang được 1 trận chưa kết thúc (trừ exceptMatchId) giữ"
+ },
+ "SlotHoldRules": {
+  "module": "Cơ sở & Sân"
+ },
+ "SlotHoldRules.IsSlotHeldAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Ca đang bị giữ thật sự: bởi trận chưa kết thúc hoặc bởi khung giờ của giải còn diễn ra"
+ },
+ "SlotHoldRules.IsTournamentActiveAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Giải còn diễn ra: chưa xóa, chưa kết thúc; giải mẹ thì còn ít nhất 1 bảng con chưa kết thúc"
+ },
+ "SmtpEmailSender.SendAsync": {
+  "module": "Xác thực & Tài khoản",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật",
+  "desc": "Gửi email HTML qua SMTP"
+ },
+ "SmtpEmailSender": {
+  "module": "Xác thực & Tài khoản"
+ },
+ "SportScoringRules.EffectiveRule": {
+  "module": "Đội & Giải đấu",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Luật tính điểm thực tế: theo cấu hình môn hoặc nhận theo tên môn"
+ },
+ "SportScoringRules": {
+  "module": "Đội & Giải đấu"
+ },
+ "SportScoringRules.Evaluate": {
+  "module": "Đội & Giải đấu",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Kiểm tra tỉ số các hiệp / set theo luật môn và xác định bên thắng"
+ },
+ "SportScoringRules.ModeName": {
+  "module": "Đội & Giải đấu",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Tên chế độ tính điểm (SETS / TOTAL_SCORE)"
+ },
+ "SportScoringRules.NormalizeRule": {
+  "module": "Đội & Giải đấu",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Chuẩn hóa mã luật tính điểm"
+ },
+ "SportScoringRules.Resolve": {
+  "module": "Đội & Giải đấu",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Lấy bộ luật tính điểm của môn"
+ },
+ "SportTeamFormats.AllowedTeamSizes": {
+  "module": "Đội & Giải đấu",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Danh sách số người mỗi đội hợp lệ theo môn (bóng đá 5 / 7 / 11, bóng rổ 3 / 5 / 7)"
+ },
+ "SportTeamFormats": {
+  "module": "Đội & Giải đấu"
+ },
+ "SportTeamFormats.Validate": {
+  "module": "Đội & Giải đấu",
+  "desc": "Lỗi nếu số người mỗi đội không hợp lệ với môn, null = hợp lệ",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "TeamService.AcceptInvitationAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Chấp nhận lời mời vào đội"
+ },
+ "TeamService": {
+  "module": "Đội & Giải đấu"
+ },
+ "TeamService.CancelInvitationAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Đội trưởng hủy lời mời"
+ },
+ "TeamService.CreateTeamAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Tạo đội, gửi lời mời thành viên"
+ },
+ "TeamService.DeclineInvitationAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Từ chối lời mời vào đội"
+ },
+ "TeamService.DisbandTeamAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Đội trưởng giải tán đội"
+ },
+ "TeamService.GetMyInvitationsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem lời mời vào đội của mình"
+ },
+ "TeamService.GetMyTeamsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem các đội mình tham gia"
+ },
+ "TeamService.GetTeamDetailAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem chi tiết đội"
+ },
+ "TeamService.GetTeamInvitationsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Đội trưởng xem lời mời đã gửi"
+ },
+ "TeamService.GetTeamMembersAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem thành viên đội"
+ },
+ "TeamService.GetTeamTournamentsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem lịch sử giải đấu của đội"
+ },
+ "TeamService.InviteMemberAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Đội trưởng mời thành viên theo Id / SĐT"
+ },
+ "TeamService.LeaveTeamAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Thành viên rời đội"
+ },
+ "TeamService.RemoveTeamMemberAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Đội trưởng xóa thành viên"
+ },
+ "TeamService.SearchTeamsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Tìm đội theo tên"
+ },
+ "TeamService.TransferCaptainAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Chuyển quyền đội trưởng"
+ },
+ "TeamService.UpdateTeamAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Đội trưởng sửa thông tin đội"
+ },
+ "TeamService.UploadLogoAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Đội trưởng tải logo đội"
+ },
+ "TournamentCourtService.BlockAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Chủ sân giữ ca sân cho giải theo ngày / khung giờ"
+ },
+ "TournamentCourtService": {
+  "module": "Đội & Giải đấu"
+ },
+ "TournamentCourtService.GetScheduleAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem lịch giữ sân và trận đấu của giải"
+ },
+ "TournamentCourtService.ReleaseAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Chủ sân trả lại ca đã giữ cho giải"
+ },
+ "TournamentService.AddParticipantAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Chủ sân thêm vận động viên / đội vào bảng đấu"
+ },
+ "TournamentService": {
+  "module": "Đội & Giải đấu"
+ },
+ "TournamentService.AssignMatchCourtAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Chủ sân phân ca sân cho trận đấu"
+ },
+ "TournamentService.CancelRegistrationAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Người chơi hủy đăng ký giải (hoàn phí nếu trước hạn)"
+ },
+ "TournamentService.CancelTournamentAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Hủy giải (giải mẹ thì hủy mọi bảng con chưa kết thúc): hoàn toàn bộ lệ phí đang giữ cho người chơi, trả chủ sân phần quỹ thưởng chưa dùng, trả các ca sân chưa tới giờ, thông báo cho người tham gia. Tiền thưởng đã trả cho các trận đã xong được giữ nguyên"
+ },
+ "TournamentService.CheckInParticipantAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Chủ sân điểm danh vận động viên bằng QR / Id"
+ },
+ "TournamentService.CreateTournamentAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Chủ sân tạo giải tổng và các bảng đấu, giữ quỹ thưởng"
+ },
+ "TournamentService.DeleteTournamentAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xóa giải (xóa mềm, kèm các bảng con): chỉ khi chưa có ai đăng ký còn hiệu lực hoặc giải đã bị hủy. Trả lại quỹ thưởng còn giữ và các ca sân đã giữ"
+ },
+ "TournamentService.ExecuteRandomPairingAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Bốc thăm ghép đôi ngẫu nhiên"
+ },
+ "TournamentService.GenerateBracketAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Chốt danh sách và sinh nhánh đấu loại trực tiếp"
+ },
+ "TournamentService.GetBracketAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem sơ đồ nhánh đấu"
+ },
+ "TournamentService.GetMatchDetailAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem chi tiết trận đấu"
+ },
+ "TournamentService.GetMyMatchesAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Lịch thi đấu của tôi (cá nhân hoặc đội tôi là thành viên), sắp theo giờ; trận chưa xếp giờ nằm cuối"
+ },
+ "TournamentService.GetMyRegistrationsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem các giải mình đã đăng ký"
+ },
+ "TournamentService.GetMyTournamentsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Chủ sân xem các giải của mình"
+ },
+ "TournamentService.GetQrTicketAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Lấy vé QR tham dự giải"
+ },
+ "TournamentService.GetTournamentDetailAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem chi tiết giải / bảng đấu"
+ },
+ "TournamentService.GetTournamentParticipantsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem danh sách người tham gia giải"
+ },
+ "TournamentService.GetTournamentsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem danh sách giải theo cơ sở / môn / trạng thái"
+ },
+ "TournamentService.RegisterTournamentAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Đăng ký tham gia bảng đấu (cá nhân / đội), trừ lệ phí"
+ },
+ "TournamentService.RemoveParticipantAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Chủ sân xóa người tham gia khỏi bảng đấu"
+ },
+ "TournamentService.SearchTournamentsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Tìm giải công khai theo tên, có phân trang và sắp xếp theo ngày thi đấu / hạn đăng ký"
+ },
+ "TournamentService.UpdateScoreAndAdvanceAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Nhập tỉ số, đưa đội thắng vào vòng sau, trao thưởng khi xong chung kết"
+ },
+ "TournamentService.UpdateTournamentInfoAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Sửa thông tin / lịch giải"
+ },
+ "UserProfileService.GetMyVerificationAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Chủ sân xem hồ sơ xác minh của mình"
+ },
+ "UserProfileService": {
+  "module": "Xác thực & Tài khoản"
+ },
+ "UserProfileService.GetSportsAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Xem môn thể thao yêu thích của mình"
+ },
+ "UserProfileService.GetSportsListAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Danh sách môn để chọn"
+ },
+ "UserProfileService.GetVerificationDetailAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Admin xem chi tiết hồ sơ xác minh"
+ },
+ "UserProfileService.GetVerificationsAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Admin xem danh sách hồ sơ xác minh chủ sân"
+ },
+ "UserProfileService.GetVerificationStatusAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Trạng thái xác minh mới nhất của chủ sân: null (chưa gửi) | PENDING | APPROVED | REJECTED"
+ },
+ "UserProfileService.ReplaceSportsAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Thay toàn bộ danh sách môn của người dùng (không SaveChanges)"
+ },
+ "UserProfileService.ReviewVerificationAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Admin duyệt / từ chối hồ sơ xác minh chủ sân"
+ },
+ "UserProfileService.SubmitVerificationAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Chủ sân nộp hồ sơ xác minh (CCCD, giấy phép)"
+ },
+ "UserProfileService.UpdateSportsAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Cập nhật môn thể thao yêu thích"
+ },
+ "UserProfileService.UploadVerificationImagesAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Tải nhiều ảnh giấy tờ xác minh trong 1 lần"
+ },
+ "UserProfileService.UploadVerificationImageAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Tải ảnh giấy tờ xác minh"
+ },
+ "UserProfileService.ValidateSportsAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Kiểm tra danh sách môn gửi lên; trả về thông báo lỗi hoặc null"
+ },
+ "VietnamTime.Format": {
+  "module": "Đặt sân & Check-in",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Định dạng thời gian theo giờ Việt Nam"
+ },
+ "VietnamTime": {
+  "module": "Đặt sân & Check-in"
+ },
+ "VietnamTime.StartOfDayUtc": {
+  "module": "Đặt sân & Check-in",
+  "desc": "00:00 của ngày (giờ Việt Nam), đổi ra UTC",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "VietnamTime.ToUtc": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Thời điểm (ngày + giờ) theo giờ Việt Nam, đổi ra UTC để lưu / so sánh trong DB",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "VietnamTime.ToVietnam": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Hiển thị thời điểm theo giờ Việt Nam",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "WalletReconciliationService.ReconcileAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Đối soát số dư ví với tổng giao dịch, ghi nhận chênh lệch"
+ },
+ "WalletReconciliationService": {
+  "module": "Ví & Thanh toán"
+ },
+ "WalletService.CancelDepositAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Hủy yêu cầu nạp tiền chưa thanh toán (hủy cả link trên PayOS)"
+ },
+ "WalletService": {
+  "module": "Ví & Thanh toán"
+ },
+ "WalletService.DepositAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Nạp tiền thật qua PayOS: tạo giao dịch \"chờ thanh toán\" và trả link / mã VietQR, tiền vào ví khi PayOS gọi webhook. Không có nạp giả lập; chưa cấu hình PayOS thì trả 503."
+ },
+ "WalletService.ExpirePendingDepositsAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Đánh dấu EXPIRED các lệnh nạp quá hạn chưa thanh toán và báo cho người dùng; trả về số lệnh đã xử lý"
+ },
+ "WalletService.GetDepositAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Xem trạng thái 1 lần nạp tiền qua PayOS (PENDING_PAYMENT | SUCCESS | CANCELLED | EXPIRED | FAILED)"
+ },
+ "WalletService.GetMyTransactionAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Chi tiết 1 giao dịch trong ví của tôi"
+ },
+ "WalletService.GetMyTransactionsAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Xem lịch sử giao dịch ví, lọc theo loại / ngày"
+ },
+ "WalletService.GetMyWalletAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Xem số dư khả dụng và tạm giữ của ví"
+ },
+ "WalletService.GetOwnerEarningsAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Thu nhập của chủ sân: tiền đặt sân đang giữ / đã nhận, phí hủy, phí giải, tiền thưởng đã trả"
+ },
+ "WalletTransactionDisplay.BalanceChange": {
+  "module": "Ví & Thanh toán",
+  "desc": "Số dư khả dụng thay đổi bao nhiêu (+ tiền vào, - tiền ra, 0 nếu chỉ dịch chuyển tiền đang tạm giữ). Lưu ý: tiền thưởng giải trả cho người thắng dùng loại PAYOUT nhưng là tiền vào",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "WalletTransactionDisplay": {
+  "module": "Ví & Thanh toán"
+ },
+ "WalletTransactionDisplay.Describe": {
+  "module": "Ví & Thanh toán",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Mô tả tiếng Việt cho giao dịch theo loại và trạng thái"
+ },
+ "WithdrawalService.CancelAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Người dùng hủy yêu cầu rút tiền đang chờ, hoàn lại số dư"
+ },
+ "WithdrawalService": {
+  "module": "Ví & Thanh toán"
+ },
+ "WithdrawalService.CompleteAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin xác nhận đã chuyển khoản rút tiền"
+ },
+ "WithdrawalService.CreateAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Tạo yêu cầu rút tiền về tài khoản ngân hàng (tạm giữ số tiền)"
+ },
+ "WithdrawalService.GetAllAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin xem yêu cầu rút tiền theo trạng thái"
+ },
+ "WithdrawalService.GetBankAccountAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Xem tài khoản ngân hàng nhận tiền"
+ },
+ "WithdrawalService.GetMineAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Xem yêu cầu rút tiền của mình"
+ },
+ "WithdrawalService.RejectAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin từ chối rút tiền, hoàn lại số dư"
+ },
+ "WithdrawalService.UpdateBankAccountAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Cập nhật tài khoản ngân hàng nhận tiền"
+ }
+}

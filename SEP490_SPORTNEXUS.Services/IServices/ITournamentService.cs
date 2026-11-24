@@ -1,6 +1,7 @@
-using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+﻿using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.Services.IServices
@@ -9,26 +10,55 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     {
         // CourtOwner Flow
         Task<ApiResponse<object?>> CreateTournamentAsync(Guid ownerId, CreateTournamentRequest request);
-        Task<ApiResponse<object?>> GetMyTournamentsAsync(Guid ownerId);
+        Task<ApiResponse<object?>> GetMyTournamentsAsync(Guid ownerId, bool atMyFacilities = false);
         Task<ApiResponse<object?>> ExecuteRandomPairingAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false);
-        Task<ApiResponse<object?>> GenerateBracketAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false);
+        Task<ApiResponse<object?>> GenerateBracketAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false, string? format = null);
+        Task<ApiResponse<object?>> GetStandingsAsync(Guid tournamentId);
+        Task<ApiResponse<object?>> AddStaffAsync(Guid actorId, Guid tournamentId, AddTournamentStaffRequest request, bool isAdmin = false);
+        Task<ApiResponse<object?>> GetStaffAsync(Guid actorId, Guid tournamentId, bool isAdmin = false);
+        Task<ApiResponse<object?>> UpdateStaffAsync(Guid actorId, Guid tournamentId, Guid staffId, AddTournamentStaffRequest request, bool isAdmin = false);
+        Task<ApiResponse<object?>> RemoveStaffAsync(Guid actorId, Guid tournamentId, Guid staffId, bool isAdmin = false);
+        Task<ApiResponse<object?>> SetMatchOfficialsAsync(Guid actorId, Guid matchId, SetMatchOfficialsRequest request, bool isAdmin = false);
+        Task<ApiResponse<object?>> AutoScheduleAsync(Guid actorId, Guid tournamentId, bool isAdmin = false);
+        Task<ApiResponse<object?>> DecideRegistrationAsync(Guid actorId, Guid tournamentId, RegistrationDecisionRequest request, bool isAdmin = false);
+        /// <summary>Job định kỳ: bảng đấu hết hạn đăng ký mà thiếu người, trận quá giờ mà 1 bên vắng</summary>
+        Task<int> ProcessDueAsync(DateTimeOffset now, System.Threading.CancellationToken ct = default);
+        /// <summary>Tính Elo cho trận đã hết hạn khiếu nại kết quả (cũng chạy trong ProcessDueAsync)</summary>
+        Task<int> ProcessPendingRatingsAsync(DateTimeOffset now);
         Task<ApiResponse<object?>> AddParticipantAsync(Guid ownerId, Guid tournamentId, AddTournamentParticipantRequest request, bool isAdmin = false);
-        Task<ApiResponse<object?>> RemoveParticipantAsync(Guid ownerId, Guid tournamentId, Guid participantId, bool isAdmin = false);
+        Task<ApiResponse<TournamentInvitationResponse?>> InviteAsync(Guid organizerId, Guid tournamentId, AddTournamentParticipantRequest request);
+        Task<ApiResponse<List<TournamentInvitationResponse>?>> GetInvitationsAsync(Guid organizerId, Guid tournamentId);
+        Task<ApiResponse<List<TournamentInvitationResponse>?>> GetMyInvitationsAsync(Guid userId, string? status);
+        Task<ApiResponse<object?>> RespondInvitationAsync(Guid userId, Guid invitationId, bool accept);
+        Task<ApiResponse<object?>> CancelInvitationAsync(Guid organizerId, Guid invitationId);
+        Task<ApiResponse<object?>> RemoveParticipantAsync(Guid ownerId, Guid tournamentId, Guid participantId, string? reason, bool isAdmin = false);
         Task<ApiResponse<object?>> CheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request, bool isAdmin = false);
+
+        /// <summary>Chủ sân đồng ý (→ PENDING_ADMIN) / từ chối (→ REJECTED, bắt buộc lý do) giải người ngoài tổ chức tại cơ sở</summary>
+        Task<ApiResponse<object?>> OwnerReviewAsync(Guid ownerId, Guid tournamentId, bool approve, string? note);
+        /// <summary>Trận người đăng nhập được nhập tỉ số với tư cách trọng tài / người nhập điểm</summary>
+        Task<ApiResponse<object?>> GetMyStaffMatchesAsync(Guid userId);
+        Task<ApiResponse<object?>> GetMatchComplaintsAsync(Guid actorId, Guid tournamentId, string? status, bool isAdmin = false);
+        Task<ApiResponse<object?>> ResolveMatchComplaintAsync(Guid actorId, Guid complaintId, ResolveMatchComplaintRequest request, bool isAdmin = false);
 
         // General & Player Flow
         Task<ApiResponse<object?>> GetTournamentsAsync(Guid? facilityId = null, Guid? categoryId = null, string? status = null);
         Task<ApiResponse<object?>> GetTournamentDetailAsync(Guid tournamentId);
-        Task<ApiResponse<object?>> GetTournamentParticipantsAsync(Guid tournamentId, Guid? currentUserId = null);
+        Task<ApiResponse<object?>> GetTournamentParticipantsAsync(Guid tournamentId, Guid? currentUserId = null, bool isAdmin = false);
         Task<ApiResponse<object?>> RegisterTournamentAsync(Guid userId, Guid tournamentId, Guid? teamId);
         Task<ApiResponse<object?>> GetQrTicketAsync(Guid userId, Guid tournamentId);
         Task<ApiResponse<object?>> CancelRegistrationAsync(Guid userId, Guid tournamentId);
         Task<ApiResponse<object?>> GetMyRegistrationsAsync(Guid userId);
+        Task<ApiResponse<object?>> GetMyMatchesAsync(Guid userId, DateTime? from, DateTime? to);
+        Task<ApiResponse<object?>> SearchTournamentsAsync(TournamentSearchRequest request);
+        Task<ApiResponse<object?>> UpdateTournamentInfoAsync(Guid actorId, Guid tournamentId, UpdateTournamentInfoRequest request, bool isAdmin = false);
 
         // Match & Bracket
         Task<ApiResponse<object?>> GetBracketAsync(Guid tournamentId);
-        Task<ApiResponse<object?>> GetMatchDetailAsync(Guid matchId);
+        Task<ApiResponse<object?>> GetMatchDetailAsync(Guid matchId, Guid? currentUserId = null, bool isAdmin = false);
         Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin = false);
         Task<ApiResponse<object?>> AssignMatchCourtAsync(Guid ownerId, Guid matchId, Guid courtSlotId, bool isAdmin = false);
+        Task<ApiResponse<object?>> CancelTournamentAsync(Guid actorId, Guid tournamentId, string? reason, bool isAdmin = false);
+        Task<ApiResponse<object?>> DeleteTournamentAsync(Guid actorId, Guid tournamentId, bool isAdmin = false);
     }
 }

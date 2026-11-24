@@ -11,8 +11,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid? CourtSlotId { get; set; }
 
         /// <summary>
-        /// Số lượng ca liên tiếp muốn đặt (mỗi ca 1 tiếng). Mặc định = 1.
-        /// Ví dụ: Chọn ca 17:00-18:00 và NumberOfSlots = 3 -> hệ thống tự động đặt 3 ca liên tiếp (17:00-20:00).
+        /// Số ca liên tiếp muốn đặt tính từ MỖI ca gốc (đếm theo số ca, không theo phút). Mặc định = 1.
+        /// Ví dụ: sân ca 60', chọn ca 17:00-18:00 và NumberOfSlots = 3 -> hệ thống tự động đặt 3 ca liên tiếp (17:00-20:00).
         /// </summary>
         public int NumberOfSlots { get; set; } = 1;
 
@@ -28,7 +28,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public decimal? TotalAmount { get; set; }
 
         public bool IsSplitPayment { get; set; }
+        public Guid? VoucherId { get; set; }
         public List<Guid>? ParticipantIds { get; set; }
+
+        /// <summary>
+        /// Khách đang chọn chế độ đặt định kỳ: true thì các buổi bắt buộc thành gói (từ 4 buổi, cùng sân, cùng thứ + giờ, các tuần liên tiếp,
+        /// dài bằng nhau), không thành gói thì trả 400 kèm lý do thay vì đặt thành ca lẻ không giảm giá. Mặc định false (tự nhận gói như cũ)
+        /// </summary>
+        public bool IsRecurring { get; set; }
     }
 
     public class AddBookingParticipantsRequest
@@ -84,7 +91,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
     public class OwnerCancelBookingRequest
     {
-        public int? ReasonCode { get; set; }
+        /// <summary>
+        /// Bắt buộc, lấy từ GET /api/v1/bookings/owner/cancellation-reasons. Lý do chính đáng: 1 Sự cố kỹ thuật, 2 Thời tiết xấu, 3 Bảo trì khẩn cấp, 4 Khách vãng lai gọi hủy.
+        /// Không chính đáng (trừ Fair Play nặng hơn): 5 Trùng lịch giải đấu / sự kiện của cơ sở, 6 Đóng cửa sớm, 7 Sân có người khác đá, 8 Khác (bắt buộc nhập Reason).
+        /// </summary>
+        public int? CancelReasonId { get; set; }
+
+        /// <summary>Ghi chú thêm; bắt buộc khi CancelReasonId = 8 (Khác)</summary>
         public string? Reason { get; set; }
 
         /// <summary>Nếu = true, sau khi hủy đơn ca sân sẽ chuyển sang trạng thái Locked (Bảo trì) thay vì Available.</summary>

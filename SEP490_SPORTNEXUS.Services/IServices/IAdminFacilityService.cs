@@ -1,4 +1,4 @@
-using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+﻿using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Collections.Generic;
@@ -12,6 +12,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<PagedResponse<AdminFacilityListItemResponse>?>> GetFacilitiesAsync(AdminFacilityFilterRequest filter);
         Task<ApiResponse<AdminFacilityDetailResponse?>> GetFacilityDetailAsync(Guid facilityId);
         Task<ApiResponse<AdminFacilityStatisticsResponse>> GetStatisticsAsync();
+        Task<ApiResponse<AdminCourtStatisticsResponse?>> GetCourtStatisticsAsync(Guid facilityId, DateTime? from, DateTime? to);
         Task<ApiResponse<object?>> ApproveAsync(Guid adminId, Guid facilityId);
         Task<ApiResponse<object?>> RejectAsync(Guid adminId, Guid facilityId, RejectFacilityRequest request);
         Task<ApiResponse<object?>> LockAsync(Guid adminId, Guid facilityId, LockFacilityRequest request);
@@ -21,6 +22,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     /// <summary>Admin quản lý dữ liệu danh mục: môn thể thao, tiện ích</summary>
     public interface IAdminMasterDataService
     {
+        /// <summary>Gộp các ca trống sắp tới ngắn hơn thời lượng của môn (vd ca 60 phút cũ) thành ca đúng thời lượng (120 phút)</summary>
+        Task<ApiResponse<object?>> MergeCourtSlotsToSportLengthAsync();
         Task<ApiResponse<IEnumerable<AdminSportCategoryResponse>>> GetSportsAsync(bool includeDeleted);
         Task<ApiResponse<AdminSportCategoryResponse?>> CreateSportAsync(SportCategoryRequest request);
         Task<ApiResponse<AdminSportCategoryResponse?>> UpdateSportAsync(Guid id, SportCategoryRequest request);

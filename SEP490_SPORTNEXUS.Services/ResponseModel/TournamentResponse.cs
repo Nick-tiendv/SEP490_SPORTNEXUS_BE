@@ -1,20 +1,36 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
     public class TournamentListResponse
     {
+        /// <summary>Giải đang được đẩy tin (hiển thị nhãn "Nổi bật")</summary>
+        public bool IsPromoted { get; set; }
         public Guid Id { get; set; }
         public string Name { get; set; } = null!;
         public string Status { get; set; } = null!;
         public string Format { get; set; } = "Knockout";
+        /// <summary>AMATEUR | SEMI_PRO | PRO</summary>
+        public string Tier { get; set; } = null!;
+        /// <summary>EXCHANGE | COMMERCIAL | DEVELOPMENT</summary>
+        public string Purpose { get; set; } = null!;
+        public int? MinRating { get; set; }
+        public int? MaxRating { get; set; }
+        public int? MinRatedMatches { get; set; }
         public Guid FacilityId { get; set; }
         public string? FacilityName { get; set; }
         public string? FacilityAddress { get; set; }
         public Guid CategoryId { get; set; }
         public string? CategoryName { get; set; }
         public int TotalSubTournaments { get; set; }
+        /// <summary>Ngày giờ thi đấu, hạn đăng ký (null = giải cũ chưa khai báo)</summary>
+        public DateTimeOffset? StartDate { get; set; }
+        public DateTimeOffset? EndDate { get; set; }
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+        /// <summary>Còn nhận đăng ký (đang mở và chưa quá hạn)</summary>
+        public bool IsRegistrationOpen { get; set; }
+        public string? ImageUrl { get; set; }
     }
 
     public class TournamentPrizeResponse
@@ -33,10 +49,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string RegistrationGuide { get; set; } = null!;
         public string Format { get; set; } = "Knockout";
         public int MaxParticipants { get; set; }
+        /// <summary>Bảng đấu đội: số thành viên tối thiểu / tối đa mỗi đội (đã tính cả cấu hình môn), null = không giới hạn</summary>
+        public int? MinTeamSize { get; set; }
+        public int? MaxTeamSize { get; set; }
         public int CurrentParticipants { get; set; }
         public int AvailableSlots => Math.Max(0, MaxParticipants - CurrentParticipants);
         public decimal EntryFee { get; set; }
         public string Status { get; set; } = null!;
+        public bool IsRegistrationOpen { get; set; }
         public List<TournamentPrizeResponse> Prizes { get; set; } = new();
     }
 
@@ -46,6 +66,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Name { get; set; } = null!;
         public string Status { get; set; } = null!;
         public string Format { get; set; } = "Knockout";
+        /// <summary>AMATEUR | SEMI_PRO | PRO</summary>
+        public string Tier { get; set; } = null!;
+        /// <summary>EXCHANGE | COMMERCIAL | DEVELOPMENT</summary>
+        public string Purpose { get; set; } = null!;
+        public int? MinRating { get; set; }
+        public int? MaxRating { get; set; }
+        public int? MinRatedMatches { get; set; }
         public Guid FacilityId { get; set; }
         public string? FacilityName { get; set; }
         public string? FacilityAddress { get; set; }
@@ -58,11 +85,95 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? CategoryTypeName { get; set; }
         public string? RegistrationGuide { get; set; }
         public int MaxParticipants { get; set; }
+        /// <summary>Bảng đấu đội: số thành viên tối thiểu / tối đa mỗi đội (đã tính cả cấu hình môn), null = không giới hạn</summary>
+        public int? MinTeamSize { get; set; }
+        public int? MaxTeamSize { get; set; }
         public int CurrentParticipants { get; set; }
         public int AvailableSlots => Math.Max(0, MaxParticipants - CurrentParticipants);
         public decimal EntryFee { get; set; }
+        /// <summary>Ngày giờ thi đấu, hạn đăng ký (null = giải cũ chưa khai báo)</summary>
+        public DateTimeOffset? StartDate { get; set; }
+        public DateTimeOffset? EndDate { get; set; }
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+        /// <summary>Còn nhận đăng ký (đang mở và chưa quá hạn)</summary>
+        public bool IsRegistrationOpen { get; set; }
+        public string? ImageUrl { get; set; }
+        /// <summary>Điều lệ riêng của giải (luật chung của môn ở sportRulesDescription)</summary>
+        public string? Rules { get; set; }
+        /// <summary>File điều lệ / nhân sự (PDF / ảnh)</summary>
+        public string? RulesFileUrl { get; set; }
+        /// <summary>Thể thức chốt lúc tạo (null = BTC chọn khi sinh sơ đồ)</summary>
+        public string? DefaultBracketFormat { get; set; }
+        public Guid OrganizerId { get; set; }
+        public string? OrganizerName { get; set; }
+        /// <summary>APPROVED | PENDING_OWNER | PENDING_ADMIN | REJECTED</summary>
+        public string ApprovalStatus { get; set; } = null!;
+        public string? ApprovalNote { get; set; }
+        /// <summary>Chủ sân đã đồng ý cho tổ chức (null = chưa)</summary>
+        public DateTimeOffset? OwnerApprovedAt { get; set; }
+        public string? OwnerNote { get; set; }
+        /// <summary>Lịch sân Ban tổ chức yêu cầu (giải tổng)</summary>
+        public List<RequestedScheduleResponse> RequestedSchedule { get; set; } = new();
+        /// <summary>Giải thưởng chỉ để hiển thị, Ban tổ chức tự trao ngoài hệ thống</summary>
+        public string PrizeNotice { get; set; } = "Giải thưởng do Ban tổ chức tự trao, SportNexus không giữ quỹ thưởng.";
         public List<TournamentPrizeResponse> Prizes { get; set; } = new();
         public List<TournamentChildResponse> Children { get; set; } = new();
+    }
+
+    public class RequestedScheduleResponse
+    {
+        /// <summary>yyyy-MM-dd (giờ Việt Nam)</summary>
+        public string Date { get; set; } = null!;
+        /// <summary>MORNING | AFTERNOON | EVENING | FULL_DAY</summary>
+        public string Session { get; set; } = null!;
+        /// <summary>Khung giờ của buổi, vd 06:00 - 12:00</summary>
+        public string? StartTime { get; set; }
+        public string? EndTime { get; set; }
+        public int CourtCount { get; set; }
+    }
+
+    /// <summary>Trận đấu mà người đăng nhập là nhân sự (trọng tài / người nhập điểm) và được nhập tỉ số</summary>
+    public class StaffMatchResponse
+    {
+        public Guid MatchId { get; set; }
+        public Guid TournamentId { get; set; }
+        public string TournamentName { get; set; } = null!;
+        public Guid RootTournamentId { get; set; }
+        public string? RootTournamentName { get; set; }
+        /// <summary>REFEREE | SCORER</summary>
+        public string StaffRole { get; set; } = null!;
+        /// <summary>Được phân công làm trọng tài của chính trận này</summary>
+        public bool IsAssignedOfficial { get; set; }
+        public string RoundName { get; set; } = null!;
+        public string Status { get; set; } = null!;
+        public string? Participant1Name { get; set; }
+        public string? Participant2Name { get; set; }
+        public DateTimeOffset? StartTime { get; set; }
+        public DateTimeOffset? EndTime { get; set; }
+        public string? CourtName { get; set; }
+        public string? FacilityName { get; set; }
+    }
+
+    /// <summary>Khiếu nại kết quả trận cho Ban tổ chức / Admin xử lý</summary>
+    public class MatchComplaintResponse
+    {
+        public Guid Id { get; set; }
+        public Guid MatchId { get; set; }
+        public Guid TournamentId { get; set; }
+        public string? TournamentName { get; set; }
+        public string? RoundName { get; set; }
+        public string? Participant1Name { get; set; }
+        public string? Participant2Name { get; set; }
+        public string? WinnerName { get; set; }
+        public Guid ReporterId { get; set; }
+        public string? ReporterName { get; set; }
+        public string Reason { get; set; } = null!;
+        public string Description { get; set; } = null!;
+        public List<string> EvidenceImageUrls { get; set; } = new();
+        public string Status { get; set; } = null!;
+        public string? ResolutionNote { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+        public DateTimeOffset? ResolvedAt { get; set; }
     }
 
     public class TournamentParticipantResponse
@@ -115,19 +226,71 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string QrCode { get; set; } = null!;
         public Guid? TeamId { get; set; }
         public string? TeamName { get; set; }
+        /// <summary>Ngày giờ thi đấu, hạn đăng ký (null = giải cũ chưa khai báo)</summary>
+        public DateTimeOffset? StartDate { get; set; }
+        public DateTimeOffset? EndDate { get; set; }
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+        /// <summary>Còn nhận đăng ký (đang mở và chưa quá hạn)</summary>
+        public bool IsRegistrationOpen { get; set; }
+        public string? ImageUrl { get; set; }
+    }
+
+    public class TournamentInvitationResponse
+    {
+        public Guid Id { get; set; }
+        /// <summary>Bảng đấu được mời</summary>
+        public Guid TournamentId { get; set; }
+        public string TournamentName { get; set; } = null!;
+        public Guid? ParentTournamentId { get; set; }
+        public string? ParentTournamentName { get; set; }
+        public string CategoryType { get; set; } = null!;
+        public decimal EntryFee { get; set; }
+        public DateTimeOffset? StartDate { get; set; }
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+        public Guid InviteeId { get; set; }
+        public string InviteeName { get; set; } = null!;
+        public Guid? TeamId { get; set; }
+        public string? TeamName { get; set; }
+        public Guid InvitedById { get; set; }
+        public string InvitedByName { get; set; } = null!;
+        public string? Message { get; set; }
+        /// <summary>PENDING | ACCEPTED | DECLINED | CANCELLED</summary>
+        public string Status { get; set; } = null!;
+        public DateTimeOffset CreatedAt { get; set; }
+        public DateTimeOffset? RespondedAt { get; set; }
     }
 
     public class MyTournamentOwnerResponse
     {
         public Guid Id { get; set; }
         public string Name { get; set; } = null!;
+        /// <summary>Ban tổ chức (người tạo giải)</summary>
+        public Guid OrganizerId { get; set; }
+        public string? OrganizerName { get; set; }
+        /// <summary>true = mình tổ chức; false = giải người khác tổ chức tại cơ sở của mình (chủ sân chỉ xem và giữ sân)</summary>
+        public bool IsOrganizer { get; set; }
+        /// <summary>EXCHANGE | COMMERCIAL | DEVELOPMENT | INTERNAL (nội bộ: chỉ tham gia qua lời mời)</summary>
+        public string Purpose { get; set; } = null!;
+        /// <summary>AMATEUR | SEMI_PRO | PRO</summary>
+        public string Tier { get; set; } = null!;
         public string Status { get; set; } = null!;
+        /// <summary>APPROVED | PENDING (chờ Admin duyệt yêu cầu tổ chức) | REJECTED</summary>
+        public string ApprovalStatus { get; set; } = null!;
+        /// <summary>Lý do Admin từ chối</summary>
+        public string? ApprovalNote { get; set; }
         public Guid FacilityId { get; set; }
         public string FacilityName { get; set; } = null!;
         public Guid CategoryId { get; set; }
         public string? CategoryName { get; set; }
         public int TotalChildren { get; set; }
         public int TotalParticipants { get; set; }
+        /// <summary>Ngày giờ thi đấu, hạn đăng ký (null = giải cũ chưa khai báo)</summary>
+        public DateTimeOffset? StartDate { get; set; }
+        public DateTimeOffset? EndDate { get; set; }
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+        /// <summary>Còn nhận đăng ký (đang mở và chưa quá hạn)</summary>
+        public bool IsRegistrationOpen { get; set; }
+        public string? ImageUrl { get; set; }
         public List<TournamentChildResponse> Children { get; set; } = new();
     }
 
@@ -141,6 +304,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string RoundName { get; set; } = null!;
         public string Status { get; set; } = null!;
         public Guid? CourtSlotId { get; set; }
+        /// <summary>Giờ thi đấu và sân (khi chủ sân đã xếp sân cho trận)</summary>
+        public DateTimeOffset? StartTime { get; set; }
+        public DateTimeOffset? EndTime { get; set; }
+        public Guid? CourtId { get; set; }
+        public string? CourtName { get; set; }
 
         public Guid? Participant1Id { get; set; }
         public string? Participant1Name { get; set; }
@@ -158,11 +326,35 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<MatchSetScoreResponse> Scores { get; set; } = new();
     }
 
+    /// <summary>Một trận trong lịch thi đấu của tôi</summary>
+    public class MyMatchResponse
+    {
+        public Guid MatchId { get; set; }
+        public Guid TournamentId { get; set; }
+        public string TournamentName { get; set; } = null!;
+        public Guid? ParentTournamentId { get; set; }
+        public string? ParentTournamentName { get; set; }
+        public string RoundName { get; set; } = null!;
+        public string Status { get; set; } = null!;
+        public DateTimeOffset? StartTime { get; set; }
+        public DateTimeOffset? EndTime { get; set; }
+        public string? CourtName { get; set; }
+        public Guid FacilityId { get; set; }
+        public string? FacilityName { get; set; }
+        public string? FacilityAddress { get; set; }
+        /// <summary>Bên của tôi / đối thủ (tên VĐV hoặc tên đội); null = chưa xác định</summary>
+        public string? MySideName { get; set; }
+        public string? OpponentName { get; set; }
+        public string? WinnerName { get; set; }
+    }
+
     public class MatchSetScoreResponse
     {
         public int SetNumber { get; set; }
         public int ScoreP1 { get; set; }
         public int ScoreP2 { get; set; }
+        /// <summary>true = dòng kết quả loạt sút luân lưu (SetNumber = 99), không phải một hiệp</summary>
+        public bool IsTiebreak { get; set; }
     }
 }
 

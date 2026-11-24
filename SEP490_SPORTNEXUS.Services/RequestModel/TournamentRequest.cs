@@ -1,4 +1,4 @@
-using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+﻿using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using System;
 using System.Collections.Generic;
 
@@ -9,7 +9,65 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid FacilityId { get; set; }
         public Guid CategoryId { get; set; }
         public string Name { get; set; } = null!;
+        /// <summary>Ngày giờ bắt đầu thi đấu (nên truyền; bắt buộc nếu truyền endDate / registrationDeadline)</summary>
+        public DateTimeOffset? StartDate { get; set; }
+        /// <summary>Ngày giờ kết thúc (không trước startDate). Bỏ trống = bằng startDate</summary>
+        public DateTimeOffset? EndDate { get; set; }
+        /// <summary>Hạn chót đăng ký (không sau startDate). Bỏ trống = Tournament:RegistrationLeadMinutes (mặc định 48 giờ) trước startDate</summary>
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+        /// <summary>Ảnh bìa (link http/https)</summary>
+        public string? ImageUrl { get; set; }
+        /// <summary>Điều lệ riêng của giải (tối đa 8000 ký tự)</summary>
+        public string? Rules { get; set; }
+        /// <summary>File điều lệ / nhân sự (PDF / ảnh, link từ POST /api/v1/uploads/documents)</summary>
+        public string? RulesFileUrl { get; set; }
+        /// <summary>Thể thức cố định của giải: KNOCKOUT | ROUND_ROBIN | GROUP_KNOCKOUT. Bỏ trống = chọn khi sinh sơ đồ</summary>
+        public string? DefaultBracketFormat { get; set; }
+        /// <summary>Lịch sân yêu cầu cho từng ngày thi đấu (trong khoảng startDate - endDate)</summary>
+        public List<RequestedScheduleItem>? RequestedSchedule { get; set; }
+        /// <summary>AMATEUR (mặc định, ao làng: không xét Elo) | SEMI_PRO (mặc định Elo ≥ 1200, ≥ 3 trận giải) | PRO (mặc định Elo ≥ 1500, ≥ 10 trận giải)</summary>
+        public string? Tier { get; set; }
+        /// <summary>EXCHANGE (giao lưu, mặc định) | COMMERCIAL (thương mại) | DEVELOPMENT (phát triển chuyên môn, phải từ SEMI_PRO)</summary>
+        public string? Purpose { get; set; }
+        /// <summary>Ghi đè điều kiện Elo mặc định của cấp độ (không áp dụng cho AMATEUR)</summary>
+        public int? MinRating { get; set; }
+        public int? MaxRating { get; set; }
+        public int? MinRatedMatches { get; set; }
         public List<TournamentChildDto> Children { get; set; } = new List<TournamentChildDto>();
+    }
+
+    /// <summary>Chủ sân sửa thông tin chung của giải (áp dụng cho giải mẹ và mọi bảng con). Trường bỏ trống = giữ nguyên</summary>
+    public class UpdateTournamentInfoRequest
+    {
+        public string? Name { get; set; }
+        /// <summary>Chỉ sửa được ngày khi mọi bảng đấu còn đang mở đăng ký</summary>
+        public DateTimeOffset? StartDate { get; set; }
+        public DateTimeOffset? EndDate { get; set; }
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+        /// <summary>Chuỗi rỗng = xóa ảnh</summary>
+        public string? ImageUrl { get; set; }
+        /// <summary>Chuỗi rỗng = xóa điều lệ riêng. Khóa sau khi giải đã sinh sơ đồ</summary>
+        public string? Rules { get; set; }
+        /// <summary>Chuỗi rỗng = xóa file điều lệ. Khóa sau khi giải đã sinh sơ đồ</summary>
+        public string? RulesFileUrl { get; set; }
+        /// <summary>Lệ phí bảng đấu: gọi với id của bảng đấu con; chỉ sửa được khi bảng còn mở đăng ký và chưa có ai đăng ký</summary>
+        public decimal? EntryFee { get; set; }
+    }
+
+    public class TournamentSearchRequest
+    {
+        /// <summary>Tìm theo tên giải</summary>
+        public string? Keyword { get; set; }
+        public Guid? FacilityId { get; set; }
+        public Guid? CategoryId { get; set; }
+        /// <summary>OPEN | IN_PROGRESS | FINISHED | CANCELLED ...</summary>
+        public string? Status { get; set; }
+        /// <summary>true = chỉ giải còn hạn đăng ký</summary>
+        public bool? RegistrationOpen { get; set; }
+        /// <summary>upcoming (sắp diễn ra trước) | deadline (sắp hết hạn đăng ký) | newest (mặc định)</summary>
+        public string? SortBy { get; set; }
+        public int Page { get; set; } = 1;
+        public int PageSize { get; set; } = 10;
     }
 
     public class TournamentChildDto
@@ -17,8 +75,49 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string Name { get; set; } = null!;
         public TournamentCategoryType CategoryType { get; set; }
         public int MaxParticipants { get; set; }
+        /// <summary>Số đấu thủ / đội tối thiểu để thi đấu (mặc định 2, không quá MaxParticipants)</summary>
+        public int? MinParticipants { get; set; }
         public decimal EntryFee { get; set; }
         public List<PrizeDto> Prizes { get; set; } = new List<PrizeDto>();
+        /// <summary>Chỉ dùng cho bảng đấu đội (categoryType = 1): số thành viên tối thiểu / tối đa mỗi đội. Bỏ trống = theo cấu hình môn</summary>
+        public int? MinTeamSize { get; set; }
+        public int? MaxTeamSize { get; set; }
+    }
+
+    /// <summary>1 ngày thi đấu Ban tổ chức yêu cầu sân</summary>
+    public class RequestedScheduleItem
+    {
+        /// <summary>Ngày thi đấu (giờ Việt Nam), trong khoảng ngày bắt đầu - kết thúc của giải</summary>
+        public DateTime Date { get; set; }
+        /// <summary>MORNING (06:00-12:00) | AFTERNOON (12:00-18:00) | EVENING (18:00-22:00) | FULL_DAY (06:00-22:00)</summary>
+        public string Session { get; set; } = null!;
+        /// <summary>Số sân con cần trong ngày (không quá số sân con cùng môn đang hoạt động của cơ sở)</summary>
+        public int CourtCount { get; set; }
+    }
+
+    /// <summary>Chủ sân đồng ý / từ chối cho tổ chức giải tại cơ sở (từ chối bắt buộc lý do)</summary>
+    public class OwnerTournamentReviewRequest
+    {
+        public string? Note { get; set; }
+    }
+
+    /// <summary>BTC / Admin xử lý khiếu nại kết quả trận</summary>
+    public class ResolveMatchComplaintRequest
+    {
+        /// <summary>KEEP_SCORE (giữ tỉ số, bác khiếu nại) | UPDATE_SCORE (sửa tỉ số theo Score rồi đóng khiếu nại)</summary>
+        public string Action { get; set; } = null!;
+        /// <summary>Tỉ số mới, bắt buộc khi UPDATE_SCORE</summary>
+        public UpdateMatchScoreRequest? Score { get; set; }
+        /// <summary>Ghi chú gửi người khiếu nại (tối đa 2000 ký tự)</summary>
+        public string? Note { get; set; }
+    }
+
+    public class RegistrationDecisionRequest
+    {
+        /// <summary>CANCEL (hủy, hoàn 100% lệ phí) | EXTEND (gia hạn đăng ký tới NewDeadline) | CONTINUE (vẫn thi đấu với số người hiện có, cần ≥ 2)</summary>
+        public string Decision { get; set; } = null!;
+        public DateTimeOffset? NewDeadline { get; set; }
+        public string? Reason { get; set; }
     }
 
     public class PrizeDto
@@ -45,6 +144,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// ID đấu thủ chiến thắng (Tùy chọn: nếu để null hệ thống sẽ tự động tính dựa trên tổng tỉ số các hiệp)
         /// </summary>
         public Guid? WinnerId { get; set; }
+
+        /// <summary>
+        /// Loạt sút luân lưu (chỉ môn bóng đá / futsal, chỉ khi tổng tỉ số các hiệp hòa). Vd 5 - 4
+        /// </summary>
+        public int? TiebreakP1 { get; set; }
+        public int? TiebreakP2 { get; set; }
+
+        /// <summary>
+        /// NORMAL (mặc định) | WALKOVER (bên thua không ra sân: không cần tỉ số) | RETIRED (bỏ cuộc giữa trận: tỉ số dở dang, không kiểm tra luật).
+        /// WALKOVER / RETIRED bắt buộc truyền WinnerId
+        /// </summary>
+        public string? ResultType { get; set; }
     }
 
     public class MatchSetScoreDto
@@ -59,11 +170,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid CourtSlotId { get; set; }
     }
 
+    /// <summary>Mời vào bảng đấu của giải nội bộ: bảng cá nhân gửi userId hoặc phone; bảng đội gửi teamId (đội trưởng nhận lời mời)</summary>
     public class AddTournamentParticipantRequest
     {
         public Guid? UserId { get; set; }
         public string? Phone { get; set; }
         public Guid? TeamId { get; set; }
+        /// <summary>Lời nhắn kèm lời mời (tối đa 500 ký tự)</summary>
+        public string? Message { get; set; }
+    }
+
+    public class RespondTournamentInvitationRequest
+    {
+        public bool Accept { get; set; }
     }
 
     public class CheckInTournamentRequest

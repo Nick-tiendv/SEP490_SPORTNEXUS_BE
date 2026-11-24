@@ -7,7 +7,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     {
         public Guid Id { get; set; }
         public string Name { get; set; } = null!;
-        public string? Address { get; set; }
+        public string? StreetAddress { get; set; }
+        public string? ProvinceCode { get; set; }
+        public string? WardCode { get; set; }
+        public string? ProvinceName { get; set; }
+        public string? WardName { get; set; }
         public string? ThumbnailUrl { get; set; }
         public Guid OwnerId { get; set; }
         public string OwnerName { get; set; } = null!;
@@ -16,6 +20,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string ApprovalStatus { get; set; } = null!;
         public bool IsLocked { get; set; }
         public string? LockedReason { get; set; }
+        public bool IsSuspended { get; set; }
         public bool IsDeleted { get; set; }
         public DateTimeOffset CreateAt { get; set; }
         public int CourtCount { get; set; }
@@ -46,6 +51,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? LockedByName { get; set; }
 
         public AdminFacilityStatsDto Stats { get; set; } = new();
+    }
+
+    /// <summary>Thống kê từng sân con của 1 cơ sở trong kỳ (cùng cách tính với dashboard chủ sân)</summary>
+    public class AdminCourtStatisticsResponse
+    {
+        public Guid FacilityId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        /// <summary>Tổng cả cơ sở trong kỳ: số đơn (kể cả đã hủy), đơn hủy, doanh thu</summary>
+        public int TotalBookings { get; set; }
+        public int CancelledBookings { get; set; }
+        public decimal TotalRevenue { get; set; }
+        public double OccupancyRate { get; set; }
+        /// <summary>Từng sân con (chưa xóa), sắp theo doanh thu giảm dần</summary>
+        public List<DashboardCourtItem> Courts { get; set; } = new();
     }
 
     public class AdminFacilityStatsDto

@@ -22,9 +22,15 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         [ForeignKey(nameof(BookingId))]
         public Booking Booking { get; set; } = null!;
 
-        public Guid? TeamId { get; set; }
-        [ForeignKey(nameof(TeamId))]
-        public Team? Team { get; set; }
+        /// <summary>Kèo đội (Team vs Team): đội của chủ kèo. null = kèo thường (ghép lẻ / đối kháng lẻ)</summary>
+        public Guid? HostTeamId { get; set; }
+        [ForeignKey(nameof(HostTeamId))]
+        public Team? HostTeam { get; set; }
+
+        /// <summary>Kèo đội: đội thách đấu đã nhận kèo (null = chưa có đội nhận)</summary>
+        public Guid? ChallengerTeamId { get; set; }
+        [ForeignKey(nameof(ChallengerTeamId))]
+        public Team? ChallengerTeam { get; set; }
 
         [MaxLength(100)]
         public string? SkillLevelTag { get; set; }
@@ -39,6 +45,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         [Required]
         public int SlotsNeeded { get; set; }
 
+        /// <summary>Kèo đối kháng: số người mỗi bên (vd 5 = 5v5). null = ghép lẻ không chia phe</summary>
+        public int? SideSize { get; set; }
+
         /// <summary>Số tiền mỗi người tham gia trả cho chủ kèo</summary>
         [Column(TypeName = "decimal(18,2)")]
         public decimal PricePerPerson { get; set; }
@@ -48,6 +57,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
 
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset? CancelledAt { get; set; }
+
+        /// <summary>Chủ kèo chốt sớm và tự gánh các suất còn trống (kèo chuyển FILLED, không nhận thêm người, không bị hủy ở mốc chốt)</summary>
+        public DateTimeOffset? HostAbsorbedAt { get; set; }
+
+        /// <summary>Đã nhắc chủ kèo (trước mốc chốt 6 giờ) rằng kèo còn thiếu người</summary>
+        public DateTimeOffset? AbsorbReminderSentAt { get; set; }
         [MaxLength(500)]
         public string? CancelReason { get; set; }
 

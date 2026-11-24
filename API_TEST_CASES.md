@@ -67,7 +67,8 @@
 | Test Case ID | Mục tiêu Test (Scenario) | Loại Test | Input Data | Kết quả mong đợi (Expected Output) | Trạng thái |
 |---|---|---|---|---|---|
 | `TC_AUTH_REGADMIN_01` | Đăng ký Admin thành công | Positive | Thông tin đầy đủ, hợp lệ, username mới | HTTP 201 Created. Tạo tài khoản với `RoleId` là Admin. | |
-| `TC_AUTH_REGADMIN_02` | Đăng ký Admin trùng username/phone | Negative | Trùng thông tin với tài khoản khác | HTTP 400 Bad Request. Thông báo trùng lặp. | |
+| `TC_AUTH_REGADMIN_02` | Đăng ký Admin trùng username/phone/email | Negative | Trùng thông tin với tài khoản khác (email viết hoa vẫn tính là trùng) | HTTP 400 Bad Request. `Tên đăng nhập đã tồn tại.` / `Số điện thoại này đã được sử dụng.` / `Email này đã được sử dụng.` | |
+| `TC_AUTH_REGADMIN_03` | Đăng ký Admin sai định dạng | Negative | Username có dấu cách, email sai, mật khẩu < 6 ký tự | HTTP 400 Bad Request, thông báo giống `register`. | |
 
 ---
 
@@ -87,6 +88,7 @@
 | `TC_AUTH_LOG_02` | Đăng nhập với username không tồn tại | Negative | `username: "non_existing_user"` | HTTP 401 Unauthorized. `message: "Invalid username or password"`. | |
 | `TC_AUTH_LOG_03` | Đăng nhập sai mật khẩu | Negative | Đúng username, sai password | HTTP 401 Unauthorized. `message: "Invalid username or password"`. | |
 | `TC_AUTH_LOG_04` | Bỏ trống Username hoặc Password | Negative | `username: ""` hoặc `password: ""` | HTTP 400 Bad Request hoặc 401 Unauthorized. | |
+| `TC_AUTH_LOG_05` | Đăng nhập sai liên tục quá 10 lần trong 1 phút (cùng IP) | Security | Gọi login 11 lần liên tiếp | Lần 1-10 trả kết quả bình thường, lần 11 trả HTTP 429. `message: "Bạn thao tác quá nhiều lần, vui lòng thử lại sau ít phút."`. | |
 
 ---
 
@@ -133,7 +135,7 @@
 | Test Case ID | Mục tiêu Test (Scenario) | Loại Test | Input Data | Kết quả mong đợi (Expected Output) | Trạng thái |
 |---|---|---|---|---|---|
 | `TC_ACC_GETBYID_01` | Lấy chi tiết tài khoản tồn tại | Positive | `id`: Guid hợp lệ | HTTP 200 OK. Chi tiết tài khoản. | |
-| `TC_ACC_GETBYID_02` | Id không tồn tại trong hệ thống | Negative | `id`: Guid ngẫu nhiên | HTTP 404 Not Found. `message: "Account not found"`. | |
+| `TC_ACC_GETBYID_02` | Id không tồn tại trong hệ thống | Negative | `id`: Guid ngẫu nhiên | HTTP 404 Not Found. `message: "Không tìm thấy tài khoản"`. | |
 | `TC_ACC_GETBYID_03` | Id sai định dạng Guid | Negative | `id: "12345-abc"` | HTTP 400 hoặc 404 Route Constraint mismatch. | |
 
 ---
@@ -144,7 +146,9 @@
 | `TC_ACC_CRUD_01` | Tạo mới tài khoản qua CRUD API | Positive | Body `CreateAccountRequest` đầy đủ | HTTP 201 Created. | |
 | `TC_ACC_CRUD_02` | Cập nhật thông tin tài khoản | Positive | `PUT /api/accounts/{id}` với `fullName`, `phone`, `email` | HTTP 200 OK. Dữ liệu được cập nhật thành công. | |
 | `TC_ACC_CRUD_03` | Cập nhật tài khoản với Id không tồn tại | Negative | `PUT /api/accounts/{randomGuid}` | HTTP 404 Not Found. | |
-| `TC_ACC_CRUD_04` | Xóa tài khoản | Positive | `DELETE /api/accounts/{id}` | HTTP 200 OK. | |
+| `TC_ACC_CRUD_04` | Xóa tài khoản | Positive | `DELETE /api/accounts/{id}` (ví bằng 0, không sở hữu cơ sở) | HTTP 200 OK. Xóa mềm: `IsDeleted = true`, không đăng nhập được. | |
+| `TC_ACC_CRUD_05` | Tạo / sửa tài khoản sai định dạng | Negative | SĐT `123`, email `abc`, Fair Play 150, role không tồn tại | HTTP 400 Bad Request, thông báo tiếng Việt tương ứng. | |
+| `TC_ACC_CRUD_06` | Xóa tài khoản lần 2 | Negative | `DELETE` tài khoản đã xóa | HTTP 400. `Tài khoản đã bị xóa trước đó` | |
 
 ---
 
@@ -432,9 +436,11 @@
 
 | Test Case ID | Mục tiêu Test (Scenario) | Loại Test | Input Data | Kết quả mong đợi (Expected Output) | Trạng thái |
 |---|---|---|---|---|---|
-| `TC_WAL_DEP_01` | Nạp tiền thành công | Positive | `amount: 500000` | HTTP 200 OK. Số dư `balance` tăng đúng 500,000đ. Tạo bản ghi giao dịch `DEPOSIT`. | |
-| `TC_WAL_DEP_02` | Nạp số tiền <= 0 | Negative | `amount: 0` hoặc `amount: -10000` | HTTP 400 Bad Request. `message: "Số tiền nạp phải lớn hơn 0"`. | |
-| `TC_WAL_DEP_03` | Nạp số tiền quá nhỏ (< 10,000đ) | Business Rule | `amount: 5000` | HTTP 400 Bad Request. `message: "Số tiền nạp tối thiểu là 10,000 VNĐ"`. | |
+| `TC_WAL_DEP_01` | Tạo lệnh nạp tiền | Positive | `amount: 500000` | HTTP 201. Trả `orderCode`, `checkoutUrl`, `qrCode`, trạng thái `PENDING_PAYMENT`. Số dư chưa đổi cho tới khi PayOS gọi webhook. | |
+| `TC_WAL_DEP_02` | Nạp số tiền <= 0 hoặc không phải số nguyên | Negative | `amount: 0`, `amount: -10000`, `amount: 100000.5` | HTTP 400 Bad Request. `message: "Số tiền nạp phải là số nguyên từ 10,000đ đến 50,000,000đ"`. | |
+| `TC_WAL_DEP_03` | Nạp ngoài khoảng cho phép | Business Rule | `amount: 5000` hoặc `amount: 60000000` | HTTP 400 Bad Request. `message: "Số tiền nạp phải là số nguyên từ 10,000đ đến 50,000,000đ"`. | |
+| `TC_WAL_DEP_04` | Nạp khi server chưa cấu hình PayOS | Negative | Thiếu `PayOS__ClientId` / `ApiKey` / `ChecksumKey` | HTTP 503. `message: "Chức năng nạp tiền tạm thời chưa sẵn sàng"`. Số dư không đổi. | |
+| `TC_WAL_DEP_05` | Webhook PayOS xác nhận thanh toán | Positive | PayOS gọi webhook đúng chữ ký, đúng số tiền | Số dư tăng đúng số tiền, lệnh nạp `SUCCESS`; webhook gửi lại lần 2 không cộng thêm. | |
 
 ---
 
@@ -457,6 +463,11 @@
 | `TC_CHK_SCAN_02` | Quét lại mã QR đã điểm danh trước đó | Business Rule | Vé cá nhân này đã `IsCheckedIn = true` | HTTP 400 Bad Request. `message: "Vé cá nhân này đã được điểm danh!"`. | |
 | `TC_CHK_SCAN_03` | Quét mã QR không tồn tại | Negative | `qrCode: "INVALID_CODE_123"` | HTTP 404 Not Found. `message: "Không tìm thấy mã QR hợp lệ."`. | |
 | `TC_CHK_SCAN_04` | Tài khoản thường (Player) cố tình gọi API quét QR | Security | Token của Player | HTTP 403 Forbidden. Chỉ Owner mới được quét. | |
+| `TC_CHK_SCAN_05` | Chủ sân khác quét vé tại cơ sở không phải của mình | Security | Token Owner B, `facilityId` của Owner A | HTTP 403 Forbidden. `message: "Bạn không phải chủ của cơ sở này nên không thể check-in tại đây."`. | |
+| `TC_CHK_SCAN_06` | Quét vé đặt sân của cơ sở khác tại cơ sở của mình | Business Rule | Token Owner B, `facilityId` của Owner B, `qrCode` vé sân của A | HTTP 400 Bad Request. `message: "Vé đặt sân này không thuộc cụm sân hiện tại!"`. | |
+| `TC_CHK_SCAN_07` | Check-in quá sớm (hơn 1 tiếng trước giờ chơi) | Business Rule | Vé có ca bắt đầu sau 5 ngày | HTTP 400 Bad Request. `message: "Chưa tới giờ check-in. Chỉ được check-in từ ... (trước giờ chơi 60 phút)."`. Vé vẫn `IsCheckedIn = false`. | |
+| `TC_CHK_SCAN_08` | Check-in sau khi ca đã kết thúc | Business Rule | Vé có ca đã kết thúc | HTTP 400 Bad Request. `message: "Ca chơi đã kết thúc, không thể check-in."`. | |
+| `TC_CHK_SCAN_09` | Quét vé giải đấu của cơ sở khác | Business Rule | `qrCode` vé giải tổ chức ở cơ sở khác | HTTP 400 Bad Request. `message: "Vé giải đấu này không thuộc cụm sân hiện tại!"`. | |
 
 ---
 
@@ -659,9 +670,13 @@
 ## MODULE 14: SYSTEM SEEDER
 *Controller: `SeederController` | Base Route: `/api/v1/seeder`*
 
-### 14.1 `POST /api/v1/seeder/run?secret={secret}` - Sinh dữ liệu mẫu thử nghiệm
+### 14.1 `POST /api/v1/seeder/run` - Sinh dữ liệu mẫu thử nghiệm
+- **Quyền hạn**: Role `Admin`, chỉ chạy ở môi trường Development (ẩn khỏi Swagger)
+
 | Test Case ID | Mục tiêu Test (Scenario) | Loại Test | Input Data | Kết quả mong đợi (Expected Output) | Trạng thái |
 |---|---|---|---|---|---|
-| `TC_SEED_01` | Chạy Seeder thành công với Secret Key đúng | Positive | `secret: "SEP490_ADMIN_SECRET_KEY"` | HTTP 200 OK. Tự động sinh User mẫu, Sân mẫu, Lịch ca, Booking mẫu và Giải đấu mẫu. | |
-| `TC_SEED_02` | Chạy Seeder với Secret Key sai | Security | `secret: "wrong_key"` | HTTP 401 Unauthorized. `message: "Invalid secret key"`. | |
+| `TC_SEED_01` | Admin chạy Seeder ở môi trường Development | Positive | Token Admin, server `ASPNETCORE_ENVIRONMENT=Development` | HTTP 200 OK. Tự động sinh User mẫu, Sân mẫu, Lịch ca, Booking mẫu và Giải đấu mẫu. | |
+| `TC_SEED_02` | Gọi Seeder khi chưa đăng nhập | Security | Không có Token | HTTP 401 Unauthorized. | |
+| `TC_SEED_03` | Player / Owner gọi Seeder | Security | Token Player hoặc Owner | HTTP 403 Forbidden. | |
+| `TC_SEED_04` | Admin gọi Seeder trên Production | Security | Token Admin, server Production | HTTP 404 Not Found. | |
 

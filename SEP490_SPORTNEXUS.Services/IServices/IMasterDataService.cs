@@ -8,5 +8,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     {
         Task<ApiResponse<IEnumerable<SportCategoryResponse>>> GetAllSportCategoriesAsync();
         Task<ApiResponse<IEnumerable<AmenityResponse>>> GetAllAmenitiesAsync();
+        Task<ApiResponse<IEnumerable<AreaOptionResponse>>> GetProvincesAsync();
+        Task<ApiResponse<IEnumerable<AreaOptionResponse>>> GetWardsAsync(string provinceCode);
     }
 }

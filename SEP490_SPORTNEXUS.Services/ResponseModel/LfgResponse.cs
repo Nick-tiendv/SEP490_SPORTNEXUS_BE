@@ -1,8 +1,16 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
+    /// <summary>Kèo được gợi ý cho người chơi: điểm phù hợp 0 - 100 và lý do</summary>
+    public class LfgRecommendationResponse
+    {
+        public LfgCardSummaryResponse Card { get; set; } = null!;
+        public int Score { get; set; }
+        public List<string> Reasons { get; set; } = new();
+    }
+
     public class LfgCardSummaryResponse
     {
         public Guid Id { get; set; }
@@ -28,12 +36,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? Description { get; set; }
         public int TotalSlots { get; set; }
         public int RemainingSlots { get; set; }
+        /// <summary>Kèo đối kháng: số người mỗi bên (null = ghép lẻ)</summary>
+        public int? SideSize { get; set; }
+        /// <summary>Thể thức hiển thị, vd "5v5"</summary>
+        public string? Format { get; set; }
+        /// <summary>Kèo đội (Team vs Team): đội chủ kèo; null = kèo thường</summary>
+        public Guid? HostTeamId { get; set; }
+        public string? HostTeamName { get; set; }
+        /// <summary>Kèo đội: đội thách đấu đã nhận kèo (null = chưa có)</summary>
+        public Guid? ChallengerTeamId { get; set; }
+        public string? ChallengerTeamName { get; set; }
         public decimal PricePerPerson { get; set; }
         public bool RequireApproval { get; set; }
         /// <summary>PENDING (đang mở) | FILLED (đủ người) | CANCELLED</summary>
         public string Status { get; set; } = null!;
         /// <summary>Đã qua giờ bắt đầu chơi</summary>
         public bool IsStarted { get; set; }
+        /// <summary>Mốc chốt kèo (48 giờ trước giờ chơi): phải đủ người trước mốc này; sau mốc này hủy theo luật kèo đã chốt</summary>
+        public DateTimeOffset LockAt { get; set; }
+        public bool IsLocked { get; set; }
+        /// <summary>Chủ kèo hủy miễn phí tiền sân tới mốc này (trước giờ chơi 48 giờ); sau mốc này hủy thì mất 50% tiền sân bồi thường cho người tham gia</summary>
+        public DateTimeOffset HostCancelUntil { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
     }
 
@@ -52,6 +75,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? SettledAt { get; set; }
         public bool IsCheckedIn { get; set; }
         public DateTimeOffset JoinedAt { get; set; }
+        /// <summary>Kèo đối kháng: phe A (phe chủ kèo) hoặc B</summary>
+        public string? Side { get; set; }
+        public Guid? InvitedById { get; set; }
+        public string? InvitedByName { get; set; }
+        /// <summary>Người trả hộ suất này (null = tự trả)</summary>
+        public Guid? PaidById { get; set; }
+        public string? PaidByName { get; set; }
+        /// <summary>Hạn xác nhận khi Status = INVITED</summary>
+        public DateTimeOffset? InviteExpiresAt { get; set; }
     }
 
     public class LfgCardDetailResponse : LfgCardSummaryResponse
@@ -61,12 +93,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int PendingCount { get; set; }
         public DateTimeOffset? CancelledAt { get; set; }
         public string? CancelReason { get; set; }
+        /// <summary>Thời điểm chủ kèo chốt sớm và tự gánh suất trống (null = chưa)</summary>
+        public DateTimeOffset? HostAbsorbedAt { get; set; }
         /// <summary>Người xem có phải chủ kèo không</summary>
         public bool IsHost { get; set; }
         /// <summary>Trạng thái của người xem trong kèo (null nếu chưa tham gia)</summary>
         public string? MyStatus { get; set; }
         /// <summary>Công khai: người đã vào kèo. Chủ kèo: tất cả (kể cả đang chờ duyệt / đã rời)</summary>
         public List<LfgParticipantResponse> Participants { get; set; } = new();
+        /// <summary>Số người đang được giữ chỗ chờ tự xác nhận (INVITED)</summary>
+        public int InvitedCount { get; set; }
+        /// <summary>Kèo đối kháng: số chỗ còn trống của phe A / phe B (đã tính chủ kèo vào phe A)</summary>
+        public int? RemainingSideA { get; set; }
+        public int? RemainingSideB { get; set; }
     }
 
     public class AdminLfgListItemResponse : LfgCardSummaryResponse
@@ -147,6 +186,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal MyAmountPaid { get; set; }
         public DateTimeOffset? MySettledAt { get; set; }
         public bool MyIsCheckedIn { get; set; }
+        /// <summary>Thời điểm tôi nhận suất / được mời vào kèo</summary>
+        public DateTimeOffset MyJoinedAt { get; set; }
     }
 
     public class LfgQrTicketResponse

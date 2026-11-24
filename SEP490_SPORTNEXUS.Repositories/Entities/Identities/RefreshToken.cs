@@ -20,6 +20,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
 
         public bool IsRevoked { get; set; } = false;
 
+        /// <summary>Phiên đăng nhập (1 máy): giữ nguyên qua các lần làm mới token, ghi vào claim "sid" của access token</summary>
+        public Guid SessionId { get; set; }
+
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     }
 }
