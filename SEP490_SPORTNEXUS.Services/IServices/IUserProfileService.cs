@@ -21,6 +21,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
 
         Task<string?> GetVerificationStatusAsync(Guid userId);
         Task<ApiResponse<UploadImageResponse?>> UploadVerificationImageAsync(Guid userId, Stream stream, string fileName, string? contentType, long length);
+        Task<ApiResponse<UploadImageResponse?>> UploadVerificationImagesAsync(Guid userId, List<UploadFileRequest> files);
         Task<ApiResponse<OwnerVerificationResponse?>> SubmitVerificationAsync(Guid userId, SubmitOwnerVerificationRequest request);
         Task<ApiResponse<OwnerVerificationResponse?>> GetMyVerificationAsync(Guid userId);
         Task<ApiResponse<PagedResponse<OwnerVerificationResponse>?>> GetVerificationsAsync(string? status, string? keyword, int page, int pageSize);

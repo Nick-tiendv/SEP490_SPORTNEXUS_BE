@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Security.Claims;
 using System.Threading.Tasks;
 
@@ -71,8 +73,10 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
     /// <summary>
     /// Gửi hồ sơ xác minh danh tính (eKYC): ảnh CCCD 2 mặt, ảnh chân dung cầm CCCD.
-    /// Chủ sân: phải được Admin duyệt mới tạo được cơ sở. Người chơi: phải được duyệt mới tổ chức được giải tại cơ sở khác
+    /// Chủ sân: phải được Admin duyệt mới tạo được cơ sở. Người chơi: phải được duyệt mới tổ chức được giải tại cơ sở khác / rút tiền.
+    /// Dùng chung cho cả 2 vai trò: /api/v1/me/verification (khuyên dùng) hoặc /api/v1/owner/verification (giữ cho FE cũ)
     /// </summary>
+    [Route("api/v1/me/verification")]
     [Route("api/v1/owner/verification")]
     [ApiController]
     [Authorize(Roles = "Owner,Player")]
@@ -90,17 +94,37 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Tải 1 ảnh hồ sơ lên (multipart/form-data, field "file"; JPG/PNG/WEBP, tối đa 5MB), trả về url</summary>
+        /// <summary>
+        /// Tải ảnh hồ sơ lên (multipart/form-data; JPG/PNG/WEBP, mỗi ảnh tối đa 5MB): field "file" (1 ảnh) và / hoặc "files" (nhiều ảnh, tối đa 4).
+        /// Trả về url (ảnh đầu tiên) và urls (tất cả ảnh theo thứ tự gửi, khi gửi nhiều ảnh)
+        /// </summary>
         [HttpPost("images")]
         [Consumes("multipart/form-data")]
-        [RequestSizeLimit(6 * 1024 * 1024)]
-        public async Task<IActionResult> UploadImage(IFormFile file)
+        [RequestSizeLimit(22 * 1024 * 1024)]
+        public async Task<IActionResult> UploadImage(IFormFile? file, [FromForm] List<IFormFile>? files)
         {
             if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
-            if (file == null) return BadRequest(new { statusCode = 400, message = "Vui lòng chọn ảnh" });
-            await using var stream = file.OpenReadStream();
-            var res = await _service.UploadVerificationImageAsync(userId, stream, file.FileName, file.ContentType, file.Length);
-            return StatusCode(res.StatusCode, res);
+            var all = new List<IFormFile>();
+            if (file != null) all.Add(file);
+            if (files != null) all.AddRange(files);
+            if (all.Count == 0) return BadRequest(new { statusCode = 400, message = "Vui lòng chọn ảnh" });
+            var streams = new List<Stream>();
+            try
+            {
+                var uploads = new List<UploadFileRequest>();
+                foreach (var f in all)
+                {
+                    var stream = f.OpenReadStream();
+                    streams.Add(stream);
+                    uploads.Add(new UploadFileRequest(stream, f.FileName, f.ContentType, f.Length));
+                }
+                var res = await _service.UploadVerificationImagesAsync(userId, uploads);
+                return StatusCode(res.StatusCode, res);
+            }
+            finally
+            {
+                foreach (var s in streams) await s.DisposeAsync();
+            }
         }
 
         /// <summary>Gửi hồ sơ xác minh (gửi lại được khi bị từ chối)</summary>
