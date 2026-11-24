@@ -413,8 +413,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return null;
         }
 
-        /// <summary>Hạn đăng ký mặc định trước ngày bắt đầu giải</summary>
-        public static readonly TimeSpan DefaultRegistrationLead = TimeSpan.FromHours(48);
+        /// <summary>Hạn đăng ký mặc định trước ngày bắt đầu giải (Tournament:RegistrationLeadMinutes, mặc định 48 giờ)</summary>
+        public static TimeSpan DefaultRegistrationLead => TournamentRules.RegistrationLead;
         /// <summary>Giải kéo dài tối đa 1 tháng kể từ ngày bắt đầu</summary>
         public const int MaxTournamentDays = 30;
         /// <summary>Điểm Fair Play tối thiểu của người ngoài muốn tổ chức giải</summary>

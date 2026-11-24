@@ -156,6 +156,99 @@ public class MatchComplaintFlowTests(DbFixture fx) : TeamBase(fx)
         await using (var db = Db()) Assert.NotNull((await db.BracketMatches.FindAsync(m))!.RatingAppliedAt);
     }
 
+    [Fact, UT("GetMatchComplaintsAsync", 'N', "Giải có 1 khiếu nại trận đang mở", "BTC / Admin lấy danh sách (mặc định OPEN), người ngoài lấy",
+        "200 có khiếu nại; sau khi đóng thì OPEN rỗng, ALL vẫn có; người ngoài 403")]
+    public async Task GetMatchComplaints_openFilterAndAccess()
+    {
+        var (o, m, _, rep) = await Complaint(); var admin = await User("Admin");
+        Guid tour; await using (var db = Db()) tour = (await db.BracketMatches.FindAsync(m))!.TournamentId;
+        List<SEP490_SPORTNEXUS_BE.Services.ResponseModel.MatchComplaintResponse> List(SEP490_SPORTNEXUS_BE.Services.ResponseModel.ApiResponse<object?> r) => (List<SEP490_SPORTNEXUS_BE.Services.ResponseModel.MatchComplaintResponse>)r.Data!;
+
+        Assert.Equal(m, List(await Tours.GetMatchComplaintsAsync(o.Id, tour, null)).Single(c => c.Id == rep).MatchId);
+        Assert.Contains(List(await Tours.GetMatchComplaintsAsync(admin.Id, tour, null, isAdmin: true)), c => c.Id == rep);
+        Is(await Tours.GetMatchComplaintsAsync((await User()).Id, tour, null), 403);
+
+        Is(await Tours.ResolveMatchComplaintAsync(o.Id, rep, new() { Action = "KEEP_SCORE" }), 200);
+        Assert.Empty(List(await Tours.GetMatchComplaintsAsync(o.Id, tour, "OPEN")));
+        Assert.Contains(List(await Tours.GetMatchComplaintsAsync(o.Id, tour, "ALL")), c => c.Id == rep);
+    }
+
+    [Fact, UT("ResolveMatchComplaintAsync", 'N', "Khiếu nại trận đang mở (chưa chuyển Admin)", "BTC đóng bằng KEEP_SCORE, chạy job Elo",
+        "Khi khiếu nại còn mở: Elo chưa tính; đóng xong: lần chạy job sau hết hạn khiếu nại tính Elo theo tỉ số cũ")]
+    public async Task OrganizerKeepScore_releasesElo()
+    {
+        var (o, m, p2, rep) = await Complaint();
+        await ApplyRatings();
+        await using (var db = Db()) Assert.Null((await db.BracketMatches.FindAsync(m))!.RatingAppliedAt);
+
+        Is(await Tours.ResolveMatchComplaintAsync(o.Id, rep, new() { Action = "KEEP_SCORE" }), 200, "giữ nguyên tỉ số");
+        Assert.True(await ApplyRatings() >= 1);
+        await using (var db = Db())
+        {
+            var match = await db.BracketMatches.Include(x => x.Tournament).FirstAsync(x => x.Id == m);
+            Assert.NotNull(match.RatingAppliedAt);
+            // Người khiếu nại thua theo tỉ số cũ 3 - 1: bị trừ Elo
+            Assert.True((await db.SportRatings.FirstAsync(r => r.OwnerId == p2.Id && r.OwnerType == SEP490_SPORTNEXUS_BE.Services.Helpers.EloRules.OwnerUser
+                && r.RatingType == SEP490_SPORTNEXUS_BE.Services.Helpers.EloRules.Personal && r.SportCategoryId == match.Tournament.CategoryId)).Rating < 1000);
+        }
+    }
+
+    /// <summary>Bảng 4 người: bán kết (MatchIndex 2) đã có kết quả đấu thủ 1 thắng 3 - 1, đấu thủ 2 khiếu nại</summary>
+    async Task<(Account organizer, Guid child, Guid semi, Guid p1, Guid p2, Account reporter, Guid report, Guid sport)> SemiComplaint()
+    {
+        var (o, _, sport, _, child) = await Tour(max: 4);
+        for (int i = 0; i < 4; i++) Is(await Tours.RegisterTournamentAsync((await User()).Id, child, null), 200);
+        Is(await Tours.GenerateBracketAsync(child, o.Id), 200);
+        BracketMatch semi; await using (var db = Db()) semi = await db.BracketMatches.Include(x => x.Participant2).FirstAsync(x => x.TournamentId == child && x.MatchIndex == 2);
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, semi.Id, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        var reporter = semi.Participant2!.UserId!.Value;
+        var r = await R.CreateReportAsync(reporter, new() { TargetType = "MATCH", TargetObjectId = semi.Id, Reason = "WRONG_MATCH_RESULT", Description = "Nhập ngược tỉ số" });
+        Is(r, 201);
+        await using var db2 = Db();
+        return (o, child, semi.Id, semi.Participant1Id!.Value, semi.Participant2Id!.Value, (await db2.Accounts.FindAsync(reporter))!, r.Data!.Id, sport.Id);
+    }
+
+    [Fact, UT("ResolveMatchComplaintAsync", 'N', "Khiếu nại bán kết đang mở, đấu thủ 1 đã được đẩy vào chung kết", "BTC đóng bằng UPDATE_SCORE, tỉ số mới 1 - 3",
+        "200; đơn RESOLVED_NO_REFUND; đấu thủ 2 thắng và thay chỗ ở chung kết; Elo tính theo tỉ số mới 15 phút sau khi sửa", "Đã sửa tỉ số và đóng khiếu nại.")]
+    public async Task OrganizerUpdateScore_changesWinnerAndElo()
+    {
+        var (o, child, semi, p1, p2, reporter, rep, sport) = await SemiComplaint();
+        Is(await Tours.ResolveMatchComplaintAsync(o.Id, rep, new() { Action = "UPDATE_SCORE", Score = new() { ScoreP1 = 1, ScoreP2 = 3 }, Note = "Đã xem lại biên bản" }), 200, "sửa tỉ số");
+
+        await using (var db = Db())
+        {
+            var r = (await db.SystemReports.FindAsync(rep))!;
+            Assert.Equal(ReportStatus.RESOLVED_NO_REFUND, r.Status); Assert.Equal("Đã xem lại biên bản", r.OrganizerDecisionNote);
+            Assert.Equal(p2, (await db.BracketMatches.FindAsync(semi))!.WinnerId);
+            var final = await db.BracketMatches.FirstAsync(x => x.TournamentId == child && x.MatchIndex == 1);
+            Assert.Equal(p2, final.Participant1Id);
+        }
+
+        // Sửa tỉ số mở lại hạn khiếu nại 15 phút: chưa tính Elo trước hạn
+        await Tours.ProcessPendingRatingsAsync(Now.AddMinutes(5));
+        await using (var db = Db()) Assert.Null((await db.BracketMatches.FindAsync(semi))!.RatingAppliedAt);
+
+        await ApplyRatings();
+        await using (var db = Db())
+        {
+            Assert.NotNull((await db.BracketMatches.FindAsync(semi))!.RatingAppliedAt);
+            int Elo(Guid pid) => db.SportRatings.First(x => x.OwnerType == SEP490_SPORTNEXUS_BE.Services.Helpers.EloRules.OwnerUser && x.RatingType == SEP490_SPORTNEXUS_BE.Services.Helpers.EloRules.Personal
+                && x.SportCategoryId == sport && x.OwnerId == db.TournamentParticipants.Where(p => p.Id == pid).Select(p => p.UserId!.Value).First()).Rating;
+            Assert.True(Elo(p2) > 1000); Assert.True(Elo(p1) < 1000);
+        }
+        await using (var db = Db()) Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == reporter.Id && n.Title.Contains("Khiếu nại kết quả trận đã được xử lý")));
+    }
+
+    [Fact, UT("ResolveMatchComplaintAsync", 'A', "Khiếu nại trận đang mở", "Action = UPDATE_SCORE, không gửi score / Action = \"ACCEPT\"", "400",
+        "Vui lòng nhập tỉ số mới (score) khi sửa tỉ số. / Hành động chỉ nhận: KEEP_SCORE, UPDATE_SCORE.")]
+    public async Task Resolve_badInput()
+    {
+        var (o, _, _, rep) = await Complaint();
+        Is(await Tours.ResolveMatchComplaintAsync(o.Id, rep, new() { Action = "UPDATE_SCORE" }), 400, "tỉ số mới");
+        Is(await Tours.ResolveMatchComplaintAsync(o.Id, rep, new() { Action = "ACCEPT" }), 400, "KEEP_SCORE, UPDATE_SCORE");
+        Is(await Tours.ResolveMatchComplaintAsync((await User()).Id, rep, new() { Action = "KEEP_SCORE" }), 403);
+    }
+
     [Fact, UT("DecideMatchComplaintAsync", 'A', "Khiếu nại đã chuyển Admin", "Ban tổ chức quyết định lại", "400", "Khiếu nại đã được chuyển Admin phân xử, Ban tổ chức không thể thay đổi quyết định.")]
     public async Task Decide_afterEscalation()
     {

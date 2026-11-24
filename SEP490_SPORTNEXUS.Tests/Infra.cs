@@ -139,6 +139,7 @@ public static class TestHost
         s.AddScoped<IFacilityService, FacilityService>();
         s.AddScoped<ICourtService, CourtService>();
         s.AddScoped<ICourtSlotService, CourtSlotService>();
+        s.AddScoped<IPricePeriodService, PricePeriodService>();
         s.AddScoped<IAdminFacilityService, AdminFacilityService>();
         s.AddScoped<IAdminMasterDataService, AdminMasterDataService>();
         s.AddScoped<IOwnerDashboardService, OwnerDashboardService>();

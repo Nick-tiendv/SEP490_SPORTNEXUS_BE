@@ -13,7 +13,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public DateTimeOffset? StartDate { get; set; }
         /// <summary>Ngày giờ kết thúc (không trước startDate). Bỏ trống = bằng startDate</summary>
         public DateTimeOffset? EndDate { get; set; }
-        /// <summary>Hạn chót đăng ký (không sau startDate). Bỏ trống = 48 giờ trước startDate</summary>
+        /// <summary>Hạn chót đăng ký (không sau startDate). Bỏ trống = Tournament:RegistrationLeadMinutes (mặc định 48 giờ) trước startDate</summary>
         public DateTimeOffset? RegistrationDeadline { get; set; }
         /// <summary>Ảnh bìa (link http/https)</summary>
         public string? ImageUrl { get; set; }

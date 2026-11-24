@@ -167,6 +167,7 @@ builder.Services.AddScoped<IMasterDataService, MasterDataService>();
 builder.Services.AddScoped<IFacilityService, FacilityService>();
 builder.Services.AddScoped<ICourtService, CourtService>();
 builder.Services.AddScoped<ICourtSlotService, CourtSlotService>();
+builder.Services.AddScoped<IPricePeriodService, PricePeriodService>();
 builder.Services.AddScoped<IAdminFacilityService, AdminFacilityService>();
 builder.Services.AddScoped<IAdminMasterDataService, AdminMasterDataService>();
 builder.Services.AddScoped<IOwnerDashboardService, OwnerDashboardService>();
@@ -284,6 +285,8 @@ var app = builder.Build();
 
 // Mốc chốt kèo LFG (phút trước giờ chơi), mặc định 48 giờ
 SEP490_SPORTNEXUS_BE.Services.Helpers.LfgRules.Configure(builder.Configuration["Lfg:LockMinutes"]);
+// Mốc giải đấu (phút): hạn đăng ký mặc định trước giờ bắt đầu (48 giờ), hạn Ban tổ chức quyết định khi thiếu người (24 giờ)
+SEP490_SPORTNEXUS_BE.Services.Helpers.TournamentRules.Configure(builder.Configuration["Tournament:RegistrationLeadMinutes"], builder.Configuration["Tournament:DecisionWindowMinutes"]);
 
 // Cấu hình HTTP request pipeline.
 // Luôn bật Swagger (kể cả trên Render) để dễ test đồ án

@@ -15,13 +15,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// <summary>
     /// Việc định kỳ của giải đấu:
     /// - Giải chờ duyệt (chờ chủ sân / chờ Admin) quá hạn đăng ký mà chưa duyệt: tự từ chối, báo Ban tổ chức
-    /// - Hết hạn đăng ký mà bảng đấu thiếu người: báo Ban tổ chức chọn hủy / gia hạn / vẫn thi đấu trong 24 giờ; quá hạn không chọn thì tự hủy, hoàn 100% lệ phí
+    /// - Hết hạn đăng ký mà bảng đấu thiếu người: báo Ban tổ chức chọn hủy / gia hạn / vẫn thi đấu trong Tournament:DecisionWindowMinutes (mặc định 24 giờ); quá hạn không chọn thì tự hủy, hoàn 100% lệ phí
     /// - Quá giờ thi đấu 15 phút mà chỉ 1 bên đã check-in: bên vắng bị xử thua (walkover) và trừ điểm Fair Play
     /// - Trận đã có kết quả, hết hạn khiếu nại (MatchComplaintMinutes, mặc định 15 phút) và không còn khiếu nại đang mở: cộng / trừ Elo
     /// </summary>
     public partial class TournamentService
     {
-        public static readonly TimeSpan RegistrationDecisionWindow = TimeSpan.FromHours(24);
+        /// <summary>Hạn Ban tổ chức quyết định với bảng thiếu người (Tournament:DecisionWindowMinutes, mặc định 24 giờ)</summary>
+        public static TimeSpan RegistrationDecisionWindow => TournamentRules.DecisionWindow;
         public static readonly TimeSpan MatchNoShowWait = TimeSpan.FromMinutes(15);
         public const int DefaultMinParticipants = 2;
 
@@ -78,12 +79,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     t.CloseDecisionDueAt = now + RegistrationDecisionWindow;
                     await _context.SaveChangesAsync();
                     await NotifyTournamentAsync(new[] { t.OrganizerId }, "Bảng đấu chưa đủ người",
-                        $"Bảng \"{t.Name}\" hết hạn đăng ký với {count}/{t.MinParticipants ?? DefaultMinParticipants} đấu thủ. Hãy chọn hủy, gia hạn đăng ký hoặc vẫn thi đấu trong 24 giờ; quá hạn hệ thống sẽ tự hủy và hoàn lệ phí.", t.Id);
+                        $"Bảng \"{t.Name}\" hết hạn đăng ký với {count}/{t.MinParticipants ?? DefaultMinParticipants} đấu thủ. Hãy chọn hủy, gia hạn đăng ký hoặc vẫn thi đấu trong {TournamentRules.DecisionWindowLabel}; quá hạn hệ thống sẽ tự hủy và hoàn lệ phí.", t.Id);
                 }
                 else
                 {
                     _context.ChangeTracker.Clear();
-                    await CancelTournamentCoreAsync(t.OrganizerId, t.Id, "Không đủ số lượng đấu thủ và Ban tổ chức không quyết định trong 24 giờ.", false, organizerFault: false);
+                    await CancelTournamentCoreAsync(t.OrganizerId, t.Id, $"Không đủ số lượng đấu thủ và Ban tổ chức không quyết định trong {TournamentRules.DecisionWindowLabel}.", false, organizerFault: false);
                 }
                 done++;
             }
