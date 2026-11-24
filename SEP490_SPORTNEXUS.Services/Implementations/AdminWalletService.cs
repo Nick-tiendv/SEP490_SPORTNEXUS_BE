@@ -319,6 +319,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 TournamentCommissionRevenue = tournamentCommission,
                 PromotionRevenue = Sum(TransactionType.PAYOUT, PromotionService.PaymentStatus),
                 OwnerCancelPenaltyRevenue = Sum(TransactionType.PAYOUT, WalletTransactionDisplay.OwnerCancelPenaltyStatus),
+                WithdrawalFeeRevenue = Sum(TransactionType.RELEASE, WithdrawalService.FeeStatus),
                 WithdrawalsCompleted = Sum(TransactionType.RELEASE, "WITHDRAWN"),
                 WithdrawalsPending = await _context.WithdrawalRequests.AsNoTracking().Where(w => !w.IsDeleted && w.Status == WithdrawalService.Pending).SumAsync(w => (decimal?)w.Amount) ?? 0,
                 PendingDeposits = await _context.Transactions.AsNoTracking().Where(t => t.Type == TransactionType.DEPOSIT && t.Status == PaymentService.PendingStatus).SumAsync(t => (decimal?)t.Amount) ?? 0,

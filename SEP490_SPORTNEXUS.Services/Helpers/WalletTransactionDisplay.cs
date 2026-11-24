@@ -47,6 +47,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             ("DEPOSIT", "FAILED") => "Nạp tiền qua chuyển khoản (lỗi tạo link)",
             ("FREEZE", "WITHDRAW_HOLD") => "Tạm giữ tiền yêu cầu rút",
             ("RELEASE", "WITHDRAWN") => "Đã rút tiền về ngân hàng",
+            ("RELEASE", Implementations.WithdrawalService.FeeStatus) => "Phí rút tiền",
             ("REFUND", "WITHDRAW_REJECTED") => "Yêu cầu rút tiền bị từ chối, hoàn lại ví",
             ("REFUND", "WITHDRAW_CANCELLED") => "Hủy yêu cầu rút tiền, hoàn lại ví",
             ("PAYOUT", "PROMOTION") => "Mua gói đẩy tin",
