@@ -912,8 +912,8 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
         Is(await S.CancelRegistrationAsync(u.Id, c), 200); Assert.Equal(450_000, (await WalletOf(u.Id))[0]);
     }
 
-    [Fact, UT("CancelRegistrationAsync", 'A', "Bảng đã sinh nhánh", "Hủy đăng ký", "400", "Không thể hủy đăng ký vì giải đấu đã chốt sơ đồ nhánh hoặc đang diễn ra.")]
-    public async Task CancelRegistrationAsync_03() { var (_, _, _, c, _, a, _) = await Bracket(); Is(await S.CancelRegistrationAsync(a.Id, c), 400, "chốt sơ đồ"); }
+    [Fact, UT("CancelRegistrationAsync", 'A', "Bảng đã sinh nhánh (IN_PROGRESS)", "Hủy đăng ký", "400", "Giải đã chốt sổ, không được rút.")]
+    public async Task CancelRegistrationAsync_03() { var (_, _, _, c, _, a, _) = await Bracket(); Is(await S.CancelRegistrationAsync(a.Id, c), 400, "Giải đã chốt sổ, không được rút"); }
 
     [Fact, UT("CancelRegistrationAsync", 'A', "Chưa đăng ký", "Hủy đăng ký", "404", "Không tìm thấy thông tin đăng ký giải đấu của bạn.")]
     public async Task CancelRegistrationAsync_04() { var (_, _, _, _, c) = await Tour(); Is(await S.CancelRegistrationAsync((await User()).Id, c), 404); }

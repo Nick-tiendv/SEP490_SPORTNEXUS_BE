@@ -794,6 +794,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                // Khóa dòng bảng đấu: lượt rút đăng ký / hủy giải cùng lúc phải xong trước khi đọc danh sách người tham gia
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Tournaments\" WHERE \"Id\" = {tournamentId} FOR UPDATE");
+                await _context.Entry(tour).ReloadAsync();
+                if (tour.Status != TournamentStatus.OPEN)
+                {
+                    await tx.RollbackAsync();
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu không ở trạng thái mở đăng ký (đã chốt nhánh hoặc kết thúc)." };
+                }
+
                 var participants = await _context.TournamentParticipants
                     .Where(p => p.TournamentId == tournamentId && !p.IsDeleted)
                     .ToListAsync();
@@ -1528,6 +1537,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 // Khóa dòng bảng đấu: các lượt đăng ký cùng lúc xếp hàng, rồi kiểm tra lại trùng / đủ suất (tránh vượt MaxParticipants)
                 await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Tournaments\" WHERE \"Id\" = {tournamentId} FOR UPDATE");
+                // Đọc lại sau khi khóa: giải vừa bị hủy / xóa / chốt sổ thì không giữ thêm lệ phí
+                var fresh = await _context.Tournaments.AsNoTracking().Where(t => t.Id == tournamentId).Select(t => new { t.Status, t.IsDeleted }).FirstAsync();
+                if (fresh.IsDeleted || fresh.Status != TournamentStatus.OPEN)
+                {
+                    await tx.RollbackAsync();
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu không ở trạng thái mở đăng ký (đã chốt danh sách hoặc đã diễn ra)." };
+                }
                 bool duplicate = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS && teamId.HasValue
                     ? await _context.TournamentParticipants.AnyAsync(p => p.TournamentId == tournamentId && p.TeamId == teamId.Value && !p.IsDeleted)
                     : await _context.TournamentParticipants.AnyAsync(p => p.TournamentId == tournamentId && p.UserId == userId && !p.IsDeleted);
@@ -1719,6 +1735,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        /// <summary>Lý do không cho người chơi rút đăng ký theo trạng thái bảng đấu; null = được rút</summary>
+        private static string? WithdrawBlockedMessage(TournamentStatus status) => status switch
+        {
+            TournamentStatus.OPEN => null,
+            TournamentStatus.IN_PROGRESS => "Giải đã chốt sổ, không được rút.",
+            _ => "Không thể hủy đăng ký vì giải đấu đã chốt sơ đồ nhánh hoặc đang diễn ra."
+        };
+
         public async Task<ApiResponse<object?>> CancelRegistrationAsync(Guid userId, Guid tournamentId)
         {
             var participant = await _context.TournamentParticipants
@@ -1730,8 +1754,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin đăng ký giải đấu của bạn." };
 
             var tour = participant.Tournament;
-            if (tour.Status != TournamentStatus.OPEN)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Không thể hủy đăng ký vì giải đấu đã chốt sơ đồ nhánh hoặc đang diễn ra." };
+            var blocked = WithdrawBlockedMessage(tour.Status);
+            if (blocked != null) return new ApiResponse<object?> { StatusCode = 400, Message = blocked };
 
             // Bảng ghép đôi ngẫu nhiên: đã bốc thăm (2 người thành 1 cặp) thì không tự hủy được nữa, BTC xử lý
             if (tour.CategoryType == TournamentCategoryType.RANDOM_DOUBLES && participant.TeamId.HasValue)
@@ -1756,6 +1780,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                // Khóa dòng bảng đấu rồi kiểm tra lại: rút đăng ký không chen giữa lúc sinh sơ đồ / hủy giải (tránh hoàn phí 2 lần)
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Tournaments\" WHERE \"Id\" = {tournamentId} FOR UPDATE");
+                blocked = WithdrawBlockedMessage(await _context.Tournaments.AsNoTracking().Where(t => t.Id == tournamentId).Select(t => t.Status).FirstAsync());
+                if (blocked != null)
+                {
+                    await tx.RollbackAsync();
+                    return new ApiResponse<object?> { StatusCode = 400, Message = blocked };
+                }
+
                 // Hoàn đúng ví đã trả (theo giao dịch FREEZE của bảng đấu), không hoàn vào ví người bấm hủy
                 decimal refunded = afterDeadline ? 0 : await RefundHeldFeesAsync(tournamentId, teamUserIds);
 
@@ -2229,6 +2262,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                // Khóa dòng bảng đấu rồi đọc lại: nhập điểm không chen giữa lúc hủy giải / nhập điểm chung kết khác
+                // (tránh trả thưởng, quyết toán 2 lần hoặc ghi đè CANCELLED thành FINISHED)
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Tournaments\" WHERE \"Id\" = {match.TournamentId} FOR UPDATE");
+                await _context.Entry(match.Tournament).ReloadAsync();
+                if (match.Tournament.Status is TournamentStatus.CANCELLED or TournamentStatus.FINISHED)
+                {
+                    await tx.RollbackAsync();
+                    return new ApiResponse<object?> { StatusCode = 400, Message = match.Tournament.Status == TournamentStatus.CANCELLED ? "Giải đấu đã bị hủy." : "Giải đấu đã kết thúc, không thể cập nhật điểm." };
+                }
+
                 match.WinnerId = actualWinnerId;
                 match.Status = "FINISHED";
                 match.ResultType = isDraw ? MatchResultTypes.Draw : resultType;
@@ -2492,6 +2535,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                // Khóa các bảng đấu rồi đọc lại: 2 lượt hủy cùng lúc, hoặc hủy giải trùng lúc người chơi rút đăng ký, không hoàn phí 2 lần
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Tournaments\" WHERE \"Id\" = ANY({targetIds.ToArray()}) ORDER BY \"Id\" FOR UPDATE");
+                foreach (var t in targets) await _context.Entry(t).ReloadAsync();
+                if (targets.Any(t => t.IsDeleted))
+                {
+                    await tx.RollbackAsync();
+                    return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
+                }
+                if (tour.Status == TournamentStatus.CANCELLED || targets.Any(t => t.Status is TournamentStatus.CANCELLED or TournamentStatus.FINISHED || t.SettledAt != null))
+                {
+                    await tx.RollbackAsync();
+                    return new ApiResponse<object?> { StatusCode = 400, Message = tour.Status == TournamentStatus.CANCELLED
+                        ? "Giải đấu đã bị hủy trước đó." : "Trạng thái giải đấu vừa thay đổi, vui lòng tải lại và thử lại." };
+                }
+
                 decimal fairPlayPenalty = 0;
                 int organizerCancelCount = 0;
                 DateTimeOffset? bannedUntil = null;
@@ -2585,15 +2643,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu này." };
 
             var all = await _context.Tournaments.Where(t => (t.Id == tournamentId || t.ParentTournamentId == tournamentId) && !t.IsDeleted).ToListAsync();
+            var ids = all.Select(t => t.Id).ToList();
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            // Khóa các bảng đấu rồi đọc lại trước khi kiểm tra: không chen giữa lúc người chơi đăng ký / sinh sơ đồ / hủy giải
+            // (tránh xóa giải còn lệ phí đang giữ hoặc trả quỹ thưởng 2 lần). Return trước Commit = rollback
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Tournaments\" WHERE \"Id\" = ANY({ids.ToArray()}) ORDER BY \"Id\" FOR UPDATE");
+            foreach (var t in all) await _context.Entry(t).ReloadAsync();
+            if (all.Any(t => t.IsDeleted))
+                return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
             if (all.Any(t => t.Status == TournamentStatus.IN_PROGRESS || t.Status == TournamentStatus.FINISHED))
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đã diễn ra hoặc kết thúc, không thể xóa. Hãy dùng chức năng hủy giải." };
-            var ids = all.Select(t => t.Id).ToList();
             var hasRegistrations = await _context.TournamentParticipants.AnyAsync(p => ids.Contains(p.TournamentId) && !p.IsDeleted
                 && p.PaymentStatus != PaymentStatus.REFUNDED && p.Tournament.Status != TournamentStatus.CANCELLED);
             if (hasRegistrations)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đã có người đăng ký. Hãy hủy giải (hoàn lệ phí cho người chơi) trước khi xóa." };
 
-            using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
                 decimal prizeReturned = 0;
