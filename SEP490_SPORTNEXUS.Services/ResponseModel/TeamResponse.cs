@@ -95,8 +95,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid ParticipantId { get; set; }
         public Guid TournamentId { get; set; }
         public string TournamentName { get; set; } = null!;
-        public Guid? ParentTournamentId { get; set; }
-        public string? ParentTournamentName { get; set; }
         public Guid FacilityId { get; set; }
         public string FacilityName { get; set; } = null!;
         public string TournamentStatus { get; set; } = null!;

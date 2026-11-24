@@ -519,23 +519,22 @@ Kiến thức về SportNexus:
                 foreach (var t in tournaments)
                     sb.Append($"\n{++i}. {t.Name} ({t.SportName}) tại {t.FacilityName}"
                         + (t.StartDate.HasValue ? $", khai mạc {VietnamTime.Format(t.StartDate.Value, "dd/MM")}" : "")
-                        + $", {TierLabel(t.Tier)}, lệ phí từ {Money(t.MinEntryFee)}");
-                sb.Append("\n\nBạn bấm vào giải để xem các bảng đấu và đăng ký nhé.");
+                        + $", {TierLabel(t.Tier)}, lệ phí {Money(t.MinEntryFee)}");
+                sb.Append("\n\nBạn bấm vào giải để xem chi tiết và đăng ký nhé.");
             }
             return sb.ToString();
         }
 
         private static string TierLabel(string tier) => tier switch { "SEMI_PRO" => "bán chuyên", "PRO" => "chuyên nghiệp", _ => "ao làng" };
 
-        /// <summary>Giải tổng đang mở đăng ký (đã duyệt, không khóa), đúng môn và từ ngày người dùng hỏi (nếu có)</summary>
+        /// <summary>Giải đang mở đăng ký (đã duyệt, không khóa), đúng môn và từ ngày người dùng hỏi (nếu có)</summary>
         private async Task<List<AiTournamentSuggestion>> SearchTournamentsAsync(AiIntent intent)
         {
             var now = DateTimeOffset.UtcNow;
-            var query = _context.Tournaments.AsNoTracking().Where(t => t.ParentTournamentId == null && !t.IsDeleted && !t.IsLocked
+            var query = _context.Tournaments.AsNoTracking().Where(t => !t.IsDeleted && !t.IsLocked
                 && t.ApprovalStatus == SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentApprovalStatuses.Approved
                 && t.Purpose != SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentPurposes.Internal
-                && _context.Tournaments.Any(c => c.ParentTournamentId == t.Id && !c.IsDeleted && c.Status == TournamentStatus.OPEN
-                    && (c.RegistrationDeadline == null || c.RegistrationDeadline > now)));
+                && t.Status == TournamentStatus.OPEN && (t.RegistrationDeadline == null || t.RegistrationDeadline > now));
             if (intent.SportCategoryId.HasValue) query = query.Where(t => t.CategoryId == intent.SportCategoryId);
             if (DateTime.TryParseExact(intent.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d))
             {
@@ -546,7 +545,7 @@ Kiến thức về SportNexus:
             {
                 TournamentId = t.Id, Name = t.Name, FacilityName = t.Facility.Name, StartDate = t.StartDate, RegistrationDeadline = t.RegistrationDeadline, Tier = t.Tier,
                 SportName = _context.SportCategories.Where(c => c.Id == t.CategoryId).Select(c => c.Name).FirstOrDefault(),
-                MinEntryFee = _context.Tournaments.Where(c => c.ParentTournamentId == t.Id && !c.IsDeleted).Min(c => (decimal?)c.EntryFee) ?? 0
+                MinEntryFee = t.EntryFee
             }).ToListAsync();
         }
 

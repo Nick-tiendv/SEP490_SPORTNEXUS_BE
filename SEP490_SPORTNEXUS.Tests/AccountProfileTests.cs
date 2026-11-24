@@ -564,7 +564,7 @@ public class RecommendationServiceTests(DbFixture fx) : TestBase(fx)
         {
             var name = Uniq("Giải ");
             Is(await Svc<ITournamentService>().CreateTournamentAsync(o.Id, new() { FacilityId = f.Id, CategoryId = sp.Id, Name = name, StartDate = Now.AddDays(7), Tier = tier, MinRatedMatches = 0,
-                Children = { new() { Name = "Bảng A", CategoryType = SEP490_SPORTNEXUS_BE.Repositories.Enums.TournamentCategoryType.SINGLES, MaxParticipants = 4 } } }), 201);
+                CategoryType = SEP490_SPORTNEXUS_BE.Repositories.Enums.TournamentCategoryType.SINGLES, MaxParticipants = 4 }), 201);
             return name;
         }
         var amateur = await Create("AMATEUR"); var semi = await Create("SEMI_PRO");

@@ -33,14 +33,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public int? MinRating { get; set; }
         public int? MaxRating { get; set; }
         public int? MinRatedMatches { get; set; }
-        public List<TournamentChildDto> Children { get; set; } = new List<TournamentChildDto>();
+        /// <summary>SINGLES (đơn) | PREMADE_TEAMS (đội / đôi cố định) | RANDOM_DOUBLES (đôi bốc thăm)</summary>
+        public TournamentCategoryType CategoryType { get; set; }
+        public int MaxParticipants { get; set; }
+        /// <summary>Số đấu thủ / đội tối thiểu để thi đấu (mặc định 2, không quá MaxParticipants)</summary>
+        public int? MinParticipants { get; set; }
+        public decimal EntryFee { get; set; }
+        public List<PrizeDto> Prizes { get; set; } = new List<PrizeDto>();
+        /// <summary>Chỉ dùng cho giải đấu đội (categoryType = 1): số thành viên tối thiểu / tối đa mỗi đội. Bỏ trống = theo cấu hình môn</summary>
+        public int? MinTeamSize { get; set; }
+        public int? MaxTeamSize { get; set; }
     }
 
-    /// <summary>Chủ sân sửa thông tin chung của giải (áp dụng cho giải mẹ và mọi bảng con). Trường bỏ trống = giữ nguyên</summary>
+    /// <summary>Chủ sân sửa thông tin chung của giải. Trường bỏ trống = giữ nguyên</summary>
     public class UpdateTournamentInfoRequest
     {
         public string? Name { get; set; }
-        /// <summary>Chỉ sửa được ngày khi mọi bảng đấu còn đang mở đăng ký</summary>
+        /// <summary>Chỉ sửa được ngày khi giải còn đang mở đăng ký</summary>
         public DateTimeOffset? StartDate { get; set; }
         public DateTimeOffset? EndDate { get; set; }
         public DateTimeOffset? RegistrationDeadline { get; set; }
@@ -50,7 +59,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? Rules { get; set; }
         /// <summary>Chuỗi rỗng = xóa file điều lệ. Khóa sau khi giải đã sinh sơ đồ</summary>
         public string? RulesFileUrl { get; set; }
-        /// <summary>Lệ phí bảng đấu: gọi với id của bảng đấu con; chỉ sửa được khi bảng còn mở đăng ký và chưa có ai đăng ký</summary>
+        /// <summary>Lệ phí: chỉ sửa được khi giải còn mở đăng ký và chưa có ai đăng ký</summary>
         public decimal? EntryFee { get; set; }
     }
 
@@ -68,20 +77,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? SortBy { get; set; }
         public int Page { get; set; } = 1;
         public int PageSize { get; set; } = 10;
-    }
-
-    public class TournamentChildDto
-    {
-        public string Name { get; set; } = null!;
-        public TournamentCategoryType CategoryType { get; set; }
-        public int MaxParticipants { get; set; }
-        /// <summary>Số đấu thủ / đội tối thiểu để thi đấu (mặc định 2, không quá MaxParticipants)</summary>
-        public int? MinParticipants { get; set; }
-        public decimal EntryFee { get; set; }
-        public List<PrizeDto> Prizes { get; set; } = new List<PrizeDto>();
-        /// <summary>Chỉ dùng cho bảng đấu đội (categoryType = 1): số thành viên tối thiểu / tối đa mỗi đội. Bỏ trống = theo cấu hình môn</summary>
-        public int? MinTeamSize { get; set; }
-        public int? MaxTeamSize { get; set; }
     }
 
     /// <summary>1 ngày thi đấu Ban tổ chức yêu cầu sân</summary>
@@ -170,7 +165,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid CourtSlotId { get; set; }
     }
 
-    /// <summary>Mời vào bảng đấu của giải nội bộ: bảng cá nhân gửi userId hoặc phone; bảng đội gửi teamId (đội trưởng nhận lời mời)</summary>
+    /// <summary>Mời vào giải nội bộ: giải cá nhân gửi userId hoặc phone; giải đội gửi teamId (đội trưởng nhận lời mời)</summary>
     public class AddTournamentParticipantRequest
     {
         public Guid? UserId { get; set; }

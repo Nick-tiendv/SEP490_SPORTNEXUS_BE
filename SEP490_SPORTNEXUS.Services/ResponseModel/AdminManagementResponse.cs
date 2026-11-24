@@ -101,7 +101,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? EndDate { get; set; }
         public Guid CategoryId { get; set; }
         public string? CategoryName { get; set; }
-        public int SubTournamentCount { get; set; }
         public int ParticipantCount { get; set; }
         public decimal PrizeFundAmount { get; set; }
         public decimal PrizePaidAmount { get; set; }
@@ -120,7 +119,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int Finished { get; set; }
         public int Cancelled { get; set; }
         public int Locked { get; set; }
-        public int SubTournaments { get; set; }
         public int TotalParticipants { get; set; }
         public decimal EntryFeesToOwners { get; set; }
         public decimal EntryFeesRefunded { get; set; }

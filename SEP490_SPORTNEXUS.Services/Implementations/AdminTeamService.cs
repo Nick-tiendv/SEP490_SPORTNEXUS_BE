@@ -141,8 +141,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     ParticipantId = p.Id,
                     TournamentId = p.TournamentId,
                     TournamentName = p.Tournament.Name,
-                    ParentTournamentId = p.Tournament.ParentTournamentId,
-                    ParentTournamentName = p.Tournament.ParentTournament != null ? p.Tournament.ParentTournament.Name : null,
                     FacilityId = p.Tournament.FacilityId,
                     FacilityName = p.Tournament.Facility.Name,
                     TournamentStatus = p.Tournament.Status.ToString(),

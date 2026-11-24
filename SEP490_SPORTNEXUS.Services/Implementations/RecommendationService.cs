@@ -90,10 +90,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var now = DateTimeOffset.UtcNow;
             var sportIds = profiles.Keys.ToList();
             var rows = await _context.Tournaments.AsNoTracking()
-                .Where(t => t.ParentTournamentId == null && !t.IsDeleted && !t.IsLocked && t.ApprovalStatus == TournamentApprovalStatuses.Approved && t.Purpose != TournamentPurposes.Internal
+                .Where(t => !t.IsDeleted && !t.IsLocked && t.ApprovalStatus == TournamentApprovalStatuses.Approved && t.Purpose != TournamentPurposes.Internal
                     && sportIds.Contains(t.CategoryId)
-                    && _context.Tournaments.Any(c => c.ParentTournamentId == t.Id && !c.IsDeleted && c.Status == TournamentStatus.OPEN
-                        && (c.RegistrationDeadline == null || c.RegistrationDeadline > now)))
+                    && t.Status == TournamentStatus.OPEN && (t.RegistrationDeadline == null || t.RegistrationDeadline > now))
                 .OrderBy(t => t.StartDate).Take(100)
                 .Select(t => new
                 {

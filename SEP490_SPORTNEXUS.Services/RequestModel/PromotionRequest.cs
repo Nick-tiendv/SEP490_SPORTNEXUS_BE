@@ -16,7 +16,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     public class PurchasePromotionRequest
     {
         public Guid PackageId { get; set; }
-        /// <summary>Id cơ sở (gói FACILITY) hoặc giải đấu mẹ (gói TOURNAMENT)</summary>
+        /// <summary>Id cơ sở (gói FACILITY) hoặc giải đấu (gói TOURNAMENT)</summary>
         public Guid TargetId { get; set; }
     }
 

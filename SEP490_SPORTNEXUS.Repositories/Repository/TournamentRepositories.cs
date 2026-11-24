@@ -10,12 +10,6 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
     public class TournamentRepository : GenericRepository<Tournament>, ITournamentRepository
     {
         public TournamentRepository(ApplicationDbContext context) : base(context) {}
-        public async Task<IEnumerable<Tournament>> GetTournamentHierarchyAsync(Guid parentId)
-        {
-            return await _context.Tournaments
-                .Where(t => t.Id == parentId || t.ParentTournamentId == parentId)
-                .ToListAsync();
-        }
     }
 
     public class BracketMatchRepository : GenericRepository<BracketMatch>, IBracketMatchRepository

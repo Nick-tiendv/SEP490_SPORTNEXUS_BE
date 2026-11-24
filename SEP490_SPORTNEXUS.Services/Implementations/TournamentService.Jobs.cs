@@ -66,7 +66,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             int done = 0;
             var closing = await _context.Tournaments
-                .Where(t => t.ParentTournamentId != null && !t.IsDeleted && t.Status == TournamentStatus.OPEN && !t.IsLocked
+                .Where(t => !t.IsDeleted && t.Status == TournamentStatus.OPEN && !t.IsLocked
                     && t.ApprovalStatus == TournamentApprovalStatuses.Approved && t.RegistrationDeadline != null && t.RegistrationDeadline <= now
                     && (t.CloseDecisionDueAt == null || t.CloseDecisionDueAt <= now))
                 .Take(50).ToListAsync();

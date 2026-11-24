@@ -48,10 +48,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var bookings = _context.Bookings.AsNoTracking().Where(b => !b.IsDeleted && b.CreatedAt >= fromUtc && b.CreatedAt < toUtc);
             var bookingByStatus = await bookings.GroupBy(b => b.Status).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count);
             int bookingTotal = bookingByStatus.Values.Sum();
-            var parents = _context.Tournaments.AsNoTracking().Where(t => !t.IsDeleted && t.ParentTournamentId == null);
-            var boards = _context.Tournaments.AsNoTracking().Where(t => !t.IsDeleted
-                && (t.ParentTournamentId != null || !_context.Tournaments.Any(c => c.ParentTournamentId == t.Id && !c.IsDeleted)));
-            var boardByStatus = await boards.GroupBy(t => t.Status).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count);
+            var tournaments = _context.Tournaments.AsNoTracking().Where(t => !t.IsDeleted);
+            var tournamentByStatus = await tournaments.GroupBy(t => t.Status).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count);
             var lfg = _context.LfgCards.AsNoTracking().Where(c => !c.IsDeleted);
 
             var newUsers = await accounts.Where(a => a.CreateAt >= fromUtc && a.CreateAt < toUtc).Select(a => a.CreateAt).ToListAsync();
@@ -105,12 +103,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 },
                 Tournaments = new DashboardTournaments
                 {
-                    Total = await parents.CountAsync(),
-                    Locked = await parents.CountAsync(t => t.IsLocked),
-                    Open = boardByStatus.GetValueOrDefault(TournamentStatus.OPEN),
-                    InProgress = boardByStatus.GetValueOrDefault(TournamentStatus.IN_PROGRESS),
-                    Finished = boardByStatus.GetValueOrDefault(TournamentStatus.FINISHED),
-                    Cancelled = boardByStatus.GetValueOrDefault(TournamentStatus.CANCELLED)
+                    Total = await tournaments.CountAsync(),
+                    Locked = await tournaments.CountAsync(t => t.IsLocked),
+                    Open = tournamentByStatus.GetValueOrDefault(TournamentStatus.OPEN),
+                    InProgress = tournamentByStatus.GetValueOrDefault(TournamentStatus.IN_PROGRESS),
+                    Finished = tournamentByStatus.GetValueOrDefault(TournamentStatus.FINISHED),
+                    Cancelled = tournamentByStatus.GetValueOrDefault(TournamentStatus.CANCELLED)
                 },
                 Lfg = new DashboardLfg
                 {

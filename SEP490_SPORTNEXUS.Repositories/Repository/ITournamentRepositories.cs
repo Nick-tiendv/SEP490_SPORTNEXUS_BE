@@ -7,7 +7,6 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
 {
     public interface ITournamentRepository : IGenericRepository<Tournament>
     {
-        Task<IEnumerable<Tournament>> GetTournamentHierarchyAsync(Guid parentId);
     }
 
     public interface IBracketMatchRepository : IGenericRepository<BracketMatch>

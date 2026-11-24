@@ -25,22 +25,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private static ApiResponse<object?> Res(int status, string message, object? data = null) => new() { StatusCode = status, Message = message, Data = data };
 
-        /// <summary>Giải tổng chứa bảng đấu (nhân sự gắn với giải tổng)</summary>
-        private async Task<Tournament?> RootTournamentAsync(Guid tournamentId)
-        {
-            var tour = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
-            if (tour?.ParentTournamentId == null) return tour;
-            return await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tour.ParentTournamentId && !t.IsDeleted);
-        }
+        private Task<Tournament?> FindTournamentAsync(Guid tournamentId) =>
+            _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
 
         private static bool IsClosed(Tournament t) => t.Status is TournamentStatus.FINISHED or TournamentStatus.CANCELLED;
 
         public async Task<ApiResponse<object?>> AddStaffAsync(Guid actorId, Guid tournamentId, AddTournamentStaffRequest request, bool isAdmin = false)
         {
-            var root = await RootTournamentAsync(tournamentId);
-            if (root == null) return Res(404, "Giải đấu không tồn tại.");
-            if (root.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
-            if (IsClosed(root)) return Res(400, "Giải đấu đã kết thúc hoặc bị hủy.");
+            var tour = await FindTournamentAsync(tournamentId);
+            if (tour == null) return Res(404, "Giải đấu không tồn tại.");
+            if (tour.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
+            if (IsClosed(tour)) return Res(400, "Giải đấu đã kết thúc hoặc bị hủy.");
             if (request == null) return Res(400, "Dữ liệu không hợp lệ.");
 
             var (account, accountError) = await ResolveStaffAccountAsync(request);
@@ -52,29 +47,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (phone == null || !StaffPhoneRegex.IsMatch(phone)) return Res(400, "Số điện thoại nhân sự không hợp lệ.");
             if (role == null || !StaffRoles.Contains(role)) return Res(400, "Vai trò chỉ nhận: REFEREE, SCORER, OTHER.");
             if (request.Note?.Length > 500) return Res(400, "Ghi chú tối đa 500 ký tự.");
-            if (account != null && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == root.Id && s.AccountId == account.Id && !s.IsDeleted))
+            if (account != null && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == tour.Id && s.AccountId == account.Id && !s.IsDeleted))
                 return Res(400, "Tài khoản này đã có trong danh sách nhân sự của giải.");
 
             var staff = new TournamentStaff
             {
-                Id = Guid.NewGuid(), TournamentId = root.Id, FullName = name, Phone = phone, Role = role,
+                Id = Guid.NewGuid(), TournamentId = tour.Id, FullName = name, Phone = phone, Role = role,
                 AccountId = account?.Id, Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim()
             };
             _context.TournamentStaffs.Add(staff);
             await _context.SaveChangesAsync();
             if (staff.AccountId.HasValue)
                 await NotifyTournamentAsync(new[] { staff.AccountId.Value }, "Bạn được thêm vào Ban tổ chức giải",
-                    $"Bạn là {RoleLabel(role)} của giải \"{root.Name}\" và có thể nhập tỉ số các trận tới khi giải kết thúc.", root.Id);
+                    $"Bạn là {RoleLabel(role)} của giải \"{tour.Name}\" và có thể nhập tỉ số các trận tới khi giải kết thúc.", tour.Id);
             return Res(201, "Đã thêm nhân sự giải.", new { staff.Id, staff.FullName, staff.Phone, staff.Role, staff.AccountId, staff.Note });
         }
 
         public async Task<ApiResponse<object?>> GetStaffAsync(Guid actorId, Guid tournamentId, bool isAdmin = false)
         {
-            var root = await RootTournamentAsync(tournamentId);
-            if (root == null) return Res(404, "Giải đấu không tồn tại.");
-            if (root.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
+            var tour = await FindTournamentAsync(tournamentId);
+            if (tour == null) return Res(404, "Giải đấu không tồn tại.");
+            if (tour.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
             var data = await _context.TournamentStaffs.AsNoTracking()
-                .Where(s => s.TournamentId == root.Id && !s.IsDeleted)
+                .Where(s => s.TournamentId == tour.Id && !s.IsDeleted)
                 .OrderBy(s => s.Role).ThenBy(s => s.FullName)
                 .Select(s => new
                 {
@@ -88,11 +83,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Sửa thông tin 1 nhân sự (ghi đè họ tên, SĐT, vai trò, tài khoản, ghi chú). Bỏ vai trò trọng tài thì gỡ phân công ở trận chưa đá</summary>
         public async Task<ApiResponse<object?>> UpdateStaffAsync(Guid actorId, Guid tournamentId, Guid staffId, AddTournamentStaffRequest request, bool isAdmin = false)
         {
-            var root = await RootTournamentAsync(tournamentId);
-            if (root == null) return Res(404, "Giải đấu không tồn tại.");
-            if (root.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
-            if (IsClosed(root)) return Res(400, "Giải đấu đã kết thúc hoặc bị hủy.");
-            var staff = await _context.TournamentStaffs.FirstOrDefaultAsync(s => s.Id == staffId && s.TournamentId == root.Id && !s.IsDeleted);
+            var tour = await FindTournamentAsync(tournamentId);
+            if (tour == null) return Res(404, "Giải đấu không tồn tại.");
+            if (tour.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
+            if (IsClosed(tour)) return Res(400, "Giải đấu đã kết thúc hoặc bị hủy.");
+            var staff = await _context.TournamentStaffs.FirstOrDefaultAsync(s => s.Id == staffId && s.TournamentId == tour.Id && !s.IsDeleted);
             if (staff == null) return Res(404, "Không tìm thấy nhân sự.");
             if (request == null) return Res(400, "Dữ liệu không hợp lệ.");
 
@@ -106,7 +101,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (role == null || !StaffRoles.Contains(role)) return Res(400, "Vai trò chỉ nhận: REFEREE, SCORER, OTHER.");
             if (request.Note?.Length > 500) return Res(400, "Ghi chú tối đa 500 ký tự.");
             bool newAccount = account != null && account.Id != staff.AccountId;
-            if (newAccount && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == root.Id && s.AccountId == account!.Id && s.Id != staffId && !s.IsDeleted))
+            if (newAccount && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == tour.Id && s.AccountId == account!.Id && s.Id != staffId && !s.IsDeleted))
                 return Res(400, "Tài khoản này đã có trong danh sách nhân sự của giải.");
 
             if (staff.Role == TournamentStaffRoles.Referee && role != TournamentStaffRoles.Referee)
@@ -120,16 +115,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
             if (newAccount)
                 await NotifyTournamentAsync(new[] { account!.Id }, "Bạn được thêm vào Ban tổ chức giải",
-                    $"Bạn là {RoleLabel(role)} của giải \"{root.Name}\" và có thể nhập tỉ số các trận tới khi giải kết thúc.", root.Id);
+                    $"Bạn là {RoleLabel(role)} của giải \"{tour.Name}\" và có thể nhập tỉ số các trận tới khi giải kết thúc.", tour.Id);
             return Res(200, "Đã cập nhật nhân sự giải.", new { staff.Id, staff.FullName, staff.Phone, staff.Role, staff.AccountId, staff.Note });
         }
 
         public async Task<ApiResponse<object?>> RemoveStaffAsync(Guid actorId, Guid tournamentId, Guid staffId, bool isAdmin = false)
         {
-            var root = await RootTournamentAsync(tournamentId);
-            if (root == null) return Res(404, "Giải đấu không tồn tại.");
-            if (root.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
-            var staff = await _context.TournamentStaffs.FirstOrDefaultAsync(s => s.Id == staffId && s.TournamentId == root.Id && !s.IsDeleted);
+            var tour = await FindTournamentAsync(tournamentId);
+            if (tour == null) return Res(404, "Giải đấu không tồn tại.");
+            if (tour.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
+            var staff = await _context.TournamentStaffs.FirstOrDefaultAsync(s => s.Id == staffId && s.TournamentId == tour.Id && !s.IsDeleted);
             if (staff == null) return Res(404, "Không tìm thấy nhân sự.");
             staff.IsDeleted = true;
             // Bỏ phân công ở các trận chưa đá; trận đã xong giữ lịch sử
@@ -147,9 +142,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (match.Tournament.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
             if (match.Status == "FINISHED") return Res(400, "Trận đấu đã kết thúc, không thể đổi trọng tài.");
 
-            var root = await RootTournamentAsync(match.TournamentId);
             var ids = (request?.StaffIds ?? new()).Distinct().ToList();
-            var staffs = await _context.TournamentStaffs.Where(s => ids.Contains(s.Id) && s.TournamentId == root!.Id && !s.IsDeleted).ToListAsync();
+            var staffs = await _context.TournamentStaffs.Where(s => ids.Contains(s.Id) && s.TournamentId == match.TournamentId && !s.IsDeleted).ToListAsync();
             if (staffs.Count != ids.Count || staffs.Any(s => s.Role != TournamentStaffRoles.Referee))
                 return Res(400, "Chỉ phân công được trọng tài (vai trò REFEREE) trong danh sách nhân sự của giải.");
 
@@ -170,7 +164,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Xếp lịch tự động các trận chưa có ca của 1 bảng đấu: dùng ca sân đã giữ cho giải (hoặc ca Ban tổ chức đã đặt),
+        /// Xếp lịch tự động các trận chưa có ca của 1 giải: dùng ca sân đã giữ cho giải (hoặc ca Ban tổ chức đã đặt),
         /// sớm nhất trước, mỗi ca 1 trận, đấu thủ không trùng giờ và nghỉ tối thiểu 20 phút; rồi đề xuất trọng tài rảnh, ít trận nhất
         /// </summary>
         public async Task<ApiResponse<object?>> AutoScheduleAsync(Guid actorId, Guid tournamentId, bool isAdmin = false)
@@ -179,7 +173,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null) return Res(404, "Giải đấu không tồn tại.");
             if (tour.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
             if (tour.Status != TournamentStatus.IN_PROGRESS) return Res(400, "Chỉ xếp lịch khi bảng đấu đã sinh sơ đồ và đang diễn ra.");
-            var root = await RootTournamentAsync(tournamentId);
             var now = DateTimeOffset.UtcNow;
 
             var allMatches = await _context.BracketMatches.Include(m => m.CourtSlot)
@@ -189,13 +182,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .ToList();
             if (pending.Count == 0) return Res(200, "Không có trận nào cần xếp lịch.", new { scheduled = 0, unscheduled = 0 });
 
-            // Ca dùng được: ca đã giữ cho giải / bảng, hoặc ca Ban tổ chức đã đặt tại cơ sở; chưa bị trận nào chưa xong dùng
-            var holderIds = new[] { tour.Id, root!.Id };
+            // Ca dùng được: ca đã giữ cho giải, hoặc ca Ban tổ chức đã đặt tại cơ sở; chưa bị trận nào chưa xong dùng
             var usedSlotIds = await _context.BracketMatches.Where(m => m.CourtSlotId != null && m.Status != "FINISHED" && !m.IsDeleted)
                 .Select(m => m.CourtSlotId!.Value).ToListAsync();
             var slots = await _context.CourtSlots.AsNoTracking()
                 .Where(s => !s.IsDeleted && s.StartTime > now && s.Court.FacilityId == tour.FacilityId && !usedSlotIds.Contains(s.Id)
-                    && ((s.Status == CourtSlotStatus.Reserved && s.TournamentId != null && holderIds.Contains(s.TournamentId.Value))
+                    && ((s.Status == CourtSlotStatus.Reserved && s.TournamentId == tour.Id)
                         || (s.Status == CourtSlotStatus.Booked && _context.Bookings.Any(b => b.CourtSlotId == s.Id && !b.IsDeleted && b.HostId == tour.OrganizerId
                             && (b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN)))))
                 .OrderBy(s => s.StartTime).ThenBy(s => s.CourtId)
@@ -225,7 +217,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             // Đề xuất trọng tài: rảnh trong giờ trận, ít trận được phân nhất
-            var referees = await _context.TournamentStaffs.Where(s => s.TournamentId == root.Id && s.Role == TournamentStaffRoles.Referee && !s.IsDeleted)
+            var referees = await _context.TournamentStaffs.Where(s => s.TournamentId == tour.Id && s.Role == TournamentStaffRoles.Referee && !s.IsDeleted)
                 .Select(s => s.Id).ToListAsync();
             var refBusy = (await _context.MatchOfficials.Where(o => referees.Contains(o.TournamentStaffId) && !o.IsDeleted && o.BracketMatch.Status != "FINISHED" && o.BracketMatch.CourtSlot != null)
                     .Select(o => new { o.TournamentStaffId, o.BracketMatch.CourtSlot!.StartTime, o.BracketMatch.CourtSlot.EndTime }).ToListAsync())
@@ -259,8 +251,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             if (match.Tournament.OrganizerId == userId) return true;
             if (IsClosed(match.Tournament)) return false;
-            var rootId = match.Tournament.ParentTournamentId ?? match.TournamentId;
-            return await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == rootId && s.AccountId == userId && !s.IsDeleted
+            return await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == match.TournamentId && s.AccountId == userId && !s.IsDeleted
                 && (s.Role == TournamentStaffRoles.Referee || s.Role == TournamentStaffRoles.Scorer));
         }
 

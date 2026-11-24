@@ -80,7 +80,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? RegistrationDeadline { get; set; }
         /// <summary>AMATEUR | SEMI_PRO | PRO</summary>
         public string Tier { get; set; } = null!;
-        /// <summary>Lệ phí thấp nhất trong các bảng đấu</summary>
+        /// <summary>Lệ phí của giải (giữ tên cũ để FE không phải đổi)</summary>
         public decimal MinEntryFee { get; set; }
     }
 

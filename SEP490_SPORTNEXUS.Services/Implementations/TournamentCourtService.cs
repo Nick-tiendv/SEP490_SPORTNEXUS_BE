@@ -78,8 +78,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 else if (slot.Status == CourtSlotStatus.Reserved)
                 {
                     // Ca giữ cho trận của chính giải này thì gom vào khung; giữ bởi giải / trận khác thì báo trùng
-                    bool ownMatch = await _context.BracketMatches.AnyAsync(m => m.CourtSlotId == slot.Id && !m.IsDeleted
-                        && (m.TournamentId == tournamentId || m.Tournament.ParentTournamentId == tournamentId));
+                    bool ownMatch = await _context.BracketMatches.AnyAsync(m => m.CourtSlotId == slot.Id && !m.IsDeleted && m.TournamentId == tournamentId);
                     bool heldByOther = !ownMatch && (await SlotHoldRules.IsHeldByMatchAsync(_context, slot.Id)
                         || (slot.TournamentId.HasValue && slot.TournamentId != tournamentId && await SlotHoldRules.IsTournamentActiveAsync(_context, slot.TournamentId.Value)));
                     if (heldByOther) conflict = "Đã được giữ cho giải / trận đấu khác";
@@ -178,18 +177,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var tour = await _context.Tournaments.AsNoTracking()
                 .Where(t => t.Id == tournamentId && !t.IsDeleted)
-                .Select(t => new { t.Id, t.Name, t.ParentTournamentId })
+                .Select(t => new { t.Id, t.Name })
                 .FirstOrDefaultAsync();
             if (tour == null) return Fail<TournamentCourtScheduleResponse?>(404, "Giải đấu không tồn tại");
 
-            // Khung giờ của giải, của giải mẹ (nếu là bảng đấu) và của các bảng con (nếu là giải mẹ)
-            var relatedIds = await _context.Tournaments.AsNoTracking()
-                .Where(t => !t.IsDeleted && (t.Id == tournamentId || t.Id == tour.ParentTournamentId || t.ParentTournamentId == tournamentId))
-                .Select(t => t.Id)
-                .ToListAsync();
-
             var blockSlots = await _context.CourtSlots.AsNoTracking()
-                .Where(s => s.TournamentId != null && relatedIds.Contains(s.TournamentId.Value) && !s.IsDeleted && s.Status == CourtSlotStatus.Reserved)
+                .Where(s => s.TournamentId == tournamentId && !s.IsDeleted && s.Status == CourtSlotStatus.Reserved)
                 .OrderBy(s => s.CourtId).ThenBy(s => s.StartTime)
                 .Select(s => new { s.CourtId, CourtName = s.Court.Name, s.StartTime, s.EndTime })
                 .ToListAsync();
@@ -215,7 +208,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             var matches = await _context.BracketMatches.AsNoTracking()
-                .Where(m => relatedIds.Contains(m.TournamentId) && !m.IsDeleted && m.CourtSlotId != null)
+                .Where(m => m.TournamentId == tournamentId && !m.IsDeleted && m.CourtSlotId != null)
                 .OrderBy(m => m.CourtSlot!.StartTime)
                 .Select(m => new { m.Id, m.RoundName, m.Status, m.CourtSlot!.CourtId, CourtName = m.CourtSlot.Court.Name, m.CourtSlot.StartTime, m.CourtSlot.EndTime })
                 .ToListAsync();

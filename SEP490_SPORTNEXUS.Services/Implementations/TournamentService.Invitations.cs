@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     /// <summary>
-    /// Giải nội bộ (Purpose = INTERNAL, vd giải công ty): không hiện công khai, Ban tổ chức mời người / đội vào từng bảng đấu.
+    /// Giải nội bộ (Purpose = INTERNAL, vd giải công ty): không hiện công khai, Ban tổ chức mời người / đội vào giải.
     /// Người được mời chấp nhận thì đăng ký như tự đăng ký (khảo sát, Elo, số người tối đa, lệ phí giữ trong ví).
     /// Giải giao lưu / thương mại / phát triển: người chơi tự đăng ký, Ban tổ chức không mời và không tự thi đấu.
     /// </summary>
@@ -24,12 +24,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.Message?.Trim().Length > 500) return InvFail(400, "Lời nhắn tối đa 500 ký tự.");
             var tour = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
             if (tour == null) return InvFail(404, "Bảng đấu không tồn tại.");
-            if (!tour.ParentTournamentId.HasValue && await _context.Tournaments.AnyAsync(t => t.ParentTournamentId == tournamentId && !t.IsDeleted))
-                return InvFail(400, "Vui lòng mời vào bảng đấu con cụ thể.");
             if (tour.OrganizerId != organizerId) return InvFail(403, "Bạn không có quyền quản lý giải đấu này.");
             if (tour.Purpose != TournamentPurposes.Internal)
                 return InvFail(400, "Chỉ giải nội bộ mới mời người tham gia. Giải giao lưu: người chơi tự tìm và đăng ký.");
-            if (await IsLockedAsync(tour)) return InvFail(403, "Giải đấu đang bị Quản trị viên tạm khóa.");
+            if (tour.IsLocked) return InvFail(403, "Giải đấu đang bị Quản trị viên tạm khóa.");
             if (tour.ApprovalStatus != TournamentApprovalStatuses.Approved) return InvFail(400, "Giải đấu đang chờ Quản trị viên duyệt, chưa mời được người.");
             if (tour.Status != TournamentStatus.OPEN) return InvFail(400, "Bảng đấu không ở trạng thái mở đăng ký.");
             if (tour.RegistrationDeadline.HasValue && DateTimeOffset.UtcNow > tour.RegistrationDeadline)
@@ -74,10 +72,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context.TournamentInvitations.Add(inv);
             await _context.SaveChangesAsync();
 
-            var parentName = tour.ParentTournamentId.HasValue
-                ? await _context.Tournaments.Where(t => t.Id == tour.ParentTournamentId.Value).Select(t => t.Name).FirstAsync() : tour.Name;
             await NotifyTournamentAsync(new[] { inviteeId }, "Lời mời tham gia giải nội bộ",
-                $"Bạn{(teamId.HasValue ? $" (đội trưởng {inviteeLabel})" : "")} được mời tham gia {parentName} - {tour.Name}"
+                $"Bạn{(teamId.HasValue ? $" (đội trưởng {inviteeLabel})" : "")} được mời tham gia {tour.Name}"
                 + (tour.EntryFee > 0 ? $", lệ phí {tour.EntryFee:N0} Điểm" : "") + ". Vào mục lời mời giải đấu để chấp nhận hoặc từ chối.", tour.Id);
 
             var data = (await QueryInvitations(i => i.Id == inv.Id).ToListAsync()).First();
@@ -153,8 +149,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context.TournamentInvitations.AsNoTracking().Where(i => !i.IsDeleted).Where(filter).Select(i => new TournamentInvitationResponse
             {
                 Id = i.Id, TournamentId = i.TournamentId, TournamentName = i.Tournament.Name,
-                ParentTournamentId = i.Tournament.ParentTournamentId,
-                ParentTournamentName = _context.Tournaments.Where(p => p.Id == i.Tournament.ParentTournamentId).Select(p => p.Name).FirstOrDefault(),
                 CategoryType = i.Tournament.CategoryType.ToString(), EntryFee = i.Tournament.EntryFee,
                 StartDate = i.Tournament.StartDate, RegistrationDeadline = i.Tournament.RegistrationDeadline,
                 InviteeId = i.InviteeId, InviteeName = i.Invitee.FullName, TeamId = i.TeamId, TeamName = i.Team != null ? i.Team.Name : null,

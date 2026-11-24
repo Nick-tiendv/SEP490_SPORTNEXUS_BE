@@ -37,7 +37,7 @@ public class FacilityLockTournamentTests(DbFixture fx) : TeamBase(fx)
     public async Task Lock_postponesTournament()
     {
         var admin = await User("Admin");
-        var (_, f, _, parent, _) = await Tour();
+        var (_, f, _, parent) = await Tour();
         Is(await S.LockAsync(admin.Id, f.Id, new() { Reason = "Bảo trì" }), 200, "tạm hoãn 1 giải");
         await using (var db = Db())
         {
@@ -54,7 +54,7 @@ public class FacilityLockTournamentTests(DbFixture fx) : TeamBase(fx)
     public async Task Unlock_keepsManualTournamentLock()
     {
         var admin = await User("Admin");
-        var (_, f, _, parent, _) = await Tour();
+        var (_, f, _, parent) = await Tour();
         Is(await Svc<IAdminTournamentService>().SetLockAsync(admin.Id, parent, true, "Vi phạm"), 200);
         Is(await S.LockAsync(admin.Id, f.Id, new() { Reason = "Bảo trì" }), 200);
         Is(await S.UnlockAsync(admin.Id, f.Id), 200);
@@ -72,7 +72,7 @@ public class TournamentStaffUpdateTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("UpdateStaffAsync", 'N', "Giải có 1 trọng tài", "Đổi tên, vai trò SCORER", "200; thông tin mới được lưu")]
     public async Task UpdateStaffAsync_01()
     {
-        var (o, _, _, p, _) = await Tour();
+        var (o, _, _, p) = await Tour();
         var add = await Tours.AddStaffAsync(o.Id, p, Staff()); Is(add, 201);
         Guid staffId; await using (var db = Db()) staffId = (await db.TournamentStaffs.FirstAsync(s => s.TournamentId == p)).Id;
         Is(await Tours.UpdateStaffAsync(o.Id, p, staffId, Staff("Người nhập điểm B", "SCORER")), 200, "Đã cập nhật");
@@ -84,7 +84,7 @@ public class TournamentStaffUpdateTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("UpdateStaffAsync", 'A', "Người gọi không phải ban tổ chức", "staffId hợp lệ", "403")]
     public async Task UpdateStaffAsync_02()
     {
-        var (o, _, _, p, _) = await Tour();
+        var (o, _, _, p) = await Tour();
         Is(await Tours.AddStaffAsync(o.Id, p, Staff()), 201);
         Guid staffId; await using (var db = Db()) staffId = (await db.TournamentStaffs.FirstAsync(s => s.TournamentId == p)).Id;
         Is(await Tours.UpdateStaffAsync((await User()).Id, p, staffId, Staff()), 403);
@@ -93,7 +93,7 @@ public class TournamentStaffUpdateTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("UpdateStaffAsync", 'A', "", "Vai trò COACH", "400", "Vai trò chỉ nhận: REFEREE, SCORER, OTHER.")]
     public async Task UpdateStaffAsync_03()
     {
-        var (o, _, _, p, _) = await Tour();
+        var (o, _, _, p) = await Tour();
         Is(await Tours.AddStaffAsync(o.Id, p, Staff()), 201);
         Guid staffId; await using (var db = Db()) staffId = (await db.TournamentStaffs.FirstAsync(s => s.TournamentId == p)).Id;
         Is(await Tours.UpdateStaffAsync(o.Id, p, staffId, Staff(role: "COACH")), 400, "Vai trò");
