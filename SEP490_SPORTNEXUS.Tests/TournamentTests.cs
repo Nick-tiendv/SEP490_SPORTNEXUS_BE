@@ -1698,6 +1698,75 @@ public class TournamentStaffTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("AddStaffAsync", 'A', "Tài khoản đã có trong danh sách nhân sự", "Thêm lại", "400", "Tài khoản này đã có trong danh sách nhân sự của giải.")]
     public async Task AddStaffAsync_04() { var (o, _, _, p, _) = await Tour(); var u = await User(); await S.AddStaffAsync(o.Id, p, Ref(u.Id)); Is(await S.AddStaffAsync(o.Id, p, Ref(u.Id)), 400, "đã có"); }
 
+    static AddTournamentStaffRequest ByLogin(string login, string role = "REFEREE") => new() { Role = role, UsernameOrEmail = login };
+
+    async Task<TournamentStaff> StaffOf(Guid root, Guid account) { await using var db = Db(); return await db.TournamentStaffs.SingleAsync(s => s.TournamentId == root && s.AccountId == account && !s.IsDeleted); }
+
+    [Fact, UT("AddStaffAsync", 'N', "Giải đang mở, tài khoản có sẵn", "UsernameOrEmail = username (viết hoa), không nhập họ tên / SĐT", "201; gắn đúng tài khoản, họ tên + SĐT lấy theo tài khoản", "Đã thêm nhân sự giải.")]
+    public async Task AddStaffAsync_byUsername()
+    {
+        var (o, _, _, p, _) = await Tour(); var u = await User();
+        Is(await S.AddStaffAsync(o.Id, p, ByLogin("  " + u.Username.ToUpperInvariant() + " ")), 201, "Đã thêm");
+        var s = await StaffOf(p, u.Id);
+        Assert.Equal(u.FullName, s.FullName); Assert.Equal(u.Phone, s.Phone); Assert.Equal(TournamentStaffRoles.Referee, s.Role);
+    }
+
+    [Fact, UT("AddStaffAsync", 'N', "Giải đang mở, tài khoản có sẵn", "UsernameOrEmail = email", "201; gắn đúng tài khoản; tài khoản được thông báo", "Đã thêm nhân sự giải.")]
+    public async Task AddStaffAsync_byEmail()
+    {
+        var (o, _, _, p, _) = await Tour(); var u = await User();
+        Is(await S.AddStaffAsync(o.Id, p, ByLogin(u.Email, "SCORER")), 201);
+        Assert.Equal(TournamentStaffRoles.Scorer, (await StaffOf(p, u.Id)).Role);
+        await using var db = Db();
+        Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == u.Id && n.Title.Contains("Ban tổ chức giải")));
+    }
+
+    [Fact, UT("AddStaffAsync", 'A', "Không có tài khoản nào có username / email này", "UsernameOrEmail = \"khong-ton-tai@ut.vn\"", "404", "Không tìm thấy tài khoản có username / email ...")]
+    public async Task AddStaffAsync_unknownLogin()
+    {
+        var (o, _, _, p, _) = await Tour();
+        Is(await S.AddStaffAsync(o.Id, p, ByLogin(Uniq("khongco") + "@ut.vn")), 404, "Không tìm thấy tài khoản");
+        await using var db = Db(); Assert.False(await db.TournamentStaffs.AnyAsync(s => s.TournamentId == p));
+    }
+
+    [Fact, UT("AddStaffAsync", 'A', "Tài khoản đã được thêm bằng username", "Thêm lại bằng email của cùng tài khoản", "400", "Tài khoản này đã có trong danh sách nhân sự của giải.")]
+    public async Task AddStaffAsync_duplicateByLogin()
+    {
+        var (o, _, _, p, _) = await Tour(); var u = await User();
+        Is(await S.AddStaffAsync(o.Id, p, ByLogin(u.Username)), 201);
+        Is(await S.AddStaffAsync(o.Id, p, ByLogin(u.Email)), 400, "đã có");
+    }
+
+    [Fact, UT("GetMyStaffMatchesAsync", 'N', "Người chơi được thêm làm trọng tài bằng username và phân công vào trận", "Lấy trận của tôi, rồi nhập tỉ số",
+        "200; có trận được phân công (isAssignedOfficial = true); nhập tỉ số được dù tài khoản chỉ là Player")]
+    public async Task GetMyStaffMatches_assignedReferee()
+    {
+        var (o, _, _, c, m, _, _) = await Bracket(); var referee = await User();
+        Guid parent; await using (var db = Db()) parent = (await db.Tournaments.FindAsync(c))!.ParentTournamentId!.Value;
+        Is(await S.AddStaffAsync(o.Id, parent, ByLogin(referee.Username)), 201);
+        Is(await S.SetMatchOfficialsAsync(o.Id, m, new() { StaffIds = new() { (await StaffOf(parent, referee.Id)).Id } }), 200);
+
+        var r = await S.GetMyStaffMatchesAsync(referee.Id);
+        Is(r, 200);
+        var item = Assert.Single((List<StaffMatchResponse>)r.Data!);
+        Assert.Equal(m, item.MatchId); Assert.True(item.IsAssignedOfficial); Assert.Equal(parent, item.RootTournamentId); Assert.Equal(TournamentStaffRoles.Referee, item.StaffRole);
+
+        Is(await S.UpdateScoreAndAdvanceAsync(referee.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+    }
+
+    [Fact, UT("GetMyStaffMatchesAsync", 'B', "Tài khoản không là nhân sự của giải nào / chỉ là nhân sự vai trò OTHER", "Lấy trận của tôi", "200; danh sách rỗng", "Bạn chưa là trọng tài / người nhập điểm của giải nào")]
+    public async Task GetMyStaffMatches_notStaff()
+    {
+        var (o, _, _, c, _, _, _) = await Bracket(); var other = await User();
+        Guid parent; await using (var db = Db()) parent = (await db.Tournaments.FindAsync(c))!.ParentTournamentId!.Value;
+        Is(await S.AddStaffAsync(o.Id, parent, ByLogin(other.Username, "OTHER")), 201);
+        foreach (var u in new[] { other, await User() })
+        {
+            var r = await S.GetMyStaffMatchesAsync(u.Id);
+            Is(r, 200, "chưa là trọng tài"); Assert.Empty((List<StaffMatchResponse>)r.Data!);
+        }
+    }
+
     [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Người nhập điểm (SCORER có tài khoản) của giải", "Nhập tỉ số chung kết", "200")]
     public async Task UpdateScore_scorer()
     {
