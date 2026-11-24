@@ -494,7 +494,7 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
     [Fact, UT("AdminResolveReportAsync", 'A', "", "AdminNote rỗng", "400", "Vui lòng nhập kết luận / ghi chú phân xử của Admin (AdminNote).")]
     public async Task AdminResolveReportAsync_05() { var (_, _, _, _, r) = await BookingReport(); Is(await S.AdminResolveReportAsync((await User("Admin")).Id, r, new() { Decision = "REJECT", AdminNote = "" }), 400, "AdminNote"); }
 
-    [Fact, UT("AdminResolveReportAsync", 'A', "", "Decision = \"BAN\"", "400", "Decision không hợp lệ. Chỉ hỗ trợ: REFUND, RESOLVE_NO_REFUND, REJECT.")]
+    [Fact, UT("AdminResolveReportAsync", 'A', "", "Decision = \"BAN\"", "400", "Decision không hợp lệ. Chỉ hỗ trợ: REFUND, RESOLVE_NO_REFUND, REJECT, FORCE_MAJEURE.")]
     public async Task AdminResolveReportAsync_06() { var (_, _, _, _, r) = await BookingReport(); Is(await S.AdminResolveReportAsync((await User("Admin")).Id, r, new() { Decision = "BAN", AdminNote = "x" }), 400, "Decision"); }
 
     [Fact, UT("AdminResolveReportAsync", 'B', "Khiếu nại đơn đặt sân", "Decision = REFUND, RefundPercentage = 0", "400", "RefundPercentage phải nằm trong khoảng từ 1 đến 100 khi chọn Decision = REFUND.")]
@@ -508,6 +508,37 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
 
     [Fact, UT("AdminResolveReportAsync", 'A', "", "reportId không tồn tại", "404", "Không tìm thấy đơn báo cáo/khiếu nại.")]
     public async Task AdminResolveReportAsync_10() => Is(await S.AdminResolveReportAsync((await User("Admin")).Id, Guid.NewGuid(), new() { Decision = "REJECT", AdminNote = "x" }), 404);
+
+    [Fact, UT("AdminResolveReportAsync", 'N', "Khiếu nại đơn đặt sân PENDING (đơn PAID 100.000đ, đang giữ escrow)", "Decision = FORCE_MAJEURE, DeductTargetUserFairPlayPoints = 10", "200; RESOLVED_NO_REFUND, không hoàn tiền (đơn vẫn PAID, escrow giữ nguyên cho chủ sân); người khiếu nại nhận 1 mã giảm 5% hạn 30 ngày + thông báo; không ai bị trừ Fair Play", "Admin đã phân xử đơn khiếu nại thành công (Trạng thái: RESOLVED_NO_REFUND).")]
+    public async Task AdminResolveReportAsync_forceMajeure()
+    {
+        var (o, _, p, b, r) = await BookingReport();
+        var res = await S.AdminResolveReportAsync((await User("Admin")).Id, r, new() { Decision = "FORCE_MAJEURE", AdminNote = "Mưa bão lớn, bất khả kháng", DeductTargetUserFairPlayPoints = 10 });
+        Is(res, 200, "RESOLVED_NO_REFUND");
+        Assert.Equal(new[] { 400_000m, 100_000m }, await WalletOf(p.Id));
+        await using var db = Db();
+        var rep = await db.SystemReports.FindAsync(r);
+        Assert.Equal(ReportStatus.RESOLVED_NO_REFUND, rep!.Status); Assert.Equal(0m, rep.RefundedAmount);
+        Assert.Equal(BookingStatus.PAID, (await db.Bookings.FindAsync(b))!.Status);
+        Assert.False(await db.Transactions.AnyAsync(t => t.ReferenceId == b && t.Type == TransactionType.REFUND));
+        var v = await db.Vouchers.SingleAsync(x => x.UserId == p.Id);
+        Assert.Equal(5, v.DiscountPercent); Assert.Equal(VoucherStatuses.Active, v.Status); Assert.Equal(b, v.SourceBookingId);
+        Assert.InRange(v.ExpiredDate, DateTimeOffset.UtcNow.AddDays(29), DateTimeOffset.UtcNow.AddDays(31));
+        Assert.Equal(100m, (await db.Accounts.FindAsync(o.Id))!.FairPlayScore);
+        Assert.Equal(100m, (await db.Accounts.FindAsync(p.Id))!.FairPlayScore);
+        Assert.False(await db.FairPlayAdjustments.AnyAsync(h => h.UserId == o.Id || h.UserId == p.Id));
+        Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == p.Id && n.ReferenceId == r && n.Body.Contains("mã giảm 5%")));
+    }
+
+    [Fact, UT("AdminResolveReportAsync", 'A', "Báo cáo người chơi (không gắn đơn)", "Decision = FORCE_MAJEURE", "400; không cấp mã giảm giá", "Phán quyết FORCE_MAJEURE (bất khả kháng do thời tiết) chỉ áp dụng cho khiếu nại gắn với đơn đặt sân (TargetType = BOOKING).")]
+    public async Task AdminResolveReportAsync_forceMajeureNotBooking()
+    {
+        var reporter = await User();
+        var r = await S.CreateReportAsync(reporter.Id, new() { TargetType = "USER", TargetUserId = (await User()).Id, Reason = "x", Description = "x" });
+        Is(await S.AdminResolveReportAsync((await User("Admin")).Id, r.Data!.Id, new() { Decision = "FORCE_MAJEURE", AdminNote = "x" }), 400, "FORCE_MAJEURE");
+        await using var db = Db();
+        Assert.False(await db.Vouchers.AnyAsync(x => x.UserId == reporter.Id));
+    }
 }
 
 public class PromotionServiceTests(DbFixture fx) : TestBase(fx)

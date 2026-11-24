@@ -1340,12 +1340,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             string decision = (request.Decision ?? "REFUND").Trim().ToUpperInvariant();
-            if (decision != "REFUND" && decision != "RESOLVE_NO_REFUND" && decision != "REJECT")
+            if (decision != "REFUND" && decision != "RESOLVE_NO_REFUND" && decision != "REJECT" && decision != "FORCE_MAJEURE")
             {
                 return new ApiResponse<object?>
                 {
                     StatusCode = 400,
-                    Message = "Decision không hợp lệ. Chỉ hỗ trợ: REFUND, RESOLVE_NO_REFUND, REJECT."
+                    Message = "Decision không hợp lệ. Chỉ hỗ trợ: REFUND, RESOLVE_NO_REFUND, REJECT, FORCE_MAJEURE."
                 };
             }
 
@@ -1386,8 +1386,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 int appliedRefundPct = 0;
                 decimal deductedFairPlay = 0m;
                 bool postDeleted = false;
+                bool forceMajeureVoucher = false;
 
-                if (decision == "REFUND")
+                if (decision == "FORCE_MAJEURE")
+                {
+                    if (report.TargetType != ReportTargetType.BOOKING || report.Booking == null)
+                    {
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = "Phán quyết FORCE_MAJEURE (bất khả kháng do thời tiết) chỉ áp dụng cho khiếu nại gắn với đơn đặt sân (TargetType = BOOKING)."
+                        };
+                    }
+
+                    // Bất khả kháng do thời tiết: chủ sân giữ đủ tiền (không hoàn), không ai bị trừ Fair Play;
+                    // hệ thống tặng người khiếu nại 1 mã giảm 5%, Ví Nền Tảng bù phần giảm khi mã được dùng
+                    report.Status = ReportStatus.RESOLVED_NO_REFUND;
+                    report.AppliedRefundPercentage = 0;
+                    report.RefundedAmount = 0m;
+                    _context.Vouchers.Add(new Voucher
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = report.ReporterId,
+                        DiscountPercent = VoucherService.ForceMajeureVoucherPercent,
+                        Status = VoucherStatuses.Active,
+                        ExpiredDate = DateTimeOffset.UtcNow + VoucherService.OwnerCancelVoucherValidity,
+                        SourceBookingId = report.BookingId
+                    });
+                    forceMajeureVoucher = true;
+                }
+                else if (decision == "REFUND")
                 {
                     if (report.TargetType != ReportTargetType.BOOKING || report.Booking == null)
                     {
@@ -1446,8 +1474,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     appliedHeldFairPlay = await FairPlayRules.ApplyAsync(_context, report.TargetUserId!.Value, report.PendingFairPlayDelta!.Value, FairPlayRules.SourceRating,
                         $"Admin xác nhận đánh giá của trận (ticket #{report.Id}): {request.AdminNote.Trim()}", report.TargetObjectId, adminId);
 
-                // Optional penalty: deduct FairPlayScore from TargetUser if decision != REJECT
-                if (decision != "REJECT" && request.DeductTargetUserFairPlayPoints.HasValue && request.DeductTargetUserFairPlayPoints.Value > 0 && report.TargetUser != null)
+                // Optional penalty: deduct FairPlayScore from TargetUser if decision != REJECT (FORCE_MAJEURE: không ai bị trừ Fair Play)
+                if (decision != "REJECT" && decision != "FORCE_MAJEURE" && request.DeductTargetUserFairPlayPoints.HasValue && request.DeductTargetUserFairPlayPoints.Value > 0 && report.TargetUser != null)
                 {
                     deductedFairPlay = -await FairPlayRules.ApplyAsync(_context, report.TargetUser.Id, -request.DeductTargetUserFairPlayPoints.Value,
                         FairPlayRules.SourceReport, $"Phạt khi xử lý khiếu nại: {request.AdminNote?.Trim()}", report.Id, adminId);
@@ -1515,6 +1543,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     "REFUND" => "Khiếu nại của bạn đã được Admin chấp thuận hoàn tiền",
                     "RESOLVE_NO_REFUND" => "Báo cáo/khiếu nại của bạn đã được Admin xử lý",
+                    "FORCE_MAJEURE" => "Khiếu nại của bạn được xác định là bất khả kháng do thời tiết",
                     _ => "Đơn khiếu nại/báo cáo của bạn đã bị từ chối"
                 };
 
@@ -1526,6 +1555,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     "REFUND" => $"Admin đã ra phán quyết hoàn {appliedRefundPct}% ({refundedAmount:N0} Điểm) vào ví của bạn cho đơn khiếu nại #{report.Id}. Kết luận: {report.AdminNote}",
                     "RESOLVE_NO_REFUND" => $"Admin đã xác nhận và xử lý vi phạm cho báo cáo #{report.Id}. Kết luận: {report.AdminNote}",
+                    "FORCE_MAJEURE" => $"Admin xác định khiếu nại #{report.Id} là bất khả kháng do thời tiết nên đơn không được hoàn tiền. Hệ thống tặng bạn mã giảm {VoucherService.ForceMajeureVoucherPercent}% trong ví để bù đắp. Kết luận: {report.AdminNote}",
                     _ => $"Sau khi đối chiếu bằng chứng, Admin đã bác bỏ đơn khiếu nại #{report.Id}. Lý do: {report.AdminNote}"
                 };
 
@@ -1601,6 +1631,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         AppliedHeldFairPlayPoints = appliedHeldFairPlay,
                         CommunityPostDeleted = postDeleted,
                         FacilityUnsuspended = facilityUnsuspended,
+                        VoucherIssuedPercent = forceMajeureVoucher ? VoucherService.ForceMajeureVoucherPercent : 0,
                         AdminNote = report.AdminNote,
                         ResolvedByAdminId = adminId,
                         ResolvedAt = report.ResolvedAt

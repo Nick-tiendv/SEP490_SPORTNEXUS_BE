@@ -170,7 +170,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     public class AdminResolveReportRequest
     {
         /// <summary>
-        /// Phán quyết của Admin: "REFUND" (Chấp thuận hoàn tiền cho đơn đặt sân), "RESOLVE_NO_REFUND" (Chấp thuận báo cáo & xử lý vi phạm nhưng không hoàn tiền), hoặc "REJECT" (Bác bỏ khiếu nại).
+        /// Phán quyết của Admin: "REFUND" (Chấp thuận hoàn tiền cho đơn đặt sân), "RESOLVE_NO_REFUND" (Chấp thuận báo cáo & xử lý vi phạm nhưng không hoàn tiền), "REJECT" (Bác bỏ khiếu nại),
+        /// hoặc "FORCE_MAJEURE" (khiếu nại đơn đặt sân bất khả kháng do thời tiết: chủ sân giữ tiền, người khiếu nại nhận mã giảm 5%, không ai bị trừ Fair Play).
         /// </summary>
         public string Decision { get; set; } = "REFUND";
 

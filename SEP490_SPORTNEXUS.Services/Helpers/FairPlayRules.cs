@@ -34,8 +34,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const decimal HostCancelPenalty = -10m;
         /// <summary>Chủ kèo hủy kèo đã chốt (dưới 48 giờ trước giờ chơi)</summary>
         public const decimal HostLockedCancelPenalty = -20m;
-        /// <summary>Chủ sân hủy đơn của khách dưới 48 giờ trước giờ chơi</summary>
+        /// <summary>Chủ sân hủy đơn của khách với lý do chính đáng, dưới 48 giờ trước giờ chơi</summary>
         public const decimal OwnerLateCancelPenalty = -10m;
+        /// <summary>Chủ sân hủy đơn của khách với lý do không chính đáng, dưới 48 giờ trước giờ chơi</summary>
+        public const decimal OwnerUnjustifiedLateCancelPenalty = -20m;
+        /// <summary>Chủ sân hủy đơn của khách với lý do không chính đáng, từ 48 giờ trước giờ chơi</summary>
+        public const decimal OwnerUnjustifiedCancelPenalty = -10m;
         /// <summary>Ban tổ chức tự hủy giải đã duyệt và đã có người đăng ký</summary>
         public const decimal OrganizerCancelPenalty = -20m;
         /// <summary>Điểm Fair Play tối thiểu để được tạo giải đấu mới</summary>

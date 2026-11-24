@@ -933,13 +933,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             { 5, "Vấn đề sức khỏe / Chấn thương" }
         };
 
-        private static readonly Dictionary<int, string> OwnerCancellationReasons = new()
+        /// <summary>Lý do chủ sân hủy đơn (CancelReasonId). Lý do không chính đáng bị trừ Fair Play nặng hơn</summary>
+        private static readonly Dictionary<int, (string Label, bool Justified)> OwnerCancellationReasons = new()
         {
-            { 1, "Sự cố kỹ thuật sân bãi (Mất điện, hỏng đèn, ngập sân)" },
-            { 2, "Thời tiết xấu / Mưa bão không thể thi đấu" },
-            { 3, "Bảo trì sân khẩn cấp" },
-            { 4, "Khách vãng lai gọi báo hủy lịch" },
-            { 5, "Trùng lịch giải đấu / Sự kiện của cơ sở" }
+            { 1, ("Sự cố kỹ thuật sân bãi (Mất điện, hỏng đèn, ngập sân)", true) },
+            { 2, ("Thời tiết xấu / Mưa bão không thể thi đấu", true) },
+            { 3, ("Bảo trì sân khẩn cấp", true) },
+            { 4, ("Khách vãng lai gọi báo hủy lịch", true) },
+            { 5, ("Trùng lịch giải đấu / Sự kiện của cơ sở", false) },
+            { 6, ("Đóng cửa sớm", false) },
+            { 7, ("Sân có người khác đá", false) },
+            { OwnerCustomCancelReasonId, ("Khác (Tự nhập lý do)", false) }
+        };
+        private const int OwnerCustomCancelReasonId = 8;
+
+        public ApiResponse<object> GetOwnerCancellationReasons() => new()
+        {
+            StatusCode = 200,
+            Message = "Success",
+            Data = OwnerCancellationReasons
+                .Select(kvp => new { id = kvp.Key, label = kvp.Value.Label, isJustified = kvp.Value.Justified, isCustom = kvp.Key == OwnerCustomCancelReasonId })
+                .ToList()
         };
 
         public ApiResponse<object> GetCancellationReasons()
@@ -972,19 +986,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return "Người dùng hủy đơn";
         }
 
-        private static string ResolveOwnerCancellationReason(OwnerCancelBookingRequest? request)
+        private static (string Reason, bool Justified, string? Error) ResolveOwnerCancellationReason(OwnerCancelBookingRequest? request)
         {
-            if (request != null && request.ReasonCode.HasValue && OwnerCancellationReasons.TryGetValue(request.ReasonCode.Value, out var ownerPreset))
-            {
-                return $"[Chủ sân hủy] {ownerPreset}";
-            }
+            if (request?.CancelReasonId is not int id || !OwnerCancellationReasons.TryGetValue(id, out var preset))
+                return ("", false, $"Vui lòng chọn lý do hủy hợp lệ (CancelReasonId từ 1 đến {OwnerCancellationReasons.Count}).");
 
-            if (!string.IsNullOrWhiteSpace(request?.Reason))
-            {
-                return $"[Chủ sân hủy] {request.Reason.Trim()}";
-            }
+            string? note = request.Reason?.Trim();
+            if (id == OwnerCustomCancelReasonId)
+                return string.IsNullOrEmpty(note)
+                    ? ("", false, "Vui lòng nhập lý do hủy (Reason) khi chọn lý do Khác.")
+                    : ($"[Chủ sân hủy] {note}", false, null);
 
-            return "[Chủ sân hủy] Hủy lịch từ phía quản lý sân";
+            return ($"[Chủ sân hủy] {preset.Label}{(string.IsNullOrEmpty(note) ? "" : $" - {note}")}", preset.Justified, null);
         }
 
         public async Task<ApiResponse<object?>> CancelBookingAsync(Guid bookingId, Guid userId, CancelBookingRequest? request)
@@ -1962,7 +1975,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (booking.Status == BookingStatus.CANCELLED)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã được hủy trước đó", Data = null };
 
-                string finalReason = ResolveOwnerCancellationReason(request);
+                var (finalReason, justifiedReason, reasonError) = ResolveOwnerCancellationReason(request);
+                if (reasonError != null)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = reasonError, Data = null };
                 bool isWalkIn = ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn;
 
                 // Chủ sân chủ động hủy (do sự cố sân, mưa bão, bảo trì...) -> Luôn hoàn tiền 100% cho khách đặt qua App bất kể trước hay dưới 24h
@@ -2005,8 +2020,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var lfg = await CancelLinkedLfgAsync(booking.Id, $"Chủ sân hủy đặt sân: {finalReason}");
 
                 // Phạt chủ sân hủy đơn của khách: +1 lần hủy (câu lệnh cập nhật trực tiếp để không mất lượt khi hủy đồng thời),
-                // trừ % giá trị đơn từ ví chủ sân vào doanh thu hệ thống (ví có thể âm); dưới 48 giờ trước giờ chơi phạt 20% và trừ điểm Fair Play.
-                // Đền bù mỗi người đã trả tiền (kể cả người tham gia kèo LFG của đơn) 1 mã giảm giá, hệ thống chịu
+                // trừ % giá trị đơn từ ví chủ sân vào doanh thu hệ thống (ví có thể âm); dưới 48 giờ trước giờ chơi phạt 20%.
+                // Trừ Fair Play: lý do chính đáng -10 khi dưới 48 giờ; lý do không chính đáng -20 khi dưới 48 giờ, -10 khi từ 48 giờ.
+                // Đền bù mỗi người đã trả tiền (kể cả người tham gia kèo LFG của đơn) 1 mã giảm giá, hệ thống chi từ tiền phạt
                 var voucherUserIds = new List<Guid>();
                 bool lateCancel = booking.CourtSlot.StartTime - DateTimeOffset.UtcNow < OwnerLateCancelWindow;
                 decimal ownerFine = 0m, ownerFairPlay = 0m;
@@ -2026,9 +2042,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             Status = WalletTransactionDisplay.OwnerCancelPenaltyStatus, ReferenceId = booking.Id
                         });
                     }
-                    if (lateCancel)
-                        ownerFairPlay = await FairPlayRules.ApplyAsync(_context, ownerId, FairPlayRules.OwnerLateCancelPenalty, FairPlayRules.SourceCancel,
-                            $"Chủ sân hủy đơn của khách dưới 48 giờ trước giờ chơi: {finalReason}", booking.Id);
+                    decimal fairPlayDelta = justifiedReason
+                        ? (lateCancel ? FairPlayRules.OwnerLateCancelPenalty : 0m)
+                        : (lateCancel ? FairPlayRules.OwnerUnjustifiedLateCancelPenalty : FairPlayRules.OwnerUnjustifiedCancelPenalty);
+                    if (fairPlayDelta != 0)
+                        ownerFairPlay = await FairPlayRules.ApplyAsync(_context, ownerId, fairPlayDelta, FairPlayRules.SourceCancel,
+                            $"Chủ sân hủy đơn của khách {(lateCancel ? "dưới" : "từ")} 48 giờ trước giờ chơi{(justifiedReason ? "" : " với lý do không chính đáng")}: {finalReason}", booking.Id);
 
                     if (lfg != null)
                     {
@@ -2065,7 +2084,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     : $"Chủ sân hủy đơn thành công. Đã hoàn 100% ({refundAmount:N0} Điểm) về ví của khách hàng. {slotStateMsg}") + lfgMsg
                     + (voucherUserIds.Count > 0 ? $" Hệ thống đã cấp mã giảm {VoucherService.OwnerCancelVoucherPercent}% cho {voucherUserIds.Count} khách để đền bù." : "")
                     + (ownerFine > 0 ? $" Bạn bị phạt {ownerFine:N0} Điểm ({(lateCancel ? OwnerLateCancelFinePercent : OwnerCancelFinePercent):0.##}% giá trị đơn{(lateCancel ? ", hủy dưới 48 giờ trước giờ chơi" : "")}) trừ vào ví." : "")
-                    + (ownerFairPlay != 0 ? $" Bạn bị trừ {Math.Abs(ownerFairPlay):0.##} điểm uy tín (Fair Play)." : "");
+                    + (ownerFairPlay != 0 ? $" Bạn bị trừ {Math.Abs(ownerFairPlay):0.##} điểm uy tín (Fair Play){(justifiedReason ? "" : " do lý do hủy không chính đáng")}." : "");
 
                 return new ApiResponse<object?>
                 {
@@ -2078,6 +2097,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         slotStatus = booking.CourtSlot.Status.ToString(),
                         isWalkIn,
                         reason = finalReason,
+                        cancelReasonId = request!.CancelReasonId,
+                        isJustifiedReason = justifiedReason,
                         refundStatus,
                         refundAmount,
                         penaltyAmount,

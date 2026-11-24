@@ -196,7 +196,7 @@ public class VoucherBookingTests(DbFixture fx) : TestBase(fx)
     public async Task OwnerCancelBookingAsync_voucherReleased()
     {
         var (o, p, _, b, v) = await PaidWithVoucher(72);
-        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { Reason = "Sân hỏng" }), 200);
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 1, Reason = "Sân hỏng" }), 200);
         Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
         Assert.Equal(VoucherStatuses.Active, await VoucherStatus(v));
         await using var db = Db();

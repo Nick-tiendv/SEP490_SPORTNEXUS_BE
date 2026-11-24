@@ -4120,14 +4120,29 @@ new {
     }
 ```
 
+### GET `/api/v1/bookings/owner/cancellation-reasons`
+
+- Quyền: Đăng nhập, role `Owner`
+- Mô tả: Danh sách lý do chủ sân hủy đơn, `id` dùng cho `cancelReasonId`. `isJustified = false`: lý do không chính đáng (trừ Fair Play nặng hơn); `isCustom = true`: bắt buộc nhập `reason`.
+- Response: `data`: mảng
+
+```json
+[
+  { "id": 1, "label": "Sự cố kỹ thuật sân bãi (Mất điện, hỏng đèn, ngập sân)", "isJustified": true, "isCustom": false },
+  { "id": 6, "label": "Đóng cửa sớm", "isJustified": false, "isCustom": false },
+  { "id": 8, "label": "Khác (Tự nhập lý do)", "isJustified": false, "isCustom": true }
+]
+```
+
 ### POST `/api/v1/bookings/owner/{bookingId:guid}/cancel`
 
 - Quyền: Đăng nhập, role `Owner`
 - Body (`OwnerCancelBookingRequest`):
+- `cancelReasonId` bắt buộc, lấy từ `GET /api/v1/bookings/owner/cancellation-reasons`. Chính đáng: 1 Sự cố kỹ thuật, 2 Thời tiết xấu, 3 Bảo trì khẩn cấp, 4 Khách vãng lai gọi hủy. Không chính đáng: 5 Trùng lịch giải đấu / sự kiện, 6 Đóng cửa sớm, 7 Sân có người khác đá, 8 Khác (bắt buộc `reason`). Tiền phạt 10% (≥48h) / 20% (<48h); Fair Play: chính đáng -10 (<48h) / 0 (≥48h), không chính đáng -20 (<48h) / -10 (≥48h).
 
 ```json
 {
-  "reasonCode": 0,
+  "cancelReasonId": 1,
   "reason": "string",
   "lockSlotAfterCancel": false
 }
@@ -8104,7 +8119,7 @@ new {
 ### POST `/api/v1/reports/admin/{reportId:guid}/resolve`
 
 - Quyền: Đăng nhập, role `Admin`
-- Mô tả: [Admin] Ra phán quyết giải quyết khiếu nại/báo cáo (REFUND: Hoàn tiền tự động về ví khách theo %, RESOLVE_NO_REFUND: Xử lý vi phạm / trừ điểm FairPlay / xóa bài viết không hoàn tiền, REJECT: Bác bỏ khiếu nại).
+- Mô tả: [Admin] Ra phán quyết giải quyết khiếu nại/báo cáo (REFUND: Hoàn tiền tự động về ví khách theo %, RESOLVE_NO_REFUND: Xử lý vi phạm / trừ điểm FairPlay / xóa bài viết không hoàn tiền, REJECT: Bác bỏ khiếu nại, FORCE_MAJEURE: Bất khả kháng do thời tiết, chủ sân giữ tiền, người khiếu nại nhận mã giảm 5%, không trừ Fair Play).
 - Body (`AdminResolveReportRequest`):
 
 ```json

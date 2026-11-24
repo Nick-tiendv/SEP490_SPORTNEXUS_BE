@@ -130,6 +130,16 @@ public class FacilitySuspensionTests(DbFixture fx) : TestBase(fx)
         Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == x.owner.Id && n.ReferenceId == x.fac.Id && n.Title == "Cơ sở đã hoạt động lại"));
     }
 
+    [Fact, UT("AdminResolveReportAsync", 'N', "Cơ sở bị tạm ngưng vì 1 khiếu nại đơn đặt sân quá hạn", "Admin FORCE_MAJEURE", "200; IsSuspended = false, chủ sân nhận thông báo hoạt động lại")]
+    public async Task AdminResolve_forceMajeureUnsuspends()
+    {
+        var x = await BookingReport(); var r = await Suspend(x);
+        Is(await S.AdminResolveReportAsync((await User("Admin")).Id, r, new() { Decision = "FORCE_MAJEURE", AdminNote = "Mưa bão" }), 200);
+        Assert.False(await Suspended(x.fac.Id));
+        await using var db = Db();
+        Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == x.owner.Id && n.ReferenceId == x.fac.Id && n.Title == "Cơ sở đã hoạt động lại"));
+    }
+
     [Fact, UT("AdminResolveReportAsync", 'N', "Chủ sân phản hồi trễ sau khi cơ sở đã bị tạm ngưng", "Admin REJECT", "200; phản hồi trễ không tự nhả, Admin phân xử xong thì IsSuspended = false")]
     public async Task AdminResolve_afterLateResponse()
     {

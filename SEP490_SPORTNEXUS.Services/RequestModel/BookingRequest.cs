@@ -91,7 +91,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
     public class OwnerCancelBookingRequest
     {
-        public int? ReasonCode { get; set; }
+        /// <summary>
+        /// Bắt buộc, lấy từ GET /api/v1/bookings/owner/cancellation-reasons. Lý do chính đáng: 1 Sự cố kỹ thuật, 2 Thời tiết xấu, 3 Bảo trì khẩn cấp, 4 Khách vãng lai gọi hủy.
+        /// Không chính đáng (trừ Fair Play nặng hơn): 5 Trùng lịch giải đấu / sự kiện của cơ sở, 6 Đóng cửa sớm, 7 Sân có người khác đá, 8 Khác (bắt buộc nhập Reason).
+        /// </summary>
+        public int? CancelReasonId { get; set; }
+
+        /// <summary>Ghi chú thêm; bắt buộc khi CancelReasonId = 8 (Khác)</summary>
         public string? Reason { get; set; }
 
         /// <summary>Nếu = true, sau khi hủy đơn ca sân sẽ chuyển sang trạng thái Locked (Bảo trì) thay vì Available.</summary>

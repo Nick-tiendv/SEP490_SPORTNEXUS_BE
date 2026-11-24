@@ -338,6 +338,19 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("GetCancellationReasons", 'N', "", "", "200 + danh sách lý do hủy (mã + nội dung)", "Success")]
     public void GetCancellationReasons_01() { var r = S.GetCancellationReasons(); Assert.Equal(200, r.StatusCode); Assert.NotNull(r.Data); }
 
+    // ---------------- GetOwnerCancellationReasons
+    [Fact, UT("GetOwnerCancellationReasons", 'N', "", "", "200 + 8 lý do: 1-4 chính đáng, 5-8 không chính đáng, chỉ 8 (Khác) là tự nhập", "Success")]
+    public void GetOwnerCancellationReasons_01()
+    {
+        var r = S.GetOwnerCancellationReasons(); Assert.Equal(200, r.StatusCode);
+        var items = ((System.Collections.IEnumerable)r.Data!).Cast<object>().Select(x => x.ToString()!).ToList();
+        Assert.Equal(8, items.Count);
+        Assert.All(items.Take(4), x => Assert.Contains("isJustified = True", x));
+        Assert.All(items.Skip(4), x => Assert.Contains("isJustified = False", x));
+        Assert.Contains("label = Đóng cửa sớm", items[5]); Assert.Contains("label = Sân có người khác đá", items[6]);
+        Assert.Single(items, x => x.Contains("isCustom = True")); Assert.Contains("id = 8,", items[7]);
+    }
+
     // ---------------- GetMyBookingsAsync / GetUpcomingBookingsAsync / GetBookingDetailAsync
     [Fact, UT("GetMyBookingsAsync", 'N', "Người chơi có 1 đơn PAID", "status = null", "200 + 1 đơn", "Success")]
     public async Task GetMyBookingsAsync_01() { var (_, p, _, _) = await Paid(); var r = await S.GetMyBookingsAsync(p.Id, null); Is(r, 200); Assert.Single(r.Data!); }
@@ -448,16 +461,16 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
 
     // ---------------- OwnerCancelBookingAsync
     [Fact, UT("OwnerCancelBookingAsync", 'N', "Đơn PAID tại cơ sở mình", "Reason = \"Sân hỏng\"", "200; hoàn 100% cho người chơi", "Đã hủy đơn ... hoàn tiền 100%")]
-    public async Task OwnerCancelBookingAsync_01() { var (o, p, _, b) = await Paid(); Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { Reason = "Sân hỏng" }), 200); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id)); }
+    public async Task OwnerCancelBookingAsync_01() { var (o, p, _, b) = await Paid(); Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 1, Reason = "Sân hỏng" }), 200); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id)); }
 
     [Fact, UT("OwnerCancelBookingAsync", 'N', "Đơn PAID tại cơ sở mình", "LockSlotAfterCancel = true", "200; ca chuyển Maintenance", "Đã hủy đơn")]
-    public async Task OwnerCancelBookingAsync_02() { var (o, _, sl, b) = await Paid(); Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { Reason = "Bảo trì", LockSlotAfterCancel = true }), 200); Assert.Equal(CourtSlotStatus.Maintenance, await SlotStatus(sl.Id)); }
+    public async Task OwnerCancelBookingAsync_02() { var (o, _, sl, b) = await Paid(); Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 3, Reason = "Bảo trì", LockSlotAfterCancel = true }), 200); Assert.Equal(CourtSlotStatus.Maintenance, await SlotStatus(sl.Id)); }
 
     [Fact, UT("OwnerCancelBookingAsync", 'A', "Đơn của cơ sở khác", "bookingId", "403", "Bạn không có quyền hủy đơn đặt sân của cơ sở khác")]
     public async Task OwnerCancelBookingAsync_03() { var (_, _, _, b) = await Paid(); var other = await Owner(); Is(await S.OwnerCancelBookingAsync(other.Id, b, null), 403); }
 
     [Fact, UT("OwnerCancelBookingAsync", 'A', "Đơn đã hủy", "bookingId", "400", "Đơn đặt sân này đã được hủy trước đó")]
-    public async Task OwnerCancelBookingAsync_04() { var (o, _, _, b) = await Paid(); await S.OwnerCancelBookingAsync(o.Id, b, null); Is(await S.OwnerCancelBookingAsync(o.Id, b, null), 400, "đã được hủy"); }
+    public async Task OwnerCancelBookingAsync_04() { var (o, _, _, b) = await Paid(); await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 1 }); Is(await S.OwnerCancelBookingAsync(o.Id, b, null), 400, "đã được hủy"); }
 
     [Fact, UT("OwnerCancelBookingAsync", 'A', "", "bookingId không tồn tại", "404", "Không tìm thấy đơn đặt sân")]
     public async Task OwnerCancelBookingAsync_05() { var o = await Owner(); Is(await S.OwnerCancelBookingAsync(o.Id, Guid.NewGuid(), null), 404); }
@@ -466,7 +479,7 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
     public async Task OwnerCancelBookingAsync_voucher()
     {
         var (o, p, _, b) = await Paid();
-        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { Reason = "Sân hỏng" }), 200, "mã giảm 10%");
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 1, Reason = "Sân hỏng" }), 200, "mã giảm 10%");
         await using var db = Db();
         Assert.Equal(1, (await db.Accounts.FindAsync(o.Id))!.OwnerCancelCount);
         var v = await db.Vouchers.SingleAsync(x => x.UserId == p.Id);
@@ -481,7 +494,7 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
         var (h, fr, sl, b) = await Split();
         Is(await S.JoinBookingAsync(fr.Id, b), 200);
         Guid ownerId; await using (var db0 = Db()) ownerId = await db0.CourtSlots.Where(s => s.Id == sl.Id).Select(s => s.Court.Facility.OwnerId).FirstAsync();
-        Is(await S.OwnerCancelBookingAsync(ownerId, b, new() { Reason = "Mưa bão" }), 200);
+        Is(await S.OwnerCancelBookingAsync(ownerId, b, new() { CancelReasonId = 2, Reason = "Mưa bão" }), 200);
         await using var db = Db();
         Assert.Equal(1, await db.Vouchers.CountAsync(x => x.UserId == h.Id && x.SourceBookingId == b));
         Assert.Equal(1, await db.Vouchers.CountAsync(x => x.UserId == fr.Id && x.SourceBookingId == b));
@@ -493,7 +506,7 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
         var (o, _, c, _) = await Venue(); var sl = await Slot(c, Hour(5));
         Is(await S.CreateWalkInBookingAsync(o.Id, new() { CourtSlotId = sl.Id, CustomerName = "Khách lẻ", CustomerPhone = "0911222333" }), 201);
         var b = await BookingOf(sl.Id);
-        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { Reason = "Sân hỏng" }), 200);
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 1, Reason = "Sân hỏng" }), 200);
         await using var db = Db();
         Assert.Equal(0, (await db.Accounts.FindAsync(o.Id))!.OwnerCancelCount);
         Assert.False(await db.Vouchers.AnyAsync(x => x.SourceBookingId == b));
@@ -504,7 +517,7 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
     public async Task OwnerCancelBookingAsync_lateFine()
     {
         var (o, p, _, b) = await Paid(30);
-        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { Reason = "Sân hỏng" }), 200, "20% giá trị đơn, hủy dưới 48 giờ");
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 1, Reason = "Sân hỏng" }), 200, "20% giá trị đơn, hủy dưới 48 giờ");
         Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
         Assert.Equal(-20_000m, (await WalletOf(o.Id))[0]);
         await using var db = Db();
@@ -517,11 +530,68 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
     public async Task OwnerCancelBookingAsync_earlyFine()
     {
         var (o, p, _, b) = await Paid(72);
-        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { Reason = "Bảo trì" }), 200, "(10% giá trị đơn)");
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 3, Reason = "Bảo trì" }), 200, "(10% giá trị đơn)");
         Assert.Equal(-10_000m, (await WalletOf(o.Id))[0]);
         await using var db = Db();
         Assert.Equal(100m, (await db.Accounts.FindAsync(o.Id))!.FairPlayScore);
         Assert.True(await db.Vouchers.AnyAsync(x => x.UserId == p.Id && x.DiscountPercent == 10));
+    }
+
+    [Fact, UT("OwnerCancelBookingAsync", 'A', "Đơn PAID tại cơ sở mình", "Không truyền CancelReasonId / CancelReasonId = 99", "400; đơn vẫn PAID, khách chưa được hoàn", "Vui lòng chọn lý do hủy hợp lệ (CancelReasonId từ 1 đến 8).")]
+    public async Task OwnerCancelBookingAsync_reasonRequired()
+    {
+        var (o, p, _, b) = await Paid();
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { Reason = "Sân hỏng" }), 400, "CancelReasonId");
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 99 }), 400, "CancelReasonId");
+        Assert.Equal(BookingStatus.PAID, await StatusOf(b));
+        Assert.Equal(new[] { 400_000m, 100_000m }, await WalletOf(p.Id));
+    }
+
+    [Fact, UT("OwnerCancelBookingAsync", 'A', "Đơn PAID tại cơ sở mình", "CancelReasonId = 8 (Khác), Reason rỗng", "400", "Vui lòng nhập lý do hủy (Reason) khi chọn lý do Khác.")]
+    public async Task OwnerCancelBookingAsync_customReasonNeedsText()
+    {
+        var (o, _, _, b) = await Paid();
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 8, Reason = "  " }), 400, "Reason");
+        Assert.Equal(BookingStatus.PAID, await StatusOf(b));
+    }
+
+    [Fact, UT("OwnerCancelBookingAsync", 'N', "Đơn PAID 100.000đ, còn 30 giờ trước giờ chơi; ví chủ sân 0đ", "CancelReasonId = 6 (Đóng cửa sớm, không chính đáng)", "200; khách hoàn 100% + mã 10%; chủ sân bị trừ 20.000đ vào doanh thu hệ thống (ví âm -20.000), -20 Fair Play", "Bạn bị trừ 20 điểm uy tín (Fair Play) do lý do hủy không chính đáng.")]
+    public async Task OwnerCancelBookingAsync_unjustifiedLate()
+    {
+        var (o, p, _, b) = await Paid(30);
+        var r = await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 6 });
+        Is(r, 200, "Bạn bị trừ 20 điểm uy tín (Fair Play) do lý do hủy không chính đáng");
+        Assert.Contains("isJustifiedReason = False", r.Data!.ToString());
+        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
+        Assert.Equal(-20_000m, (await WalletOf(o.Id))[0]);
+        await using var db = Db();
+        Assert.Equal(80m, (await db.Accounts.FindAsync(o.Id))!.FairPlayScore);
+        Assert.True(await db.Transactions.AnyAsync(t => t.ReferenceId == b && t.Type == TransactionType.PAYOUT && t.Status == "OWNER_CANCEL_PENALTY" && t.Amount == 20_000));
+        var v = await db.Vouchers.SingleAsync(x => x.UserId == p.Id);
+        Assert.Equal(10, v.DiscountPercent); Assert.Equal(VoucherStatuses.Active, v.Status); Assert.Equal(b, v.SourceBookingId);
+        Assert.Equal("[Chủ sân hủy] Đóng cửa sớm", await db.BookingCancellations.Where(c => c.BookingId == b).Select(c => c.Reason).SingleAsync());
+    }
+
+    [Fact, UT("OwnerCancelBookingAsync", 'N', "Đơn PAID 100.000đ, còn 72 giờ trước giờ chơi", "CancelReasonId = 7 (Sân có người khác đá, không chính đáng)", "200; chủ sân bị trừ 10.000đ (10%), -10 Fair Play; khách nhận mã 10%", "Bạn bị trừ 10 điểm uy tín (Fair Play) do lý do hủy không chính đáng.")]
+    public async Task OwnerCancelBookingAsync_unjustifiedEarly()
+    {
+        var (o, p, _, b) = await Paid(72);
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 7 }), 200, "Bạn bị trừ 10 điểm uy tín");
+        Assert.Equal(-10_000m, (await WalletOf(o.Id))[0]);
+        await using var db = Db();
+        Assert.Equal(90m, (await db.Accounts.FindAsync(o.Id))!.FairPlayScore);
+        Assert.True(await db.Vouchers.AnyAsync(x => x.UserId == p.Id && x.DiscountPercent == 10 && x.SourceBookingId == b));
+    }
+
+    [Fact, UT("OwnerCancelBookingAsync", 'N', "Đơn PAID 100.000đ, còn 30 giờ trước giờ chơi", "CancelReasonId = 8 (Khác), Reason = \"Chủ sân bận việc\"", "200; tính là không chính đáng: phạt 20.000đ, -20 Fair Play; lý do lưu là nội dung tự nhập")]
+    public async Task OwnerCancelBookingAsync_customReasonUnjustified()
+    {
+        var (o, _, _, b) = await Paid(30);
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 8, Reason = "Chủ sân bận việc" }), 200, "không chính đáng");
+        Assert.Equal(-20_000m, (await WalletOf(o.Id))[0]);
+        await using var db = Db();
+        Assert.Equal(80m, (await db.Accounts.FindAsync(o.Id))!.FairPlayScore);
+        Assert.Equal("[Chủ sân hủy] Chủ sân bận việc", await db.BookingCancellations.Where(c => c.BookingId == b).Select(c => c.Reason).SingleAsync());
     }
 
     // ---------------- OwnerManualCheckInAsync
@@ -546,7 +616,7 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
     public async Task OwnerManualCheckInAsync_05() { var (o, _, _, b) = await Paid(0.5); Is(await S.OwnerManualCheckInAsync(o.Id, b, new() { ParticipantUserId = Guid.NewGuid(), CheckInAllParticipants = false }), 404); }
 
     [Fact, UT("OwnerManualCheckInAsync", 'A', "Đơn đã hủy", "Điểm danh", "400", "Đơn đặt sân đã bị hủy, không thể điểm danh")]
-    public async Task OwnerManualCheckInAsync_06() { var (o, p, _, b) = await Paid(0.5); await S.OwnerCancelBookingAsync(o.Id, b, null); Is(await S.OwnerManualCheckInAsync(o.Id, b, new()), 400, "đã bị hủy"); }
+    public async Task OwnerManualCheckInAsync_06() { var (o, p, _, b) = await Paid(0.5); await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 1 }); Is(await S.OwnerManualCheckInAsync(o.Id, b, new()), 400, "đã bị hủy"); }
 
     [Fact, UT("OwnerManualCheckInAsync", 'A', "", "bookingId không tồn tại", "404", "Không tìm thấy đơn đặt sân")]
     public async Task OwnerManualCheckInAsync_07() { var o = await Owner(); Is(await S.OwnerManualCheckInAsync(o.Id, Guid.NewGuid(), new()), 404); }

@@ -30,6 +30,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const string OwnerCancelVoucherMessage =
             "Chủ sân đã hủy ca. Hệ thống đền bù cho bạn mã giảm 10% trong ví";
 
+        /// <summary>Mã xoa dịu hệ thống tặng khách khi Admin phân xử khiếu nại là bất khả kháng do thời tiết (FORCE_MAJEURE), cùng hạn 30 ngày</summary>
+        public const int ForceMajeureVoucherPercent = 5;
+
         // =========================================================
         // USER: LẤY DANH SÁCH VOUCHER CỦA USER
         // =========================================================
