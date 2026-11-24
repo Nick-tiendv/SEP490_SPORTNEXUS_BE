@@ -29,7 +29,7 @@ public class MatchComplaintFlowTests(DbFixture fx) : TeamBase(fx)
         var u = await User();
         await using var db = Db();
         var m = await db.BracketMatches.Include(x => x.Tournament).FirstAsync(x => x.Id == match);
-        var staff = new TournamentStaff { Id = Guid.NewGuid(), TournamentId = m.Tournament.ParentTournamentId ?? m.TournamentId, FullName = "Trọng tài", Phone = Phone(), Role = TournamentStaffRoles.Referee, AccountId = u.Id };
+        var staff = new TournamentStaff { Id = Guid.NewGuid(), TournamentId = m.TournamentId, FullName = "Trọng tài", Phone = Phone(), Role = TournamentStaffRoles.Referee, AccountId = u.Id };
         db.TournamentStaffs.Add(staff);
         db.MatchOfficials.Add(new MatchOfficial { Id = Guid.NewGuid(), BracketMatchId = match, TournamentStaffId = staff.Id });
         await db.SaveChangesAsync();
@@ -196,7 +196,7 @@ public class MatchComplaintFlowTests(DbFixture fx) : TeamBase(fx)
     /// <summary>Bảng 4 người: bán kết (MatchIndex 2) đã có kết quả đấu thủ 1 thắng 3 - 1, đấu thủ 2 khiếu nại</summary>
     async Task<(Account organizer, Guid child, Guid semi, Guid p1, Guid p2, Account reporter, Guid report, Guid sport)> SemiComplaint()
     {
-        var (o, _, sport, _, child) = await Tour(max: 4);
+        var (o, _, sport, child) = await Tour(max: 4);
         for (int i = 0; i < 4; i++) Is(await Tours.RegisterTournamentAsync((await User()).Id, child, null), 200);
         Is(await Tours.GenerateBracketAsync(child, o.Id), 200);
         BracketMatch semi; await using (var db = Db()) semi = await db.BracketMatches.Include(x => x.Participant2).FirstAsync(x => x.TournamentId == child && x.MatchIndex == 2);

@@ -13,21 +13,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     /// </summary>
     public static class SlotHoldRules
     {
-        /// <summary>Giải còn diễn ra: chưa xóa, chưa kết thúc; giải mẹ thì còn ít nhất 1 bảng con chưa kết thúc</summary>
-        public static async Task<bool> IsTournamentActiveAsync(ApplicationDbContext context, Guid tournamentId)
-        {
-            var tour = await context.Tournaments.AsNoTracking()
-                .Where(t => t.Id == tournamentId)
-                .Select(t => new { t.IsDeleted, t.Status })
-                .FirstOrDefaultAsync();
-            if (tour == null || tour.IsDeleted || tour.Status == TournamentStatus.FINISHED || tour.Status == TournamentStatus.CANCELLED) return false;
-
-            var children = await context.Tournaments.AsNoTracking()
-                .Where(c => c.ParentTournamentId == tournamentId && !c.IsDeleted)
-                .Select(c => c.Status)
-                .ToListAsync();
-            return children.Count == 0 || children.Any(s => s != TournamentStatus.FINISHED && s != TournamentStatus.CANCELLED);
-        }
+        /// <summary>Giải còn diễn ra: chưa xóa, chưa kết thúc / bị hủy</summary>
+        public static Task<bool> IsTournamentActiveAsync(ApplicationDbContext context, Guid tournamentId) =>
+            context.Tournaments.AsNoTracking().AnyAsync(t => t.Id == tournamentId && !t.IsDeleted
+                && t.Status != TournamentStatus.FINISHED && t.Status != TournamentStatus.CANCELLED);
 
         /// <summary>Ca đang được 1 trận chưa kết thúc (trừ exceptMatchId) giữ</summary>
         public static Task<bool> IsHeldByMatchAsync(ApplicationDbContext context, Guid slotId, Guid? exceptMatchId = null) =>

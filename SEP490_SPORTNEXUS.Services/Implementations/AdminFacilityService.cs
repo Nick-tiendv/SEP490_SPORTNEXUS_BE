@@ -203,7 +203,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Revenue = await bookings.Where(b => b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN).SumAsync(b => (decimal?)b.TotalAmount) ?? 0,
                     TotalReports = await reports.CountAsync(),
                     OpenReports = await reports.CountAsync(r => OpenReportStatuses.Contains(r.Status)),
-                    TotalTournaments = await _context.Tournaments.CountAsync(t => t.FacilityId == facilityId && !t.IsDeleted && t.ParentTournamentId == null)
+                    TotalTournaments = await _context.Tournaments.CountAsync(t => t.FacilityId == facilityId && !t.IsDeleted)
                 }
             };
             return new ApiResponse<AdminFacilityDetailResponse?> { StatusCode = 200, Message = "Success", Data = res };
@@ -431,15 +431,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const string FacilityLockPrefix = "Tạm hoãn do cơ sở bị khóa";
 
         /// <summary>
-        /// Khóa cơ sở: khóa (tạm hoãn) các giải tổng chưa kết thúc tại cơ sở, chưa bị khóa. Mở khóa cơ sở: mở lại các giải bị khóa theo cơ sở.
+        /// Khóa cơ sở: khóa (tạm hoãn) các giải chưa kết thúc tại cơ sở, chưa bị khóa. Mở khóa cơ sở: mở lại các giải bị khóa theo cơ sở.
         /// Báo ban tổ chức và người đã đăng ký. Trả về số giải đã đổi
         /// </summary>
         private async Task<int> SetFacilityTournamentsLockAsync(Facility facility, bool locked, string? reason)
         {
             var tours = locked
-                ? await _context.Tournaments.Where(t => t.FacilityId == facility.Id && !t.IsDeleted && t.ParentTournamentId == null && !t.IsLocked
+                ? await _context.Tournaments.Where(t => t.FacilityId == facility.Id && !t.IsDeleted && !t.IsLocked
                     && (t.Status == TournamentStatus.OPEN || t.Status == TournamentStatus.IN_PROGRESS)).ToListAsync()
-                : await _context.Tournaments.Where(t => t.FacilityId == facility.Id && !t.IsDeleted && t.ParentTournamentId == null && t.IsLocked
+                : await _context.Tournaments.Where(t => t.FacilityId == facility.Id && !t.IsDeleted && t.IsLocked
                     && t.LockReason != null && t.LockReason.StartsWith(FacilityLockPrefix)).ToListAsync();
             if (tours.Count == 0) return 0;
             foreach (var t in tours)
@@ -452,7 +452,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             foreach (var t in tours)
             {
                 var userIds = await _context.TournamentParticipants.AsNoTracking()
-                    .Where(p => !p.IsDeleted && p.UserId != null && (p.TournamentId == t.Id || p.Tournament.ParentTournamentId == t.Id))
+                    .Where(p => !p.IsDeleted && p.UserId != null && p.TournamentId == t.Id)
                     .Select(p => p.UserId!.Value).Distinct().ToListAsync();
                 if (!userIds.Contains(t.OrganizerId)) userIds.Add(t.OrganizerId);
                 string title = locked ? "Giải đấu tạm hoãn" : "Giải đấu tiếp tục";

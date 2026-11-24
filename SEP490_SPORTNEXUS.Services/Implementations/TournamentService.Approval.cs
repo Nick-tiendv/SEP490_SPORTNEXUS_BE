@@ -28,19 +28,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var tour = await _context.Tournaments.Include(t => t.Facility).FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
             if (tour == null) return Res(404, "Giải đấu không tồn tại.");
-            if (tour.ParentTournamentId != null) return Res(400, "Chỉ duyệt được giải tổng; các bảng con được duyệt theo.");
             if (tour.Facility.OwnerId != ownerId) return Res(403, "Giải đấu không tổ chức tại cơ sở của bạn.");
             if (tour.ApprovalStatus != TournamentApprovalStatuses.PendingOwner) return Res(400, "Giải đấu không ở trạng thái chờ chủ sân đồng ý.");
 
-            var now = DateTimeOffset.UtcNow;
-            var all = await _context.Tournaments.Where(t => (t.Id == tournamentId || t.ParentTournamentId == tournamentId) && !t.IsDeleted).ToListAsync();
-            foreach (var t in all)
-            {
-                t.ApprovalStatus = approve ? TournamentApprovalStatuses.PendingAdmin : TournamentApprovalStatuses.Rejected;
-                t.OwnerNote = string.IsNullOrEmpty(note) ? null : note;
-                if (approve) t.OwnerApprovedAt = now;
-                else t.ApprovalNote = note;
-            }
+            tour.ApprovalStatus = approve ? TournamentApprovalStatuses.PendingAdmin : TournamentApprovalStatuses.Rejected;
+            tour.OwnerNote = string.IsNullOrEmpty(note) ? null : note;
+            if (approve) tour.OwnerApprovedAt = DateTimeOffset.UtcNow;
+            else tour.ApprovalNote = note;
             await _context.SaveChangesAsync();
 
             if (approve)
@@ -67,23 +61,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private async Task<int> ProcessExpiredApprovalsAsync(DateTimeOffset now)
         {
             var expired = await _context.Tournaments
-                .Where(t => t.ParentTournamentId == null && !t.IsDeleted
+                .Where(t => !t.IsDeleted
                     && (t.ApprovalStatus == TournamentApprovalStatuses.PendingOwner || t.ApprovalStatus == TournamentApprovalStatuses.PendingAdmin)
                     && ((t.RegistrationDeadline != null && t.RegistrationDeadline <= now) || (t.RegistrationDeadline == null && t.StartDate != null && t.StartDate <= now)))
                 .Take(50).ToListAsync();
-            foreach (var parent in expired)
+            foreach (var t in expired)
             {
-                var waitingFor = parent.ApprovalStatus == TournamentApprovalStatuses.PendingOwner ? "chủ sân" : "Quản trị viên";
+                var waitingFor = t.ApprovalStatus == TournamentApprovalStatuses.PendingOwner ? "chủ sân" : "Quản trị viên";
                 var reason = $"Quá hạn mà {waitingFor} chưa duyệt yêu cầu tổ chức giải.";
-                var all = await _context.Tournaments.Where(t => (t.Id == parent.Id || t.ParentTournamentId == parent.Id) && !t.IsDeleted).ToListAsync();
-                foreach (var t in all)
-                {
-                    t.ApprovalStatus = TournamentApprovalStatuses.Rejected;
-                    t.ApprovalNote = reason;
-                }
+                t.ApprovalStatus = TournamentApprovalStatuses.Rejected;
+                t.ApprovalNote = reason;
                 await _context.SaveChangesAsync();
-                await NotifyTournamentAsync(new[] { parent.OrganizerId }, "Yêu cầu tổ chức giải đã hết hạn",
-                    $"Giải \"{parent.Name}\" bị từ chối tự động: {reason}", parent.Id);
+                await NotifyTournamentAsync(new[] { t.OrganizerId }, "Yêu cầu tổ chức giải đã hết hạn",
+                    $"Giải \"{t.Name}\" bị từ chối tự động: {reason}", t.Id);
             }
             return expired.Count;
         }
@@ -98,18 +88,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Where(s => s.AccountId == userId && !s.IsDeleted && !s.Tournament.IsDeleted
                     && (s.Role == TournamentStaffRoles.Referee || s.Role == TournamentStaffRoles.Scorer)
                     && s.Tournament.Status != TournamentStatus.FINISHED && s.Tournament.Status != TournamentStatus.CANCELLED)
-                .Select(s => new { s.Id, s.TournamentId, s.Role, RootName = s.Tournament.Name })
+                .Select(s => new { s.Id, s.TournamentId, s.Role })
                 .ToListAsync();
             if (staff.Count == 0) return Res(200, "Bạn chưa là trọng tài / người nhập điểm của giải nào", new List<StaffMatchResponse>());
 
-            var rootIds = staff.Select(s => s.TournamentId).Distinct().ToList();
+            var tournamentIds = staff.Select(s => s.TournamentId).Distinct().ToList();
             var staffIds = staff.Select(s => s.Id).ToList();
             var assigned = (await _context.MatchOfficials.AsNoTracking().Where(o => staffIds.Contains(o.TournamentStaffId) && !o.IsDeleted)
                 .Select(o => o.BracketMatchId).ToListAsync()).ToHashSet();
 
             var matches = await _context.BracketMatches.AsNoTracking()
                 .Where(m => !m.IsDeleted && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.CANCELLED
-                    && (rootIds.Contains(m.TournamentId) || (m.Tournament.ParentTournamentId != null && rootIds.Contains(m.Tournament.ParentTournamentId.Value))))
+                    && tournamentIds.Contains(m.TournamentId))
                 .Include(m => m.Tournament).ThenInclude(t => t.Facility)
                 .Include(m => m.CourtSlot).ThenInclude(s => s!.Court)
                 .Include(m => m.Participant1).ThenInclude(p => p!.User)
@@ -121,12 +111,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var data = matches
                 .Select(m =>
                 {
-                    var rootId = m.Tournament.ParentTournamentId ?? m.TournamentId;
-                    var s = staff.First(x => x.TournamentId == rootId);
+                    var s = staff.First(x => x.TournamentId == m.TournamentId);
                     return new StaffMatchResponse
                     {
-                        MatchId = m.Id, TournamentId = m.TournamentId, TournamentName = m.Tournament.Name,
-                        RootTournamentId = rootId, RootTournamentName = s.RootName, StaffRole = s.Role,
+                        MatchId = m.Id, TournamentId = m.TournamentId, TournamentName = m.Tournament.Name, StaffRole = s.Role,
                         IsAssignedOfficial = assigned.Contains(m.Id), RoundName = m.RoundName, Status = m.Status,
                         Participant1Name = mParticipantDisplayName(m.Participant1), Participant2Name = mParticipantDisplayName(m.Participant2),
                         StartTime = m.CourtSlot?.StartTime, EndTime = m.CourtSlot?.EndTime, CourtName = m.CourtSlot?.Court?.Name,
@@ -141,16 +129,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private static readonly ReportStatus[] OpenComplaintStatuses = { ReportStatus.PENDING, ReportStatus.OWNER_RESPONDED };
 
-        /// <summary>Khiếu nại kết quả trận của giải (giải tổng: mọi bảng con). status: OPEN (mặc định, đang mở) | ALL</summary>
+        /// <summary>Khiếu nại kết quả trận của giải. status: OPEN (mặc định, đang mở) | ALL</summary>
         public async Task<ApiResponse<object?>> GetMatchComplaintsAsync(Guid actorId, Guid tournamentId, string? status, bool isAdmin = false)
         {
-            var root = await RootTournamentAsync(tournamentId);
-            if (root == null) return Res(404, "Giải đấu không tồn tại.");
-            if (root.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
+            var tour = await FindTournamentAsync(tournamentId);
+            if (tour == null) return Res(404, "Giải đấu không tồn tại.");
+            if (tour.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
             bool onlyOpen = !string.Equals(status?.Trim(), "ALL", StringComparison.OrdinalIgnoreCase);
 
             var matchQuery = _context.BracketMatches.AsNoTracking()
-                .Where(m => !m.IsDeleted && (m.TournamentId == tournamentId || m.Tournament.ParentTournamentId == tournamentId));
+                .Where(m => !m.IsDeleted && m.TournamentId == tournamentId);
             var matchIds = await matchQuery.Select(m => m.Id).ToListAsync();
             var reports = await _context.SystemReports.AsNoTracking().Include(r => r.Reporter)
                 .Where(r => r.TargetType == ReportTargetType.MATCH && !r.IsDeleted && r.TargetObjectId != null && matchIds.Contains(r.TargetObjectId.Value)

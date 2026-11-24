@@ -26,7 +26,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         private bool TryGetAdminId(out Guid adminId) => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out adminId);
 
         /// <summary>
-        /// Danh sách giải tổng (kể cả giải bị khóa / đã hủy). Lọc: keyword, status, facilityId, ownerId, isLocked,
+        /// Danh sách giải (kể cả giải bị khóa / đã hủy). Lọc: keyword, status, facilityId, ownerId, isLocked,
         /// approvalStatus (PENDING = yêu cầu tổ chức của người chơi đang chờ duyệt)
         /// </summary>
         [HttpGet]

@@ -23,7 +23,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         #region CourtOwner Endpoints
 
         /// <summary>
-        /// Tạo giải đấu mới (Giải mẹ kèm các bảng đấu con và cơ cấu giải thưởng)
+        /// Tạo giải đấu mới (1 giải 1 thể thức thi đấu, kèm cơ cấu giải thưởng)
         /// </summary>
         [HttpPost]
         [Authorize(Roles = "Owner,Player")]
@@ -269,7 +269,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Chủ sân / Admin sửa thông tin chung của giải (tên, ngày thi đấu, hạn đăng ký, ảnh, điều lệ). Truyền id giải mẹ hoặc bảng con đều được
+        /// Chủ sân / Admin sửa thông tin chung của giải (tên, ngày thi đấu, hạn đăng ký, ảnh, điều lệ, lệ phí)
         /// </summary>
         [HttpPut("{id:guid}")]
         [Authorize(Roles = "Owner,Player")]
@@ -296,7 +296,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Xem chi tiết giải đấu (giải mẹ & các bảng con hoặc bảng con cụ thể)
+        /// Xem chi tiết giải đấu
         /// </summary>
         [HttpGet("{id:guid}")]
         public async Task<IActionResult> GetTournamentDetail(Guid id)
@@ -364,7 +364,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Chủ sân / Admin hủy giải (giải mẹ thì hủy mọi bảng con chưa kết thúc): hoàn lệ phí, trả quỹ thưởng chưa dùng, trả ca sân, thông báo người tham gia
+        /// Chủ sân / Admin hủy giải: hoàn lệ phí, trả quỹ thưởng chưa dùng, trả ca sân, thông báo người tham gia
         /// </summary>
         [HttpPatch("{id:guid}/cancel-tournament")]
         [Authorize(Roles = "Owner,Player,Admin")]
@@ -376,7 +376,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Xóa giải (kèm bảng con) khi chưa có ai đăng ký hoặc giải đã bị hủy
+        /// Xóa giải khi chưa có ai đăng ký hoặc giải đã bị hủy
         /// </summary>
         [HttpDelete("{id:guid}")]
         [Authorize(Roles = "Owner,Player")]

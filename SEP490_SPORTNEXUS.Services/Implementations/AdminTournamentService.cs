@@ -26,7 +26,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             page = Math.Max(1, page);
             pageSize = pageSize < 1 ? 20 : Math.Min(pageSize, 100);
-            var query = _context.Tournaments.AsNoTracking().Where(t => !t.IsDeleted && t.ParentTournamentId == null);
+            var query = _context.Tournaments.AsNoTracking().Where(t => !t.IsDeleted);
 
             if (!string.IsNullOrWhiteSpace(keyword))
             {
@@ -37,8 +37,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 if (!Enum.TryParse<TournamentStatus>(status, true, out var st))
                     return Fail<PagedResponse<AdminTournamentItemResponse>?>(400, "status chỉ nhận: OPEN, IN_PROGRESS, FINISHED, CANCELLED");
-                // Giải mẹ có bảng con thì xét theo trạng thái các bảng con
-                query = query.Where(t => t.Status == st || _context.Tournaments.Any(c => c.ParentTournamentId == t.Id && !c.IsDeleted && c.Status == st));
+                query = query.Where(t => t.Status == st);
             }
             if (facilityId.HasValue) query = query.Where(t => t.FacilityId == facilityId.Value);
             if (ownerId.HasValue) query = query.Where(t => t.Facility.OwnerId == ownerId.Value);
@@ -80,11 +79,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     EndDate = t.EndDate,
                     CategoryId = t.CategoryId,
                     CategoryName = _context.SportCategories.Where(c => c.Id == t.CategoryId).Select(c => c.Name).FirstOrDefault(),
-                    SubTournamentCount = _context.Tournaments.Count(c => c.ParentTournamentId == t.Id && !c.IsDeleted),
-                    ParticipantCount = _context.TournamentParticipants.Count(p => !p.IsDeleted
-                        && (p.TournamentId == t.Id || p.Tournament.ParentTournamentId == t.Id)),
-                    PrizeFundAmount = t.PrizeFundAmount + _context.Tournaments.Where(c => c.ParentTournamentId == t.Id && !c.IsDeleted).Sum(c => c.PrizeFundAmount),
-                    PrizePaidAmount = t.PrizePaidAmount + _context.Tournaments.Where(c => c.ParentTournamentId == t.Id && !c.IsDeleted).Sum(c => c.PrizePaidAmount),
+                    ParticipantCount = _context.TournamentParticipants.Count(p => !p.IsDeleted && p.TournamentId == t.Id),
+                    PrizeFundAmount = t.PrizeFundAmount,
+                    PrizePaidAmount = t.PrizePaidAmount,
                     IsLocked = t.IsLocked,
                     LockReason = t.LockReason,
                     CancelledAt = t.CancelledAt,
@@ -99,26 +96,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<AdminTournamentStatisticsResponse?>> GetStatisticsAsync()
         {
             var all = _context.Tournaments.AsNoTracking().Where(t => !t.IsDeleted);
-            var parents = all.Where(t => t.ParentTournamentId == null);
-            // Bảng đấu thực sự diễn ra: bảng con, hoặc giải mẹ không có bảng con
-            var boards = all.Where(t => t.ParentTournamentId != null || !_context.Tournaments.Any(c => c.ParentTournamentId == t.Id && !c.IsDeleted));
-            var boardIds = boards.Select(t => t.Id);
-            var tx = _context.Transactions.AsNoTracking().Where(t => t.ReferenceId != null && boardIds.Contains(t.ReferenceId.Value));
+            var tournamentIds = all.Select(t => t.Id);
+            var tx = _context.Transactions.AsNoTracking().Where(t => t.ReferenceId != null && tournamentIds.Contains(t.ReferenceId.Value));
 
-            var byStatus = await boards.GroupBy(t => t.Status).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count);
-            var top = await parents.GroupBy(t => new { t.FacilityId, t.Facility.Name })
+            var byStatus = await all.GroupBy(t => t.Status).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count);
+            var top = await all.GroupBy(t => new { t.FacilityId, t.Facility.Name })
                 .Select(g => new AdminTournamentTopFacility { FacilityId = g.Key.FacilityId, FacilityName = g.Key.Name, TournamentCount = g.Count() })
                 .OrderByDescending(x => x.TournamentCount).Take(5).ToListAsync();
 
             return Ok(new AdminTournamentStatisticsResponse
             {
-                TotalTournaments = await parents.CountAsync(),
-                SubTournaments = await all.CountAsync(t => t.ParentTournamentId != null),
+                TotalTournaments = await all.CountAsync(),
                 Open = byStatus.GetValueOrDefault(TournamentStatus.OPEN),
                 InProgress = byStatus.GetValueOrDefault(TournamentStatus.IN_PROGRESS),
                 Finished = byStatus.GetValueOrDefault(TournamentStatus.FINISHED),
                 Cancelled = byStatus.GetValueOrDefault(TournamentStatus.CANCELLED),
-                Locked = await parents.CountAsync(t => t.IsLocked),
+                Locked = await all.CountAsync(t => t.IsLocked),
                 TotalParticipants = await _context.TournamentParticipants.CountAsync(p => !p.IsDeleted && !p.Tournament.IsDeleted),
                 EntryFeesToOwners = await tx.Where(t => t.Type == TransactionType.DEPOSIT && t.Status == "TOURNAMENT_FEE").SumAsync(t => (decimal?)t.Amount) ?? 0,
                 EntryFeesRefunded = await tx.Where(t => t.Type == TransactionType.REFUND && t.Status == "SUCCESS").SumAsync(t => (decimal?)t.Amount) ?? 0,
@@ -132,7 +125,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var tour = await _context.Tournaments.Include(t => t.Facility).FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
             if (tour == null) return Fail<AdminTournamentItemResponse?>(404, "Giải đấu không tồn tại");
-            if (tour.ParentTournamentId != null) return Fail<AdminTournamentItemResponse?>(400, "Chỉ khóa được giải tổng (giải mẹ); các bảng con bị khóa theo");
             reason = reason?.Trim();
             if (locked)
             {
@@ -169,7 +161,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Duyệt / từ chối yêu cầu tổ chức giải của người chơi (giải tổng + mọi bảng con).
+        /// Duyệt / từ chối yêu cầu tổ chức giải của người chơi.
         /// Duyệt (public): chỉ khi chủ sân đã đồng ý (PENDING_ADMIN); giải hiện công khai và nhận đăng ký.
         /// Từ chối: giải đang chờ duyệt bất kỳ cấp nào, bắt buộc lý do, giải không mở đăng ký
         /// </summary>
@@ -177,7 +169,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var tour = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
             if (tour == null) return Fail<AdminTournamentItemResponse?>(404, "Giải đấu không tồn tại");
-            if (tour.ParentTournamentId != null) return Fail<AdminTournamentItemResponse?>(400, "Chỉ duyệt được giải tổng (giải mẹ); các bảng con được duyệt theo");
             if (approve && tour.ApprovalStatus == TournamentApprovalStatuses.PendingOwner)
                 return Fail<AdminTournamentItemResponse?>(400, "Chủ sân chưa đồng ý cho tổ chức giải tại cơ sở, chưa thể duyệt công khai");
             if (approve ? tour.ApprovalStatus != TournamentApprovalStatuses.PendingAdmin : !TournamentApprovalStatuses.IsPending(tour.ApprovalStatus))
@@ -186,13 +177,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!approve && string.IsNullOrEmpty(reason)) return Fail<AdminTournamentItemResponse?>(400, "Vui lòng nhập lý do từ chối");
             if (reason?.Length > 500) return Fail<AdminTournamentItemResponse?>(400, "Lý do tối đa 500 ký tự");
 
-            var status = approve ? TournamentApprovalStatuses.Approved : TournamentApprovalStatuses.Rejected;
-            var all = await _context.Tournaments.Where(t => (t.Id == tournamentId || t.ParentTournamentId == tournamentId) && !t.IsDeleted).ToListAsync();
-            foreach (var t in all)
-            {
-                t.ApprovalStatus = status;
-                t.ApprovalNote = approve ? null : reason;
-            }
+            tour.ApprovalStatus = approve ? TournamentApprovalStatuses.Approved : TournamentApprovalStatuses.Rejected;
+            tour.ApprovalNote = approve ? null : reason;
             await _context.SaveChangesAsync();
 
             try

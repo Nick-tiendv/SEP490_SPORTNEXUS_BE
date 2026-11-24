@@ -66,10 +66,6 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
 
         public Guid CategoryId { get; set; }
 
-        public Guid? ParentTournamentId { get; set; }
-        [ForeignKey(nameof(ParentTournamentId))]
-        public Tournament? ParentTournament { get; set; }
-
         [Required]
         [MaxLength(20)]
         public TournamentCategoryType CategoryType { get; set; }
@@ -81,7 +77,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [MaxLength(50)]
         public string Format { get; set; } = "Knockout";
 
-        /// <summary>Ngày giờ bắt đầu / kết thúc thi đấu. Giải mẹ và các bảng con dùng chung</summary>
+        /// <summary>Ngày giờ bắt đầu / kết thúc thi đấu</summary>
         public DateTimeOffset? StartDate { get; set; }
         public DateTimeOffset? EndDate { get; set; }
 

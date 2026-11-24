@@ -8,11 +8,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
 {
     /// <summary>
     /// Nhân sự giải do Ban tổ chức tự có (app không tìm / trả thù lao): trọng tài, người nhập điểm...
-    /// Gắn với giải tổng; người có tài khoản SportNexus được nhập tỉ số tới khi giải kết thúc
+    /// Gắn với giải; người có tài khoản SportNexus được nhập tỉ số tới khi giải kết thúc
     /// </summary>
     public class TournamentStaff : Entity<Guid>
     {
-        /// <summary>Giải tổng (giải mẹ)</summary>
         public Guid TournamentId { get; set; }
         [ForeignKey(nameof(TournamentId))]
         public Tournament Tournament { get; set; } = null!;

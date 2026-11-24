@@ -12,35 +12,31 @@ public class TournamentFeeRefundTests(DbFixture fx) : TeamBase(fx)
     ITournamentService S => Tours;
 
     /// <summary>
-    /// Giải có 2 bảng: bảng đơn phí 50.000 (u1, u2 đăng ký, đã sinh sơ đồ = IN_PROGRESS) và bảng đội phí 100.000
+    /// 2 giải của cùng chủ sân: giải đơn phí 50.000 (u1, u2 đăng ký, đã sinh sơ đồ = IN_PROGRESS) và giải đội phí 100.000
     /// (đội trưởng cap trả cho đội cap + mem). Mọi người chơi ví ban đầu 500.000, riêng mem 0
     /// </summary>
-    async Task<(Account owner, Guid parent, Guid singles, Guid teams, Account u1, Account u2, Account cap, Account mem)> Setup()
+    async Task<(Account owner, Guid singles, Guid teams, Account u1, Account u2, Account cap, Account mem)> Setup()
     {
-        var o = await Owner(balance: 1_000_000); var f = await Facility(o); var name = Uniq("Giải ");
-        Is(await S.CreateTournamentAsync(o.Id, new()
+        var o = await Owner(balance: 1_000_000); var f = await Facility(o);
+        async Task<Guid> Create(TournamentCategoryType type, decimal fee)
         {
-            FacilityId = f.Id, CategoryId = (await TeamSport()).Id, Name = name, StartDate = Now.AddDays(7),
-            Children =
+            var created = await S.CreateTournamentAsync(o.Id, new()
             {
-                new() { Name = "Bảng đơn", CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4, EntryFee = 50_000 },
-                new() { Name = "Bảng đội", CategoryType = TournamentCategoryType.PREMADE_TEAMS, MaxParticipants = 4, EntryFee = 100_000 }
-            }
-        }), 201);
-        Guid parent, singles, teams;
-        await using (var db = Db())
-        {
-            parent = await db.Tournaments.Where(t => t.Name == name && t.ParentTournamentId == null).Select(t => t.Id).FirstAsync();
-            singles = await db.Tournaments.Where(t => t.ParentTournamentId == parent && t.Name == "Bảng đơn").Select(t => t.Id).FirstAsync();
-            teams = await db.Tournaments.Where(t => t.ParentTournamentId == parent && t.Name == "Bảng đội").Select(t => t.Id).FirstAsync();
+                FacilityId = f.Id, CategoryId = (await TeamSport()).Id, Name = Uniq("Giải "), StartDate = Now.AddDays(7),
+                CategoryType = type, MaxParticipants = 4, EntryFee = fee
+            });
+            Is(created, 201);
+            return TournamentIdOf(created);
         }
+        var singles = await Create(TournamentCategoryType.SINGLES, 50_000);
+        var teams = await Create(TournamentCategoryType.PREMADE_TEAMS, 100_000);
         var u1 = await User(balance: 500_000); var u2 = await User(balance: 500_000);
         Is(await S.RegisterTournamentAsync(u1.Id, singles, null), 200);
         Is(await S.RegisterTournamentAsync(u2.Id, singles, null), 200);
         var mem = await User(); var (cap, team) = await Team(mem);
         Is(await S.RegisterTournamentAsync(cap.Id, teams, team), 200);
         Is(await S.GenerateBracketAsync(singles, o.Id), 200);
-        return (o, parent, singles, teams, u1, u2, cap, mem);
+        return (o, singles, teams, u1, u2, cap, mem);
     }
 
     async Task<int> RefundCount(Guid userId, params Guid[] tournamentIds)
@@ -67,63 +63,70 @@ public class TournamentFeeRefundTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("CancelRegistrationAsync", 'A', "Bảng phí 50.000 đã sinh sơ đồ (IN_PROGRESS), U đã đóng phí", "U rút đăng ký", "400; lệ phí vẫn tạm giữ, U vẫn trong giải", "Giải đã chốt sổ, không được rút.")]
     public async Task Withdraw_inProgress_blocked()
     {
-        var (_, _, singles, _, u1, _, _, _) = await Setup();
+        var (_, singles, _, u1, _, _, _) = await Setup();
         Is(await S.CancelRegistrationAsync(u1.Id, singles), 400, "Giải đã chốt sổ, không được rút");
         Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(u1.Id));
         await using var db = Db();
         Assert.True(await db.TournamentParticipants.AnyAsync(p => p.TournamentId == singles && p.UserId == u1.Id && !p.IsDeleted));
     }
 
-    [Fact, UT("CancelTournamentAsync", 'N', "Giải 2 bảng: bảng đơn IN_PROGRESS (2 người), bảng đội (đội trưởng trả cho đội 2 người)", "Ban tổ chức hủy giải mẹ",
+    [Fact, UT("CancelTournamentAsync", 'N', "Giải đơn IN_PROGRESS (2 người) và giải đội (đội trưởng trả cho đội 2 người)", "Ban tổ chức hủy từng giải",
         "200; hoàn 100% lệ phí đang giữ về đúng ví đã trả, mọi người tham gia REFUNDED, mỗi ví 1 giao dịch hoàn")]
     public async Task OrganizerCancel_refundsEveryone_includingTeams()
     {
-        var (o, parent, singles, teams, u1, u2, cap, mem) = await Setup();
-        var r = await S.CancelTournamentAsync(o.Id, parent, "Ban tổ chức bỏ giải");
-        Is(r, 200, "hoàn lệ phí");
+        var (o, singles, teams, u1, u2, cap, mem) = await Setup();
+        Is(await S.CancelTournamentAsync(o.Id, singles, "Ban tổ chức bỏ giải"), 200, "hoàn lệ phí");
+        Is(await S.CancelTournamentAsync(o.Id, teams, "Ban tổ chức bỏ giải"), 200, "hoàn lệ phí");
         await AssertAllRefunded(u1, u2, cap, mem, singles, teams);
     }
 
-    [Fact, UT("CancelTournamentAsync", 'N', "Giải 2 bảng như trên", "Admin hủy giải (isAdmin = true)", "200; hoàn đủ 100% cho mọi người tham gia")]
+    [Fact, UT("CancelTournamentAsync", 'N', "2 giải như trên", "Admin hủy từng giải (isAdmin = true)", "200; hoàn đủ 100% cho mọi người tham gia")]
     public async Task AdminCancel_refundsEveryone()
     {
-        var (_, parent, singles, teams, u1, u2, cap, mem) = await Setup();
-        Is(await S.CancelTournamentAsync((await User("Admin")).Id, parent, "Ban tổ chức ôm tiền bỏ trốn", true), 200);
+        var (_, singles, teams, u1, u2, cap, mem) = await Setup(); var admin = await User("Admin");
+        Is(await S.CancelTournamentAsync(admin.Id, singles, "Ban tổ chức ôm tiền bỏ trốn", true), 200);
+        Is(await S.CancelTournamentAsync(admin.Id, teams, "Ban tổ chức ôm tiền bỏ trốn", true), 200);
         await AssertAllRefunded(u1, u2, cap, mem, singles, teams);
     }
 
     [Fact, UT("CancelTournamentAsync", 'N', "Người chơi rút sau hạn đăng ký (không được hoàn, lệ phí vẫn tạm giữ)", "Ban tổ chức hủy giải", "200; lệ phí còn giữ của người đã rút cũng được hoàn 100%")]
     public async Task Cancel_refundsFeeHeldAfterLateWithdraw()
     {
-        var (o, _, _, parent, c) = await Tour(fee: 50_000); var u = await User(balance: 500_000);
+        var (o, _, _, c) = await Tour(fee: 50_000); var u = await User(balance: 500_000);
         Is(await S.RegisterTournamentAsync(u.Id, c, null), 200);
         await using (var db = Db()) { (await db.Tournaments.FindAsync(c))!.RegistrationDeadline = Now.AddMinutes(-1); await db.SaveChangesAsync(); }
         Is(await S.CancelRegistrationAsync(u.Id, c), 200, "không được hoàn");
         Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(u.Id));
-        Is(await S.CancelTournamentAsync(o.Id, parent, "Hủy"), 200);
+        Is(await S.CancelTournamentAsync(o.Id, c, "Hủy"), 200);
         Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id));
     }
 
     [Fact, UT("CancelTournamentAsync", 'B', "Giải đã bị hủy và hoàn phí", "Admin hủy lần 2", "400; không hoàn thêm", "Giải đấu đã bị hủy trước đó.")]
     public async Task CancelTwice_noDoubleRefund()
     {
-        var (o, parent, singles, teams, u1, u2, cap, mem) = await Setup();
-        Is(await S.CancelTournamentAsync(o.Id, parent, "Lần 1"), 200);
-        Is(await S.CancelTournamentAsync((await User("Admin")).Id, parent, "Lần 2", true), 400, "đã bị hủy trước đó");
+        var (o, singles, teams, u1, u2, cap, mem) = await Setup(); var admin = await User("Admin");
+        foreach (var t in new[] { singles, teams })
+        {
+            Is(await S.CancelTournamentAsync(o.Id, t, "Lần 1"), 200);
+            Is(await S.CancelTournamentAsync(admin.Id, t, "Lần 2", true), 400, "đã bị hủy trước đó");
+        }
         await AssertAllRefunded(u1, u2, cap, mem, singles, teams);
     }
 
-    [Fact, UT("CancelTournamentAsync", 'B', "Giải 2 bảng như trên", "Ban tổ chức và Admin bấm hủy cùng lúc", "Đúng 1 lượt 200, lượt còn lại 400; mỗi người chỉ được hoàn 1 lần")]
+    [Fact, UT("CancelTournamentAsync", 'B', "2 giải như trên", "Ban tổ chức và Admin bấm hủy cùng lúc (mỗi giải 3 lượt)", "Mỗi giải đúng 1 lượt 200, lượt còn lại 400; mỗi người chỉ được hoàn 1 lần")]
     public async Task ConcurrentCancels_noDoubleRefund()
     {
-        var (o, parent, singles, teams, u1, u2, cap, mem) = await Setup();
+        var (o, singles, teams, u1, u2, cap, mem) = await Setup();
         var admin = await User("Admin");
-        var results = await Task.WhenAll(
-            S.CancelTournamentAsync(o.Id, parent, "BTC hủy"),
-            S.CancelTournamentAsync(admin.Id, parent, "Admin hủy", true),
-            S.CancelTournamentAsync(admin.Id, parent, "Admin hủy lần nữa", true));
-        Assert.Equal(1, results.Count(r => r.StatusCode == 200));
-        Assert.All(results.Where(r => r.StatusCode != 200), r => Assert.Equal(400, r.StatusCode));
+        foreach (var t in new[] { singles, teams })
+        {
+            var results = await Task.WhenAll(
+                S.CancelTournamentAsync(o.Id, t, "BTC hủy"),
+                S.CancelTournamentAsync(admin.Id, t, "Admin hủy", true),
+                S.CancelTournamentAsync(admin.Id, t, "Admin hủy lần nữa", true));
+            Assert.Equal(1, results.Count(r => r.StatusCode == 200));
+            Assert.All(results.Where(r => r.StatusCode != 200), r => Assert.Equal(400, r.StatusCode));
+        }
         await AssertAllRefunded(u1, u2, cap, mem, singles, teams);
     }
 
@@ -132,9 +135,9 @@ public class TournamentFeeRefundTests(DbFixture fx) : TeamBase(fx)
     {
         for (int i = 0; i < 3; i++)
         {
-            var (o, _, _, parent, c) = await Tour(fee: 50_000); var u = await User(balance: 500_000);
+            var (o, _, _, c) = await Tour(fee: 50_000); var u = await User(balance: 500_000);
             Is(await S.RegisterTournamentAsync(u.Id, c, null), 200);
-            await Task.WhenAll(S.CancelRegistrationAsync(u.Id, c), S.CancelTournamentAsync(o.Id, parent, "Hủy"));
+            await Task.WhenAll(S.CancelRegistrationAsync(u.Id, c), S.CancelTournamentAsync(o.Id, c, "Hủy"));
             Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id));
             Assert.Equal(1, await RefundCount(u.Id, c));
         }
@@ -162,7 +165,7 @@ public class TournamentFeeRefundTests(DbFixture fx) : TeamBase(fx)
     {
         for (int i = 0; i < 3; i++)
         {
-            var (o, _, _, parent, c) = await Tour(fee: 50_000);
+            var (o, _, _, c) = await Tour(fee: 50_000);
             var a = await User(balance: 500_000); var b = await User(balance: 500_000);
             Is(await S.RegisterTournamentAsync(a.Id, c, null), 200);
             Is(await S.RegisterTournamentAsync(b.Id, c, null), 200);
@@ -172,7 +175,7 @@ public class TournamentFeeRefundTests(DbFixture fx) : TeamBase(fx)
 
             var res = await Task.WhenAll(
                 S.UpdateScoreAndAdvanceAsync(o.Id, match, new() { ScoreP1 = 3, ScoreP2 = 1 }),
-                S.CancelTournamentAsync(o.Id, parent, "Hủy"));
+                S.CancelTournamentAsync(o.Id, c, "Hủy"));
             Assert.Equal(1, res.Count(r => r.StatusCode == 200));
 
             bool cancelled = res[1].StatusCode == 200;
@@ -194,9 +197,9 @@ public class TournamentFeeRefundTests(DbFixture fx) : TeamBase(fx)
     {
         for (int i = 0; i < 3; i++)
         {
-            var (o, _, _, parent, c) = await Tour();
+            var (o, _, _, c) = await Tour();
             await HoldPrizeFund(c, o.Id, 300_000);
-            await Task.WhenAll(S.DeleteTournamentAsync(o.Id, parent), S.CancelTournamentAsync(o.Id, parent, "Hủy"));
+            await Task.WhenAll(S.DeleteTournamentAsync(o.Id, c), S.CancelTournamentAsync(o.Id, c, "Hủy"));
             Assert.Equal(new[] { 1_000_000m, 0m }, await WalletOf(o.Id));
             Assert.Equal(1, await PrizeReturnCount(o.Id, c));
         }
@@ -209,10 +212,10 @@ public class TournamentFeeRefundTests(DbFixture fx) : TeamBase(fx)
         for (int i = 0; i < 4; i++)
         {
             bool delete = i % 2 == 0;
-            var (o, _, _, parent, c) = await Tour(fee: 50_000); var u = await User(balance: 500_000);
+            var (o, _, _, c) = await Tour(fee: 50_000); var u = await User(balance: 500_000);
             var res = await Task.WhenAll(
                 S.RegisterTournamentAsync(u.Id, c, null),
-                delete ? S.DeleteTournamentAsync(o.Id, parent) : S.CancelTournamentAsync(o.Id, parent, "Hủy"));
+                delete ? S.DeleteTournamentAsync(o.Id, c) : S.CancelTournamentAsync(o.Id, c, "Hủy"));
             Assert.Contains(res, r => r.StatusCode == 200);
             await using var db = Db();
             var t = await db.Tournaments.AsNoTracking().FirstAsync(x => x.Id == c);

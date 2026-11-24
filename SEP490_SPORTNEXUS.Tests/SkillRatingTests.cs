@@ -176,7 +176,7 @@ public class SkillRatingServiceTests(DbFixture fx) : TeamBase(fx)
     /// <summary>Chung kết 2 đội 2 người đã có kết quả. Trả về (trận, người bị đánh giá ở đội thắng, đồng đội, 2 đối thủ, môn)</summary>
     async Task<(Guid match, Account target, Account mate, Account opp1, Account opp2, Guid sport)> TeamFinal()
     {
-        var (o, _, s, _, child) = await Tour(TournamentCategoryType.PREMADE_TEAMS, max: 2);
+        var (o, _, s, child) = await Tour(TournamentCategoryType.PREMADE_TEAMS, max: 2);
         var m1 = await User(); var (c1, t1) = await Team(m1); var m2 = await User(); var (c2, t2) = await Team(m2);
         Is(await Tours.RegisterTournamentAsync(c1.Id, child, t1), 200); Is(await Tours.RegisterTournamentAsync(c2.Id, child, t2), 200);
         Is(await Tours.GenerateBracketAsync(child, o.Id), 200);

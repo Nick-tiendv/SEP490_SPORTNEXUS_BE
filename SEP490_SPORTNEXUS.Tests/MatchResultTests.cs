@@ -20,7 +20,7 @@ public class MatchResultTests(DbFixture fx) : TeamBase(fx)
     async Task<(Account o, Guid child, List<Guid> teams)> Football(int teams, string format)
     {
         UseSport(await Sport(scoring: "FOOTBALL"));
-        var (o, _, _, _, child) = await Tour(TournamentCategoryType.PREMADE_TEAMS, max: 8);
+        var (o, _, _, child) = await Tour(TournamentCategoryType.PREMADE_TEAMS, max: 8);
         var ids = new List<Guid>();
         for (int i = 0; i < teams; i++) { var (cap, t) = await Team(); Is(await Tours.RegisterTournamentAsync(cap.Id, child, t), 200); ids.Add(t); }
         Is(await Tours.GenerateBracketAsync(child, o.Id, false, format), 200);
@@ -74,7 +74,7 @@ public class MatchResultTests(DbFixture fx) : TeamBase(fx)
     public async Task UpdateScore_noDrawBadminton()
     {
         UseSport(await Sport(scoring: "BADMINTON"));
-        var (o, _, _, _, child) = await Tour(max: 8);
+        var (o, _, _, child) = await Tour(max: 8);
         for (int i = 0; i < 3; i++) Is(await Tours.RegisterTournamentAsync((await User()).Id, child, null), 200);
         Is(await Tours.GenerateBracketAsync(child, o.Id, false, "ROUND_ROBIN"), 200);
         var m = (await Matches(child)).First(x => x.Stage == "GROUP");
@@ -108,7 +108,7 @@ public class MatchResultTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("ProcessPendingRatingsAsync", 'N', "Elo đã tính cho kết quả cũ", "Sửa tỉ số đổi bên thắng, chạy job", "Elo cũ được hoàn ngay khi sửa; sau hạn khiếu nại tính lại theo kết quả mới")]
     public async Task ProcessPendingRatingsAsync_edit()
     {
-        var (o, _, s, _, child) = await Tour(max: 4);
+        var (o, _, s, child) = await Tour(max: 4);
         for (int i = 0; i < 4; i++) Is(await Tours.RegisterTournamentAsync((await User()).Id, child, null), 200);
         Is(await Tours.GenerateBracketAsync(child, o.Id), 200);
         var semi = (await Matches(child)).First(x => x.MatchIndex == 2);

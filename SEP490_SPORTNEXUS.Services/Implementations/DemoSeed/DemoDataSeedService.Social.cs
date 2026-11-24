@@ -151,37 +151,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
             public SeedTeam? Loser;
         }
 
-        private Tournament? _t1Parent, _t3Parent;
+        private Tournament? _t1, _t3;
         private Tournament? _t2Child;
         private readonly List<MatchInfo> _t2Semis = new();
         private TournamentStaff? _t2Referee;
 
-        private (Tournament Parent, Tournament Child) NewTournament(SeedFacility f, string sport, string name, string childName, TournamentCategoryType type,
+        private Tournament NewTournament(SeedFacility f, string sport, string name, TournamentCategoryType type,
             int max, decimal fee, DateTimeOffset start, DateTimeOffset end, DateTimeOffset deadline, string image, string tier, string purpose,
-            int? minTeam, int? maxTeam, string rules, decimal[] prizes, Tournament? parent = null)
+            int? minTeam, int? maxTeam, string rules, decimal[] prizes)
         {
             var created = deadline.AddDays(-20) < _now ? deadline.AddDays(-20) : _now.AddDays(-7);
-            parent ??= new Tournament
+            var tour = new Tournament
             {
-                Id = Guid.NewGuid(), FacilityId = f.Entity.Id, OrganizerId = f.OwnerId, ApprovalStatus = TournamentApprovalStatuses.Approved, Tier = tier, Purpose = purpose,
-                CategoryId = _sports[sport].Id, Name = name, CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 0, Status = TournamentStatus.OPEN,
-                StartDate = start, EndDate = end, RegistrationDeadline = deadline, ImageUrl = image, Rules = rules, Format = "Knockout", DefaultBracketFormat = "Knockout",
-                CreatedAt = created, MinParticipants = 2, MatchComplaintMinutes = 15
-            };
-            if (_context.Entry(parent).State == EntityState.Detached) _context.Tournaments.Add(parent);
-            var child = new Tournament
-            {
-                Id = Guid.NewGuid(), ParentTournamentId = parent.Id, FacilityId = f.Entity.Id, OrganizerId = f.OwnerId, ApprovalStatus = TournamentApprovalStatuses.Approved,
-                Tier = tier, Purpose = purpose, CategoryId = _sports[sport].Id, Name = childName, CategoryType = type, MaxParticipants = max, MinParticipants = 2,
+                Id = Guid.NewGuid(), FacilityId = f.Entity.Id, OrganizerId = f.OwnerId, ApprovalStatus = TournamentApprovalStatuses.Approved,
+                Tier = tier, Purpose = purpose, CategoryId = _sports[sport].Id, Name = name, CategoryType = type, MaxParticipants = max, MinParticipants = 2,
                 EntryFee = fee, Status = TournamentStatus.OPEN, MinTeamSize = minTeam, MaxTeamSize = maxTeam, StartDate = start, EndDate = end, RegistrationDeadline = deadline,
-                ImageUrl = image, Rules = rules, Format = "Knockout", DefaultBracketFormat = "Knockout", CreatedAt = parent.CreatedAt, MatchComplaintMinutes = 15
+                ImageUrl = image, Rules = rules, Format = "Knockout", DefaultBracketFormat = "Knockout", CreatedAt = created, MatchComplaintMinutes = 15
             };
-            _context.Tournaments.Add(child);
+            _context.Tournaments.Add(tour);
             string[] pos = { "Giải Nhất", "Giải Nhì", "Giải Ba" };
             for (int i = 0; i < prizes.Length; i++)
-                _context.TournamentPrizes.Add(new TournamentPrize { Id = Guid.NewGuid(), TournamentId = child.Id, Position = pos[i], RewardAmount = prizes[i] });
-            Count("Tournaments (bảng đấu)");
-            return (parent, child);
+                _context.TournamentPrizes.Add(new TournamentPrize { Id = Guid.NewGuid(), TournamentId = tour.Id, Position = pos[i], RewardAmount = prizes[i] });
+            Count("Tournaments");
+            return tour;
         }
 
         private TournamentParticipant Register(Tournament child, Guid payerId, Guid? teamId, DateTimeOffset at)
@@ -240,10 +232,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
                 var f = F("Trung Tâm Cầu Lông Bình Thạnh");
                 var day = _today.AddDays(-20);
                 var start = VietnamTime.ToUtc(day, TimeSpan.FromHours(8));
-                var (parent, child) = NewTournament(f, Badminton, "Giải Cầu Lông Mở Rộng Bình Thạnh " + day.Year, "Đơn nam mở rộng", TournamentCategoryType.SINGLES,
+                var child = NewTournament(f, Badminton, "Giải Cầu Lông Mở Rộng Bình Thạnh " + day.Year, TournamentCategoryType.SINGLES,
                     8, 100_000, start, start.AddHours(9), start.AddDays(-3), DemoSeedImages.BadmintonAction[2], TournamentTiers.Amateur, TournamentPurposes.Exchange,
                     null, null, rulesBadminton, new[] { 1_000_000m, 500_000m, 300_000m });
-                _t1Parent = parent;
+                _t1 = child;
                 var players = PickMany(PlayersIn("79").Where(p => p.Gender == "MALE").ToList(), 8);
                 var ps = players.Select((p, i) => Register(child, p.Id, null, start.AddDays(-10 + i * 0.5))).ToList();
                 foreach (var p in ps) p.IsCheckedIn = true;
@@ -281,7 +273,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
                     var finalCourt = f.Courts.First(c => c.Group.TeamSize == 5);
                     var finalSlot = TakeUpcoming(finalCourt, 3, 6);
                     var end = finalSlot?.EndTime ?? start.AddDays(7);
-                    var (parent, child) = NewTournament(f, Football, "Phú Nhuận Cup " + _today.Year, "Sân 5 - Mở rộng", TournamentCategoryType.PREMADE_TEAMS,
+                    var child = NewTournament(f, Football, "Phú Nhuận Cup " + _today.Year, TournamentCategoryType.PREMADE_TEAMS,
                         4, 500_000, start, end, start.AddDays(-2), DemoSeedImages.FootballAction[0], TournamentTiers.Amateur, TournamentPurposes.Commercial,
                         5, 10, rulesFootball, new[] { 3_000_000m, 1_500_000m });
                     _t2Child = child;
@@ -294,13 +286,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
                     var refAcc = PlayersIn("79").FirstOrDefault(p => !inTeams.Contains(p.Id) && p.Gender == "MALE");
                     _t2Referee = new TournamentStaff
                     {
-                        Id = Guid.NewGuid(), TournamentId = parent.Id, FullName = refAcc?.FullName ?? "Trần Văn Trọng", Phone = refAcc?.Phone ?? "0938999001",
+                        Id = Guid.NewGuid(), TournamentId = child.Id, FullName = refAcc?.FullName ?? "Trần Văn Trọng", Phone = refAcc?.Phone ?? "0938999001",
                         Role = TournamentStaffRoles.Referee, AccountId = refAcc?.Id, Note = "Trọng tài chính các trận", CreatedAt = start.AddDays(-5)
                     };
                     _context.TournamentStaffs.Add(_t2Referee);
                     _context.TournamentStaffs.Add(new TournamentStaff
                     {
-                        Id = Guid.NewGuid(), TournamentId = parent.Id, FullName = "Nguyễn Thị Bích", Phone = "0938999002", Role = TournamentStaffRoles.Scorer,
+                        Id = Guid.NewGuid(), TournamentId = child.Id, FullName = "Nguyễn Thị Bích", Phone = "0938999002", Role = TournamentStaffRoles.Scorer,
                         Note = "Ghi biên bản, nhập tỉ số", CreatedAt = start.AddDays(-5)
                     });
 
@@ -327,20 +319,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
                 }
             }
 
-            // ---- T3: Pickleball đang mở đăng ký (2 bảng: đôi nam nữ theo đội, đơn mở rộng) ----
+            // ---- T3: Pickleball đang mở đăng ký (2 giải cùng đợt: đôi nam nữ theo đội, đơn mở rộng) ----
             {
                 var f = F("Pickleball Thủ Đức Riverside");
                 var start = VietnamTime.ToUtc(_today.AddDays(16), TimeSpan.FromHours(7));
                 var deadline = VietnamTime.ToUtc(_today.AddDays(10), TimeSpan.FromHours(23));
-                var (parent, doubles) = NewTournament(f, Pickleball, "Giải Pickleball Thủ Đức Open " + start.Year, "Đôi nam nữ", TournamentCategoryType.PREMADE_TEAMS,
+                var name = "Giải Pickleball Thủ Đức Open " + start.Year;
+                var doubles = NewTournament(f, Pickleball, name + " - Đôi nam nữ", TournamentCategoryType.PREMADE_TEAMS,
                     8, 200_000, start, start.AddHours(11), deadline, DemoSeedImages.PickleballCourt[2], TournamentTiers.Amateur, TournamentPurposes.Exchange,
                     2, 2, rulesPickleball, new[] { 2_000_000m, 1_000_000m, 500_000m });
-                parent.CreatedAt = _now.AddDays(-6);
-                doubles.CreatedAt = parent.CreatedAt;
-                _t3Parent = parent;
-                var (_, singles) = NewTournament(f, Pickleball, parent.Name, "Đơn mở rộng", TournamentCategoryType.SINGLES, 16, 100_000, start, start.AddHours(11), deadline,
-                    DemoSeedImages.PickleballCourt[2], TournamentTiers.Amateur, TournamentPurposes.Exchange, null, null, rulesPickleball, new[] { 1_000_000m, 500_000m }, parent);
-                singles.CreatedAt = parent.CreatedAt;
+                doubles.CreatedAt = _now.AddDays(-6);
+                _t3 = doubles;
+                var singles = NewTournament(f, Pickleball, name + " - Đơn mở rộng", TournamentCategoryType.SINGLES, 16, 100_000, start, start.AddHours(11), deadline,
+                    DemoSeedImages.PickleballCourt[2], TournamentTiers.Amateur, TournamentPurposes.Exchange, null, null, rulesPickleball, new[] { 1_000_000m, 500_000m });
+                singles.CreatedAt = doubles.CreatedAt;
                 int i = 0;
                 foreach (var t in teams.Where(t => t.Def.Sport == Pickleball)) Register(doubles, t.CaptainId, t.Team.Id, _now.AddDays(-5 + i++));
                 foreach (var p in PickMany(PlayersIn("79"), 5)) Register(singles, p.Id, null, _now.AddDays(-4).AddHours(_rnd.Next(0, 80)));
@@ -350,11 +342,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
             {
                 var f = F("Sân Tennis Tây Hồ");
                 var start = VietnamTime.ToUtc(_today.AddDays(20), TimeSpan.FromHours(7));
-                var (parent, child) = NewTournament(f, Tennis, "Giải Tennis Tây Hồ Mùa Đông " + start.Year, "Đơn nam", TournamentCategoryType.SINGLES,
+                var child = NewTournament(f, Tennis, "Giải Tennis Tây Hồ Mùa Đông " + start.Year, TournamentCategoryType.SINGLES,
                     16, 150_000, start, start.AddDays(1).AddHours(10), start.AddDays(-5), DemoSeedImages.Trophy[2], TournamentTiers.SemiPro, TournamentPurposes.Development,
                     null, null, rulesTennis, new[] { 2_500_000m, 1_200_000m, 600_000m });
-                parent.CreatedAt = _now.AddDays(-8);
-                child.CreatedAt = parent.CreatedAt;
+                child.CreatedAt = _now.AddDays(-8);
                 foreach (var p in PickMany(PlayersIn("01").Where(p => p.Gender == "MALE").ToList(), 4)) Register(child, p.Id, null, _now.AddDays(-6).AddHours(_rnd.Next(0, 120)));
             }
         }
@@ -402,7 +393,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
                     CreatedAt = _now.AddDays(-(Posts.Length - i) * 1.3).AddHours(-_rnd.Next(0, 10))
                 };
                 if (def.Content.Contains("nhận suất") && _openCards.Count > 0) post.LfgCardId = _openCards.FirstOrDefault(c => c.PricePerPerson > 0)?.Id;
-                if (def.Content.Contains("Giải cầu lông") && _t1Parent != null) post.TournamentId = _t1Parent.Id;
+                if (def.Content.Contains("Giải cầu lông") && _t1 != null) post.TournamentId = _t1.Id;
                 _context.CommunityPosts.Add(post);
                 posts.Add(post);
             }
@@ -493,7 +484,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
             var f2 = _facilities.First(f => f.Def.Name == "Sân Bóng Mini Phú Nhuận");
             Buy("FACILITY", f0.Entity.Id, f0.OwnerId, 2);
             Buy("FACILITY", f2.Entity.Id, f2.OwnerId, 1);
-            if (_t3Parent != null) Buy("TOURNAMENT", _t3Parent.Id, _t3Parent.OrganizerId, 3);
+            if (_t3 != null) Buy("TOURNAMENT", _t3.Id, _t3.OrganizerId, 3);
         }
 
         // ================== Rút tiền ==================
@@ -650,7 +641,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
                 var tour = _context.ChangeTracker.Entries<Tournament>().Select(e => e.Entity).First(x => x.Id == t.TournamentId);
                 if (tour.Status != TournamentStatus.OPEN || t.UserId == null) continue;
                 N(t.UserId.Value, NotificationTypes.Tournament, "Đăng ký giải thành công", $"Bạn đã đăng ký bảng \"{tour.Name}\". Lệ phí {tour.EntryFee:N0}đ đang được tạm giữ tới khi giải kết thúc.",
-                    NotificationReferenceTypes.Tournament, tour.ParentTournamentId ?? tour.Id, _now.AddDays(-3), _rnd.NextDouble() < 0.5);
+                    NotificationReferenceTypes.Tournament, tour.Id, _now.AddDays(-3), _rnd.NextDouble() < 0.5);
             }
             foreach (var o in _owners)
                 N(o.Id, NotificationTypes.System, "Mẹo cho chủ sân", "Cài đặt đợt giá đặc biệt (Lễ, Tết, khuyến mãi) trong mục Quản lý giá để tự động áp dụng cho các ca sân.", null, null, _now.AddDays(-2), false);

@@ -16,27 +16,22 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
 
     async Task<Guid> TourOf(Account o, Guid facilityId)
     {
-        var name = Uniq("Giải ");
-        Is(await S.CreateTournamentAsync(o.Id, new()
+        var created = await S.CreateTournamentAsync(o.Id, new()
         {
-            FacilityId = facilityId, CategoryId = (await TeamSport()).Id, Name = name, StartDate = Now.AddDays(14),
-            Children = { new() { Name = "Bảng A", CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 } }
-        }), 201);
-        await using var db = Db();
-        return await db.Tournaments.Where(t => t.Name == name && t.ParentTournamentId == null).Select(t => t.Id).FirstAsync();
+            FacilityId = facilityId, CategoryId = (await TeamSport()).Id, Name = Uniq("Giải "), StartDate = Now.AddDays(14),
+            CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4
+        });
+        Is(created, 201);
+        return TournamentIdOf(created);
     }
 
-    async Task Register(Guid parent)
-    {
-        Guid child; await using (var db = Db()) child = await db.Tournaments.Where(t => t.ParentTournamentId == parent).Select(t => t.Id).FirstAsync();
-        Is(await S.RegisterTournamentAsync((await User(balance: 500_000)).Id, child, null), 200);
-    }
+    async Task Register(Guid tour) => Is(await S.RegisterTournamentAsync((await User(balance: 500_000)).Id, tour, null), 200);
 
     [Fact, UT("CancelTournamentAsync", 'N', "Giải đã duyệt, 1 người đã đăng ký", "Ban tổ chức (chủ sân) tự hủy", "200; Ban tổ chức bị trừ 20 điểm Fair Play, OrganizerCancelCount = 1, chưa bị cấm", "Bạn bị trừ 20 điểm Fair Play")]
     public async Task SelfCancel_withRegistrations_penalized()
     {
-        var (o, _, _, p, c) = await Tour(); Is(await S.RegisterTournamentAsync((await User()).Id, c, null), 200);
-        Is(await S.CancelTournamentAsync(o.Id, p, "Bận việc"), 200, "trừ 20 điểm");
+        var (o, _, _, c) = await Tour(); Is(await S.RegisterTournamentAsync((await User()).Id, c, null), 200);
+        Is(await S.CancelTournamentAsync(o.Id, c, "Bận việc"), 200, "trừ 20 điểm");
         var a = await Acc(o.Id);
         Assert.Equal(80m, a.FairPlayScore); Assert.Equal(1, a.OrganizerCancelCount); Assert.Null(a.TournamentBannedUntil);
     }
@@ -44,7 +39,7 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("CancelTournamentAsync", 'B', "Giải đã duyệt, chưa ai đăng ký", "Ban tổ chức tự hủy", "200; không bị trừ điểm, không tính lần hủy")]
     public async Task SelfCancel_noRegistrations_notPenalized()
     {
-        var (o, _, _, p, _) = await Tour();
+        var (o, _, _, p) = await Tour();
         Is(await S.CancelTournamentAsync(o.Id, p, "Đổi kế hoạch"), 200);
         var a = await Acc(o.Id); Assert.Equal(100m, a.FairPlayScore); Assert.Equal(0, a.OrganizerCancelCount);
     }
@@ -52,8 +47,8 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("CancelTournamentAsync", 'B', "Giải đã có người đăng ký", "Admin hủy hộ (isAdmin = true)", "200; Ban tổ chức không bị trừ điểm")]
     public async Task AdminCancel_notPenalized()
     {
-        var (o, _, _, p, c) = await Tour(); Is(await S.RegisterTournamentAsync((await User()).Id, c, null), 200);
-        Is(await S.CancelTournamentAsync((await User("Admin")).Id, p, "Vi phạm", true), 200);
+        var (o, _, _, c) = await Tour(); Is(await S.RegisterTournamentAsync((await User()).Id, c, null), 200);
+        Is(await S.CancelTournamentAsync((await User("Admin")).Id, c, "Vi phạm", true), 200);
         Assert.Equal(0, (await Acc(o.Id)).OrganizerCancelCount);
     }
 
@@ -72,7 +67,7 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
         var r = await S.CreateTournamentAsync(o.Id, new()
         {
             FacilityId = f.Id, CategoryId = (await TeamSport()).Id, Name = Uniq("Giải "), StartDate = Now.AddDays(14),
-            Children = { new() { Name = "Bảng A", CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 } }
+            CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4
         });
         Is(r, 403, "bị cấm tạo giải");
     }
@@ -85,7 +80,7 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
         var r = await S.CreateTournamentAsync(o.Id, new()
         {
             FacilityId = f.Id, CategoryId = (await TeamSport()).Id, Name = Uniq("Giải "), StartDate = Now.AddDays(14),
-            Children = { new() { Name = "Bảng A", CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 } }
+            CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4
         });
         Is(r, 403, "dưới 80");
     }
@@ -96,12 +91,12 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
     {
         var u = await User(); await Verify(u, "APPROVED"); var owner = await Owner(); var f = await Facility(owner); var sport = await TeamSport(); var admin = await User("Admin");
         var name = Uniq("Giải ");
-        Is(await S.CreateTournamentAsync(u.Id, new()
+        var created = await S.CreateTournamentAsync(u.Id, new()
         {
             FacilityId = f.Id, CategoryId = sport.Id, Name = name, StartDate = Now.AddDays(5),
-            Children = { new() { Name = "Bảng A", CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 } }
-        }), 201);
-        Guid parent; await using (var db = Db()) parent = await db.Tournaments.Where(t => t.Name == name && t.ParentTournamentId == null).Select(t => t.Id).FirstAsync();
+            CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4
+        });
+        Is(created, 201); var parent = TournamentIdOf(created);
         Is(await S.OwnerReviewAsync(owner.Id, parent, true, null), 200);
         Is(await Svc<IAdminTournamentService>().ReviewRequestAsync(admin.Id, parent, true, null), 200);
         var sl = await Slot(await Court(f, sport), Hour(96), status: CourtSlotStatus.Reserved);
@@ -119,43 +114,38 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
     public async Task Owner_cancelWithin7Days_noUrgent()
     {
         var o = await Owner(); var f = await Facility(o); var admin = await User("Admin"); var name = Uniq("Giải ");
-        Is(await S.CreateTournamentAsync(o.Id, new()
+        var created = await S.CreateTournamentAsync(o.Id, new()
         {
             FacilityId = f.Id, CategoryId = (await TeamSport()).Id, Name = name, StartDate = Now.AddDays(5),
-            Children = { new() { Name = "Bảng A", CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 } }
-        }), 201);
-        Guid parent; await using (var db = Db()) parent = await db.Tournaments.Where(t => t.Name == name && t.ParentTournamentId == null).Select(t => t.Id).FirstAsync();
+            CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4
+        });
+        Is(created, 201); var parent = TournamentIdOf(created);
         Is(await S.CancelTournamentAsync(o.Id, parent, "Đổi lịch"), 200);
         await using var db2 = Db();
         Assert.False(await db2.NotificationLogs.AnyAsync(n => n.UserId == admin.Id && n.ReferenceId == parent && n.Title.StartsWith("[Khẩn]")));
     }
 
-    [Fact, UT("CreateTournamentAsync", 'N', "Chủ sân tạo giải", "rulesFileUrl = link file điều lệ (PDF)", "201; link lưu ở giải mẹ và mọi bảng con; GET chi tiết trả về rulesFileUrl")]
+    [Fact, UT("CreateTournamentAsync", 'N', "Chủ sân tạo giải", "rulesFileUrl = link file điều lệ (PDF)", "201; link lưu ở giải; GET chi tiết trả về rulesFileUrl")]
     public async Task Create_rulesFileUrl_persisted()
     {
         var o = await Owner(); var f = await Facility(o); var name = Uniq("Giải ");
         const string url = "https://res.cloudinary.com/demo/raw/upload/sportnexus/tournament-docs/dieu-le.pdf";
-        Is(await S.CreateTournamentAsync(o.Id, new()
+        var created = await S.CreateTournamentAsync(o.Id, new()
         {
             FacilityId = f.Id, CategoryId = (await TeamSport()).Id, Name = name, StartDate = Now.AddDays(14), RulesFileUrl = url,
-            Children = { new() { Name = "Bảng A", CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 } }
-        }), 201);
-        Guid parent;
+            CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4
+        });
+        Is(created, 201); var id = TournamentIdOf(created);
         await using (var db = Db())
-        {
-            var all = await db.Tournaments.Where(t => t.Name == name || t.ParentTournament!.Name == name).ToListAsync();
-            Assert.Equal(2, all.Count);
-            Assert.All(all, t => Assert.Equal(url, t.RulesFileUrl));
-            parent = all.Single(t => t.ParentTournamentId == null).Id;
-        }
-        var detail = (SEP490_SPORTNEXUS_BE.Services.ResponseModel.TournamentDetailResponse)(await S.GetTournamentDetailAsync(parent)).Data!;
+            Assert.Equal(url, (await db.Tournaments.SingleAsync(t => t.Name == name)).RulesFileUrl);
+        var detail = (SEP490_SPORTNEXUS_BE.Services.ResponseModel.TournamentDetailResponse)(await S.GetTournamentDetailAsync(id)).Data!;
         Assert.Equal(url, detail.RulesFileUrl);
     }
 
     [Fact, UT("DecideRegistrationAsync", 'B', "Bảng hết hạn đăng ký mà thiếu người, 1 người đã đăng ký", "Ban tổ chức chọn CANCEL", "200; hủy do thiếu người nên không bị trừ điểm")]
     public async Task ShortfallCancel_notPenalized()
     {
-        var (o, _, _, _, c) = await Tour(fee: 50_000); Is(await S.RegisterTournamentAsync((await User(balance: 500_000)).Id, c, null), 200);
+        var (o, _, _, c) = await Tour(fee: 50_000); Is(await S.RegisterTournamentAsync((await User(balance: 500_000)).Id, c, null), 200);
         await using (var db = Db()) { (await db.Tournaments.FindAsync(c))!.RegistrationDeadline = Now.AddMinutes(-1); await db.SaveChangesAsync(); }
         await S.ProcessDueAsync(Now);
         Is(await S.DecideRegistrationAsync(o.Id, c, new() { Decision = "CANCEL" }), 200);

@@ -3208,9 +3208,6 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
-                    b.Property<Guid?>("ParentTournamentId")
-                        .HasColumnType("uuid");
-
                     b.Property<decimal>("PlatformFee")
                         .HasColumnType("decimal(18,2)");
 
@@ -3260,8 +3257,6 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasIndex("FacilityId");
 
                     b.HasIndex("OrganizerId");
-
-                    b.HasIndex("ParentTournamentId");
 
                     b.ToTable("Tournaments");
                 });
@@ -4384,15 +4379,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.Tournament", "ParentTournament")
-                        .WithMany()
-                        .HasForeignKey("ParentTournamentId");
-
                     b.Navigation("Facility");
 
                     b.Navigation("Organizer");
-
-                    b.Navigation("ParentTournament");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentInvitation", b =>
