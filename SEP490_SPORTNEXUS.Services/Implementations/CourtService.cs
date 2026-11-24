@@ -262,7 +262,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static string? ValidatePrice(decimal price)
         {
             if (price <= 0) return "Giá mặc định phải lớn hơn 0";
-            if (price > MaxPrice) return $"Giá mặc định không được vượt quá {MaxPrice:N0}đ";
+            if (price > MaxPrice) return $"Giá mặc định không được vượt quá {MaxPrice:N0} Điểm";
             return null;
         }
 

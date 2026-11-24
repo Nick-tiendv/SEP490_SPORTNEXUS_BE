@@ -42,7 +42,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             if (r == null || string.IsNullOrWhiteSpace(r.Name) || r.Name.Trim().Length > 100) return "Tên sản phẩm bắt buộc, tối đa 100 ký tự.";
             if (r.Description?.Length > 1000) return "Mô tả tối đa 1000 ký tự.";
-            if (r.Price <= 0 || r.Price > 100_000_000) return "Giá phải lớn hơn 0 và không quá 100.000.000đ.";
+            if (r.Price <= 0 || r.Price > 100_000_000) return "Giá phải lớn hơn 0 và không quá 100.000.000 Điểm.";
             if (r.Stock < 0 || r.Stock > 100_000) return "Tồn kho phải từ 0 đến 100.000.";
             return null;
         }
@@ -120,8 +120,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
             var customer = await _context.Accounts.AsNoTracking().Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
             await NotifyAsync(p.OwnerId, "Có đơn mua tại sân mới",
-                $"{customer ?? "Khách"} vừa đặt {qty} x {p.Name} ({order.TotalAmount:N0}đ). Vào Shop tại sân > Đơn của khách để chuẩn bị.", p.FacilityId);
-            return Res(201, $"Đã đặt {qty} x {p.Name}, tổng {order.TotalAmount:N0}đ. Nhận hàng và thanh toán tại quầy.", new { order.Id, order.Status, order.TotalAmount });
+                $"{customer ?? "Khách"} vừa đặt {qty} x {p.Name} ({order.TotalAmount:N0} Điểm). Vào Shop tại sân > Đơn của khách để chuẩn bị.", p.FacilityId);
+            return Res(201, $"Đã đặt {qty} x {p.Name}, tổng {order.TotalAmount:N0} Điểm. Nhận hàng và thanh toán tại quầy.", new { order.Id, order.Status, order.TotalAmount });
         }
 
         public async Task<ApiResponse<object?>> GetMyOrdersAsync(Guid userId)

@@ -247,7 +247,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Đã hủy kèo, hoàn {result.TotalRefunded:N0}đ cho {result.RefundedCount} người tham gia. Đơn đặt sân của chủ kèo được giữ nguyên.",
+                    Message = $"Đã hủy kèo, hoàn {result.TotalRefunded:N0} Điểm cho {result.RefundedCount} người tham gia. Đơn đặt sân của chủ kèo được giữ nguyên.",
                     Data = new { lfgCardId = cardId, refundedParticipants = result.RefundedCount, totalRefunded = result.TotalRefunded, bookingCancelled = false }
                 };
             }

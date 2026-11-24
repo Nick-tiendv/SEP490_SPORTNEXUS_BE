@@ -130,6 +130,28 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
         Assert.False(await db2.NotificationLogs.AnyAsync(n => n.UserId == admin.Id && n.ReferenceId == parent && n.Title.StartsWith("[Khẩn]")));
     }
 
+    [Fact, UT("CreateTournamentAsync", 'N', "Chủ sân tạo giải", "rulesFileUrl = link file điều lệ (PDF)", "201; link lưu ở giải mẹ và mọi bảng con; GET chi tiết trả về rulesFileUrl")]
+    public async Task Create_rulesFileUrl_persisted()
+    {
+        var o = await Owner(); var f = await Facility(o); var name = Uniq("Giải ");
+        const string url = "https://res.cloudinary.com/demo/raw/upload/sportnexus/tournament-docs/dieu-le.pdf";
+        Is(await S.CreateTournamentAsync(o.Id, new()
+        {
+            FacilityId = f.Id, CategoryId = (await TeamSport()).Id, Name = name, StartDate = Now.AddDays(14), RulesFileUrl = url,
+            Children = { new() { Name = "Bảng A", CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 } }
+        }), 201);
+        Guid parent;
+        await using (var db = Db())
+        {
+            var all = await db.Tournaments.Where(t => t.Name == name || t.ParentTournament!.Name == name).ToListAsync();
+            Assert.Equal(2, all.Count);
+            Assert.All(all, t => Assert.Equal(url, t.RulesFileUrl));
+            parent = all.Single(t => t.ParentTournamentId == null).Id;
+        }
+        var detail = (SEP490_SPORTNEXUS_BE.Services.ResponseModel.TournamentDetailResponse)(await S.GetTournamentDetailAsync(parent)).Data!;
+        Assert.Equal(url, detail.RulesFileUrl);
+    }
+
     [Fact, UT("DecideRegistrationAsync", 'B', "Bảng hết hạn đăng ký mà thiếu người, 1 người đã đăng ký", "Ban tổ chức chọn CANCEL", "200; hủy do thiếu người nên không bị trừ điểm")]
     public async Task ShortfallCancel_notPenalized()
     {

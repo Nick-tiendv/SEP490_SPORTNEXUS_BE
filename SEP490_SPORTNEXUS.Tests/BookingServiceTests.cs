@@ -34,7 +34,7 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
     }
 
     // ---------------- CreateBookingAsync
-    [Fact, UT("CreateBookingAsync", 'N', "Ca trống tương lai giá 100.000đ, ví 500.000đ", "courtSlotId", "201; đơn PAID; ví: 400.000 khả dụng + 100.000 giữ (escrow); ca Booked", "Đặt sân thành công! Đã thanh toán 100,000đ.")]
+    [Fact, UT("CreateBookingAsync", 'N', "Ca trống tương lai giá 100.000đ, ví 500.000đ", "courtSlotId", "201; đơn PAID; ví: 400.000 khả dụng + 100.000 giữ (escrow); ca Booked", "Đặt sân thành công! Đã thanh toán 100,000 Điểm.")]
     public async Task CreateBookingAsync_01()
     {
         var (_, p, sl, b) = await Paid();
@@ -79,10 +79,10 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
         Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(h.Id));
     }
 
-    [Fact, UT("CreateBookingAsync", 'B', "Ca 100.000đ, ví chỉ có 99.999đ", "courtSlotId", "400", "Số dư không đủ để thanh toán 1 ca sân (Cần 100,000đ, số dư hiện tại 99,999đ)")]
+    [Fact, UT("CreateBookingAsync", 'B', "Ca 100.000đ, ví chỉ có 99.999đ", "courtSlotId", "400", "Số dư không đủ để thanh toán 1 ca sân (Cần 100,000 Điểm, số dư hiện tại 99,999 Điểm)")]
     public async Task CreateBookingAsync_04() { var (_, _, c, _) = await Venue(); var p = await User(balance: 99_999); var sl = await Slot(c, Hour(30)); Is(await S.CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id }), 400, "Số dư không đủ"); }
 
-    [Fact, UT("CreateBookingAsync", 'B', "Ca 100.000đ, ví đúng 100.000đ", "courtSlotId", "201; ví khả dụng còn 0", "Đặt sân thành công! Đã thanh toán 100,000đ.")]
+    [Fact, UT("CreateBookingAsync", 'B', "Ca 100.000đ, ví đúng 100.000đ", "courtSlotId", "201; ví khả dụng còn 0", "Đặt sân thành công! Đã thanh toán 100,000 Điểm.")]
     public async Task CreateBookingAsync_05() { var (_, _, c, _) = await Venue(); var p = await User(balance: 100_000); var sl = await Slot(c, Hour(30)); Is(await S.CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id }), 201); Assert.Equal(0m, (await WalletOf(p.Id))[0]); }
 
     [Fact, UT("CreateBookingAsync", 'A', "Ca đã có người đặt", "courtSlotId", "400", "Ca sân (...) đã có người đặt hoặc đang bảo trì")]
@@ -156,7 +156,7 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
     }
 
     // ---------------- PayRemainingAsync
-    [Fact, UT("PayRemainingAsync", 'N', "Đơn chia tiền, bạn chưa góp", "Host trả nốt phần còn lại", "200; đơn PAID", "Đã trả thêm 50,000đ, đơn đặt sân đã được xác nhận")]
+    [Fact, UT("PayRemainingAsync", 'N', "Đơn chia tiền, bạn chưa góp", "Host trả nốt phần còn lại", "200; đơn PAID", "Đã trả thêm 50,000 Điểm, đơn đặt sân đã được xác nhận")]
     public async Task PayRemainingAsync_01() { var (h, _, _, b) = await Split(); Is(await S.PayRemainingAsync(h.Id, b), 200, "đã được xác nhận"); Assert.Equal(BookingStatus.PAID, await StatusOf(b)); }
 
     [Fact, UT("PayRemainingAsync", 'A', "Đơn chia tiền", "Người gọi không phải host", "403", "Chỉ người tạo đơn mới được trả thay")]
@@ -218,7 +218,7 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
     public async Task GetDynamicQrTicketAsync_05() { var x = await User(); Is(await S.GetDynamicQrTicketAsync(x.Id, Guid.NewGuid()), 404); }
 
     // ---------------- CancelBookingAsync
-    [Fact, UT("CancelBookingAsync", 'N', "Đơn PAID, còn 8 ngày tới giờ chơi", "Host hủy", "200; hoàn 100% về ví; ca về Available", "Hủy đơn thành công. Hoàn tiền 100%: 100,000đ.")]
+    [Fact, UT("CancelBookingAsync", 'N', "Đơn PAID, còn 8 ngày tới giờ chơi", "Host hủy", "200; hoàn 100% về ví; ca về Available", "Hủy đơn thành công. Hoàn tiền 100%: 100,000 Điểm.")]
     public async Task CancelBookingAsync_01()
     {
         var (_, p, sl, b) = await Paid(24 * 8);
@@ -264,7 +264,7 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
         return (o, p, c, ids);
     }
 
-    [Fact, UT("CancelBookingAsync", 'N', "Đơn PAID 100.000đ, còn 5 ngày tới giờ chơi", "Host hủy", "200; hoàn 80% (80.000đ); chủ sân nhận 20.000đ trừ phí 5% (19.000đ)", "Hủy đơn thành công. Hoàn tiền 80%: 80,000đ. Phí hủy: 20,000đ.")]
+    [Fact, UT("CancelBookingAsync", 'N', "Đơn PAID 100.000đ, còn 5 ngày tới giờ chơi", "Host hủy", "200; hoàn 80% (80.000đ); chủ sân nhận 20.000đ trừ phí 5% (19.000đ)", "Hủy đơn thành công. Hoàn tiền 80%: 80,000 Điểm. Phí hủy: 20,000 Điểm.")]
     public async Task CancelBookingAsync_tier80_splitRetained()
     {
         var (o, p, _, b) = await Paid(24 * 5);
@@ -277,7 +277,7 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
         Assert.Equal(BookingCancelPolicy.TierRefund80, (await db.BookingCancellations.FirstAsync(c => c.BookingId == b)).PolicyTier);
     }
 
-    [Fact, UT("CancelBookingAsync", 'N', "Đơn PAID 100.000đ, còn 60 giờ tới giờ chơi", "Host hủy", "200; hoàn 50% (50.000đ)", "Hủy đơn thành công. Hoàn tiền 50%: 50,000đ.")]
+    [Fact, UT("CancelBookingAsync", 'N', "Đơn PAID 100.000đ, còn 60 giờ tới giờ chơi", "Host hủy", "200; hoàn 50% (50.000đ)", "Hủy đơn thành công. Hoàn tiền 50%: 50,000 Điểm.")]
     public async Task CancelBookingAsync_tier50()
     {
         var (_, p, _, b) = await Paid(60);
@@ -417,7 +417,7 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
         await using var db = Db();
         var n = await db.NotificationLogs.SingleAsync(x => x.UserId == h.Id && x.ReferenceId == b && x.Title == "Đơn chia tiền sắp bị hủy");
         Assert.StartsWith("Còn 1 người chưa góp tiền. Bạn hãy bấm vào đây để trả bù khoản thiếu (50", n.Body);
-        Assert.EndsWith("đ), nếu không sân sẽ bị hủy sau 10p.", n.Body);
+        Assert.EndsWith(" Điểm), nếu không sân sẽ bị hủy sau 10p.", n.Body);
         Assert.NotNull((await db.Bookings.FindAsync(b))!.SplitReminderSentAt);
     }
 

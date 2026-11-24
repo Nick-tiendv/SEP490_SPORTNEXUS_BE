@@ -47,7 +47,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var wallet = await walletRepo.GetOrCreateWalletForUpdateAsync(userId);
                 if (wallet.Balance < price)
-                    return $"Số dư ví không đủ (cần {price:N0}đ, hiện có {wallet.Balance:N0}đ).";
+                    return $"Số dư ví không đủ (cần {price:N0} Điểm, hiện có {wallet.Balance:N0} Điểm).";
 
                 wallet.Balance -= price;
                 wallet.FrozenBalance += price;

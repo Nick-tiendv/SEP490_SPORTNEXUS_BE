@@ -427,7 +427,7 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
     [Fact, UT("RespondToReportAsync", 'A', "", "reportId không tồn tại", "404", "Không tìm thấy đơn báo cáo/khiếu nại.")]
     public async Task RespondToReportAsync_05() => Is(await S.RespondToReportAsync((await Owner()).Id, Guid.NewGuid(), new() { OwnerResponse = "x" }), 404);
 
-    [Fact, UT("OwnerAcceptRefundAsync", 'N', "Khiếu nại đơn đặt sân 100.000đ", "RefundPercentage = 50", "200; hoàn 50.000đ về ví khách, đơn RESOLVED_REFUNDED", "Đã chấp thuận khiếu nại và hoàn 50% (50,000đ) về ví khách hàng thành công.")]
+    [Fact, UT("OwnerAcceptRefundAsync", 'N', "Khiếu nại đơn đặt sân 100.000đ", "RefundPercentage = 50", "200; hoàn 50.000đ về ví khách, đơn RESOLVED_REFUNDED", "Đã chấp thuận khiếu nại và hoàn 50% (50,000 Điểm) về ví khách hàng thành công.")]
     public async Task OwnerAcceptRefundAsync_01() { var (o, _, _, _, r) = await BookingReport(); Is(await S.OwnerAcceptRefundAsync(o.Id, r, new() { RefundPercentage = 50 }), 200, "50%"); }
 
     [Fact, UT("OwnerAcceptRefundAsync", 'B', "Khiếu nại đơn đặt sân", "RefundPercentage = 0", "400", "Mức phần trăm hoàn tiền (RefundPercentage) phải nằm trong khoảng từ 1 đến 100.")]
@@ -532,10 +532,10 @@ public class PromotionServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("CreatePackageAsync", 'B', "", "DurationDays = 366", "400", "Thời hạn gói phải từ 1 đến 365 ngày")]
     public async Task CreatePackageAsync_05() => Is(await S.CreatePackageAsync(new() { Name = "G", TargetType = "FACILITY", DurationDays = 366, Price = 1 }), 400, "365");
 
-    [Fact, UT("CreatePackageAsync", 'B', "", "Price = 0", "400", "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000đ")]
+    [Fact, UT("CreatePackageAsync", 'B', "", "Price = 0", "400", "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000 Điểm")]
     public async Task CreatePackageAsync_06() => Is(await S.CreatePackageAsync(new() { Name = "G", TargetType = "FACILITY", DurationDays = 7, Price = 0 }), 400, "Giá gói");
 
-    [Fact, UT("CreatePackageAsync", 'B', "", "Price = 100.000.001", "400", "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000đ")]
+    [Fact, UT("CreatePackageAsync", 'B', "", "Price = 100.000.001", "400", "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000 Điểm")]
     public async Task CreatePackageAsync_07() => Is(await S.CreatePackageAsync(new() { Name = "G", TargetType = "FACILITY", DurationDays = 7, Price = 100_000_001 }), 400, "Giá gói");
 
     [Fact, UT("CreatePackageAsync", 'B', "", "Description 501 ký tự", "400", "Mô tả tối đa 500 ký tự")]
@@ -553,7 +553,7 @@ public class PromotionServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("UpdatePackageAsync", 'A', "", "id không tồn tại", "404", "Không tìm thấy gói đẩy tin")]
     public async Task UpdatePackageAsync_02() => Is(await S.UpdatePackageAsync(Guid.NewGuid(), new() { Name = "G", TargetType = "FACILITY", DurationDays = 7, Price = 1 }), 404);
 
-    [Fact, UT("UpdatePackageAsync", 'B', "Gói tồn tại", "Price = -1", "400", "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000đ")]
+    [Fact, UT("UpdatePackageAsync", 'B', "Gói tồn tại", "Price = -1", "400", "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000 Điểm")]
     public async Task UpdatePackageAsync_03() { var id = await Package(); Is(await S.UpdatePackageAsync(id, new() { Name = "G", TargetType = "FACILITY", DurationDays = 7, Price = -1 }), 400); }
 
     [Fact, UT("DeletePackageAsync", 'N', "Gói tồn tại", "id", "200", "Đã xóa gói đẩy tin (lượt đang chạy vẫn hiệu lực tới khi hết hạn)")]
@@ -573,7 +573,7 @@ public class PromotionServiceTests(DbFixture fx) : TestBase(fx)
         Is(r, 201); Assert.True(r.Data!.EndAt > Now.AddDays(13));
     }
 
-    [Fact, UT("PurchaseAsync", 'B', "Chủ sân ví 199.999đ", "Gói 200.000đ", "400", "Số dư ví không đủ (cần 200,000đ, hiện có 199,999đ)")]
+    [Fact, UT("PurchaseAsync", 'B', "Chủ sân ví 199.999đ", "Gói 200.000đ", "400", "Số dư ví không đủ (cần 200,000 Điểm, hiện có 199,999 Điểm)")]
     public async Task PurchaseAsync_03() { var o = await Owner(balance: 199_999); var f = await Facility(o); Is(await S.PurchaseAsync(o.Id, new() { PackageId = await Package(), TargetId = f.Id }), 400, "Số dư"); }
 
     [Fact, UT("PurchaseAsync", 'A', "", "PackageId = Guid.Empty", "400", "Vui lòng chọn gói và cơ sở / giải đấu cần đẩy tin")]

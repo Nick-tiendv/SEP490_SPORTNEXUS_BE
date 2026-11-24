@@ -85,7 +85,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var amount = request?.Amount ?? 0;
             if (amount < MinWithdrawal || amount != Math.Floor(amount))
-                return Fail<WithdrawalResponse?>(400, $"Số tiền rút phải là số nguyên, tối thiểu {MinWithdrawal:N0}đ");
+                return Fail<WithdrawalResponse?>(400, $"Số tiền rút phải là số nguyên, tối thiểu {MinWithdrawal:N0} Điểm");
 
             var account = await _context.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == userId);
             if (account == null) return Fail<WithdrawalResponse?>(404, "Không tìm thấy tài khoản");
@@ -107,7 +107,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (wallet.Balance < amount)
             {
                 await tx.RollbackAsync();
-                return Fail<WithdrawalResponse?>(400, $"Số dư không đủ (hiện có {wallet.Balance:N0}đ)");
+                return Fail<WithdrawalResponse?>(400, $"Số dư không đủ (hiện có {wallet.Balance:N0} Điểm)");
             }
 
             var withdrawal = new WithdrawalRequest
@@ -183,7 +183,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await tx.CommitAsync();
 
             await NotifyAsync(w.UserId, "Rút tiền thành công",
-                $"Đã chuyển {w.Amount:N0}đ về tài khoản {w.BankName} - {w.BankAccountNumber}. Mã giao dịch: {reference}.", w.Id);
+                $"Đã chuyển {w.Amount:N0} Điểm về tài khoản {w.BankName} - {w.BankAccountNumber}. Mã giao dịch: {reference}.", w.Id);
             return new ApiResponse<WithdrawalResponse?> { StatusCode = 200, Message = "Đã xác nhận chuyển tiền", Data = Map(w, null) };
         }
 
@@ -205,7 +205,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
             await tx.CommitAsync();
 
-            await NotifyAsync(w.UserId, "Yêu cầu rút tiền bị từ chối", $"Yêu cầu rút {w.Amount:N0}đ bị từ chối. Lý do: {reason}. Tiền đã được trả lại ví.", w.Id);
+            await NotifyAsync(w.UserId, "Yêu cầu rút tiền bị từ chối", $"Yêu cầu rút {w.Amount:N0} Điểm bị từ chối. Lý do: {reason}. Tiền đã được trả lại ví.", w.Id);
             return new ApiResponse<WithdrawalResponse?> { StatusCode = 200, Message = "Đã từ chối yêu cầu, tiền đã trả lại ví", Data = Map(w, null) };
         }
 

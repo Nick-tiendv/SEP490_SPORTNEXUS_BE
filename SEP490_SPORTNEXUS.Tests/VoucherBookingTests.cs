@@ -75,7 +75,7 @@ public class VoucherBookingTests(DbFixture fx) : TestBase(fx)
     }
 
     // ---------------- CreateBookingAsync + voucher
-    [Fact, UT("CreateBookingAsync", 'N', "Ca 100.000đ, ví 500.000đ, voucher 20% ACTIVE còn hạn của chính user", "courtSlotId + voucherId", "201; chỉ giữ 80.000đ; đơn TotalAmount 80.000, DiscountAmount 20.000, VoucherId; voucher USED", "Đã áp dụng voucher, tiết kiệm 20,000đ.")]
+    [Fact, UT("CreateBookingAsync", 'N', "Ca 100.000đ, ví 500.000đ, voucher 20% ACTIVE còn hạn của chính user", "courtSlotId + voucherId", "201; chỉ giữ 80.000đ; đơn TotalAmount 80.000, DiscountAmount 20.000, VoucherId; voucher USED", "Đã áp dụng voucher, tiết kiệm 20,000 Điểm.")]
     public async Task CreateBookingAsync_voucher_01()
     {
         var (_, p, _, b, v) = await PaidWithVoucher();

@@ -931,7 +931,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = $"Đã xóa '{displayName}' khỏi danh sách bảng đấu thành công." + (refunded > 0 ? $" Đã hoàn {refunded:N0}đ lệ phí." : ""),
+                Message = $"Đã xóa '{displayName}' khỏi danh sách bảng đấu thành công." + (refunded > 0 ? $" Đã hoàn {refunded:N0} Điểm lệ phí." : ""),
                 Data = new { refundedAmount = refunded }
             };
         }
@@ -1519,7 +1519,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 400,
-                    Message = $"Số dư ví không đủ. Cần {tour.EntryFee:N0} VNĐ nhưng số dư hiện tại là {wallet.Balance:N0} VNĐ."
+                    Message = $"Số dư ví không đủ. Cần {tour.EntryFee:N0} Điểm nhưng số dư hiện tại là {wallet.Balance:N0} Điểm."
                 };
             }
 
@@ -1553,7 +1553,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (tour.EntryFee > 0 && wallet.Balance < tour.EntryFee)
                 {
                     await tx.RollbackAsync();
-                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Số dư ví không đủ. Cần {tour.EntryFee:N0} VNĐ nhưng số dư hiện tại là {wallet.Balance:N0} VNĐ." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"Số dư ví không đủ. Cần {tour.EntryFee:N0} Điểm nhưng số dư hiện tại là {wallet.Balance:N0} Điểm." };
                 }
 
                 // Trừ Balance và đóng băng vào FrozenBalance
@@ -1639,7 +1639,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .FirstOrDefaultAsync();
                 var tourDisplayName = registerInfo?.ParentName != null ? $"{registerInfo.ParentName} - {tour.Name}" : tour.Name;
                 await NotifyTournamentAsync(new[] { userId }, "Đăng ký giải đấu thành công",
-                    $"Bạn đã đăng ký {tourDisplayName}." + (tour.EntryFee > 0 ? $" Lệ phí {tour.EntryFee:N0}đ đang được tạm giữ trong ví." : ""), tour.Id);
+                    $"Bạn đã đăng ký {tourDisplayName}." + (tour.EntryFee > 0 ? $" Lệ phí {tour.EntryFee:N0} Điểm đang được tạm giữ trong ví." : ""), tour.Id);
                 if (registerInfo != null && registerInfo.OwnerId != userId)
                 {
                     var registrantName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
@@ -2535,7 +2535,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     $"{by} đã hủy giải \"{tour.Name}\". Lệ phí đã được hoàn về ví của bạn. Lý do: {reason}", tour.Id);
                 if (isAdmin && tour.OrganizerId != actorId)
                     await NotifyTournamentAsync(new[] { tour.OrganizerId }, "Giải đấu của bạn đã bị hủy",
-                        $"Quản trị viên đã hủy giải \"{tour.Name}\". Phần quỹ thưởng chưa dùng ({prizeReturned:N0}đ) đã được trả về ví. Lý do: {reason}", tour.Id);
+                        $"Quản trị viên đã hủy giải \"{tour.Name}\". Phần quỹ thưởng chưa dùng ({prizeReturned:N0} Điểm) đã được trả về ví. Lý do: {reason}", tour.Id);
                 if (penalize)
                     await NotifyTournamentAsync(new[] { tour.OrganizerId }, bannedUntil.HasValue ? "Bị cấm tạo giải đấu" : "Bị trừ điểm Fair Play do hủy giải",
                         $"Bạn đã hủy giải \"{tour.Name}\" khi đã có người đăng ký" + (fairPlayPenalty != 0 ? $" nên bị trừ {Math.Abs(fairPlayPenalty):0.##} điểm Fair Play." : ".")
@@ -2608,7 +2608,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = prizeReturned > 0 ? $"Đã xóa giải đấu và trả {prizeReturned:N0}đ quỹ thưởng về ví." : "Đã xóa giải đấu.",
+                    Message = prizeReturned > 0 ? $"Đã xóa giải đấu và trả {prizeReturned:N0} Điểm quỹ thưởng về ví." : "Đã xóa giải đấu.",
                     Data = new { deletedTournaments = ids, prizeFundReturned = prizeReturned }
                 };
             }

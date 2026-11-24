@@ -64,7 +64,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.DurationMinutes.HasValue && (request.DurationMinutes < MinDurationMinutes || request.DurationMinutes > MaxDurationMinutes))
                 return Bad($"Thời lượng mỗi ca phải từ {MinDurationMinutes} đến {MaxDurationMinutes} phút");
             if (request.Price.HasValue && (request.Price <= 0 || request.Price > MaxPrice))
-                return Bad($"Giá ca phải lớn hơn 0 và không vượt quá {MaxPrice:N0}đ");
+                return Bad($"Giá ca phải lớn hơn 0 và không vượt quá {MaxPrice:N0} Điểm");
 
             var court = await _context.Courts.AsNoTracking().Include(c => c.Facility).Include(c => c.Category)
                 .FirstOrDefaultAsync(c => c.Id == courtId && !c.IsDeleted && !c.Facility.IsDeleted);
@@ -344,7 +344,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (slot.EndTime <= DateTimeOffset.UtcNow)
                 return SlotBad("Ca sân đã qua, không thể chỉnh sửa");
             if (request.Price.HasValue && (request.Price.Value <= 0 || request.Price.Value > MaxPrice))
-                return SlotBad($"Giá ca sân phải lớn hơn 0 và không vượt quá {MaxPrice:N0}đ");
+                return SlotBad($"Giá ca sân phải lớn hơn 0 và không vượt quá {MaxPrice:N0} Điểm");
 
             // Ca Reserved mà không còn trận nào đang dùng (giữ "mồ côi") thì chủ sân được mở / khóa lại
             if (slot.Status == CourtSlotStatus.Reserved && await IsHeldByActiveMatchAsync(slotId))
@@ -386,7 +386,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (action is not ("LOCK" or "UNLOCK" or "SET_PRICE"))
                 return Fail<BulkSlotResultResponse?>(400, "action chỉ nhận: LOCK, UNLOCK, SET_PRICE");
             if (action == "SET_PRICE" && (!request.Price.HasValue || request.Price <= 0 || request.Price > MaxPrice))
-                return Fail<BulkSlotResultResponse?>(400, $"Vui lòng nhập giá mới lớn hơn 0 và không vượt quá {MaxPrice:N0}đ");
+                return Fail<BulkSlotResultResponse?>(400, $"Vui lòng nhập giá mới lớn hơn 0 và không vượt quá {MaxPrice:N0} Điểm");
 
             var (slots, error) = await FindSlotsAsync(facilityId, ownerId, request, isAdmin);
             if (error != null) return error;

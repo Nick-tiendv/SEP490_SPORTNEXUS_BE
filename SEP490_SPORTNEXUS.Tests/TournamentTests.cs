@@ -736,7 +736,7 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("RegisterTournamentAsync", 'B', "Bảng tối đa 2 người, đã đủ 2", "Người thứ 3 đăng ký", "400", "Bảng đấu đã đủ số lượng người đăng ký tối đa!")]
     public async Task RegisterTournamentAsync_05() { var (_, _, _, _, c) = await Tour(max: 2); await S.RegisterTournamentAsync((await User()).Id, c, null); await S.RegisterTournamentAsync((await User()).Id, c, null); Is(await S.RegisterTournamentAsync((await User()).Id, c, null), 400, "đã đủ"); }
 
-    [Fact, UT("RegisterTournamentAsync", 'B', "Phí 50.000đ, ví 49.999đ", "Đăng ký", "400", "Số dư ví không đủ. Cần 50,000 VNĐ nhưng số dư hiện tại là 49,999 VNĐ.")]
+    [Fact, UT("RegisterTournamentAsync", 'B', "Phí 50.000đ, ví 49.999đ", "Đăng ký", "400", "Số dư ví không đủ. Cần 50,000 Điểm nhưng số dư hiện tại là 49,999 Điểm.")]
     public async Task RegisterTournamentAsync_06() { var (_, _, _, _, c) = await Tour(fee: 50_000); var u = await User(balance: 49_999); Is(await S.RegisterTournamentAsync(u.Id, c, null), 400, "Số dư"); }
 
     [Fact, UT("RegisterTournamentAsync", 'A', "Bảng đơn", "Truyền teamId", "400", "Bảng đấu đơn (SINGLES) chỉ dành cho cá nhân đăng ký tham gia. Vui lòng không chọn Đội!")]

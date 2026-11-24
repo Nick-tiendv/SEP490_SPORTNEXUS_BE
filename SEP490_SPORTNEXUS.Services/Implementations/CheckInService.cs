@@ -132,7 +132,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     {
                         StatusCode = 200,
                         Message = (released && lp.AmountPaid > 0
-                            ? $"Check-in LFG thành công! {lp.AmountPaid:N0}đ tạm giữ đã được tính vào tiền sân."
+                            ? $"Check-in LFG thành công! {lp.AmountPaid:N0} Điểm tạm giữ đã được tính vào tiền sân."
                             : "Check-in LFG thành công!") + lateNote,
                         Data = await TicketHolderAsync(lp.UserId, "LFG")
                     };

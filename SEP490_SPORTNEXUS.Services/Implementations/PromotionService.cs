@@ -61,7 +61,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.SaveChangesAsync();
 
             var body = (message ?? $"Cơ sở \"{facility.Name}\" đang có ít lượt đặt sân. Thử gói đẩy tin để được hiển thị nổi bật và thu hút thêm khách.")
-                + $" Gợi ý: gói \"{package.Name}\" ({package.DurationDays} ngày, {package.Price:N0}đ) cho cơ sở \"{facility.Name}\". Bấm để mua gói.";
+                + $" Gợi ý: gói \"{package.Name}\" ({package.DurationDays} ngày, {package.Price:N0} Điểm) cho cơ sở \"{facility.Name}\". Bấm để mua gói.";
             await _notificationService.SendAndLogNotificationAsync(facility.OwnerId, "Gợi ý tăng lượt đặt sân", body,
                 NotificationTypes.System, NotificationReferenceTypes.PromotionRecommendation, rec.Id);
 
@@ -195,7 +195,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (wallet.Balance < package.Price)
             {
                 await tx.RollbackAsync();
-                return Fail<PromotionResponse?>(400, $"Số dư ví không đủ (cần {package.Price:N0}đ, hiện có {wallet.Balance:N0}đ)");
+                return Fail<PromotionResponse?>(400, $"Số dư ví không đủ (cần {package.Price:N0} Điểm, hiện có {wallet.Balance:N0} Điểm)");
             }
 
             // Mua tiếp khi đang chạy: nối thời hạn sau lượt hiện tại
@@ -281,7 +281,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var type = r.TargetType?.Trim().ToUpperInvariant();
             if (type is not (Facility or Tournament)) return "targetType chỉ nhận: FACILITY, TOURNAMENT";
             if (r.DurationDays < 1 || r.DurationDays > 365) return "Thời hạn gói phải từ 1 đến 365 ngày";
-            if (r.Price <= 0 || r.Price > 100_000_000m) return "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000đ";
+            if (r.Price <= 0 || r.Price > 100_000_000m) return "Giá gói phải lớn hơn 0 và không vượt quá 100.000.000 Điểm";
             if (r.Description != null && r.Description.Length > 500) return "Mô tả tối đa 500 ký tự";
             return null;
         }

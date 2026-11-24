@@ -997,7 +997,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 report.AppliedRefundPercentage = refundPct;
                 report.RefundedAmount = refundedAmount;
                 report.ResolvedAt = DateTimeOffset.UtcNow;
-                report.AdminNote = $"[Tự động đóng đơn] Chủ sân đã chủ động đồng ý hoàn {refundPct}% ({refundedAmount:N0}đ) cho người chơi.";
+                report.AdminNote = $"[Tự động đóng đơn] Chủ sân đã chủ động đồng ý hoàn {refundPct}% ({refundedAmount:N0} Điểm) cho người chơi.";
                 report.UpdatedAt = DateTimeOffset.UtcNow;
 
                 var facilityName = report.Facility?.Name ?? report.Booking?.CourtSlot?.Court?.Facility?.Name ?? "Cụm sân";
@@ -1006,7 +1006,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Id = Guid.NewGuid(),
                     UserId = report.ReporterId,
                     Title = "Khiếu nại của bạn đã được chủ sân chấp thuận hoàn tiền",
-                    Body = $"Chủ sân '{facilityName}' đã đồng ý giải quyết khiếu nại và hoàn lại {refundPct}% ({refundedAmount:N0}đ) vào ví của bạn.",
+                    Body = $"Chủ sân '{facilityName}' đã đồng ý giải quyết khiếu nại và hoàn lại {refundPct}% ({refundedAmount:N0} Điểm) vào ví của bạn.",
                     Type = "REPORT",
                     ReferenceType = "REPORT",
                     ReferenceId = report.Id,
@@ -1020,7 +1020,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Đã chấp thuận khiếu nại và hoàn {refundPct}% ({refundedAmount:N0}đ) về ví khách hàng thành công.",
+                    Message = $"Đã chấp thuận khiếu nại và hoàn {refundPct}% ({refundedAmount:N0} Điểm) về ví khách hàng thành công.",
                     Data = new
                     {
                         ReportId = report.Id,
@@ -1498,7 +1498,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         : $"Admin xác nhận các đánh giá trong trận là hợp lệ, bạn bị trừ {Math.Abs(appliedHeldFairPlay):0.##} điểm Fair Play. Kết luận: {report.AdminNote}")
                     : decision switch
                 {
-                    "REFUND" => $"Admin đã ra phán quyết hoàn {appliedRefundPct}% ({refundedAmount:N0}đ) vào ví của bạn cho đơn khiếu nại #{report.Id}. Kết luận: {report.AdminNote}",
+                    "REFUND" => $"Admin đã ra phán quyết hoàn {appliedRefundPct}% ({refundedAmount:N0} Điểm) vào ví của bạn cho đơn khiếu nại #{report.Id}. Kết luận: {report.AdminNote}",
                     "RESOLVE_NO_REFUND" => $"Admin đã xác nhận và xử lý vi phạm cho báo cáo #{report.Id}. Kết luận: {report.AdminNote}",
                     _ => $"Sau khi đối chiếu bằng chứng, Admin đã bác bỏ đơn khiếu nại #{report.Id}. Lý do: {report.AdminNote}"
                 };
