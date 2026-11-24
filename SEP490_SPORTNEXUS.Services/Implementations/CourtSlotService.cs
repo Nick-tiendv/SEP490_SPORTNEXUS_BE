@@ -99,6 +99,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (rulesError != null) return Bad(rulesError);
 
             decimal basePrice = request.Price ?? court.DefaultPrice;
+            // Đợt giá đặc biệt (Lễ / Tết / Sale) ưu tiên hơn bảng giá
+            var periods = await PricePeriodRules.LoadAsync(_context, new[] { court.FacilityId }, request.DateFrom, request.DateTo);
 
             // Ngày và giờ chủ sân nhập là giờ Việt Nam; quy ra UTC để lưu
             var rangeStart = VietnamTime.StartOfDayUtc(request.DateFrom);
@@ -124,7 +126,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         continue;
                     }
 
-                    decimal price = SlotPriceRules.PriceFor(rules, currentDate.DayOfWeek, currentTime, basePrice);
+                    decimal price = PricePeriodRules.PriceFor(periods, courtId, currentDate, currentTime)
+                        ?? SlotPriceRules.PriceFor(rules, currentDate.DayOfWeek, currentTime, basePrice);
 
                     var overlapping = existingSlots.Where(s => s.StartTime < endTime && s.EndTime > startTime).ToList();
                     if (overlapping.Count == 0)
@@ -211,8 +214,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var courts = await _context.Courts.AsNoTracking().Where(FacilityRules.IsBookable)
                 .Where(c => c.Facility.AutoGenerateSlots)
                 .Where(c => courtId == null || c.Id == courtId)
-                .Select(c => new { c.Id, c.DefaultPrice, c.PriceRulesJson, c.Facility.OpenTime, c.Facility.CloseTime, c.SlotMinutes, SportMinutes = (int?)c.Category.DefaultSlotMinutes })
+                .Select(c => new { c.Id, c.FacilityId, c.DefaultPrice, c.PriceRulesJson, c.Facility.OpenTime, c.Facility.CloseTime, c.SlotMinutes, SportMinutes = (int?)c.Category.DefaultSlotMinutes })
                 .ToListAsync(ct);
+            // Đợt giá đặc biệt (Lễ / Tết / Sale) ưu tiên hơn bảng giá của sân con
+            var periods = await PricePeriodRules.LoadAsync(_context, courts.Select(c => c.FacilityId).Distinct().ToList(), today, today.AddDays(days - 1), ct);
 
             int total = 0;
             foreach (var court in courts)
@@ -238,7 +243,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     for (var t = court.OpenTime.Value; t.Add(TimeSpan.FromMinutes(duration)) <= court.CloseTime.Value; t = t.Add(TimeSpan.FromMinutes(duration)))
                     {
                         var start = VietnamTime.ToUtc(day, t);
-                        decimal price = SlotPriceRules.PriceFor(rules, day.DayOfWeek, t, court.DefaultPrice);
+                        decimal price = PricePeriodRules.PriceFor(periods.Where(p => p.FacilityId == court.FacilityId), court.Id, day, t)
+                            ?? SlotPriceRules.PriceFor(rules, day.DayOfWeek, t, court.DefaultPrice);
                         if (start <= now || price <= 0) continue;
                         created.Add(new CourtSlot { Id = Guid.NewGuid(), CourtId = court.Id, StartTime = start, EndTime = start.AddMinutes(duration), Price = price, Status = CourtSlotStatus.Available });
                     }

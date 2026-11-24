@@ -90,6 +90,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<Province> Provinces { get; set; }
         public DbSet<Ward> Wards { get; set; }
         public DbSet<Facility> Facilities { get; set; }
+        public DbSet<FacilityPricePeriod> FacilityPricePeriods { get; set; }
         public DbSet<FacilityImage> FacilityImages { get; set; }
         public DbSet<FacilityAmenity> FacilityAmenities { get; set; }
         public DbSet<FacilityReview> FacilityReviews { get; set; }
@@ -302,6 +303,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .WithMany()
                 .HasForeignKey(c => c.CourtId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<FacilityPricePeriod>()
+                .HasOne(p => p.Facility)
+                .WithMany()
+                .HasForeignKey(p => p.FacilityId)
+                .OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<FacilityPricePeriod>().HasIndex(p => new { p.FacilityId, p.FromDate });
 
             // Cơ sở / sân con / ca sân chỉ xóa mềm: không bao giờ để DB tự xóa dây chuyền xuống lịch sử đặt sân
             modelBuilder.Entity<Booking>().HasIndex(b => b.RecurringGroupId);

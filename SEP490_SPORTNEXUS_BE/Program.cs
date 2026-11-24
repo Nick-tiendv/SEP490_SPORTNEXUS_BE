@@ -167,6 +167,7 @@ builder.Services.AddScoped<IMasterDataService, MasterDataService>();
 builder.Services.AddScoped<IFacilityService, FacilityService>();
 builder.Services.AddScoped<ICourtService, CourtService>();
 builder.Services.AddScoped<ICourtSlotService, CourtSlotService>();
+builder.Services.AddScoped<IPricePeriodService, PricePeriodService>();
 builder.Services.AddScoped<IAdminFacilityService, AdminFacilityService>();
 builder.Services.AddScoped<IAdminMasterDataService, AdminMasterDataService>();
 builder.Services.AddScoped<IOwnerDashboardService, OwnerDashboardService>();
