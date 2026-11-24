@@ -64,6 +64,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal GrossRevenue { get; set; }
     }
 
+    /// <summary>
+    /// So sánh doanh thu nền tảng Quý này với Quý trước (GET /api/v1/admin/dashboard/quarter-comparison).
+    /// Quý này tính từ đầu quý tới hôm nay; Quý trước lấy cùng số ngày tính từ đầu quý (vd 01/10-24/11 so với 01/07-24/08)
+    /// </summary>
+    public class QuarterComparisonResponse
+    {
+        public QuarterRevenueItem CurrentQuarter { get; set; } = new();
+        public QuarterRevenueItem PreviousQuarter { get; set; } = new();
+        /// <summary>% tăng / giảm so với Quý trước; null khi Quý trước = 0 mà Quý này > 0</summary>
+        public double? GrowthPercent { get; set; }
+    }
+
+    public class QuarterRevenueItem
+    {
+        /// <summary>vd "2026-Q4"</summary>
+        public string Label { get; set; } = null!;
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        /// <summary>Doanh thu nền tảng (cùng định nghĩa TotalRevenue của revenue-stats)</summary>
+        public decimal Revenue { get; set; }
+        public int Bookings { get; set; }
+    }
+
     public class SeedRevenueHistoryResponse
     {
         public int FacilitiesSeeded { get; set; }
