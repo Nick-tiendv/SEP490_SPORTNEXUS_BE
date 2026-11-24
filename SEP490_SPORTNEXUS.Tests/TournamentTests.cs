@@ -1156,6 +1156,33 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
         Assert.False(await db.Transactions.AnyAsync(t => t.ReferenceId == c && t.Status.StartsWith("PRIZE_")));
     }
 
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'B', "Giải cũ giữ quỹ thưởng, giải nhất 100.000đ; đội vô địch 3 thành viên", "Nhập tỉ số chung kết",
+        "200; tiền thưởng chia xuống số nguyên 33.333 / 33.333 / 33.334, tổng đúng bằng 100.000")]
+    public async Task UpdateScoreAndAdvanceAsync_teamPrizeSplitSumsToFund()
+    {
+        var (o, _, _, _, c) = await Tour(TournamentCategoryType.PREMADE_TEAMS, prize: 100_000);
+        var (capA, teamA) = await Team(await User(), await User());
+        var (capB, teamB) = await Team(await User());
+        Is(await S.RegisterTournamentAsync(capA.Id, c, teamA), 200);
+        Is(await S.RegisterTournamentAsync(capB.Id, c, teamB), 200);
+        Is(await S.GenerateBracketAsync(c, o.Id), 200);
+        Guid matchId; bool aIsP1;
+        await using (var db = Db())
+        {
+            (await db.Tournaments.FindAsync(c))!.PrizeFundAmount = 100_000;   // giải tạo trước thay đổi: quỹ thưởng đang giữ trong ví chủ sân
+            var w = await db.Wallets.FirstAsync(x => x.UserId == o.Id); w.Balance -= 100_000; w.FrozenBalance += 100_000;
+            await db.SaveChangesAsync();
+            var m = await db.BracketMatches.Include(x => x.Participant1).FirstAsync(x => x.TournamentId == c);
+            matchId = m.Id; aIsP1 = m.Participant1!.TeamId == teamA;
+        }
+        Is(await S.UpdateScoreAndAdvanceAsync(o.Id, matchId, aIsP1 ? new() { ScoreP1 = 3, ScoreP2 = 1 } : new() { ScoreP1 = 1, ScoreP2 = 3 }), 200);
+
+        await using var db2 = Db();
+        var shares = await db2.Transactions.Where(t => t.ReferenceId == c && t.Type == TransactionType.PAYOUT && t.Status == "PRIZE_1ST")
+            .Select(t => t.Amount).OrderBy(a => a).ToListAsync();
+        Assert.Equal(new[] { 33_333m, 33_333m, 33_334m }, shares);
+    }
+
     [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Trận sẵn sàng", "Không nhập điểm", "400", "Vui lòng nhập điểm số các hiệp đấu (Sets hoặc ScoreP1, ScoreP2).")]
     public async Task UpdateScoreAndAdvanceAsync_02() { var (o, _, _, _, m, _, _) = await Bracket(); Is(await S.UpdateScoreAndAdvanceAsync(o.Id, m, new()), 400, "nhập điểm"); }
 

@@ -2907,13 +2907,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var members = await _context.TeamMembers
                     .Where(m => m.TeamId == participant.TeamId.Value && !m.IsDeleted)
+                    .OrderBy(m => m.JoinedAt).ThenBy(m => m.Id)
                     .ToListAsync();
 
                 if (members.Any())
                 {
-                    decimal share = Math.Round(totalPrizeAmount / members.Count, 2);
-                    foreach (var m in members)
+                    // Chia xuống số nguyên, phần dư dồn cho người cuối: tổng chia ra đúng bằng quỹ thưởng
+                    decimal baseShare = Math.Floor(totalPrizeAmount / members.Count);
+                    for (int i = 0; i < members.Count; i++)
                     {
+                        var m = members[i];
+                        decimal share = i == members.Count - 1 ? totalPrizeAmount - baseShare * (members.Count - 1) : baseShare;
                         var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(m.AccountId);
                         wallet.Balance += share;
                         _context.Wallets.Update(wallet);
