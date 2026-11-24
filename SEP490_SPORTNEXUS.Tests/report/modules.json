@@ -1535,6 +1535,10 @@
   "module": "Xác thực & Tài khoản",
   "desc": "Cập nhật môn thể thao yêu thích"
  },
+ "UserProfileService.UploadVerificationImagesAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Tải nhiều ảnh giấy tờ xác minh trong 1 lần"
+ },
  "UserProfileService.UploadVerificationImageAsync": {
   "module": "Xác thực & Tài khoản",
   "desc": "Tải ảnh giấy tờ xác minh"

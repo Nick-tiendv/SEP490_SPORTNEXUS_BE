@@ -90,6 +90,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 
     public class UploadImageResponse
     {
+        /// <summary>Link file đầu tiên (giữ cho FE upload 1 file)</summary>
         public string Url { get; set; } = null!;
+        /// <summary>Link tất cả file theo đúng thứ tự gửi lên (chỉ có ở API nhận nhiều file)</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public List<string>? Urls { get; set; }
     }
 }

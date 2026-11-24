@@ -178,6 +178,39 @@ public class UserProfileServiceTests(DbFixture fx) : TestBase(fx)
         finally { Fakes.Storage.Fail = false; }
     }
 
+    // ---------------- UploadVerificationImagesAsync
+    static UploadFileRequest Img(string name, long len = 2048, string type = "image/jpeg") => new(new MemoryStream(new byte[Math.Min(len, 2048)]), name, type, len);
+
+    [Fact, UT("UploadVerificationImagesAsync", 'N', "Người chơi", "3 ảnh JPEG (mặt trước, mặt sau, chân dung)", "201; urls đủ 3 link riêng tư theo thứ tự, url = link đầu", "Tải ảnh lên thành công")]
+    public async Task UploadVerificationImagesAsync_01()
+    {
+        var u = await User();
+        var r = await S.UploadVerificationImagesAsync(u.Id, new() { Img("front.jpg"), Img("back.jpg"), Img("selfie.jpg") });
+        Is(r, 201);
+        Assert.Equal(3, r.Data!.Urls!.Count);
+        Assert.All(r.Data.Urls, x => Assert.StartsWith("auth:", x));
+        Assert.Equal(r.Data.Urls[0], r.Data.Url);
+    }
+
+    [Fact, UT("UploadVerificationImagesAsync", 'B', "Người chơi", "5 ảnh", "400", "Mỗi lần tải tối đa 4 ảnh")]
+    public async Task UploadVerificationImagesAsync_02()
+    {
+        var u = await User();
+        Is(await S.UploadVerificationImagesAsync(u.Id, Enumerable.Range(1, 5).Select(i => Img($"{i}.jpg")).ToList()), 400, "tối đa 4");
+    }
+
+    [Fact, UT("UploadVerificationImagesAsync", 'A', "Người chơi", "2 ảnh, ảnh thứ 2 vượt 5MB", "400, không ảnh nào được tải lên", "Ảnh \"back.jpg\" không được vượt quá 5MB")]
+    public async Task UploadVerificationImagesAsync_03()
+    {
+        var u = await User();
+        Fakes.Storage.Fail = true; // nếu service lỡ tải ảnh đầu thì sẽ trả 500 thay vì 400
+        try { Is(await S.UploadVerificationImagesAsync(u.Id, new() { Img("front.jpg"), Img("back.jpg", 5 * 1024 * 1024 + 1) }), 400, "back.jpg"); }
+        finally { Fakes.Storage.Fail = false; }
+    }
+
+    [Fact, UT("UploadVerificationImagesAsync", 'B', "Người chơi", "Danh sách rỗng", "400", "Vui lòng chọn ảnh")]
+    public async Task UploadVerificationImagesAsync_04() { var u = await User(); Is(await S.UploadVerificationImagesAsync(u.Id, new()), 400, "chọn ảnh"); }
+
     // ---------------- SubmitVerificationAsync
     static SubmitOwnerVerificationRequest Kyc(string? id = null) => new()
     {

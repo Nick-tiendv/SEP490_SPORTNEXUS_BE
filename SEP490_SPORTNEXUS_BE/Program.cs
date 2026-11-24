@@ -172,6 +172,7 @@ builder.Services.AddScoped<IAdminFacilityService, AdminFacilityService>();
 builder.Services.AddScoped<IAdminMasterDataService, AdminMasterDataService>();
 builder.Services.AddScoped<IOwnerDashboardService, OwnerDashboardService>();
 builder.Services.AddScoped<IDemoRevenueSeedService, DemoRevenueSeedService>();
+builder.Services.AddScoped<IDemoDataSeedService, SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed.DemoDataSeedService>();
 builder.Services.AddScoped<IBookingRepository, BookingRepository>();
 builder.Services.AddScoped<IWalletRepository, WalletRepository>();
 builder.Services.AddScoped<IBookingService, BookingService>();

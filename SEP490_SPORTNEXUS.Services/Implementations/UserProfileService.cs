@@ -27,6 +27,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const string Rejected = "REJECTED";
         private const int MaxSports = 10;
         private const long MaxImageBytes = 5 * 1024 * 1024;
+        private const int MaxVerificationFiles = 4;
         private static readonly HashSet<string> AllowedImageTypes = new(StringComparer.OrdinalIgnoreCase) { "image/jpeg", "image/png", "image/webp" };
         private static readonly Regex IdNumberRegex = new(@"^[0-9]{12}$");
 
@@ -240,16 +241,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Select(v => v.Status)
                 .FirstOrDefaultAsync();
 
-        public async Task<ApiResponse<UploadImageResponse?>> UploadVerificationImageAsync(Guid userId, Stream stream, string fileName, string? contentType, long length)
+        public Task<ApiResponse<UploadImageResponse?>> UploadVerificationImageAsync(Guid userId, Stream stream, string fileName, string? contentType, long length) =>
+            UploadVerificationImagesAsync(userId, new List<UploadFileRequest> { new(stream, fileName, contentType, length) });
+
+        /// <summary>Tải nhiều ảnh hồ sơ (CCCD 2 mặt, chân dung, giấy phép) trong 1 lần; kiểm tra hết các ảnh rồi mới tải</summary>
+        public async Task<ApiResponse<UploadImageResponse?>> UploadVerificationImagesAsync(Guid userId, List<UploadFileRequest> files)
         {
-            if (length <= 0) return Fail<UploadImageResponse?>(400, "Vui lòng chọn ảnh");
-            if (length > MaxImageBytes) return Fail<UploadImageResponse?>(400, "Ảnh không được vượt quá 5MB");
-            if (!AllowedImageTypes.Contains(contentType ?? "")) return Fail<UploadImageResponse?>(400, "Chỉ hỗ trợ ảnh JPG, PNG hoặc WEBP");
+            if (files == null || files.Count == 0) return Fail<UploadImageResponse?>(400, "Vui lòng chọn ảnh");
+            if (files.Count > MaxVerificationFiles) return Fail<UploadImageResponse?>(400, $"Mỗi lần tải tối đa {MaxVerificationFiles} ảnh");
+            foreach (var f in files)
+            {
+                var label = files.Count > 1 ? $"Ảnh \"{f.FileName}\"" : "Ảnh";
+                if (f.Length <= 0) return Fail<UploadImageResponse?>(400, files.Count > 1 ? $"{label} bị rỗng" : "Vui lòng chọn ảnh");
+                if (f.Length > MaxImageBytes) return Fail<UploadImageResponse?>(400, $"{label} không được vượt quá 5MB");
+                if (!AllowedImageTypes.Contains(f.ContentType ?? "")) return Fail<UploadImageResponse?>(400, "Chỉ hỗ trợ ảnh JPG, PNG hoặc WEBP");
+            }
             try
             {
                 // Giấy tờ eKYC: ảnh riêng tư, không có link công khai
-                var url = await _fileStorage.UploadPrivateImageAsync(stream, fileName, $"sportnexus/kyc/{userId}");
-                return new() { StatusCode = 201, Message = "Tải ảnh lên thành công", Data = new UploadImageResponse { Url = url } };
+                var urls = new List<string>();
+                foreach (var f in files)
+                    urls.Add(await _fileStorage.UploadPrivateImageAsync(f.Stream, f.FileName, $"sportnexus/kyc/{userId}"));
+                return new() { StatusCode = 201, Message = "Tải ảnh lên thành công", Data = new UploadImageResponse { Url = urls[0], Urls = files.Count > 1 ? urls : null } };
             }
             catch (Exception ex)
             {
@@ -266,7 +279,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (string.IsNullOrWhiteSpace(fullName) || fullName.Length > 100) return Fail<OwnerVerificationResponse?>(400, "Vui lòng nhập họ tên đúng như trên CCCD (tối đa 100 ký tự)");
             if (idNumber == null || !IdNumberRegex.IsMatch(idNumber)) return Fail<OwnerVerificationResponse?>(400, "Số CCCD phải gồm đúng 12 chữ số");
             var age = DateTime.Today.Year - request.DateOfBirth.Year - (DateTime.Today.DayOfYear < request.DateOfBirth.DayOfYear ? 1 : 0);
-            if (request.DateOfBirth == default || age < 18 || age > 100) return Fail<OwnerVerificationResponse?>(400, "Chủ sân phải từ 18 tuổi trở lên");
+            if (request.DateOfBirth == default || age < 18 || age > 100) return Fail<OwnerVerificationResponse?>(400, "Bạn phải từ 18 tuổi trở lên để xác minh danh tính");
             if (request.Address != null && request.Address.Length > 300) return Fail<OwnerVerificationResponse?>(400, "Địa chỉ tối đa 300 ký tự");
             foreach (var (url, label) in new[] { (request.IdFrontImageUrl, "ảnh mặt trước CCCD"), (request.IdBackImageUrl, "ảnh mặt sau CCCD"), (request.SelfieImageUrl, "ảnh chân dung cầm CCCD") })
                 if (!IsImageRef(url)) return Fail<OwnerVerificationResponse?>(400, $"Vui lòng tải lên {label}");
