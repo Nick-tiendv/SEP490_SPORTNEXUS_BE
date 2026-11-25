@@ -116,7 +116,7 @@
   "defaultBracketFormat": "KNOCKOUT",
   "requestedSchedule": [
     { "date": "2026-12-20", "session": "FULL_DAY", "courtCount": 3 },
-    { "date": "2026-12-21", "session": "MORNING", "courtCount": 2 }
+    { "date": "2026-12-21", "session": "MORNING", "courtSlotIds": ["<slotId sân 1 08:00>", "<slotId sân 2 08:00>"] }
   ],
   "tier": "AMATEUR",
   "purpose": "EXCHANGE",
@@ -151,7 +151,7 @@
 | `rules` | | Tối đa 8000 ký tự |
 | `rulesFileUrl` | | File điều lệ / nhân sự (PDF / ảnh), link lấy từ `POST /api/v1/uploads/documents` |
 | `defaultBracketFormat` | | Chốt thể thức ngay lúc tạo: `KNOCKOUT` \| `ROUND_ROBIN` \| `GROUP_KNOCKOUT`. Bỏ trống = chọn khi sinh sơ đồ (2.5) |
-| `requestedSchedule[]` | | Lịch sân BTC yêu cầu cho từng ngày thi đấu. Cần có `startDate`. Mỗi dòng: `date` (giờ VN, trong khoảng `startDate`–`endDate`), `session`, `courtCount` (≥ 1, không quá số sân con cùng môn đang hoạt động của cơ sở). Không trùng buổi trong cùng ngày (`FULL_DAY` trùng mọi buổi) |
+| `requestedSchedule[]` | | Lịch sân BTC yêu cầu cho từng ngày thi đấu. Cần có `startDate`. Mỗi dòng: `date` (giờ VN, trong khoảng `startDate`–`endDate`), `session`, `courtCount` (≥ 1, không quá số sân con cùng môn đang hoạt động của cơ sở). Không trùng buổi trong cùng ngày (`FULL_DAY` trùng mọi buổi). Tùy chọn `courtSlotIds`: các ca cụ thể BTC tick chọn (ca phải đang trống, chưa tới giờ, thuộc sân con cùng môn của cơ sở, nằm trong ngày + buổi của dòng); có chọn thì `courtCount` tự tính = số sân con. **Admin duyệt giải thì ca còn trống tự khóa cho giải** (ca bị khách đặt trong lúc chờ duyệt được bỏ qua, trả trong `courtReservation.conflicts` của response duyệt) |
 | `tier`, `purpose` | | Mặc định `AMATEUR`, `EXCHANGE` |
 | `minRating`, `maxRating`, `minRatedMatches` | | Ghi đè điều kiện Elo mặc định của cấp độ (không áp dụng `AMATEUR`) |
 | `children` | ✔ | ≥ 1 bảng đấu |
@@ -548,7 +548,7 @@ Danh sách giải chờ duyệt tại cơ sở của mình: `GET /tournaments/my
 - Gọi với id giải mẹ: `children` chứa các bảng con.
 - Gọi với id bảng con: `parentTournamentId` / `parentTournamentName` có giá trị, `children` rỗng; `rulesFileUrl` và `requestedSchedule` lấy theo giải mẹ.
 - `defaultBracketFormat` trả theo tên nội bộ (`Knockout` / `RoundRobin` / `GroupKnockout`), `null` = BTC chọn khi sinh sơ đồ.
-- `requestedSchedule`: lịch sân BTC yêu cầu (`date` dạng `yyyy-MM-dd` giờ VN, kèm khung giờ của buổi).
+- `requestedSchedule`: lịch sân BTC yêu cầu (`date` dạng `yyyy-MM-dd` giờ VN, kèm khung giờ của buổi, `courtSlotIds` các ca đã chọn).
 
 ---
 

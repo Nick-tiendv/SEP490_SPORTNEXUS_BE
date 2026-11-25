@@ -97,6 +97,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string Session { get; set; } = null!;
         /// <summary>Số sân con cần trong ngày (không quá số sân con cùng môn đang hoạt động của cơ sở)</summary>
         public int CourtCount { get; set; }
+        /// <summary>
+        /// Các ca cụ thể (CourtSlot.Id) Ban tổ chức chọn trong ngày / buổi này; phải đang trống. Có chọn thì CourtCount tự tính = số sân con có ca được chọn.
+        /// Khi Admin duyệt giải, ca nào còn trống sẽ tự khóa cho giải (không cần chủ sân giữ tay)
+        /// </summary>
+        public List<Guid>? CourtSlotIds { get; set; }
     }
 
 

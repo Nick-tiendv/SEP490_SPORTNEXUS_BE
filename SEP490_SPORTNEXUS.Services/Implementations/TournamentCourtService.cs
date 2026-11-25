@@ -218,6 +218,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Select(m => new { m.Id, m.RoundName, m.Status, m.CourtSlot!.CourtId, CourtName = m.CourtSlot.Court.Name, m.CourtSlot.StartTime, m.CourtSlot.EndTime })
                 .ToListAsync();
 
+            var officials = await TournamentService.LoadOfficialsAsync(_context, matches.Select(m => m.Id).ToList());
             var data = new TournamentCourtScheduleResponse
             {
                 TournamentId = tour.Id,
@@ -231,7 +232,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CourtId = m.CourtId,
                     CourtName = m.CourtName,
                     StartTime = VietnamTime.ToVietnam(m.StartTime),
-                    EndTime = VietnamTime.ToVietnam(m.EndTime)
+                    EndTime = VietnamTime.ToVietnam(m.EndTime),
+                    Officials = officials.GetValueOrDefault(m.Id) ?? new()
                 }).ToList()
             };
             return new ApiResponse<TournamentCourtScheduleResponse?>

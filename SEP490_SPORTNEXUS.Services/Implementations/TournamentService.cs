@@ -432,7 +432,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return null;
         }
 
-        private sealed record ScheduleRow(string Date, string Session, int CourtCount);
+        private sealed record ScheduleRow(string Date, string Session, int CourtCount, List<Guid>? CourtSlotIds = null);
+
+        /// <summary>Các ca cụ thể Ban tổ chức đã chọn trong lịch sân yêu cầu (khóa khi Admin duyệt giải)</summary>
+        internal static List<Guid> RequestedSlotIds(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return new();
+            try
+            {
+                return (System.Text.Json.JsonSerializer.Deserialize<List<ScheduleRow>>(json, ScheduleJsonOptions) ?? new())
+                    .SelectMany(r => r.CourtSlotIds ?? new List<Guid>()).Distinct().ToList();
+            }
+            catch (System.Text.Json.JsonException) { return new(); }
+        }
+
+        private const int MaxRequestedSlots = 500;
         private static readonly System.Text.Json.JsonSerializerOptions ScheduleJsonOptions = new() { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
 
         /// <summary>
@@ -449,22 +463,53 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             int maxCourts = await _context.Courts.AsNoTracking()
                 .CountAsync(c => c.FacilityId == facilityId && c.CategoryId == sportId && !c.IsDeleted && c.Status == CourtStatuses.Active);
 
+            // Ca cụ thể BTC chọn: phải là ca chưa tới giờ, còn trống, của sân con cùng môn đang hoạt động tại cơ sở
+            var allSlotIds = items.Where(i => i?.CourtSlotIds != null).SelectMany(i => i.CourtSlotIds!).ToList();
+            if (allSlotIds.Count != allSlotIds.Distinct().Count()) return (null, "Có ca sân bị chọn trùng.");
+            if (allSlotIds.Count > MaxRequestedSlots) return (null, $"Chỉ được chọn tối đa {MaxRequestedSlots} ca sân.");
+            var now = DateTimeOffset.UtcNow;
+            var slotInfo = await _context.CourtSlots.AsNoTracking()
+                .Where(s => allSlotIds.Contains(s.Id) && !s.IsDeleted && s.Court.FacilityId == facilityId && s.Court.CategoryId == sportId
+                    && !s.Court.IsDeleted && s.Court.Status == CourtStatuses.Active)
+                .Select(s => new { s.Id, s.CourtId, s.StartTime, s.EndTime, s.Status,
+                    HasBooking = _context.Bookings.Any(b => b.CourtSlotId == s.Id && !b.IsDeleted && b.Status != BookingStatus.CANCELLED) })
+                .ToDictionaryAsync(s => s.Id);
+            if (slotInfo.Count != allSlotIds.Count)
+                return (null, "Có ca sân không tồn tại, không thuộc sân con cùng môn đang hoạt động của cơ sở.");
+            foreach (var s in slotInfo.Values)
+            {
+                if (s.StartTime <= now) return (null, $"Ca {VietnamTime.Format(s.StartTime)} đã qua giờ, vui lòng chọn ca khác.");
+                if (s.Status != CourtSlotStatus.Available || s.HasBooking)
+                    return (null, $"Ca {VietnamTime.Format(s.StartTime)} không còn trống (đã có khách đặt / đang được giữ), vui lòng chọn ca khác.");
+            }
+
             var rows = new List<ScheduleRow>();
             foreach (var item in items)
             {
                 if (item == null) return (null, "Dòng lịch sân không hợp lệ.");
+                var rowSlots = item.CourtSlotIds?.Select(id => slotInfo[id]).ToList() ?? new();
                 var session = item.Session?.Trim().ToUpperInvariant() ?? "";
                 if (!ScheduleSessions.ContainsKey(session)) return (null, "Buổi thi đấu chỉ nhận: MORNING, AFTERNOON, EVENING, FULL_DAY.");
                 var day = item.Date.Date;
                 if (day < firstDay || day > lastDay)
                     return (null, $"Ngày {day:dd/MM/yyyy} nằm ngoài thời gian giải ({firstDay:dd/MM/yyyy} - {lastDay:dd/MM/yyyy}).");
-                if (item.CourtCount < 1) return (null, $"Ngày {day:dd/MM/yyyy}: số sân cần ít nhất 1.");
-                if (item.CourtCount > maxCourts)
-                    return (null, $"Ngày {day:dd/MM/yyyy}: cần {item.CourtCount} sân nhưng cơ sở chỉ có {maxCourts} sân con cùng môn đang hoạt động.");
+                // Đã chọn ca cụ thể: ca phải nằm trong ngày và buổi của dòng, số sân = số sân con có ca được chọn
+                var (sessionStart, sessionEnd) = ScheduleSessions[session];
+                foreach (var s in rowSlots)
+                {
+                    var st = VietnamTime.ToVietnam(s.StartTime);
+                    var en = VietnamTime.ToVietnam(s.EndTime);
+                    if (st.Date != day || st.TimeOfDay < sessionStart || (en.Date == day ? en.TimeOfDay : TimeSpan.FromHours(24)) > sessionEnd)
+                        return (null, $"Ca {VietnamTime.Format(s.StartTime)} không nằm trong buổi {session} ngày {day:dd/MM/yyyy}.");
+                }
+                int courtCount = rowSlots.Count > 0 ? rowSlots.Select(s => s.CourtId).Distinct().Count() : item.CourtCount;
+                if (courtCount < 1) return (null, $"Ngày {day:dd/MM/yyyy}: số sân cần ít nhất 1.");
+                if (courtCount > maxCourts)
+                    return (null, $"Ngày {day:dd/MM/yyyy}: cần {courtCount} sân nhưng cơ sở chỉ có {maxCourts} sân con cùng môn đang hoạt động.");
                 var key = day.ToString("yyyy-MM-dd");
                 if (rows.Any(r => r.Date == key && (r.Session == session || r.Session == "FULL_DAY" || session == "FULL_DAY")))
                     return (null, $"Ngày {day:dd/MM/yyyy} bị trùng buổi thi đấu.");
-                rows.Add(new ScheduleRow(key, session, item.CourtCount));
+                rows.Add(new ScheduleRow(key, session, courtCount, rowSlots.Count > 0 ? item.CourtSlotIds!.ToList() : null));
             }
             return (System.Text.Json.JsonSerializer.Serialize(rows.OrderBy(r => r.Date).ThenBy(r => r.Session), ScheduleJsonOptions), null);
         }
@@ -478,7 +523,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return (System.Text.Json.JsonSerializer.Deserialize<List<ScheduleRow>>(json, ScheduleJsonOptions) ?? new())
                     .Select(r => new RequestedScheduleResponse
                     {
-                        Date = r.Date, Session = r.Session, CourtCount = r.CourtCount,
+                        Date = r.Date, Session = r.Session, CourtCount = r.CourtCount, CourtSlotIds = r.CourtSlotIds ?? new(),
                         StartTime = ScheduleSessions.TryGetValue(r.Session, out var h) ? h.Start.ToString(@"hh\:mm") : null,
                         EndTime = ScheduleSessions.TryGetValue(r.Session, out var h2) ? h2.End.ToString(@"hh\:mm") : null
                     }).ToList();
@@ -1720,6 +1765,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<object?>> GetBracketAsync(Guid tournamentId)
         {
             var bracket = await _bracketRepo.GetFullBracketAsync(tournamentId);
+            var officials = await LoadOfficialsAsync(_context, bracket.Select(m => m.Id).ToList());
             var result = bracket.Select(m => new
             {
                 m.Id,
@@ -1737,7 +1783,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 P1 = m.Participant1?.Team?.Name ?? m.Participant1?.User?.FullName ?? "TBD",
                 P2 = m.Participant2?.Team?.Name ?? m.Participant2?.User?.FullName ?? "TBD",
                 Winner = m.Winner?.Team?.Name ?? m.Winner?.User?.FullName,
-                Scores = m.Scores.OrderBy(s => s.SetNumber).Select(s => new { s.SetNumber, s.ScoreP1, s.ScoreP2, IsTiebreak = s.SetNumber == SportScoringRules.TiebreakSetNumber })
+                Scores = m.Scores.OrderBy(s => s.SetNumber).Select(s => new { s.SetNumber, s.ScoreP1, s.ScoreP2, IsTiebreak = s.SetNumber == SportScoringRules.TiebreakSetNumber }),
+                Officials = officials.GetValueOrDefault(m.Id) ?? new List<MatchOfficialResponse>()
             });
             return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = result };
         }
@@ -1802,7 +1849,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         ScoreP1 = s.ScoreP1,
                         ScoreP2 = s.ScoreP2,
                         IsTiebreak = s.SetNumber == SportScoringRules.TiebreakSetNumber
-                    }).ToList()
+                    }).ToList(),
+                    Officials = (await LoadOfficialsAsync(_context, new List<Guid> { match.Id })).GetValueOrDefault(match.Id) ?? new(),
+                    CanScore = isAdmin || (currentUserId.HasValue && await CanScoreAsync(match, currentUserId.Value))
                 };
 
                 return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = detail };
@@ -1969,7 +2018,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             // Phân quyền: Ban tổ chức, hoặc trọng tài có tài khoản của giải (tới khi giải kết thúc)
             if (!isAdmin && !await CanScoreAsync(match, ownerId))
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền cập nhật điểm cho trận đấu của giải cơ sở này." };
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền cập nhật điểm cho trận đấu của giải cơ sở này. Chỉ Ban tổ chức, Quản trị viên và trọng tài được phân công trận này mới được ghi điểm." };
             if (match.Tournament.Status == TournamentStatus.CANCELLED)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy." };
             if (!isAdmin && match.Tournament.IsLocked)

@@ -111,6 +111,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? CancelledAt { get; set; }
         public string? CancelReason { get; set; }
         public DateTimeOffset? SettledAt { get; set; }
+        /// <summary>Chỉ có khi Admin vừa duyệt giải: kết quả khóa các ca Ban tổ chức đã chọn (null nếu không duyệt)</summary>
+        public TournamentCourtBlockResultResponse? CourtReservation { get; set; }
     }
 
     public class AdminTournamentStatisticsResponse

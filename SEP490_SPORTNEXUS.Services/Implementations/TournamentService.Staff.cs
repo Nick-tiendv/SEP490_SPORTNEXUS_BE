@@ -243,16 +243,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return Res(200, message, new { scheduled = scheduled.Count, unscheduled, refereesAssigned, missingReferee });
         }
 
+        /// <summary>Trọng tài được phân công của các trận (theo id trận)</summary>
+        internal static async Task<Dictionary<Guid, List<MatchOfficialResponse>>> LoadOfficialsAsync(SEP490_SPORTNEXUS_BE.Repositories.ApplicationDbContext context, List<Guid> matchIds)
+        {
+            if (matchIds.Count == 0) return new();
+            return (await context.MatchOfficials.AsNoTracking()
+                    .Where(o => matchIds.Contains(o.BracketMatchId) && !o.IsDeleted && !o.Staff.IsDeleted)
+                    .OrderBy(o => o.Staff.FullName)
+                    .Select(o => new { o.BracketMatchId, Item = new MatchOfficialResponse { StaffId = o.TournamentStaffId, FullName = o.Staff.FullName, AccountId = o.Staff.AccountId } })
+                    .ToListAsync())
+                .GroupBy(x => x.BracketMatchId).ToDictionary(g => g.Key, g => g.Select(x => x.Item).ToList());
+        }
+
         /// <summary>
-        /// Được nhập tỉ số: Ban tổ chức, hoặc nhân sự có tài khoản (trọng tài) của giải;
-        /// quyền của nhân sự tự hết khi giải kết thúc / bị hủy
+        /// Được nhập tỉ số: Ban tổ chức, hoặc trọng tài (có tài khoản) được phân công đúng trận này (Admin kiểm tra ở nơi gọi);
+        /// quyền của trọng tài tự hết khi giải kết thúc / bị hủy
         /// </summary>
         private async Task<bool> CanScoreAsync(BracketMatch match, Guid userId)
         {
             if (match.Tournament.OrganizerId == userId) return true;
             if (IsClosed(match.Tournament)) return false;
-            return await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == match.TournamentId && s.AccountId == userId && !s.IsDeleted
-                && s.Role == TournamentStaffRoles.Referee);
+            return await _context.MatchOfficials.AnyAsync(o => o.BracketMatchId == match.Id && !o.IsDeleted
+                && o.Staff.AccountId == userId && !o.Staff.IsDeleted && o.Staff.Role == TournamentStaffRoles.Referee);
         }
 
         /// <summary>

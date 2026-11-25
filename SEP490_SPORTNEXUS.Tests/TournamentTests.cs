@@ -1896,6 +1896,34 @@ public class TournamentStaffTests(DbFixture fx) : TeamBase(fx)
         Is(await S.UpdateScoreAndAdvanceAsync(staff.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 403);
     }
 
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Trọng tài của giải nhưng không được phân công trận chung kết", "Nhập tỉ số chung kết", "403",
+        "Chỉ Ban tổ chức, Quản trị viên và trọng tài được phân công trận này mới được ghi điểm.")]
+    public async Task UpdateScore_unassignedReferee()
+    {
+        var (o, _, _, c, m, _, _) = await Bracket(); var referee = await User();
+        Is(await S.AddStaffAsync(o.Id, c, Ref(referee.Id)), 201);
+        Is(await S.UpdateScoreAndAdvanceAsync(referee.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 403, "được phân công");
+    }
+
+    [Fact, UT("GetBracketAsync + GetMatchDetailAsync", 'N', "Trận chung kết đã phân công 1 trọng tài", "Xem sơ đồ và chi tiết trận (trọng tài / người lạ xem)",
+        "200; officials có trọng tài đó; canScore = true với trọng tài, false với người lạ")]
+    public async Task Officials_inBracketAndDetail()
+    {
+        var (o, _, _, c, m, _, _) = await Bracket(); var referee = await User();
+        Is(await S.AddStaffAsync(o.Id, c, Ref(referee.Id)), 201);
+        var staffId = (await StaffOf(c, referee.Id)).Id;
+        Is(await S.SetMatchOfficialsAsync(o.Id, m, new() { StaffIds = new() { staffId } }), 200);
+
+        var bracket = await S.GetBracketAsync(c); Is(bracket, 200);
+        var row = ((System.Collections.IEnumerable)bracket.Data!).Cast<object>().Single(x => (Guid)x.GetType().GetProperty("Id")!.GetValue(x)! == m);
+        var officials = (List<MatchOfficialResponse>)row.GetType().GetProperty("Officials")!.GetValue(row)!;
+        Assert.Equal(staffId, Assert.Single(officials).StaffId);
+
+        var detail = (MatchDetailResponse)(await S.GetMatchDetailAsync(m, referee.Id)).Data!;
+        Assert.Equal(referee.Id, Assert.Single(detail.Officials).AccountId); Assert.True(detail.CanScore);
+        Assert.False(((MatchDetailResponse)(await S.GetMatchDetailAsync(m, (await User()).Id)).Data!).CanScore);
+    }
+
     [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Người chơi không thuộc nhân sự giải", "Nhập tỉ số", "403")]
     public async Task UpdateScore_stranger() { var (_, _, _, _, m, _, _) = await Bracket(); Is(await S.UpdateScoreAndAdvanceAsync((await User()).Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 403); }
 
