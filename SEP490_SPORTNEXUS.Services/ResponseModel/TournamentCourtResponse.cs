@@ -54,5 +54,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string CourtName { get; set; } = null!;
         public DateTimeOffset StartTime { get; set; }
         public DateTimeOffset EndTime { get; set; }
+        /// <summary>Trọng tài được phân công trận</summary>
+        public List<MatchOfficialResponse> Officials { get; set; } = new();
     }
 }

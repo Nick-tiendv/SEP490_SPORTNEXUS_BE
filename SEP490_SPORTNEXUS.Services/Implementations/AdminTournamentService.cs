@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
@@ -21,6 +22,40 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _context = context;
             _notificationService = notificationService;
         }
+
+        /// <summary>Dòng giải trong danh sách Admin (dùng chung cho danh sách và lấy lại 1 giải sau khi duyệt)</summary>
+        private System.Linq.Expressions.Expression<Func<Tournament, AdminTournamentItemResponse>> ToItem =>
+            t => new AdminTournamentItemResponse
+            {
+                Id = t.Id,
+                Name = t.Name,
+                Status = t.Status.ToString(),
+                Format = t.Format,
+                CategoryType = t.CategoryType.ToString(),
+                FacilityId = t.FacilityId,
+                FacilityName = t.Facility.Name,
+                OwnerId = t.Facility.OwnerId,
+                OwnerName = _context.Accounts.Where(a => a.Id == t.Facility.OwnerId).Select(a => a.FullName).FirstOrDefault(),
+                OrganizerId = t.OrganizerId,
+                OrganizerName = t.Organizer.FullName,
+                ApprovalStatus = t.ApprovalStatus,
+                ApprovalNote = t.ApprovalNote,
+                OwnerApprovedAt = t.OwnerApprovedAt,
+                OwnerNote = t.OwnerNote,
+                ContractFileUrl = t.ContractFileUrl,
+                StartDate = t.StartDate,
+                EndDate = t.EndDate,
+                CategoryId = t.CategoryId,
+                CategoryName = _context.SportCategories.Where(c => c.Id == t.CategoryId).Select(c => c.Name).FirstOrDefault(),
+                ParticipantCount = _context.TournamentParticipants.Count(p => !p.IsDeleted && p.TournamentId == t.Id),
+                PrizeFundAmount = t.PrizeFundAmount,
+                PrizePaidAmount = t.PrizePaidAmount,
+                IsLocked = t.IsLocked,
+                LockReason = t.LockReason,
+                CancelledAt = t.CancelledAt,
+                CancelReason = t.CancelReason,
+                SettledAt = t.SettledAt
+            };
 
         public async Task<ApiResponse<PagedResponse<AdminTournamentItemResponse>?>> GetTournamentsAsync(string? keyword, string? status, Guid? facilityId, Guid? ownerId, bool? isLocked, int page, int pageSize, string? approvalStatus = null)
         {
@@ -58,37 +93,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var items = await query
                 .OrderByDescending(t => t.IsLocked).ThenByDescending(t => t.Id)
                 .Skip((page - 1) * pageSize).Take(pageSize)
-                .Select(t => new AdminTournamentItemResponse
-                {
-                    Id = t.Id,
-                    Name = t.Name,
-                    Status = t.Status.ToString(),
-                    Format = t.Format,
-                    CategoryType = t.CategoryType.ToString(),
-                    FacilityId = t.FacilityId,
-                    FacilityName = t.Facility.Name,
-                    OwnerId = t.Facility.OwnerId,
-                    OwnerName = _context.Accounts.Where(a => a.Id == t.Facility.OwnerId).Select(a => a.FullName).FirstOrDefault(),
-                    OrganizerId = t.OrganizerId,
-                    OrganizerName = t.Organizer.FullName,
-                    ApprovalStatus = t.ApprovalStatus,
-                    ApprovalNote = t.ApprovalNote,
-                    OwnerApprovedAt = t.OwnerApprovedAt,
-                    OwnerNote = t.OwnerNote,
-                    ContractFileUrl = t.ContractFileUrl,
-                    StartDate = t.StartDate,
-                    EndDate = t.EndDate,
-                    CategoryId = t.CategoryId,
-                    CategoryName = _context.SportCategories.Where(c => c.Id == t.CategoryId).Select(c => c.Name).FirstOrDefault(),
-                    ParticipantCount = _context.TournamentParticipants.Count(p => !p.IsDeleted && p.TournamentId == t.Id),
-                    PrizeFundAmount = t.PrizeFundAmount,
-                    PrizePaidAmount = t.PrizePaidAmount,
-                    IsLocked = t.IsLocked,
-                    LockReason = t.LockReason,
-                    CancelledAt = t.CancelledAt,
-                    CancelReason = t.CancelReason,
-                    SettledAt = t.SettledAt
-                })
+                .Select(ToItem)
                 .ToListAsync();
 
             return Ok(new PagedResponse<AdminTournamentItemResponse> { Page = page, PageSize = pageSize, TotalItems = total, Items = items });
@@ -163,7 +168,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>
         /// Duyệt / từ chối yêu cầu tổ chức giải của người chơi.
-        /// Duyệt (public): giải đang chờ Admin (PENDING_ADMIN); giải hiện công khai và nhận đăng ký. Admin giữ các ca sân đã thỏa thuận (court-blocks) trước khi duyệt.
+        /// Duyệt (public): giải đang chờ Admin (PENDING_ADMIN); giải hiện công khai và nhận đăng ký.
+        /// Các ca cụ thể Ban tổ chức đã chọn (requestedSchedule.courtSlotIds) còn trống thì tự khóa cho giải ngay lúc duyệt;
+        /// ca đã có khách đặt / bị giữ thì bỏ qua và trả trong courtReservation.conflicts.
         /// Từ chối: giải đang chờ duyệt bất kỳ cấp nào, bắt buộc lý do, giải không mở đăng ký
         /// </summary>
         public async Task<ApiResponse<AdminTournamentItemResponse?>> ReviewRequestAsync(Guid adminId, Guid tournamentId, bool approve, string? reason)
@@ -178,13 +185,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             tour.ApprovalStatus = approve ? TournamentApprovalStatuses.Approved : TournamentApprovalStatuses.Rejected;
             tour.ApprovalNote = approve ? null : reason;
-            await _context.SaveChangesAsync();
+            TournamentCourtBlockResultResponse? reservation = null;
+            await using (var tx = await _context.Database.BeginTransactionAsync())
+            {
+                if (approve)
+                    reservation = await RequestedSlotReservation.ReserveAsync(_context, tour.Id, TournamentService.RequestedSlotIds(tour.RequestedScheduleJson), DateTimeOffset.UtcNow);
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+            bool hasRequestedSlots = reservation != null && reservation.MatchedSlots > 0;
+            string reservationText = !hasRequestedSlots ? ""
+                : $" Đã khóa {reservation!.BlockedSlots + reservation.AlreadyBlockedSlots} ca sân Ban tổ chức chọn"
+                  + (reservation.Conflicts.Count > 0 ? $", {reservation.Conflicts.Count} ca không khóa được (đã có khách đặt / bị giữ)." : ".");
 
             try
             {
                 await _notificationService.SendAndLogNotificationAsync(tour.OrganizerId,
                     approve ? "Yêu cầu tổ chức giải đã được duyệt" : "Yêu cầu tổ chức giải bị từ chối",
-                    approve ? $"Giải \"{tour.Name}\" đã được duyệt và bắt đầu nhận đăng ký."
+                    approve ? $"Giải \"{tour.Name}\" đã được duyệt và bắt đầu nhận đăng ký.{reservationText}"
                             : $"Giải \"{tour.Name}\" không được duyệt. Lý do: {reason}",
                     NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tour.Id);
 
@@ -199,14 +217,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         $"Giải \"{tour.Name}\" của {organizer} tại {facility.Name} đã được duyệt, thi đấu từ "
                         + (tour.StartDate.HasValue ? Helpers.VietnamTime.Format(tour.StartDate.Value) : "(chưa có ngày)")
                         + (tour.EndDate.HasValue ? $" đến {Helpers.VietnamTime.Format(tour.EndDate.Value)}" : "")
-                        + ". Vui lòng xem lịch và giữ sân cho giải.",
+                        + (hasRequestedSlots ? $".{reservationText} Vui lòng xem lịch sân của giải." : ". Vui lòng xem lịch và giữ sân cho giải."),
                         NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tour.Id);
                 }
             }
             catch { /* Thông báo là phụ */ }
 
-            var item = (await GetTournamentsAsync(null, null, null, null, null, 1, 100, null)).Data!.Items.FirstOrDefault(i => i.Id == tournamentId);
-            return Ok<AdminTournamentItemResponse?>(item, approve ? "Đã duyệt yêu cầu tổ chức giải" : "Đã từ chối yêu cầu tổ chức giải");
+            var item = await _context.Tournaments.AsNoTracking().Where(t => t.Id == tournamentId).Select(ToItem).FirstOrDefaultAsync();
+            if (item != null) item.CourtReservation = reservation;
+            return Ok<AdminTournamentItemResponse?>(item, approve ? "Đã duyệt yêu cầu tổ chức giải." + reservationText : "Đã từ chối yêu cầu tổ chức giải");
         }
 
         private static ApiResponse<T> Ok<T>(T data, string message = "Success") => new() { StatusCode = 200, Message = message, Data = data };

@@ -528,12 +528,12 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Nhập điểm trận đấu và tự động tiến đội thắng lên vòng tiếp theo (dành cho CourtOwner sở hữu cơ sở)
+        /// Nhập điểm trận đấu và tự động tiến đội thắng lên vòng tiếp theo. Được ghi điểm: Ban tổ chức, Admin, trọng tài được phân công đúng trận (người khác 403)
         /// Hỗ trợ cả Request Body (nhiều hiệp/sets) hoặc Query Params (1 hiệp)
         /// Áp dụng bộ thẩm định luật điểm cho từng môn (Cầu lông max 30 theo BWF, Pickleball, Bóng bàn, Tennis,...)
         /// </summary>
         [HttpPut("{matchId:guid}/score")]
-        [Authorize(Roles = "Owner,Player")]
+        [Authorize(Roles = "Owner,Player,Admin")]
         public async Task<IActionResult> UpdateScore(
             Guid matchId,
             [FromBody] UpdateMatchScoreRequest? body,

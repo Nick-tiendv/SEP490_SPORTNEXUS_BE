@@ -110,6 +110,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? StartTime { get; set; }
         public string? EndTime { get; set; }
         public int CourtCount { get; set; }
+        /// <summary>Các ca cụ thể Ban tổ chức đã chọn (rỗng = chỉ yêu cầu số sân, chủ sân tự giữ)</summary>
+        public List<Guid> CourtSlotIds { get; set; } = new();
     }
 
     /// <summary>Trận đấu mà người đăng nhập là nhân sự (trọng tài / người nhập điểm) và được nhập tỉ số</summary>
@@ -277,6 +279,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<TournamentPrizeResponse> Prizes { get; set; } = new();
     }
 
+    /// <summary>Trọng tài được phân công 1 trận</summary>
+    public class MatchOfficialResponse
+    {
+        public Guid StaffId { get; set; }
+        public string FullName { get; set; } = null!;
+        /// <summary>Tài khoản SportNexus của trọng tài (null = không có tài khoản, không tự ghi điểm được)</summary>
+        public Guid? AccountId { get; set; }
+    }
+
     public class MatchDetailResponse
     {
         public Guid Id { get; set; }
@@ -307,6 +318,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? WinnerName { get; set; }
 
         public List<MatchSetScoreResponse> Scores { get; set; } = new();
+        /// <summary>Trọng tài được phân công trận (chỉ họ, Ban tổ chức và Admin được ghi điểm)</summary>
+        public List<MatchOfficialResponse> Officials { get; set; } = new();
+        /// <summary>Người đang xem được ghi điểm trận này (Ban tổ chức / Admin / trọng tài được phân công)</summary>
+        public bool CanScore { get; set; }
     }
 
     /// <summary>Một trận trong lịch thi đấu của tôi</summary>
