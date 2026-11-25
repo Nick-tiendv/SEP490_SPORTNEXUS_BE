@@ -5,6 +5,8 @@ using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Security.Claims;
 using System.Threading.Tasks;
 
@@ -131,22 +133,37 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Tải 1 ảnh lên để đính kèm bài viết (multipart/form-data, field "file"; JPG/PNG/WEBP, tối đa 5MB).
-        /// Trả về url để đưa vào mediaUrls khi đăng / sửa bài
+        /// Tải ảnh lên để đính kèm bài viết (multipart/form-data; JPG/PNG/WEBP, mỗi ảnh tối đa 5MB): field "file" (1 ảnh) và / hoặc "files" (nhiều ảnh, tối đa 10).
+        /// Trả về url (ảnh đầu tiên) và urls (tất cả ảnh theo thứ tự gửi) để đưa vào mediaUrls khi đăng / sửa bài
         /// </summary>
         [HttpPost("posts/images")]
         [Authorize]
         [Consumes("multipart/form-data")]
-        [RequestSizeLimit(6 * 1024 * 1024)]
-        public async Task<IActionResult> UploadImage(IFormFile file)
+        [RequestSizeLimit(55 * 1024 * 1024)]
+        public async Task<IActionResult> UploadImage(IFormFile? file, [FromForm] List<IFormFile>? files)
         {
             var userId = GetCurrentUserId();
             if (!userId.HasValue) return Unauthorized();
-            if (file == null) return BadRequest(new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn ảnh để tải lên.", Data = null });
+            var all = UploadFiles.Collect(Request, file, files);
+            if (all.Count == 0) return BadRequest(new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn ảnh để tải lên.", Data = null });
 
-            await using var stream = file.OpenReadStream();
-            var res = await _service.UploadImageAsync(userId.Value, stream, file.FileName, file.ContentType, file.Length);
-            return StatusCode(res.StatusCode, res);
+            var streams = new List<Stream>();
+            try
+            {
+                var uploads = new List<UploadFileRequest>();
+                foreach (var f in all)
+                {
+                    var stream = f.OpenReadStream();
+                    streams.Add(stream);
+                    uploads.Add(new UploadFileRequest(stream, f.FileName, UploadFiles.ContentType(f), f.Length));
+                }
+                var res = await _service.UploadImagesAsync(userId.Value, uploads);
+                return StatusCode(res.StatusCode, res);
+            }
+            finally
+            {
+                foreach (var s in streams) await s.DisposeAsync();
+            }
         }
 
         // ============================== LƯỢT THÍCH ==============================

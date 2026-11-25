@@ -38,6 +38,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<PostResponse?>> UpdatePostAsync(Guid userId, Guid postId, UpdatePostRequest request);
         Task<ApiResponse<object?>> DeletePostAsync(Guid userId, Guid postId);
         Task<ApiResponse<UploadImageResponse?>> UploadImageAsync(Guid userId, System.IO.Stream stream, string fileName, string contentType, long length);
+        Task<ApiResponse<UploadImageResponse?>> UploadImagesAsync(Guid userId, List<UploadFileRequest> files);
         Task<ApiResponse<object?>> LikeAsync(Guid userId, Guid postId);
         Task<ApiResponse<object?>> UnlikeAsync(Guid userId, Guid postId);
         Task<ApiResponse<PagedResponse<CommentResponse>?>> GetCommentsAsync(Guid postId, Guid? currentUserId, int page, int pageSize);

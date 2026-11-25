@@ -1496,6 +1496,22 @@
   "module": "Đội & Giải đấu",
   "desc": "Tải 1 hoặc nhiều file tài liệu (PDF / JPG / PNG, tối đa 10 file, mỗi file 5MB), vd file điều lệ giải"
  },
+ "UploadController.UploadImage": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Tải 1 hoặc nhiều ảnh dùng chung (bằng chứng khiếu nại, đánh giá, ảnh bìa giải...)"
+ },
+ "UploadFiles.Collect": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Lấy mọi file gửi dưới field file / files của form multipart"
+ },
+ "UploadFiles.NormalizeContentType": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Chuẩn hóa content-type file tải lên (image/jpg, application/octet-stream theo đuôi file)"
+ },
+ "CommunityService.UploadImagesAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Tải nhiều ảnh đính kèm bài viết 1 lần (tối đa 10 ảnh)"
+ },
  "UserProfileService.GetMyVerificationAsync": {
   "module": "Xác thực & Tài khoản",
   "desc": "Chủ sân xem hồ sơ xác minh của mình"

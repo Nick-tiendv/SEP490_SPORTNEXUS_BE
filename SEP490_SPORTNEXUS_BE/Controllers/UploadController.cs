@@ -47,7 +47,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
             purpose = string.IsNullOrWhiteSpace(purpose) ? "general" : purpose.Trim().ToLowerInvariant();
             if (!Purposes.Contains(purpose)) return Bad("purpose chỉ nhận: report, review, tournament, general.");
-            var all = Collect(file, files);
+            var all = UploadFiles.Collect(Request, file, files);
             if (all.Count == 0) return Bad("Vui lòng chọn ảnh để tải lên.");
             if (all.Count > MaxFiles) return Bad($"Mỗi lần tải tối đa {MaxFiles} ảnh.");
             foreach (var f in all)
@@ -55,7 +55,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
                 var label = all.Count > 1 ? $"Ảnh \"{f.FileName}\"" : "Ảnh";
                 if (f.Length <= 0) return Bad(all.Count > 1 ? $"{label} bị rỗng." : "Vui lòng chọn ảnh để tải lên.");
                 if (f.Length > MaxImageBytes) return Bad($"{label} không được vượt quá 5MB.");
-                if (!AllowedTypes.Contains(f.ContentType ?? "")) return Bad("Chỉ hỗ trợ ảnh định dạng JPG, PNG hoặc WEBP.");
+                if (!AllowedTypes.Contains(UploadFiles.ContentType(f))) return Bad("Chỉ hỗ trợ ảnh định dạng JPG, PNG hoặc WEBP.");
             }
 
             try
@@ -88,7 +88,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         public async Task<IActionResult> UploadDocument(IFormFile? file, [FromForm] List<IFormFile>? files)
         {
             if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
-            var all = Collect(file, files);
+            var all = UploadFiles.Collect(Request, file, files);
             if (all.Count == 0) return Bad("Vui lòng chọn file để tải lên.");
             if (all.Count > MaxFiles) return Bad($"Mỗi lần tải tối đa {MaxFiles} file.");
             foreach (var f in all)
@@ -97,7 +97,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
                 if (f.Length <= 0) return Bad(all.Count > 1 ? $"{label} bị rỗng." : "Vui lòng chọn file để tải lên.");
                 if (f.Length > MaxImageBytes) return Bad($"{label} không được vượt quá 5MB.");
                 var ext = System.IO.Path.GetExtension(f.FileName ?? "").ToLowerInvariant();
-                if (!DocumentTypes.Contains(f.ContentType ?? "") || ext is not (".pdf" or ".jpg" or ".jpeg" or ".png"))
+                if (!DocumentTypes.Contains(UploadFiles.ContentType(f)) || ext is not (".pdf" or ".jpg" or ".jpeg" or ".png"))
                     return Bad("Chỉ hỗ trợ file PDF, JPG hoặc PNG.");
             }
 
@@ -119,14 +119,6 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
                 _logger.LogError(ex, "Upload document failed for user {UserId}", userId);
                 return StatusCode(500, new ApiResponse<UploadImageResponse?> { StatusCode = 500, Message = "Tải file lên thất bại, vui lòng thử lại sau.", Data = null });
             }
-        }
-
-        private static List<IFormFile> Collect(IFormFile? file, List<IFormFile>? files)
-        {
-            var all = new List<IFormFile>();
-            if (file != null) all.Add(file);
-            if (files != null) all.AddRange(files);
-            return all;
         }
 
         private ObjectResult Uploaded(string message, List<string> urls) =>
