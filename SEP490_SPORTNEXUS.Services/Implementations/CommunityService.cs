@@ -246,17 +246,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<object?> { StatusCode = 200, Message = "Đã xóa bài viết." };
         }
 
-        public async Task<ApiResponse<UploadImageResponse?>> UploadImageAsync(Guid userId, Stream stream, string fileName, string contentType, long length)
+        public Task<ApiResponse<UploadImageResponse?>> UploadImageAsync(Guid userId, Stream stream, string fileName, string contentType, long length) =>
+            UploadImagesAsync(userId, new List<UploadFileRequest> { new(stream, fileName, contentType, length) });
+
+        /// <summary>Tải nhiều ảnh bài viết 1 lần (tối đa bằng số ảnh mỗi bài): kiểm tra hết trước, có ảnh lỗi thì không tải ảnh nào</summary>
+        public async Task<ApiResponse<UploadImageResponse?>> UploadImagesAsync(Guid userId, List<UploadFileRequest> files)
         {
-            if (length <= 0) return Fail<UploadImageResponse?>(400, "Vui lòng chọn ảnh để tải lên.");
-            if (length > MaxImageBytes) return Fail<UploadImageResponse?>(400, "Ảnh không được vượt quá 5MB.");
-            if (!AllowedImageTypes.Contains(contentType?.ToLowerInvariant()))
-                return Fail<UploadImageResponse?>(400, "Chỉ hỗ trợ ảnh định dạng JPG, PNG hoặc WEBP.");
+            if (files == null || files.Count == 0) return Fail<UploadImageResponse?>(400, "Vui lòng chọn ảnh để tải lên.");
+            if (files.Count > MaxMediaPerPost) return Fail<UploadImageResponse?>(400, $"Mỗi lần tải tối đa {MaxMediaPerPost} ảnh.");
+            foreach (var f in files)
+            {
+                var label = files.Count > 1 ? $"Ảnh \"{f.FileName}\"" : "Ảnh";
+                if (f.Length <= 0) return Fail<UploadImageResponse?>(400, files.Count > 1 ? $"{label} bị rỗng." : "Vui lòng chọn ảnh để tải lên.");
+                if (f.Length > MaxImageBytes) return Fail<UploadImageResponse?>(400, $"{label} không được vượt quá 5MB.");
+                if (!AllowedImageTypes.Contains(f.ContentType?.ToLowerInvariant()))
+                    return Fail<UploadImageResponse?>(400, "Chỉ hỗ trợ ảnh định dạng JPG, PNG hoặc WEBP.");
+            }
 
             try
             {
-                var url = await _fileStorage.UploadImageAsync(stream, fileName, $"sportnexus/community/{userId}", squareCrop: false);
-                return new ApiResponse<UploadImageResponse?> { StatusCode = 201, Message = "Tải ảnh lên thành công.", Data = new UploadImageResponse { Url = url } };
+                var urls = new List<string>();
+                foreach (var f in files)
+                    urls.Add(await _fileStorage.UploadImageAsync(f.Stream, f.FileName, $"sportnexus/community/{userId}", squareCrop: false));
+                return new ApiResponse<UploadImageResponse?> { StatusCode = 201, Message = "Tải ảnh lên thành công.", Data = new UploadImageResponse { Url = urls[0], Urls = urls } };
             }
             catch (Exception ex)
             {

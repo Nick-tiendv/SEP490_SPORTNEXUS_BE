@@ -140,11 +140,11 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             try
             {
                 var uploads = new List<UploadFileRequest>();
-                foreach (var file in files ?? new List<IFormFile>())
+                foreach (var file in UploadFiles.Collect(Request, null, files))
                 {
                     var stream = file.OpenReadStream();
                     streams.Add(stream);
-                    uploads.Add(new UploadFileRequest(stream, file.FileName, file.ContentType, file.Length));
+                    uploads.Add(new UploadFileRequest(stream, file.FileName, UploadFiles.ContentType(file), file.Length));
                 }
                 var res = await _service.UploadImagesAsync(id, ownerId, uploads);
                 return StatusCode(res.StatusCode, res);

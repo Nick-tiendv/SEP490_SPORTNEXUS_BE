@@ -296,7 +296,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (file == null) return BadRequest(new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn ảnh để tải lên.", Data = null });
 
             await using var stream = file.OpenReadStream();
-            var result = await _authService.UploadAvatarAsync(userId.Value, stream, file.FileName, file.ContentType, file.Length);
+            var result = await _authService.UploadAvatarAsync(userId.Value, stream, file.FileName, UploadFiles.ContentType(file), file.Length);
             return StatusCode(result.StatusCode, result);
         }
 

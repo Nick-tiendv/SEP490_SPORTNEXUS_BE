@@ -104,9 +104,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         public async Task<IActionResult> UploadImage(IFormFile? file, [FromForm] List<IFormFile>? files)
         {
             if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
-            var all = new List<IFormFile>();
-            if (file != null) all.Add(file);
-            if (files != null) all.AddRange(files);
+            var all = UploadFiles.Collect(Request, file, files);
             if (all.Count == 0) return BadRequest(new { statusCode = 400, message = "Vui lòng chọn ảnh" });
             var streams = new List<Stream>();
             try
@@ -116,7 +114,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
                 {
                     var stream = f.OpenReadStream();
                     streams.Add(stream);
-                    uploads.Add(new UploadFileRequest(stream, f.FileName, f.ContentType, f.Length));
+                    uploads.Add(new UploadFileRequest(stream, f.FileName, UploadFiles.ContentType(f), f.Length));
                 }
                 var res = await _service.UploadVerificationImagesAsync(userId, uploads);
                 return StatusCode(res.StatusCode, res);
