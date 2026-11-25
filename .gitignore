@@ -367,3 +367,6 @@ appsettings.Local.json
 
 # File danh sách lỗi kèm ảnh chụp (hàng chục MB), giữ trên máy, không đưa vào repo
 DS Lỗi cần sửa FE BE*.docx
+
+# Danh sách tài khoản kèm mật khẩu test (xuất từ DB), không đưa vào repo
+docs/TAI_KHOAN_VA_SAN.md

@@ -40,6 +40,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             { "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest" };
         private static readonly TimeSpan DefaultCooldown = TimeSpan.FromMinutes(1);
         private static readonly TimeSpan MaxCooldown = TimeSpan.FromHours(6);
+        /// <summary>Thời gian chờ mỗi model (Gemini:ModelTimeoutSeconds) và tổng cho mọi model (Gemini:TotalTimeoutSeconds)</summary>
+        private static readonly TimeSpan DefaultModelTimeout = TimeSpan.FromSeconds(20);
+        private static readonly TimeSpan DefaultTotalTimeout = TimeSpan.FromSeconds(45);
 
         /// <summary>Model đang hết lượt / lỗi tạm thời → thời điểm được thử lại (dùng chung cho mọi request trong process)</summary>
         private static readonly ConcurrentDictionary<string, DateTimeOffset> CoolingDown = new(StringComparer.OrdinalIgnoreCase);
@@ -57,6 +60,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private string? ApiKey => _configuration["Gemini:ApiKey"];
         public bool IsConfigured => !string.IsNullOrWhiteSpace(ApiKey);
+
+        private TimeSpan Seconds(string key, TimeSpan fallback) =>
+            double.TryParse(_configuration[key], NumberStyles.Float, CultureInfo.InvariantCulture, out var s) && s > 0 ? TimeSpan.FromSeconds(s) : fallback;
 
         private List<string> Models()
         {
@@ -101,11 +107,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var ordered = models.Where(m => !IsCoolingDown(m, now)).Concat(models.Where(m => IsCoolingDown(m, now))).ToList();
 
             GeminiException? last = null;
+            var started = DateTimeOffset.UtcNow;
+            var modelTimeout = Seconds("Gemini:ModelTimeoutSeconds", DefaultModelTimeout);
+            var totalTimeout = Seconds("Gemini:TotalTimeoutSeconds", DefaultTotalTimeout);
             foreach (var model in ordered)
             {
+                // Hết thời gian chờ tổng: không thử thêm model (người dùng không phải chờ lâu, request không bị Render cắt)
+                var remaining = totalTimeout - (DateTimeOffset.UtcNow - started);
+                if (remaining <= TimeSpan.Zero) break;
+                using var cts = new System.Threading.CancellationTokenSource(remaining < modelTimeout ? remaining : modelTimeout);
                 try
                 {
-                    var text = await CallAsync(baseUrl, model, body);
+                    var text = await CallAsync(baseUrl, model, body, cts.Token);
                     CoolingDown.TryRemove(model, out _);
                     if (!string.Equals(model, models[0], StringComparison.OrdinalIgnoreCase)) _logger.LogInformation("Gemini dùng model dự phòng {Model}", model);
                     return text;
@@ -120,11 +133,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     last = new GeminiException((int)HttpStatusCode.BadGateway, ex.Message);
                     _logger.LogWarning(ex, "Gemini model {Model} lỗi kết nối, chuyển model khác", model);
                 }
+                catch (TaskCanceledException)
+                {
+                    // Model trả lời quá lâu (hết thời gian chờ của model hoặc của HttpClient): nghỉ model này 1 phút, thử model khác
+                    CoolingDown[model] = DateTimeOffset.UtcNow + DefaultCooldown;
+                    last = new GeminiException((int)HttpStatusCode.GatewayTimeout, $"Gemini ({model}) trả lời quá thời gian chờ");
+                    _logger.LogWarning("Gemini model {Model} quá thời gian chờ, chuyển model khác", model);
+                }
             }
-            throw last ?? new GeminiException((int)HttpStatusCode.ServiceUnavailable, "Chưa cấu hình model Gemini nào");
+            throw last ?? new GeminiException((int)HttpStatusCode.ServiceUnavailable, models.Count == 0 ? "Chưa cấu hình model Gemini nào" : "Gemini trả lời quá thời gian chờ");
         }
 
-        private async Task<string> CallAsync(string baseUrl, string model, string body)
+        private async Task<string> CallAsync(string baseUrl, string model, string body, System.Threading.CancellationToken ct)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1beta/models/{Uri.EscapeDataString(model)}:generateContent")
             {
@@ -132,8 +152,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
             req.Headers.Add("x-goog-api-key", ApiKey);
 
-            using var res = await _http.SendAsync(req);
-            var raw = await res.Content.ReadAsStringAsync();
+            using var res = await _http.SendAsync(req, ct);
+            var raw = await res.Content.ReadAsStringAsync(ct);
             if (!res.IsSuccessStatusCode)
             {
                 var status = (int)res.StatusCode;
@@ -150,7 +170,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var doc = JsonDocument.Parse(raw);
             if (!doc.RootElement.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
                 throw new GeminiException((int)HttpStatusCode.BadGateway, "Gemini không trả về nội dung (có thể bị chặn bởi bộ lọc an toàn)");
-            var parts = candidates[0].GetProperty("content").GetProperty("parts");
+            // Candidate bị chặn (finishReason SAFETY / RECITATION / PROHIBITED_CONTENT...) có thể không có content / parts
+            var candidate = candidates[0];
+            if (!candidate.TryGetProperty("content", out var content) || !content.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
+            {
+                var reason = candidate.TryGetProperty("finishReason", out var fr) ? fr.GetString() : null;
+                throw new GeminiException((int)HttpStatusCode.BadGateway, $"Gemini không trả về nội dung (finishReason: {reason ?? "không rõ"})");
+            }
             var text = string.Concat(parts.EnumerateArray().Select(p => p.TryGetProperty("text", out var t) ? t.GetString() : ""));
             if (string.IsNullOrWhiteSpace(text)) throw new GeminiException((int)HttpStatusCode.BadGateway, "Gemini trả về nội dung rỗng");
             return text;

@@ -1704,7 +1704,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Gói định kỳ: từ 4 buổi, giảm Facility.RecurringDiscountPercent mỗi buổi (chủ sân chịu; phí nền tảng 5% tính trên giá đã giảm)</summary>
         internal const int RecurringMinSessions = 4;
         internal const string BulkBookingDiscountType = "BULK_BOOKING";
-        /// <summary>Gói định kỳ chỉ hủy được (cả gói, hoàn 100%) khi còn ít nhất 48h trước buổi đầu tiên</summary>
+        /// <summary>Gói định kỳ chỉ hủy được cả gói khi còn ít nhất 48h trước buổi đầu tiên; tỷ lệ hoàn theo BookingCancelPolicy (100% / 80% / 50% tính theo buổi đầu)</summary>
         internal static readonly TimeSpan PackageCancelWindow = TimeSpan.FromHours(48);
 
         /// <summary>

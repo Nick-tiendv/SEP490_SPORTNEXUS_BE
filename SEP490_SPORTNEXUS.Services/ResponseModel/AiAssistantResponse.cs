@@ -42,6 +42,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset StartTime { get; set; }
         public DateTimeOffset EndTime { get; set; }
         public decimal Price { get; set; }
+        /// <summary>Còn đặt được ngay lúc này. Câu trả lời mới luôn true; khi tải lại lịch sử (GET messages) được tính lại theo trạng thái ca hiện tại</summary>
+        public bool IsAvailable { get; set; } = true;
     }
 
     public class AiFacilitySuggestion
@@ -50,7 +52,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string FacilityName { get; set; } = null!;
         public string? Address { get; set; }
         public string SportName { get; set; } = null!;
+        /// <summary>Giá ca rẻ nhất (giá của cả ca)</summary>
         public decimal MinPrice { get; set; }
+        /// <summary>Giá mỗi giờ thấp nhất (giá ca quy đổi theo thời lượng ca)</summary>
+        public decimal MinPricePerHour { get; set; }
         /// <summary>Các ca trống phù hợp (tối đa 6), dùng courtSlotId để gọi POST /api/v1/bookings</summary>
         public List<AiSlotSuggestion> Slots { get; set; } = new();
     }
