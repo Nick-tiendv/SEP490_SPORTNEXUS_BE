@@ -34,6 +34,22 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
     }
 
     // ---------------- CreateBookingAsync
+    [Fact, UT("CreateBookingAsync", 'B', "Ca trống giá 100.000đ, người tạo đơn và 1 bạn đều có ví", "participantIds = [bạn], không gửi isSplitPayment",
+        "201; vẫn là đơn chia tiền PENDING; bạn có trong đơn và thấy đơn trong my-bookings")]
+    public async Task CreateBookingAsync_participantsWithoutSplitFlag_isSplit()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 500_000); var fr = await User(balance: 500_000); var sl = await Slot(c, Hour(48));
+        Is(await S.CreateBookingAsync(h.Id, new() { CourtSlotId = sl.Id, ParticipantIds = new() { fr.Id } }), 201);
+        var b = await BookingOf(sl.Id);
+        await using (var db = Db())
+        {
+            Assert.Equal(BookingStatus.PENDING, (await db.Bookings.AsNoTracking().FirstAsync(x => x.Id == b)).Status);
+            Assert.True(await db.BookingParticipants.AnyAsync(p => p.BookingId == b && p.UserId == fr.Id));
+        }
+        var mine = await S.GetMyBookingsAsync(fr.Id, null);
+        Assert.Contains(mine.Data!, x => x.BookingId == b);
+    }
+
     [Fact, UT("CreateBookingAsync", 'N', "Ca trống tương lai giá 100.000đ, ví 500.000đ", "courtSlotId", "201; đơn PAID; ví: 400.000 khả dụng + 100.000 giữ (escrow); ca Booked", "Đặt sân thành công! Đã thanh toán 100,000 Điểm.")]
     public async Task CreateBookingAsync_01()
     {

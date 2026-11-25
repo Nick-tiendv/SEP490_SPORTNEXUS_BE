@@ -214,10 +214,10 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Điểm danh VĐV / Đội vào ngày thi đấu (quét QR code hoặc nhập participantId)
+        /// Điểm danh VĐV / Đội vào ngày thi đấu (quét QR code hoặc nhập participantId). Được gọi: Ban tổ chức, Admin, trọng tài của giải
         /// </summary>
         [HttpPost("{id:guid}/check-in")]
-        [Authorize(Roles = "Owner,Player")]
+        [Authorize(Roles = "Owner,Player,Admin")]
         public async Task<IActionResult> CheckInParticipant(Guid id, [FromBody] CheckInTournamentRequest request)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);

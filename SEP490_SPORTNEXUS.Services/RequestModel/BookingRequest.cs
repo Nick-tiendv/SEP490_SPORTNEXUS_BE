@@ -27,8 +27,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// </summary>
         public decimal? TotalAmount { get; set; }
 
+        /// <summary>Chia tiền. Có ParticipantIds (khác người tạo đơn) thì BE tự coi là đơn chia tiền dù trường này false</summary>
         public bool IsSplitPayment { get; set; }
         public Guid? VoucherId { get; set; }
+        /// <summary>Id tài khoản bạn bè góp tiền (không gồm người tạo đơn). Mỗi người nhận thông báo và thấy đơn trong my-bookings / upcoming</summary>
         public List<Guid>? ParticipantIds { get; set; }
 
         /// <summary>

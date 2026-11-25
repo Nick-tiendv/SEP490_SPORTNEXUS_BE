@@ -144,6 +144,7 @@ public static class TestHost
         s.AddScoped<IAdminMasterDataService, AdminMasterDataService>();
         s.AddScoped<IOwnerDashboardService, OwnerDashboardService>();
         s.AddScoped<IDemoRevenueSeedService, DemoRevenueSeedService>();
+        s.AddScoped<IDemoTournamentFillService, DemoTournamentFillService>();
         s.AddScoped<IBookingRepository, BookingRepository>();
         s.AddScoped<IWalletRepository, WalletRepository>();
         s.AddScoped<IBookingService, BookingService>();

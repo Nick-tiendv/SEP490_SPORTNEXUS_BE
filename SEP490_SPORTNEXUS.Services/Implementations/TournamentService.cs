@@ -539,6 +539,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             t.Status == TournamentStatus.OPEN && !t.IsDeleted && !t.IsLocked && t.ApprovalStatus == TournamentApprovalStatuses.Approved
             && (t.RegistrationDeadline != null ? now <= t.RegistrationDeadline : (t.StartDate == null || now < t.StartDate));
 
+        /// <summary>Đủ suất: số đã đăng ký (giải đội tính theo số đội, như lúc chặn đăng ký) đạt MaxParticipants</summary>
+        internal static bool IsFull(Tournament t, int registered) => t.MaxParticipants > 0 && registered >= t.MaxParticipants;
+
+        /// <summary>Số suất đã đăng ký của từng giải: giải đội tính theo số đội, giải khác tính theo số người</summary>
+        private async Task<Dictionary<Guid, int>> RegisteredCountsAsync(IEnumerable<Tournament> tours)
+        {
+            var list = tours.ToList();
+            var ids = list.Select(t => t.Id).Distinct().ToList();
+            var teamTours = list.Where(t => t.CategoryType == TournamentCategoryType.PREMADE_TEAMS).Select(t => t.Id).ToHashSet();
+            var rows = await _context.TournamentParticipants.AsNoTracking()
+                .Where(p => ids.Contains(p.TournamentId) && !p.IsDeleted)
+                .Select(p => new { p.TournamentId, p.TeamId, p.Id }).ToListAsync();
+            return rows.GroupBy(r => r.TournamentId).ToDictionary(g => g.Key,
+                g => teamTours.Contains(g.Key) ? g.Select(r => r.TeamId ?? r.Id).Distinct().Count() : g.Count());
+        }
+
         public async Task<ApiResponse<object?>> UpdateTournamentInfoAsync(Guid actorId, Guid tournamentId, UpdateTournamentInfoRequest request, bool isAdmin = false)
         {
             if (request == null) return new ApiResponse<object?> { StatusCode = 400, Message = "Dữ liệu không hợp lệ." };
@@ -638,6 +654,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .Where(a => organizerIds.Contains(a.Id))
                     .ToDictionaryAsync(a => a.Id, a => a.FullName);
 
+                var regCounts = await RegisteredCountsAsync(tours);
                 var result = tours.Select(t => new MyTournamentOwnerResponse
                 {
                     Id = t.Id,
@@ -666,7 +683,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     StartDate = t.StartDate,
                     EndDate = t.EndDate,
                     RegistrationDeadline = t.RegistrationDeadline,
-                    IsRegistrationOpen = IsRegistrationOpen(t, DateTimeOffset.UtcNow),
+                    IsFull = IsFull(t, regCounts.GetValueOrDefault(t.Id)),
+                    IsRegistrationOpen = IsRegistrationOpen(t, DateTimeOffset.UtcNow) && !IsFull(t, regCounts.GetValueOrDefault(t.Id)),
                     ImageUrl = t.ImageUrl,
                     Prizes = t.Prizes.Select(pr => new TournamentPrizeResponse
                     {
@@ -959,8 +977,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Bảng đấu không tồn tại." };
 
-            if (tour.OrganizerId != ownerId && !isAdmin)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền quản lý giải đấu này." };
+            // Được điểm danh: Ban tổ chức, Admin, hoặc trọng tài (có tài khoản) của giải còn diễn ra
+            bool isReferee = !IsClosed(tour) && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == tournamentId && s.AccountId == ownerId
+                && !s.IsDeleted && s.Role == TournamentStaffRoles.Referee);
+            if (tour.OrganizerId != ownerId && !isAdmin && !isReferee)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ Ban tổ chức, Quản trị viên hoặc trọng tài của giải mới được điểm danh." };
 
             Guid targetParticipantId = Guid.Empty;
 
@@ -1026,6 +1047,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             await _context.SaveChangesAsync();
 
+            // Báo người chơi để màn vé QR làm mờ mã ngay (thông báo là phụ, lỗi không ảnh hưởng điểm danh)
+            if (participant.UserId.HasValue)
+            {
+                try
+                {
+                    await NotifyTournamentAsync(new[] { participant.UserId.Value }, "Đã điểm danh giải đấu",
+                        $"Bạn đã được điểm danh tại giải \"{tour.Name}\". Mã QR vé không còn dùng được.", tour.Id);
+                }
+                catch { }
+            }
+
             var displayName = participant.User?.FullName ?? participant.Team?.Name ?? "VĐV";
             return new ApiResponse<object?>
             {
@@ -1085,6 +1117,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .Where(c => categoryIds.Contains(c.Id))
                     .ToDictionaryAsync(c => c.Id, c => c.Name);
 
+                var regCounts = await RegisteredCountsAsync(tours);
                 var response = tours.Select(t => new TournamentListResponse
                 {
                     Id = t.Id,
@@ -1101,7 +1134,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     StartDate = t.StartDate,
                     EndDate = t.EndDate,
                     RegistrationDeadline = t.RegistrationDeadline,
-                    IsRegistrationOpen = IsRegistrationOpen(t, DateTimeOffset.UtcNow),
+                    IsFull = IsFull(t, regCounts.GetValueOrDefault(t.Id)),
+                    IsRegistrationOpen = IsRegistrationOpen(t, DateTimeOffset.UtcNow) && !IsFull(t, regCounts.GetValueOrDefault(t.Id)),
                     ImageUrl = t.ImageUrl
                 }).ToList();
 
@@ -1131,6 +1165,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var currentParticipants = await _context.TournamentParticipants
                     .CountAsync(p => p.TournamentId == tour.Id && !p.IsDeleted);
 
+                var regCounts = await RegisteredCountsAsync(new[] { tour });
                 var response = new TournamentDetailResponse
                 {
                     Id = tour.Id,
@@ -1148,6 +1183,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CategoryTypeName = GetCategoryTypeName(tour.CategoryType),
                     RegistrationGuide = GetRegistrationGuide(tour.CategoryType),
                     MaxParticipants = tour.MaxParticipants,
+                    RegisteredCount = regCounts.GetValueOrDefault(tour.Id),
                     MinTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? tour.MinTeamSize ?? category?.MinTeamSize : null,
                     MaxTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? tour.MaxTeamSize ?? category?.MaxTeamSize : null,
                     CurrentParticipants = currentParticipants,
@@ -1155,7 +1191,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     StartDate = tour.StartDate,
                     EndDate = tour.EndDate,
                     RegistrationDeadline = tour.RegistrationDeadline,
-                    IsRegistrationOpen = IsRegistrationOpen(tour, DateTimeOffset.UtcNow),
+                    IsFull = IsFull(tour, regCounts.GetValueOrDefault(tour.Id)),
+                    IsRegistrationOpen = IsRegistrationOpen(tour, DateTimeOffset.UtcNow) && !IsFull(tour, regCounts.GetValueOrDefault(tour.Id)),
                     ImageUrl = tour.ImageUrl,
                     Rules = tour.Rules,
                     RulesFileUrl = tour.RulesFileUrls.FirstOrDefault(),
@@ -1600,6 +1637,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     FullName = participant.User?.FullName ?? "",
                     TeamName = participant.Team?.Name,
                     QrCode = qrCode,
+                    IsCheckedIn = participant.IsCheckedIn || participant.PaymentStatus == PaymentStatus.CHECKED_IN,
                     PaymentStatus = participant.PaymentStatus.ToString(),
                     TournamentStatus = participant.Tournament.Status.ToString()
                 };
@@ -1728,6 +1766,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .OrderByDescending(p => p.Id)
                     .ToListAsync();
 
+                var regCounts = await RegisteredCountsAsync(registrations.Select(p => p.Tournament));
                 var result = registrations.Select(p => new MyTournamentRegistrationResponse
                 {
                     ParticipantId = p.Id,
@@ -1740,12 +1779,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     PaymentStatus = p.PaymentStatus.ToString(),
                     TournamentStatus = p.Tournament.Status.ToString(),
                     QrCode = p.QrCode,
+                    IsCheckedIn = p.IsCheckedIn || p.PaymentStatus == PaymentStatus.CHECKED_IN,
                     TeamId = p.TeamId,
                     TeamName = p.Team?.Name,
                     StartDate = p.Tournament.StartDate,
                     EndDate = p.Tournament.EndDate,
                     RegistrationDeadline = p.Tournament.RegistrationDeadline,
-                    IsRegistrationOpen = IsRegistrationOpen(p.Tournament, DateTimeOffset.UtcNow),
+                    IsFull = IsFull(p.Tournament, regCounts.GetValueOrDefault(p.Tournament.Id)),
+                    IsRegistrationOpen = IsRegistrationOpen(p.Tournament, DateTimeOffset.UtcNow) && !IsFull(p.Tournament, regCounts.GetValueOrDefault(p.Tournament.Id)),
                     ImageUrl = p.Tournament.ImageUrl
                 }).ToList();
 
@@ -1949,7 +1990,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             if (request.RegistrationOpen == true)
                 query = query.Where(t => t.Status == TournamentStatus.OPEN
-                    && (t.RegistrationDeadline != null ? t.RegistrationDeadline >= now : (t.StartDate == null || t.StartDate > now)));
+                    && (t.RegistrationDeadline != null ? t.RegistrationDeadline >= now : (t.StartDate == null || t.StartDate > now))
+                    // Chưa đủ suất (giải đội tính theo số đội)
+                    && (t.MaxParticipants <= 0 || _context.TournamentParticipants.Where(p => p.TournamentId == t.Id && !p.IsDeleted)
+                        .Select(p => t.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? (p.TeamId ?? p.Id) : p.Id).Distinct().Count() < t.MaxParticipants));
 
             var promotedIds = PromotionService.ActiveTargetIds(_context, PromotionService.Tournament);
             var promotedFirst = query.OrderByDescending(t => promotedIds.Contains(t.Id));
@@ -1968,6 +2012,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var categories = await _context.SportCategories.Where(c => categoryIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Name);
             var promotedSet = (await promotedIds.ToListAsync()).ToHashSet();
 
+            var regCounts = await RegisteredCountsAsync(tours);
             var items = tours.Select(t => new TournamentListResponse
             {
                 Id = t.Id,
@@ -1984,7 +2029,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 StartDate = t.StartDate,
                 EndDate = t.EndDate,
                 RegistrationDeadline = t.RegistrationDeadline,
-                IsRegistrationOpen = IsRegistrationOpen(t, now),
+                IsFull = IsFull(t, regCounts.GetValueOrDefault(t.Id)),
+                IsRegistrationOpen = IsRegistrationOpen(t, now) && !IsFull(t, regCounts.GetValueOrDefault(t.Id)),
                 ImageUrl = t.ImageUrl
             }).ToList();
 
