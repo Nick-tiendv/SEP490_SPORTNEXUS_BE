@@ -83,7 +83,7 @@
 | `paymentStatus` | `PENDING` · `PAID` (lệ phí đang được giữ) · `REFUNDED` · ... |
 | Trạng thái trận | `PENDING` · `FINISHED` |
 | `resultType` trận | `NORMAL` · `WALKOVER` (bên thua không ra sân) · `RETIRED` (bỏ cuộc giữa trận) · `DRAW` |
-| Vai trò nhân sự | `REFEREE` (trọng tài) · `SCORER` (người nhập điểm) · `OTHER` |
+| Vai trò nhân sự | `REFEREE` (trọng tài, gồm cả việc nhập điểm) · `OTHER` (`SCORER` đã gộp vào `REFEREE`) |
 | Trạng thái lời mời | `PENDING` · `ACCEPTED` · `DECLINED` · `CANCELLED` |
 | `ratingType` | `SINGLES` · `DOUBLES` · `TEAM` |
 
@@ -921,7 +921,7 @@ Nhân sự gắn với **giải mẹ** (truyền id bảng con cũng được, h
 
 | Trường | Ghi chú |
 |---|---|
-| `role` | Bắt buộc: `REFEREE` \| `SCORER` \| `OTHER` |
+| `role` | Bắt buộc: `REFEREE` \| `OTHER` |
 | `accountId` / `usernameOrEmail` | Tùy chọn: gắn tài khoản SportNexus (tìm theo id, hoặc theo username / email). Không tìm thấy → 404 (nhân sự cần tự tạo tài khoản trước) |
 | `fullName`, `phone` | Bắt buộc khi **không** gắn tài khoản; có tài khoản thì bỏ trống = lấy theo tài khoản |
 

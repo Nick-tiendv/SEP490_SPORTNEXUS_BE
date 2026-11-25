@@ -498,6 +498,59 @@ public class LfgSettlementServiceTests(DbFixture fx) : LfgBase(fx)
         Assert.Equal(142_500m, (await WalletOf(ownerId))[0]);
     }
 
+    [Fact, UT("ReleaseDueAsync + SettleDueAsync", 'N', "Kèo đủ người: sân 150.000đ, host trả trước, 2 người góp 50.000đ mỗi người; giải ngân kèo rồi chốt đơn sân", "Cả luồng tới khi chủ sân nhận tiền",
+        "Phí nền tảng 7.500đ (5% của 150.000đ) tính 1 lần trên đơn; chủ sân nhận 142.500đ; doanh thu nền tảng nguồn LFG +7.500đ; đối soát ví khớp; tổng tiền bảo toàn")]
+    public async Task LfgFullCycle_platformFeeOnce()
+    {
+        var (h, card, sl) = await Card(); var p1 = await Joined(card); var p2 = await Joined(card);
+        Guid ownerId, bookingId;
+        await using (var db = Db())
+        {
+            var info = await db.LfgCards.Where(c => c.Id == card).Select(c => new { c.BookingId, c.Booking.CourtSlot.Court.Facility.OwnerId }).FirstAsync();
+            ownerId = info.OwnerId; bookingId = info.BookingId;
+        }
+        var admin = Svc<IAdminDashboardService>();
+        var today = SEP490_SPORTNEXUS_BE.Services.Helpers.VietnamTime.Today;
+        async Task<decimal> AdminLfgRevenue() => (await admin.GetRevenueStatsAsync(new() { FromDate = today, ToDate = today })).Data!
+            .RevenueBySource.Where(s => s.Source == SEP490_SPORTNEXUS_BE.Services.Implementations.RevenueStats.SourceLfg).Sum(s => s.Revenue);
+        decimal lfgBefore = await AdminLfgRevenue();
+
+        await Move(sl.Id, -3, -2);
+        await Svc<ILfgSettlementService>().ReleaseDueAsync(Now);
+        await Move(sl.Id, -26, -25);
+        Assert.True(await Svc<IBookingSettlementService>().SettleDueAsync(Now) >= 1);
+
+        await using (var db = Db())
+        {
+            var b = await db.Bookings.AsNoTracking().FirstAsync(x => x.Id == bookingId);
+            Assert.Equal(150_000m, b.PaidAmount); Assert.Equal(7_500m, b.PlatformFee); Assert.Equal(142_500m, b.OwnerEarning);
+            Assert.Equal(b.PaidAmount, b.OwnerEarning + b.PlatformFee + b.RefundedAmount);
+            // Chỉ 1 lần ghi tiền cho chủ sân trên đơn (không có phí / tiền thu riêng trên tiền góp của người chơi)
+            var ownerWalletId = await db.Wallets.Where(w => w.UserId == ownerId).Select(w => w.Id).FirstAsync();
+            Assert.Single(await db.Transactions.Where(t => t.WalletId == ownerWalletId && t.ReferenceId == bookingId).ToListAsync());
+        }
+        Assert.Equal(new[] { 950_000m, 0m }, await WalletOf(h.Id));
+        Assert.Equal(new[] { 450_000m, 0m }, await WalletOf(p1.Id));
+        Assert.Equal(new[] { 450_000m, 0m }, await WalletOf(p2.Id));
+        Assert.Equal(new[] { 142_500m, 0m }, await WalletOf(ownerId));
+        // Bảo toàn: 2.000.000đ ban đầu = 1.992.500đ còn trong ví + 7.500đ phí nền tảng
+        var all = new[] { await WalletOf(h.Id), await WalletOf(p1.Id), await WalletOf(p2.Id), await WalletOf(ownerId) };
+        Assert.Equal(2_000_000m, all.Sum(w => w[0] + w[1]) + 7_500m);
+
+        var ownerStats = (await Svc<IOwnerDashboardService>().GetRevenueStatsAsync(ownerId, new() { FromDate = today, ToDate = today })).Data!;
+        Assert.Equal(142_500m, ownerStats.TotalRevenue); Assert.Equal(150_000m, ownerStats.GrossRevenue); Assert.Equal(7_500m, ownerStats.PlatformFee);
+        Assert.Equal(142_500m, ownerStats.RevenueBySource.Single(s => s.Source == SEP490_SPORTNEXUS_BE.Services.Implementations.RevenueStats.SourceLfg).Revenue);
+        Assert.Equal(7_500m, await AdminLfgRevenue() - lfgBefore);
+
+        var rec = Svc<IWalletReconciliationService>();
+        // Số dư ban đầu của test được ghi thẳng vào ví (không có giao dịch nạp) nên lệch sổ đúng bằng số dư ban đầu; tạm giữ phải khớp tuyệt đối
+        foreach (var (id, seeded) in new[] { (h.Id, 1_000_000m), (p1.Id, 500_000m), (p2.Id, 500_000m), (ownerId, 0m) })
+        {
+            var w = Assert.Single((await rec.ReconcileAsync(id, true)).Data!.Wallets);
+            Assert.Equal(seeded, w.BalanceDifference); Assert.Equal(0m, w.FrozenDifference); Assert.Equal(0m, w.ExpectedFrozenBalance);
+        }
+    }
+
     [Fact, UT("ReleaseDueAsync", 'A', "Đã giải ngân vào đơn sân, sau đó Admin hủy kèo (giữ đơn sân)", "CancelCardAsync", "Người chơi được hoàn 50.000đ từ phần góp tiền sân; host giữ lại 50.000đ như lúc trả trước")]
     public async Task ReleaseDueAsync_04()
     {

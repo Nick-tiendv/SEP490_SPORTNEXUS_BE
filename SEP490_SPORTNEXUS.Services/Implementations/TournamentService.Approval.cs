@@ -13,49 +13,14 @@ using System.Threading.Tasks;
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     /// <summary>
-    /// - Duyệt 2 cấp giải do người ngoài tổ chức: chủ sân đồng ý (PENDING_OWNER → PENDING_ADMIN) rồi Admin duyệt công khai
-    /// - Trận mà người đăng nhập là trọng tài / người nhập điểm (lối tắt vào trang nhập điểm)
+    /// - Giải chờ Admin duyệt quá hạn thì tự từ chối
+    /// - Trận mà người đăng nhập là trọng tài (lối tắt vào trang nhập điểm)
     /// - Ban tổ chức / Admin xử lý khiếu nại kết quả trận
     /// </summary>
     public partial class TournamentService
     {
-        /// <summary>Chủ sân đồng ý / từ chối cho người ngoài tổ chức giải tại cơ sở của mình (từ chối bắt buộc lý do)</summary>
-        public async Task<ApiResponse<object?>> OwnerReviewAsync(Guid ownerId, Guid tournamentId, bool approve, string? note)
-        {
-            note = note?.Trim();
-            if (!approve && string.IsNullOrEmpty(note)) return Res(400, "Vui lòng nhập lý do từ chối.");
-            if (note?.Length > 500) return Res(400, "Ghi chú tối đa 500 ký tự.");
-
-            var tour = await _context.Tournaments.Include(t => t.Facility).FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
-            if (tour == null) return Res(404, "Giải đấu không tồn tại.");
-            if (tour.Facility.OwnerId != ownerId) return Res(403, "Giải đấu không tổ chức tại cơ sở của bạn.");
-            if (tour.ApprovalStatus != TournamentApprovalStatuses.PendingOwner) return Res(400, "Giải đấu không ở trạng thái chờ chủ sân đồng ý.");
-
-            tour.ApprovalStatus = approve ? TournamentApprovalStatuses.PendingAdmin : TournamentApprovalStatuses.Rejected;
-            tour.OwnerNote = string.IsNullOrEmpty(note) ? null : note;
-            if (approve) tour.OwnerApprovedAt = DateTimeOffset.UtcNow;
-            else tour.ApprovalNote = note;
-            await _context.SaveChangesAsync();
-
-            if (approve)
-            {
-                await NotifyTournamentAsync(new[] { tour.OrganizerId }, "Chủ sân đã đồng ý cho tổ chức giải",
-                    $"Chủ sân {tour.Facility.Name} đã đồng ý cho tổ chức giải \"{tour.Name}\". Giải đang chờ Quản trị viên duyệt công khai.", tour.Id);
-                var adminIds = await _context.Accounts.AsNoTracking()
-                    .Where(a => a.Role.Name == "Admin" && a.IsActive && !a.IsDeleted).Select(a => a.Id).ToListAsync();
-                await NotifyTournamentAsync(adminIds, "Có giải đấu chờ duyệt",
-                    $"Giải \"{tour.Name}\" tại {tour.Facility.Name} đã được chủ sân đồng ý, chờ Quản trị viên duyệt công khai.", tour.Id);
-            }
-            else
-                await NotifyTournamentAsync(new[] { tour.OrganizerId }, "Chủ sân từ chối yêu cầu tổ chức giải",
-                    $"Chủ sân {tour.Facility.Name} không đồng ý cho tổ chức giải \"{tour.Name}\". Lý do: {note}", tour.Id);
-
-            return Res(200, approve ? "Đã đồng ý cho tổ chức giải, chờ Quản trị viên duyệt." : "Đã từ chối yêu cầu tổ chức giải.",
-                new { tournamentId = tour.Id, approvalStatus = tour.ApprovalStatus, ownerApprovedAt = tour.OwnerApprovedAt, ownerNote = tour.OwnerNote });
-        }
-
         /// <summary>
-        /// Job: giải chờ duyệt (chờ chủ sân / chờ Admin) đã quá hạn đăng ký (giải cũ không có hạn thì theo ngày bắt đầu) mà chưa duyệt
+        /// Job: giải chờ Admin duyệt đã quá hạn đăng ký (giải cũ không có hạn thì theo ngày bắt đầu) mà chưa duyệt
         /// thì tự từ chối và báo Ban tổ chức
         /// </summary>
         private async Task<int> ProcessExpiredApprovalsAsync(DateTimeOffset now)
@@ -79,18 +44,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Trận mà người đăng nhập được nhập tỉ số với tư cách nhân sự có tài khoản (trọng tài / người nhập điểm) của giải chưa kết thúc;
+        /// Trận mà người đăng nhập được nhập tỉ số với tư cách nhân sự có tài khoản (trọng tài) của giải chưa kết thúc;
         /// isAssignedOfficial = được phân công trọng tài đúng trận đó
         /// </summary>
         public async Task<ApiResponse<object?>> GetMyStaffMatchesAsync(Guid userId)
         {
             var staff = await _context.TournamentStaffs.AsNoTracking()
                 .Where(s => s.AccountId == userId && !s.IsDeleted && !s.Tournament.IsDeleted
-                    && (s.Role == TournamentStaffRoles.Referee || s.Role == TournamentStaffRoles.Scorer)
+                    && s.Role == TournamentStaffRoles.Referee
                     && s.Tournament.Status != TournamentStatus.FINISHED && s.Tournament.Status != TournamentStatus.CANCELLED)
                 .Select(s => new { s.Id, s.TournamentId, s.Role })
                 .ToListAsync();
-            if (staff.Count == 0) return Res(200, "Bạn chưa là trọng tài / người nhập điểm của giải nào", new List<StaffMatchResponse>());
+            if (staff.Count == 0) return Res(200, "Bạn chưa là trọng tài của giải nào", new List<StaffMatchResponse>());
 
             var tournamentIds = staff.Select(s => s.TournamentId).Distinct().ToList();
             var staffIds = staff.Select(s => s.Id).ToList();

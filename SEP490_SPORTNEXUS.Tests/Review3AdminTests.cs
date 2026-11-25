@@ -69,16 +69,16 @@ public class TournamentStaffUpdateTests(DbFixture fx) : TeamBase(fx)
 {
     static AddTournamentStaffRequest Staff(string name = "Trọng tài A", string role = "REFEREE", Guid? account = null) => new() { FullName = name, Phone = "0912345678", Role = role, AccountId = account };
 
-    [Fact, UT("UpdateStaffAsync", 'N', "Giải có 1 trọng tài", "Đổi tên, vai trò SCORER", "200; thông tin mới được lưu")]
+    [Fact, UT("UpdateStaffAsync", 'N', "Giải có 1 trọng tài", "Đổi tên, vai trò OTHER", "200; thông tin mới được lưu")]
     public async Task UpdateStaffAsync_01()
     {
         var (o, _, _, p) = await Tour();
         var add = await Tours.AddStaffAsync(o.Id, p, Staff()); Is(add, 201);
         Guid staffId; await using (var db = Db()) staffId = (await db.TournamentStaffs.FirstAsync(s => s.TournamentId == p)).Id;
-        Is(await Tours.UpdateStaffAsync(o.Id, p, staffId, Staff("Người nhập điểm B", "SCORER")), 200, "Đã cập nhật");
+        Is(await Tours.UpdateStaffAsync(o.Id, p, staffId, Staff("Hậu cần B", "OTHER")), 200, "Đã cập nhật");
         await using var db2 = Db();
         var s = await db2.TournamentStaffs.AsNoTracking().FirstAsync(x => x.Id == staffId);
-        Assert.Equal("Người nhập điểm B", s.FullName); Assert.Equal("SCORER", s.Role);
+        Assert.Equal("Hậu cần B", s.FullName); Assert.Equal("OTHER", s.Role);
     }
 
     [Fact, UT("UpdateStaffAsync", 'A', "Người gọi không phải ban tổ chức", "staffId hợp lệ", "403")]
@@ -90,7 +90,7 @@ public class TournamentStaffUpdateTests(DbFixture fx) : TeamBase(fx)
         Is(await Tours.UpdateStaffAsync((await User()).Id, p, staffId, Staff()), 403);
     }
 
-    [Fact, UT("UpdateStaffAsync", 'A', "", "Vai trò COACH", "400", "Vai trò chỉ nhận: REFEREE, SCORER, OTHER.")]
+    [Fact, UT("UpdateStaffAsync", 'A', "", "Vai trò COACH", "400", "Vai trò chỉ nhận: REFEREE, OTHER.")]
     public async Task UpdateStaffAsync_03()
     {
         var (o, _, _, p) = await Tour();

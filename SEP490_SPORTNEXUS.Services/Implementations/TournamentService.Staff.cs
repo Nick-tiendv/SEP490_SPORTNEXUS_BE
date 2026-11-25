@@ -13,12 +13,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     /// <summary>
     /// Nhân sự giải (Ban tổ chức tự có: app không tìm, không trả thù lao) và xếp lịch:
-    /// - Người có tài khoản trong danh sách nhân sự (trọng tài / người nhập điểm) được nhập tỉ số tới khi giải kết thúc
+    /// - Người có tài khoản trong danh sách nhân sự (trọng tài) được nhập tỉ số tới khi giải kết thúc
     /// - Xếp lịch tự động vào các ca sân của giải, đề xuất trọng tài rảnh ít trận nhất; Ban tổ chức sửa lại được
     /// </summary>
     public partial class TournamentService
     {
-        private static readonly string[] StaffRoles = { TournamentStaffRoles.Referee, TournamentStaffRoles.Scorer, TournamentStaffRoles.Other };
+        private static readonly string[] StaffRoles = { TournamentStaffRoles.Referee, TournamentStaffRoles.Other };
         private static readonly Regex StaffPhoneRegex = new(@"^0[0-9]{9,10}$");
         /// <summary>Thời gian nghỉ tối thiểu của 1 đấu thủ giữa 2 trận khi xếp lịch tự động</summary>
         private static readonly TimeSpan MinRestBetweenMatches = TimeSpan.FromMinutes(20);
@@ -45,7 +45,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var role = request.Role?.Trim().ToUpperInvariant();
             if (string.IsNullOrEmpty(name) || name.Length > 100) return Res(400, "Vui lòng nhập họ tên nhân sự (tối đa 100 ký tự).");
             if (phone == null || !StaffPhoneRegex.IsMatch(phone)) return Res(400, "Số điện thoại nhân sự không hợp lệ.");
-            if (role == null || !StaffRoles.Contains(role)) return Res(400, "Vai trò chỉ nhận: REFEREE, SCORER, OTHER.");
+            if (role == null || !StaffRoles.Contains(role)) return Res(400, "Vai trò chỉ nhận: REFEREE, OTHER.");
             if (request.Note?.Length > 500) return Res(400, "Ghi chú tối đa 500 ký tự.");
             if (account != null && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == tour.Id && s.AccountId == account.Id && !s.IsDeleted))
                 return Res(400, "Tài khoản này đã có trong danh sách nhân sự của giải.");
@@ -98,7 +98,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var role = request.Role?.Trim().ToUpperInvariant();
             if (string.IsNullOrEmpty(name) || name.Length > 100) return Res(400, "Vui lòng nhập họ tên nhân sự (tối đa 100 ký tự).");
             if (phone == null || !StaffPhoneRegex.IsMatch(phone)) return Res(400, "Số điện thoại nhân sự không hợp lệ.");
-            if (role == null || !StaffRoles.Contains(role)) return Res(400, "Vai trò chỉ nhận: REFEREE, SCORER, OTHER.");
+            if (role == null || !StaffRoles.Contains(role)) return Res(400, "Vai trò chỉ nhận: REFEREE, OTHER.");
             if (request.Note?.Length > 500) return Res(400, "Ghi chú tối đa 500 ký tự.");
             bool newAccount = account != null && account.Id != staff.AccountId;
             if (newAccount && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == tour.Id && s.AccountId == account!.Id && s.Id != staffId && !s.IsDeleted))
@@ -186,7 +186,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var usedSlotIds = await _context.BracketMatches.Where(m => m.CourtSlotId != null && m.Status != "FINISHED" && !m.IsDeleted)
                 .Select(m => m.CourtSlotId!.Value).ToListAsync();
             var slots = await _context.CourtSlots.AsNoTracking()
-                .Where(s => !s.IsDeleted && s.StartTime > now && s.Court.FacilityId == tour.FacilityId && !usedSlotIds.Contains(s.Id)
+                .Where(s => !s.IsDeleted && s.StartTime > now && s.Court.FacilityId == tour.FacilityId && s.Court.CategoryId == tour.CategoryId && !usedSlotIds.Contains(s.Id)
                     && ((s.Status == CourtSlotStatus.Reserved && s.TournamentId == tour.Id)
                         || (s.Status == CourtSlotStatus.Booked && _context.Bookings.Any(b => b.CourtSlotId == s.Id && !b.IsDeleted && b.HostId == tour.OrganizerId
                             && (b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN)))))
@@ -244,7 +244,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Được nhập tỉ số: Ban tổ chức, hoặc nhân sự có tài khoản (trọng tài / người nhập điểm) của giải;
+        /// Được nhập tỉ số: Ban tổ chức, hoặc nhân sự có tài khoản (trọng tài) của giải;
         /// quyền của nhân sự tự hết khi giải kết thúc / bị hủy
         /// </summary>
         private async Task<bool> CanScoreAsync(BracketMatch match, Guid userId)
@@ -252,7 +252,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (match.Tournament.OrganizerId == userId) return true;
             if (IsClosed(match.Tournament)) return false;
             return await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == match.TournamentId && s.AccountId == userId && !s.IsDeleted
-                && (s.Role == TournamentStaffRoles.Referee || s.Role == TournamentStaffRoles.Scorer));
+                && s.Role == TournamentStaffRoles.Referee);
         }
 
         /// <summary>
@@ -276,7 +276,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static string RoleLabel(string role) => role switch
         {
             TournamentStaffRoles.Referee => "trọng tài",
-            TournamentStaffRoles.Scorer => "người nhập điểm",
             _ => "nhân sự"
         };
     }

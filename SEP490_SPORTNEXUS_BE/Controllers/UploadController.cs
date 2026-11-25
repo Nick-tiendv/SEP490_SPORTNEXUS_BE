@@ -37,7 +37,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// <summary>
         /// Tải ảnh (multipart/form-data; JPG / PNG / WEBP, mỗi ảnh tối đa 5MB): field "file" (1 ảnh) và / hoặc "files" (nhiều ảnh, tối đa 10).
         /// purpose: report (bằng chứng khiếu nại) | review | tournament | general (mặc định).
-        /// Trả về url (ảnh đầu tiên) và urls (tất cả ảnh theo thứ tự gửi, khi gửi nhiều ảnh)
+        /// Trả về url (ảnh đầu tiên) và urls (tất cả ảnh theo thứ tự gửi)
         /// </summary>
         [HttpPost("images")]
         [Consumes("multipart/form-data")]
@@ -79,8 +79,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
         /// <summary>
         /// Tải file tài liệu (multipart/form-data; PDF / JPG / PNG, mỗi file tối đa 5MB): field "file" (1 file) và / hoặc "files" (nhiều file, tối đa 10),
-        /// vd file điều lệ / danh sách nhân sự giải. Trả về url (file đầu tiên, gửi vào rulesFileUrl khi tạo / sửa giải)
-        /// và urls (tất cả file theo thứ tự gửi, khi gửi nhiều file)
+        /// vd file điều lệ / danh sách nhân sự giải. Trả về url (file đầu tiên) và urls (tất cả file theo thứ tự gửi,
+        /// gửi vào rulesFileUrls khi tạo / sửa giải)
         /// </summary>
         [HttpPost("documents")]
         [Consumes("multipart/form-data")]
@@ -130,7 +130,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         private ObjectResult Uploaded(string message, List<string> urls) =>
-            StatusCode(201, new ApiResponse<UploadImageResponse?> { StatusCode = 201, Message = message, Data = new UploadImageResponse { Url = urls[0], Urls = urls.Count > 1 ? urls : null } });
+            StatusCode(201, new ApiResponse<UploadImageResponse?> { StatusCode = 201, Message = message, Data = new UploadImageResponse { Url = urls[0], Urls = urls } });
 
         private BadRequestObjectResult Bad(string message) =>
             BadRequest(new ApiResponse<UploadImageResponse?> { StatusCode = 400, Message = message, Data = null });

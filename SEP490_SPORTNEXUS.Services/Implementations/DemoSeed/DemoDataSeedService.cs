@@ -26,7 +26,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
     /// đợt giá đặc biệt, ca sân, đơn đặt (đã chơi / sắp tới / đã hủy / gói định kỳ), kèo LFG, đội, giải đấu (đã xong / đang đá có khiếu nại
     /// trận / đang mở đăng ký), cộng đồng, đánh giá, Fair Play, ví (nạp, tạm giữ, chuyển chủ sân, rút tiền), khiếu nại, thông báo.
     /// Mọi thay đổi số dư đều ghi Transaction tương ứng nên đối soát ví khớp. Toàn bộ chạy trong 1 transaction; đã seed rồi thì không làm gì.
-    /// Tài khoản mẫu có email đuôi @demo.sportnexus.vn, mật khẩu chung <see cref="DemoSeedContent.Password"/>.
+    /// Tài khoản mẫu có email đuôi @gmail.com (<username>@gmail.com), mật khẩu chung <see cref="DemoSeedContent.Password"/>.
     /// </summary>
     public partial class DemoDataSeedService : IDemoDataSeedService
     {

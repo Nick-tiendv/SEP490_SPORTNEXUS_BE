@@ -1492,6 +1492,10 @@
   "module": "Đội & Giải đấu",
   "desc": "Sửa thông tin / lịch giải"
  },
+ "UploadController.UploadDocument": {
+  "module": "Đội & Giải đấu",
+  "desc": "Tải 1 hoặc nhiều file tài liệu (PDF / JPG / PNG, tối đa 10 file, mỗi file 5MB), vd file điều lệ giải"
+ },
  "UserProfileService.GetMyVerificationAsync": {
   "module": "Xác thực & Tài khoản",
   "desc": "Chủ sân xem hồ sơ xác minh của mình"

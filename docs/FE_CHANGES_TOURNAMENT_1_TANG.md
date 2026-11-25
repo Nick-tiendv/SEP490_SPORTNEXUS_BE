@@ -1,7 +1,7 @@
 # Lưu ý cho FE – Giải đấu chỉ còn 1 tầng (bỏ "giải tổng + bảng con")
 
-Ngày: 24/11/2026. Nhánh BE: `feature/SCRUM-40-Fix-LFG-Cancel-Booking` (chưa deploy).
-Migration: `20261124160017_RemoveTournamentHierarchy`.
+Ngày: 24/11/2026, cập nhật 25/11/2026 (mục 1b: mọi giải chờ Admin duyệt). Nhánh BE: `feature/SCRUM-40-Fix-LFG-Cancel-Booking` (chưa deploy).
+Migration: `20261124160017_RemoveTournamentHierarchy`, `20261125035436_TournamentAdminApprovalContract`.
 Ký hiệu: **[BREAKING]** = code FE hiện tại sẽ lỗi hoặc hiển thị sai nếu không sửa.
 
 ---
@@ -13,6 +13,7 @@ Ký hiệu: **[BREAKING]** = code FE hiện tại sẽ lỗi hoặc hiển thị
 - **Mọi API giải đấu dùng chung 1 id giải**: chi tiết, `join`, hủy đăng ký, vé QR, mời, nhân sự / trọng tài, giữ sân, lịch sân, khiếu nại trận, sửa, hủy, xóa, khóa, duyệt, đẩy tin.
 - Muốn có "Đơn nam" và "Đôi nam nữ" trong cùng 1 đợt thì tạo **2 giải riêng** (vd "Giải X - Đơn nam", "Giải X - Đôi nam nữ").
 - Lỗi cũ `400 "Đây là giải đấu tổng. Vui lòng chọn một bảng đấu con..."` khi `join` **không còn nữa**.
+- **Mọi giải mới tạo đều chờ Admin duyệt** rồi mới hiện công khai và nhận đăng ký, kể cả giải chủ sân tự tổ chức. Bỏ bước "chủ sân đồng ý trong app". Người ngoài tổ chức phải nộp hợp đồng thuê sân (mục 1b).
 
 ---
 
@@ -48,15 +49,16 @@ Bây giờ:
 ```
 
 - Các trường khác không đổi: `endDate`, `registrationDeadline`, `imageUrl`, `rules`, `rulesFileUrl`, `defaultBracketFormat`, `requestedSchedule`, `tier`, `purpose`, `minRating`, `maxRating`, `minRatedMatches`.
+- Trường mới `contractFileUrl` (hợp đồng thuê sân): xem mục 1b.
 - `categoryType` vẫn gửi **số**: `0` = SINGLES (đơn), `1` = PREMADE_TEAMS (đội / đôi cố định), `2` = RANDOM_DOUBLES (đôi bốc thăm). Response trả về dạng chữ (`"SINGLES"`...).
 - `minTeamSize` / `maxTeamSize` chỉ dùng khi `categoryType = 1`. Môn vợt (cầu lông, tennis, pickleball) đánh đôi thì BE tự đặt 2 người / đội.
 - Form tạo giải: bỏ phần "thêm bảng đấu", đưa các ô thể thức, số người, lệ phí, giải thưởng, số thành viên đội lên form chính.
 
 Response 201 **[BREAKING]**: `data` đổi từ `{ parentId, approvalStatus }` thành:
 ```json
-{ "tournamentId": "...", "approvalStatus": "APPROVED" }
+{ "tournamentId": "...", "approvalStatus": "PENDING_ADMIN" }
 ```
-`approvalStatus`: `APPROVED` (chủ sân tạo ở cơ sở của mình) hoặc `PENDING_OWNER` (người chơi gửi yêu cầu tổ chức).
+`approvalStatus` lúc tạo luôn là `PENDING_ADMIN` (xem mục 1b). Message: "Đã tạo giải, chờ Quản trị viên duyệt trước khi công khai và nhận đăng ký."
 
 Câu báo lỗi kiểm tra dữ liệu (400) đổi chữ, không còn tên bảng con:
 
@@ -72,6 +74,35 @@ Câu báo lỗi kiểm tra dữ liệu (400) đổi chữ, không còn tên bả
 | Môn vợt đánh đôi khác 2 người | Nội dung đôi của {Môn} mỗi đội đúng 2 người. |
 
 Lỗi `"Giải đấu cần ít nhất một bảng đấu con"` đã bỏ.
+
+---
+
+## 1b. Duyệt giải: mọi giải chờ Admin, hợp đồng thuê sân – **[BREAKING]**
+
+Quy trình mới:
+1. Ban tổ chức (chủ sân hoặc người chơi đã eKYC) tạo giải → `approvalStatus = PENDING_ADMIN`. Giải **chưa hiện công khai, chưa nhận đăng ký** (đăng ký trả 400 "Giải đấu đang chờ Quản trị viên duyệt, chưa nhận đăng ký.").
+2. Người tổ chức **không phải chủ sân** tự liên hệ, thương lượng và ký hợp đồng thuê sân với chủ sân bên ngoài app, rồi **bắt buộc** gửi `contractFileUrl` khi tạo giải. Chủ sân tự tổ chức ở cơ sở của mình thì không cần.
+3. Chủ sân nhận thông báo "Có giải đấu đăng ký tổ chức tại cơ sở của bạn" (để báo Admin nếu không có thỏa thuận). Admin nhận thông báo "Có giải đấu chờ duyệt".
+4. Admin xem hợp đồng, **giữ các ca sân 2 bên đã thỏa thuận** bằng `POST /api/v1/tournaments/{id}/court-blocks` (Admin gọi được, mục 10), rồi duyệt `PATCH /api/v1/admin/tournaments/{id}/approve` → `APPROVED`, giải công khai và nhận đăng ký. Hoặc từ chối `.../reject` (bắt buộc lý do) → `REJECTED`.
+5. Quá hạn đăng ký mà Admin chưa duyệt → hệ thống tự chuyển `REJECTED` và báo Ban tổ chức.
+
+`contractFileUrl`:
+- Upload như file điều lệ (`POST /api/v1/uploads/documents`), gửi link http/https (tối đa 1000 ký tự).
+- Thiếu khi người tạo không phải chủ sân → 400 "Vui lòng tải lên hợp đồng thuê sân đã ký với chủ sân (contractFileUrl)." Link sai → 400 "File hợp đồng thuê sân phải là link http/https (tối đa 1000 ký tự)."
+- `GET /api/v1/tournaments/{id}` trả `contractFileUrl` **chỉ cho Admin, Ban tổ chức, chủ sân của cơ sở** (cần gửi token); người khác nhận `null`.
+- `GET /api/v1/admin/tournaments` có thêm `contractFileUrl` ở mỗi giải.
+- Thay hợp đồng: `PUT /api/v1/tournaments/{id}` với `contractFileUrl`, chỉ khi giải đang chờ duyệt. Ban tổ chức không phải chủ sân không được xóa hợp đồng (gửi chuỗi rỗng → 400).
+
+Đã bỏ:
+- **API chủ sân đồng ý / từ chối giải** `PATCH /api/v1/owner/tournaments/{id}/approve|reject` (404). FE bỏ nút đồng ý / từ chối ở màn chủ sân.
+- Trạng thái `PENDING_OWNER` (giải cũ đang ở trạng thái này đã chuyển sang `PENDING_ADMIN`). `approvalStatus` chỉ còn `PENDING_ADMIN | APPROVED | REJECTED`.
+- Lỗi Admin duyệt "Chủ sân chưa đồng ý cho tổ chức giải tại cơ sở...".
+- `ownerApprovedAt`, `ownerNote` vẫn có trong response nhưng giải mới luôn `null` (chỉ còn ở dữ liệu cũ).
+
+FE cần sửa:
+- Form tạo giải: thêm ô upload hợp đồng thuê sân, bắt buộc khi người tạo không phải chủ sân của cơ sở đã chọn.
+- Sau khi tạo: hiện "Chờ Quản trị viên duyệt" (cả với chủ sân), không mở nút mời / quản lý đăng ký cho tới khi `APPROVED`.
+- Màn Admin duyệt giải: hiện link hợp đồng, lịch sân yêu cầu (`requestedSchedule`), nút giữ sân (court-blocks) và nút duyệt / từ chối.
 
 ---
 
@@ -150,8 +181,9 @@ FE cần sửa: các nút quản lý (sinh sơ đồ, bốc thăm đôi, xếp l
 
 ## 8. Sửa giải – `PUT /api/v1/tournaments/{id}`
 
-- `entryFee` sửa bằng id giải (trước phải truyền id bảng con, truyền id giải tổng thì bị lỗi 400 "Lệ phí thuộc từng bảng đấu..."). Chỉ sửa được khi giải còn OPEN và chưa có ai đăng ký.
-- Message: "Giải đấu đã có người đăng ký hoặc đã chốt, không thể đổi lệ phí." và "Giải đấu đã chốt danh sách / đang thi đấu, không thể đổi lịch giải."
+- Gọi bằng id giải. **Lệ phí không đổi được sau khi tạo giải** (gửi `entryFee` khác lệ phí hiện tại → 400 "Không được đổi lệ phí sau khi đã tạo giải.").
+- `contractFileUrl`: thay hợp đồng khi giải đang chờ duyệt (mục 1b).
+- Message đổi lịch: "Giải đấu đã chốt danh sách / đang thi đấu, không thể đổi lịch giải."
 
 ---
 
@@ -166,6 +198,7 @@ FE cần sửa: các nút quản lý (sinh sơ đồ, bốc thăm đôi, xếp l
 ## 10. Giữ sân, lịch sân, xếp lịch
 
 - `POST /api/v1/tournaments/{id}/court-blocks`, `.../court-blocks/release`, `GET .../court-schedule`, `POST .../auto-schedule`: id giải.
+- `court-blocks` và `court-blocks/release` giờ **Admin và chủ sân của cơ sở** đều gọi được (trước chỉ chủ sân). Admin dùng để giữ các ca đã thỏa thuận trước khi duyệt giải; giữ được cả khi giải đang chờ duyệt.
 - `court-schedule` chỉ trả khung giờ và trận của đúng giải đó (không gom giải tổng + bảng con).
 
 ---
@@ -176,7 +209,8 @@ FE cần sửa: các nút quản lý (sinh sơ đồ, bốc thăm đôi, xếp l
 - `GET /api/v1/admin/tournaments/statistics`: bỏ `subTournaments` **[BREAKING]**. `totalTournaments` = tổng số giải.
 - `PATCH /api/v1/admin/tournaments/{id}/lock|unlock|approve|reject`: gọi với bất kỳ giải nào. Lỗi "Chỉ khóa / duyệt được giải tổng (giải mẹ)..." đã bỏ.
 - Dashboard admin (khối giải đấu): `total`, `locked`, số theo trạng thái đều đếm theo giải.
-- Chủ sân duyệt yêu cầu tổ chức (`PATCH /api/v1/owner/tournaments/{id}/approve|reject`): gọi bằng id giải. Lỗi "Chỉ duyệt được giải tổng..." đã bỏ.
+- `GET /api/v1/admin/tournaments`: thêm `contractFileUrl`. Lọc `approvalStatus=PENDING` = giải chờ Admin duyệt.
+- API chủ sân duyệt giải (`/api/v1/owner/tournaments/{id}/approve|reject`) **đã bỏ** (mục 1b).
 
 ---
 
@@ -209,3 +243,7 @@ BE và migration sẽ lên cùng lúc. Sau đó:
 - [ ] Admin: bỏ `subTournamentCount`, `subTournaments`. Khóa / duyệt gọi thẳng id giải.
 - [ ] Xóa các xử lý riêng cho lỗi "giải đấu tổng" / "bảng đấu con".
 - [ ] Sau khi BE deploy: xóa cache id giải cũ ở client (nếu có).
+- [ ] Tạo giải: thêm upload `contractFileUrl` (bắt buộc khi không phải chủ sân); sau khi tạo hiện "Chờ Quản trị viên duyệt" cho mọi giải.
+- [ ] Bỏ màn / nút chủ sân đồng ý / từ chối giải và trạng thái `PENDING_OWNER`.
+- [ ] Màn Admin duyệt giải: xem hợp đồng, giữ ca sân (court-blocks), rồi duyệt / từ chối.
+- [ ] Sửa giải: bỏ ô sửa lệ phí.
