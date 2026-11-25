@@ -27,8 +27,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? StartDate { get; set; }
         public DateTimeOffset? EndDate { get; set; }
         public DateTimeOffset? RegistrationDeadline { get; set; }
-        /// <summary>Còn nhận đăng ký (đang mở và chưa quá hạn)</summary>
+        /// <summary>Còn nhận đăng ký (đang mở, chưa quá hạn và chưa đủ người)</summary>
         public bool IsRegistrationOpen { get; set; }
+        /// <summary>Đã đủ số người / đội tối đa (giải đội tính theo số đội): làm mờ nút đăng ký</summary>
+        public bool IsFull { get; set; }
         public string? ImageUrl { get; set; }
     }
 
@@ -41,6 +43,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 
     public class TournamentDetailResponse
     {
+        /// <summary>Số suất đã đăng ký, cùng cách tính với maxParticipants (giải đội = số đội; currentParticipants đếm từng người)</summary>
+        public int RegisteredCount { get; set; }
         public Guid Id { get; set; }
         public string Name { get; set; } = null!;
         public string Status { get; set; } = null!;
@@ -72,8 +76,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? StartDate { get; set; }
         public DateTimeOffset? EndDate { get; set; }
         public DateTimeOffset? RegistrationDeadline { get; set; }
-        /// <summary>Còn nhận đăng ký (đang mở và chưa quá hạn)</summary>
+        /// <summary>Còn nhận đăng ký (đang mở, chưa quá hạn và chưa đủ người)</summary>
         public bool IsRegistrationOpen { get; set; }
+        /// <summary>Đã đủ số người / đội tối đa (giải đội tính theo số đội): làm mờ nút đăng ký</summary>
+        public bool IsFull { get; set; }
         public string? ImageUrl { get; set; }
         /// <summary>Điều lệ riêng của giải (luật chung của môn ở sportRulesDescription)</summary>
         public string? Rules { get; set; }
@@ -186,6 +192,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string FullName { get; set; } = null!;
         public string? TeamName { get; set; }
         public string QrCode { get; set; } = null!;
+        /// <summary>Đã điểm danh: làm mờ mã QR (mã không dùng lại được)</summary>
+        public bool IsCheckedIn { get; set; }
         public string PaymentStatus { get; set; } = null!;
         public string TournamentStatus { get; set; } = null!;
     }
@@ -202,14 +210,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string PaymentStatus { get; set; } = null!;
         public string TournamentStatus { get; set; } = null!;
         public string QrCode { get; set; } = null!;
+        /// <summary>Đã điểm danh: làm mờ mã QR</summary>
+        public bool IsCheckedIn { get; set; }
         public Guid? TeamId { get; set; }
         public string? TeamName { get; set; }
         /// <summary>Ngày giờ thi đấu, hạn đăng ký (null = giải cũ chưa khai báo)</summary>
         public DateTimeOffset? StartDate { get; set; }
         public DateTimeOffset? EndDate { get; set; }
         public DateTimeOffset? RegistrationDeadline { get; set; }
-        /// <summary>Còn nhận đăng ký (đang mở và chưa quá hạn)</summary>
+        /// <summary>Còn nhận đăng ký (đang mở, chưa quá hạn và chưa đủ người)</summary>
         public bool IsRegistrationOpen { get; set; }
+        /// <summary>Đã đủ số người / đội tối đa (giải đội tính theo số đội): làm mờ nút đăng ký</summary>
+        public bool IsFull { get; set; }
         public string? ImageUrl { get; set; }
     }
 
@@ -273,8 +285,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? StartDate { get; set; }
         public DateTimeOffset? EndDate { get; set; }
         public DateTimeOffset? RegistrationDeadline { get; set; }
-        /// <summary>Còn nhận đăng ký (đang mở và chưa quá hạn)</summary>
+        /// <summary>Còn nhận đăng ký (đang mở, chưa quá hạn và chưa đủ người)</summary>
         public bool IsRegistrationOpen { get; set; }
+        /// <summary>Đã đủ số người / đội tối đa (giải đội tính theo số đội): làm mờ nút đăng ký</summary>
+        public bool IsFull { get; set; }
         public string? ImageUrl { get; set; }
         public List<TournamentPrizeResponse> Prizes { get; set; } = new();
     }

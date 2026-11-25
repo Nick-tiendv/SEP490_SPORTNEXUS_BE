@@ -39,6 +39,21 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Lấp suất còn trống của 1 giải đang mở đăng ký bằng tài khoản người chơi có sẵn (giải đội: đội có sẵn cùng môn đủ thành viên).
+        /// count bỏ trống = lấp đủ. Không trừ ví, không hoàn tiền khi hủy. Chạy ở Development, hoặc khi bật cấu hình Seed:TournamentFillEnabled = true
+        /// </summary>
+        [HttpPost("tournaments/{id:guid}/fill-participants")]
+        public async Task<IActionResult> FillTournament(Guid id, [FromQuery] int? count,
+            [FromServices] SEP490_SPORTNEXUS_BE.Services.IServices.IDemoTournamentFillService filler,
+            [FromServices] Microsoft.Extensions.Configuration.IConfiguration configuration)
+        {
+            bool enabled = _env.IsDevelopment() || string.Equals(configuration["Seed:TournamentFillEnabled"], "true", StringComparison.OrdinalIgnoreCase);
+            if (!enabled) return NotFound();
+            var res = await filler.FillAsync(id, count);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
         /// Seed bộ dữ liệu mẫu đầy đủ (tài khoản demo, cơ sở có ảnh đúng môn, sân, ca, đặt sân, kèo, đội, giải, cộng đồng, ví, khiếu nại...).
         /// Đã seed rồi thì trả 409, không tạo trùng. ?dryRun=true: chạy thử rồi rollback (xem số lượng, đối soát ví). Chỉ chạy ở Development
         /// </summary>

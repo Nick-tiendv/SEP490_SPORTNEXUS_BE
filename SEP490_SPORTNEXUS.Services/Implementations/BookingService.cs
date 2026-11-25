@@ -368,14 +368,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Guid? appliedVoucherId = null;
 
                 Guid? packageId = isPackage ? Guid.NewGuid() : null;
-                if (isPackage && request.IsSplitPayment && request.ParticipantIds?.Any(id => id != Guid.Empty && id != hostId) == true)
+                if (isPackage && request.ParticipantIds?.Any(id => id != Guid.Empty && id != hostId) == true)
                 {
                     await transaction.RollbackAsync();
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Gói đặt sân định kỳ không hỗ trợ chia tiền. Vui lòng thanh toán cả gói hoặc đặt từng buổi.", Data = null };
                 }
 
-                // 3. Kiểm tra danh sách bạn bè góp tiền (nếu bật IsSplitPayment)
-                var friendIds = (request.IsSplitPayment && request.ParticipantIds != null)
+                // 3. Kiểm tra danh sách bạn bè góp tiền: có chọn người góp thì là đơn chia tiền (kể cả FE quên gửi IsSplitPayment = true),
+                //    tránh trừ đủ tiền của người tạo đơn trong khi bạn bè không nhận được lời mời
+                var friendIds = request.ParticipantIds != null
                     ? request.ParticipantIds.Where(id => id != Guid.Empty && id != hostId).Distinct().ToList()
                     : new List<Guid>();
 
