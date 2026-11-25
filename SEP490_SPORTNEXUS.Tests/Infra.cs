@@ -270,10 +270,18 @@ public sealed class FakeGemini : IGeminiClient
     public bool IsConfigured { get; set; } = true;
     public Func<string>? Reply { get; set; }
     public Exception? Error { get; set; }
-    public Task<string> GenerateJsonAsync(string systemInstruction, IEnumerable<(string Role, string Text)> history, object responseSchema)
+    /// <summary>Chạy trước khi trả lời (vd chờ để giả lập Gemini trả lời chậm)</summary>
+    public Func<Task>? BeforeReply { get; set; }
+    /// <summary>Prompt và lịch sử của lần gọi gần nhất</summary>
+    public string? LastSystemInstruction { get; private set; }
+    public List<(string Role, string Text)> LastHistory { get; private set; } = new();
+    public async Task<string> GenerateJsonAsync(string systemInstruction, IEnumerable<(string Role, string Text)> history, object responseSchema)
     {
+        LastSystemInstruction = systemInstruction;
+        LastHistory = history.ToList();
+        if (BeforeReply != null) await BeforeReply();
         if (Error != null) throw Error;
-        return Task.FromResult(Reply?.Invoke() ?? "{\"intent\":\"chitchat\",\"reply\":\"Xin chào!\"}");
+        return Reply?.Invoke() ?? "{\"intent\":\"chitchat\",\"reply\":\"Xin chào!\"}";
     }
 }
 
