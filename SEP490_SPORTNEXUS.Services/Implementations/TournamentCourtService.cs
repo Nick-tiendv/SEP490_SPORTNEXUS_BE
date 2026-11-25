@@ -43,11 +43,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return Fail<TournamentCourtBlockResultResponse?>(400, "Giải đấu đã kết thúc, không thể giữ sân");
 
             var courtIds = request.CourtIds.Distinct().ToList();
-            var courts = await _context.Courts.AsNoTracking()
+            var courtRows = await _context.Courts.AsNoTracking()
                 .Where(c => courtIds.Contains(c.Id) && c.FacilityId == tour!.FacilityId && !c.IsDeleted)
-                .ToDictionaryAsync(c => c.Id, c => c.Name);
-            if (courts.Count != courtIds.Count)
+                .Select(c => new { c.Id, c.Name, c.CategoryId })
+                .ToListAsync();
+            if (courtRows.Count != courtIds.Count)
                 return Fail<TournamentCourtBlockResultResponse?>(400, "Có sân con không thuộc cơ sở tổ chức giải hoặc đã bị xóa");
+            var wrongSport = courtRows.Where(c => c.CategoryId != tour!.CategoryId).Select(c => c.Name).ToList();
+            if (wrongSport.Count > 0)
+                return Fail<TournamentCourtBlockResultResponse?>(400, $"Sân con không cùng môn với giải: {string.Join(", ", wrongSport)}");
+            var courts = courtRows.ToDictionary(c => c.Id, c => c.Name);
 
             // Khóa các ca (SELECT ... FOR UPDATE) trong transaction rồi mới kiểm tra trạng thái: lượt đặt sân chạy cùng lúc phải chờ,
             // không ghi đè được ca khách vừa đặt thành "giữ cho giải"

@@ -6,7 +6,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
     /// <summary>Nội dung tiếng Việt cố định của bộ dữ liệu mẫu (tên người, cơ sở, địa chỉ, bài viết...)</summary>
     internal static class DemoSeedContent
     {
-        public const string EmailDomain = "@demo.sportnexus.vn";
+        public const string EmailDomain = "@gmail.com";
         /// <summary>Mật khẩu chung của mọi tài khoản mẫu (chỉ dùng cho demo)</summary>
         public const string Password = "Demo@123";
 

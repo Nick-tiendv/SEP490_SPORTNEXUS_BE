@@ -22,7 +22,8 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
             CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4
         });
         Is(created, 201);
-        return TournamentIdOf(created);
+        var id = TournamentIdOf(created); await ApproveTournament(id);
+        return id;
     }
 
     async Task Register(Guid tour) => Is(await S.RegisterTournamentAsync((await User(balance: 500_000)).Id, tour, null), 200);
@@ -94,10 +95,9 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
         var created = await S.CreateTournamentAsync(u.Id, new()
         {
             FacilityId = f.Id, CategoryId = sport.Id, Name = name, StartDate = Now.AddDays(5),
-            CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4
+            CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4, ContractFileUrl = ContractUrl
         });
         Is(created, 201); var parent = TournamentIdOf(created);
-        Is(await S.OwnerReviewAsync(owner.Id, parent, true, null), 200);
         Is(await Svc<IAdminTournamentService>().ReviewRequestAsync(admin.Id, parent, true, null), 200);
         var sl = await Slot(await Court(f, sport), Hour(96), status: CourtSlotStatus.Reserved);
         await using (var db = Db()) { var s = await db.CourtSlots.FindAsync(sl.Id); s!.TournamentId = parent; await db.SaveChangesAsync(); }
@@ -137,7 +137,7 @@ public class TournamentOrganizerCancelTests(DbFixture fx) : TeamBase(fx)
         });
         Is(created, 201); var id = TournamentIdOf(created);
         await using (var db = Db())
-            Assert.Equal(url, (await db.Tournaments.SingleAsync(t => t.Name == name)).RulesFileUrl);
+            Assert.Equal(new[] { url }, (await db.Tournaments.SingleAsync(t => t.Name == name)).RulesFileUrls);
         var detail = (SEP490_SPORTNEXUS_BE.Services.ResponseModel.TournamentDetailResponse)(await S.GetTournamentDetailAsync(id)).Data!;
         Assert.Equal(url, detail.RulesFileUrl);
     }

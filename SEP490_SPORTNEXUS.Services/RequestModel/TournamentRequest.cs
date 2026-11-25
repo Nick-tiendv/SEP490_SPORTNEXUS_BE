@@ -19,8 +19,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? ImageUrl { get; set; }
         /// <summary>Điều lệ riêng của giải (tối đa 8000 ký tự)</summary>
         public string? Rules { get; set; }
-        /// <summary>File điều lệ / nhân sự (PDF / ảnh, link từ POST /api/v1/uploads/documents)</summary>
+        /// <summary>Cách cũ cho 1 file điều lệ / nhân sự (link từ POST /api/v1/uploads/documents): được gộp vào đầu rulesFileUrls</summary>
         public string? RulesFileUrl { get; set; }
+        /// <summary>Các file điều lệ / nhân sự (PDF / ảnh, tối đa 10): urls trả về từ POST /api/v1/uploads/documents</summary>
+        public List<string>? RulesFileUrls { get; set; }
+        /// <summary>Hợp đồng thuê sân đã ký với chủ sân (PDF / ảnh, link từ POST /api/v1/uploads/documents). Bắt buộc khi người tạo không phải chủ sân của cơ sở</summary>
+        public string? ContractFileUrl { get; set; }
         /// <summary>Thể thức cố định của giải: KNOCKOUT | ROUND_ROBIN | GROUP_KNOCKOUT. Bỏ trống = chọn khi sinh sơ đồ</summary>
         public string? DefaultBracketFormat { get; set; }
         /// <summary>Lịch sân yêu cầu cho từng ngày thi đấu (trong khoảng startDate - endDate)</summary>
@@ -52,14 +56,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// <summary>Chỉ sửa được ngày khi giải còn đang mở đăng ký</summary>
         public DateTimeOffset? StartDate { get; set; }
         public DateTimeOffset? EndDate { get; set; }
+        /// <summary>Chỉ được rút ngắn: không muộn hơn hạn đăng ký hiện tại</summary>
         public DateTimeOffset? RegistrationDeadline { get; set; }
         /// <summary>Chuỗi rỗng = xóa ảnh</summary>
         public string? ImageUrl { get; set; }
         /// <summary>Chuỗi rỗng = xóa điều lệ riêng. Khóa sau khi giải đã sinh sơ đồ</summary>
         public string? Rules { get; set; }
-        /// <summary>Chuỗi rỗng = xóa file điều lệ. Khóa sau khi giải đã sinh sơ đồ</summary>
+        /// <summary>Cách cũ cho 1 file: thay toàn bộ file điều lệ bằng file này, chuỗi rỗng = xóa hết. Khóa sau khi giải đã sinh sơ đồ</summary>
         public string? RulesFileUrl { get; set; }
-        /// <summary>Lệ phí: chỉ sửa được khi giải còn mở đăng ký và chưa có ai đăng ký</summary>
+        /// <summary>Thay toàn bộ danh sách file điều lệ (tối đa 10), mảng rỗng = xóa hết. Gửi kèm rulesFileUrl thì file đó được gộp vào đầu. Khóa sau khi giải đã sinh sơ đồ</summary>
+        public List<string>? RulesFileUrls { get; set; }
+        /// <summary>Thay file hợp đồng thuê sân: chỉ khi giải đang chờ Admin duyệt (vd Admin yêu cầu bổ sung). Ban tổ chức không phải chủ sân không được xóa</summary>
+        public string? ContractFileUrl { get; set; }
+        /// <summary>Lệ phí: không được đổi sau khi tạo giải (gửi đúng lệ phí hiện tại thì bỏ qua, khác thì 400)</summary>
         public decimal? EntryFee { get; set; }
     }
 
@@ -90,11 +99,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public int CourtCount { get; set; }
     }
 
-    /// <summary>Chủ sân đồng ý / từ chối cho tổ chức giải tại cơ sở (từ chối bắt buộc lý do)</summary>
-    public class OwnerTournamentReviewRequest
-    {
-        public string? Note { get; set; }
-    }
 
     /// <summary>BTC / Admin xử lý khiếu nại kết quả trận</summary>
     public class ResolveMatchComplaintRequest

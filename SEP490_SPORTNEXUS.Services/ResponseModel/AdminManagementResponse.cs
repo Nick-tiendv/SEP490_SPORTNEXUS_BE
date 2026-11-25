@@ -91,12 +91,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Ban tổ chức (chủ sân, hoặc người chơi gửi yêu cầu tổ chức)</summary>
         public Guid OrganizerId { get; set; }
         public string? OrganizerName { get; set; }
-        /// <summary>APPROVED | PENDING_OWNER | PENDING_ADMIN | REJECTED</summary>
+        /// <summary>APPROVED | PENDING_ADMIN (chờ Admin duyệt) | REJECTED</summary>
         public string ApprovalStatus { get; set; } = null!;
         public string? ApprovalNote { get; set; }
         /// <summary>Chủ sân đã đồng ý cho tổ chức tại cơ sở (null = chưa / chủ sân tự tổ chức)</summary>
         public DateTimeOffset? OwnerApprovedAt { get; set; }
         public string? OwnerNote { get; set; }
+        /// <summary>Hợp đồng thuê sân Ban tổ chức nộp (null khi chủ sân tự tổ chức)</summary>
+        public string? ContractFileUrl { get; set; }
         public DateTimeOffset? StartDate { get; set; }
         public DateTimeOffset? EndDate { get; set; }
         public Guid CategoryId { get; set; }

@@ -292,7 +292,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
                     _context.TournamentStaffs.Add(_t2Referee);
                     _context.TournamentStaffs.Add(new TournamentStaff
                     {
-                        Id = Guid.NewGuid(), TournamentId = child.Id, FullName = "Nguyễn Thị Bích", Phone = "0938999002", Role = TournamentStaffRoles.Scorer,
+                        Id = Guid.NewGuid(), TournamentId = child.Id, FullName = "Nguyễn Thị Bích", Phone = "0938999002", Role = TournamentStaffRoles.Referee,
                         Note = "Ghi biên bản, nhập tỉ số", CreatedAt = start.AddDays(-5)
                     });
 

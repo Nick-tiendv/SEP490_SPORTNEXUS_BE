@@ -563,8 +563,8 @@ public class RecommendationServiceTests(DbFixture fx) : TestBase(fx)
         async Task<string> Create(string tier)
         {
             var name = Uniq("Giải ");
-            Is(await Svc<ITournamentService>().CreateTournamentAsync(o.Id, new() { FacilityId = f.Id, CategoryId = sp.Id, Name = name, StartDate = Now.AddDays(7), Tier = tier, MinRatedMatches = 0,
-                CategoryType = SEP490_SPORTNEXUS_BE.Repositories.Enums.TournamentCategoryType.SINGLES, MaxParticipants = 4 }), 201);
+            await CreateApproved(new() { FacilityId = f.Id, CategoryId = sp.Id, Name = name, StartDate = Now.AddDays(7), Tier = tier, MinRatedMatches = 0,
+                CategoryType = SEP490_SPORTNEXUS_BE.Repositories.Enums.TournamentCategoryType.SINGLES, MaxParticipants = 4 }, o.Id);
             return name;
         }
         var amateur = await Create("AMATEUR"); var semi = await Create("SEMI_PRO");

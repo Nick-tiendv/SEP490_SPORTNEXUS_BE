@@ -462,8 +462,8 @@ public class AiAssistantServiceTests(DbFixture fx) : TestBase(fx)
     public async Task ChatAsync_tournament()
     {
         var o = await Owner(); var f = await Facility(o); var sp = await Sport(); var name = Uniq("Giải ");
-        Is(await Svc<ITournamentService>().CreateTournamentAsync(o.Id, new() { FacilityId = f.Id, CategoryId = sp.Id, Name = name, StartDate = Now.AddDays(7),
-            CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 }), 201);
+        await CreateApproved(new() { FacilityId = f.Id, CategoryId = sp.Id, Name = name, StartDate = Now.AddDays(7),
+            CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 }, o.Id);
         Fakes.Gemini.Reply = () => "{\"intent\":\"SEARCH_TOURNAMENT\",\"sport\":\"" + sp.Name + "\",\"reply\":\"Các giải đang mở\"}";
         try
         {

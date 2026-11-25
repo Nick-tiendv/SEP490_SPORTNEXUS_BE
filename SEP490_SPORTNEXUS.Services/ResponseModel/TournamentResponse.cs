@@ -77,16 +77,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? ImageUrl { get; set; }
         /// <summary>Điều lệ riêng của giải (luật chung của môn ở sportRulesDescription)</summary>
         public string? Rules { get; set; }
-        /// <summary>File điều lệ / nhân sự (PDF / ảnh)</summary>
+        /// <summary>File điều lệ / nhân sự đầu tiên (giữ cho FE cũ; đủ danh sách ở rulesFileUrls)</summary>
         public string? RulesFileUrl { get; set; }
+        /// <summary>Tất cả file điều lệ / nhân sự (PDF / ảnh), theo thứ tự BTC gửi</summary>
+        public List<string> RulesFileUrls { get; set; } = new();
+        /// <summary>Hợp đồng thuê sân (chỉ trả cho Admin, Ban tổ chức, chủ sân của cơ sở; người khác null)</summary>
+        public string? ContractFileUrl { get; set; }
         /// <summary>Thể thức chốt lúc tạo (null = BTC chọn khi sinh sơ đồ)</summary>
         public string? DefaultBracketFormat { get; set; }
         public Guid OrganizerId { get; set; }
         public string? OrganizerName { get; set; }
-        /// <summary>APPROVED | PENDING_OWNER | PENDING_ADMIN | REJECTED</summary>
+        /// <summary>APPROVED | PENDING_ADMIN (chờ Admin duyệt) | REJECTED</summary>
         public string ApprovalStatus { get; set; } = null!;
         public string? ApprovalNote { get; set; }
-        /// <summary>Chủ sân đã đồng ý cho tổ chức (null = chưa)</summary>
+        /// <summary>Luồng cũ (chủ sân đồng ý trong app), giải mới luôn null</summary>
         public DateTimeOffset? OwnerApprovedAt { get; set; }
         public string? OwnerNote { get; set; }
         /// <summary>Lịch sân Ban tổ chức yêu cầu</summary>
@@ -114,7 +118,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid MatchId { get; set; }
         public Guid TournamentId { get; set; }
         public string TournamentName { get; set; } = null!;
-        /// <summary>REFEREE | SCORER</summary>
+        /// <summary>REFEREE</summary>
         public string StaffRole { get; set; } = null!;
         /// <summary>Được phân công làm trọng tài của chính trận này</summary>
         public bool IsAssignedOfficial { get; set; }

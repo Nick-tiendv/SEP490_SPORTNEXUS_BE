@@ -472,7 +472,7 @@ Trận vòng bảng: `Stage = GROUP`, `GroupName`, `MatchIndex` từ 1000. Bốc
 
 1. Ban tổ chức tạo giải mẹ + các bảng (người chơi: chờ Admin duyệt).
 2. Giữ sân: chủ sân giữ khung giờ ca của cơ sở cho giải (`TournamentCourtService`, ca → `Reserved`). BTC không phải chủ sân thì **đặt ca qua luồng đặt sân** (tiền thuê sân đi qua hệ thống) và chỉ xếp trận vào ca mình đã đặt.
-3. Khai nhân sự (`/tournaments/{id}/staff`): trọng tài / người nhập điểm / khác. Người có tài khoản (REFEREE, SCORER) được nhập tỉ số tới khi giải kết thúc.
+3. Khai nhân sự (`/tournaments/{id}/staff`): trọng tài / khác. Trọng tài có tài khoản (REFEREE) được nhập tỉ số tới khi giải kết thúc.
 4. Người chơi / đội đăng ký: kiểm tra khảo sát người chơi, **mọi người thi đấu đã có Elo cá nhân của môn** (khảo sát toàn diện), đúng môn, điều kiện Elo (cá nhân: Elo cá nhân; đội: Elo đội); lệ phí giữ trong ví người đăng ký (`FREEZE`), vé QR `TN-`.
 5. Hết hạn đăng ký: thiếu người → Ban tổ chức chọn trong 24 giờ `CANCEL` / `EXTEND` / `CONTINUE` (`/registration-decision`), quá hạn hệ thống tự hủy, hoàn 100%.
 6. Sinh sơ đồ theo thể thức (bảng → `IN_PROGRESS`), xếp lịch tự động (`/auto-schedule`: ca của giải, đấu thủ nghỉ ≥ 20 phút, đề xuất trọng tài rảnh ít trận nhất; BTC sửa ca / trọng tài, `PUT /matches/{id}/officials`).

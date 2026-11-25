@@ -43,10 +43,10 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// <summary>
         /// Giữ khung giờ sân cho giải (vd Sân 1, 8:00 - 10:00 ngày 20/10): các ca trong khung chuyển Reserved, khách không đặt được.
         /// Không cần xếp từng trận vào ca: chủ sân cho người chơi vào sân và nhập điểm. Ca đã có khách đặt được trả về trong conflicts.
-        /// Nhập tỷ số chung kết thì các ca chưa dùng tự trả lại
+        /// Nhập tỷ số chung kết thì các ca chưa dùng tự trả lại. Admin giữ các ca Ban tổ chức đã thỏa thuận với chủ sân trước khi duyệt giải
         /// </summary>
         [HttpPost("{id:guid}/court-blocks")]
-        [Authorize(Roles = "Owner")]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> BlockCourts(Guid id, [FromBody] TournamentCourtBlockRequest request)
         {
             if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
@@ -59,7 +59,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Ca đã xếp cho trận chưa đá vẫn giữ cho trận đó
         /// </summary>
         [HttpPost("{id:guid}/court-blocks/release")]
-        [Authorize(Roles = "Owner")]
+        [Authorize(Roles = "Owner,Admin")]
         public async Task<IActionResult> ReleaseCourts(Guid id, [FromBody] TournamentCourtReleaseRequest? request)
         {
             if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
@@ -301,7 +301,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpGet("{id:guid}")]
         public async Task<IActionResult> GetTournamentDetail(Guid id)
         {
-            var res = await _service.GetTournamentDetailAsync(id);
+            Guid? viewerId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null;
+            var res = await _service.GetTournamentDetailAsync(id, viewerId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 
@@ -503,37 +504,6 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         #endregion
-    }
-
-    /// <summary>
-    /// Chủ sân duyệt yêu cầu tổ chức giải của người ngoài tại cơ sở mình (cấp 1, trước Admin).
-    /// Danh sách: GET /api/v1/tournaments/my-tournaments?scope=facility; chi tiết đầy đủ: GET /api/v1/tournaments/{id}
-    /// </summary>
-    [Route("api/v1/owner/tournaments")]
-    [ApiController]
-    [Authorize(Roles = "Owner")]
-    public class OwnerTournamentController : ControllerBase
-    {
-        private readonly ITournamentService _service;
-        public OwnerTournamentController(ITournamentService service) { _service = service; }
-
-        /// <summary>Đồng ý cho tổ chức giải: giải chuyển PENDING_ADMIN, báo Admin và Ban tổ chức</summary>
-        [HttpPatch("{id:guid}/approve")]
-        public async Task<IActionResult> Approve(Guid id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] OwnerTournamentReviewRequest? request)
-        {
-            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
-            var res = await _service.OwnerReviewAsync(userId, id, true, request?.Note);
-            return StatusCode(res.StatusCode, res);
-        }
-
-        /// <summary>Từ chối (bắt buộc note = lý do): giải chuyển REJECTED, báo Ban tổ chức</summary>
-        [HttpPatch("{id:guid}/reject")]
-        public async Task<IActionResult> Reject(Guid id, [FromBody] OwnerTournamentReviewRequest request)
-        {
-            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
-            var res = await _service.OwnerReviewAsync(userId, id, false, request?.Note);
-            return StatusCode(res.StatusCode, res);
-        }
     }
 
     [Route("api/v1/matches")]

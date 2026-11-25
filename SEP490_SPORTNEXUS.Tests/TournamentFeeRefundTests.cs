@@ -26,7 +26,8 @@ public class TournamentFeeRefundTests(DbFixture fx) : TeamBase(fx)
                 CategoryType = type, MaxParticipants = 4, EntryFee = fee
             });
             Is(created, 201);
-            return TournamentIdOf(created);
+            var id = TournamentIdOf(created); await ApproveTournament(id);
+            return id;
         }
         var singles = await Create(TournamentCategoryType.SINGLES, 50_000);
         var teams = await Create(TournamentCategoryType.PREMADE_TEAMS, 100_000);

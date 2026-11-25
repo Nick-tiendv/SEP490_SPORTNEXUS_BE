@@ -20,7 +20,7 @@ Seeder nằm trong BE: `SEP490_SPORTNEXUS.Services/Implementations/DemoSeed/` v�
    ```
 
 - Kết quả trả về số dòng đã tạo theo từng loại và số ví bị lệch khi đối soát (`walletIssues`, nếu khác 0 thì có chi tiết trong `walletIssueDetails`).
-- **Chạy lại không tạo trùng.** Khi đã có tài khoản `owner.tuan@demo.sportnexus.vn`, API trả `409` và không làm gì. Muốn seed lại từ đầu thì cần một database mới (hoặc một branch Neon mới).
+- **Chạy lại không tạo trùng.** Khi đã có tài khoản `owner.tuan@gmail.com`, API trả `409` và không làm gì. Muốn seed lại từ đầu thì cần một database mới (hoặc một branch Neon mới).
 - Lỗi giữa chừng sẽ rollback toàn bộ, không để lại dữ liệu dở dang.
 - Mọi mốc thời gian được tính theo thời điểm chạy: lịch sử 45 ngày trước, ca sân và đơn sắp tới trong 14 ngày sau. Ngày lễ (Black Friday, Giáng sinh, Tết Dương lịch, Tết Nguyên Đán) lấy theo lần gần nhất sắp tới.
 
@@ -28,7 +28,7 @@ Seeder nằm trong BE: `SEP490_SPORTNEXUS.Services/Implementations/DemoSeed/` v�
 
 ## Tài khoản demo
 
-Mọi tài khoản dùng chung mật khẩu **`Demo@123`**, email có dạng `<username>@demo.sportnexus.vn`.
+Mọi tài khoản dùng chung mật khẩu **`Demo@123`**, email có dạng `<username>@gmail.com` (trước đây `@demo.sportnexus.vn`). Lưu ý: đây có thể là hộp thư thật của người khác, mail OTP / quên mật khẩu sẽ gửi tới đó.
 
 | Vai trò | Username | Ghi chú |
 |---|---|---|

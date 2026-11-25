@@ -385,6 +385,23 @@ public abstract class TestBase(DbFixture fx) : IClassFixture<DbFixture>
     /// <summary>Chạy job tính Elo như lúc đã hết hạn khiếu nại kết quả trận (16 phút sau)</summary>
     protected Task<int> ApplyRatings() => Svc<ITournamentService>().ProcessPendingRatingsAsync(DateTimeOffset.UtcNow.AddMinutes(16));
 
+    /// <summary>Admin duyệt giải (mọi giải mới tạo đều chờ Admin duyệt rồi mới công khai, nhận đăng ký)</summary>
+    protected async Task ApproveTournament(Guid tournamentId) =>
+        Is(await Svc<IAdminTournamentService>().ReviewRequestAsync((await User("Admin")).Id, tournamentId, true, null), 200);
+
+    /// <summary>Tạo giải rồi Admin duyệt luôn; trả về id giải</summary>
+    protected async Task<Guid> CreateApproved(SEP490_SPORTNEXUS_BE.Services.RequestModel.CreateTournamentRequest req, Guid organizerId)
+    {
+        var r = await Svc<ITournamentService>().CreateTournamentAsync(organizerId, req);
+        Is(r, 201);
+        var id = (Guid)r.Data!.GetType().GetProperty("tournamentId")!.GetValue(r.Data)!;
+        await ApproveTournament(id);
+        return id;
+    }
+
+    /// <summary>Link hợp đồng thuê sân mẫu (bắt buộc khi Ban tổ chức không phải chủ sân)</summary>
+    protected const string ContractUrl = "https://res.cloudinary.com/demo/raw/upload/sportnexus/tournament-docs/hop-dong.pdf";
+
     /// <summary>Đặt Elo cá nhân của 1 môn</summary>
     protected async Task SetElo(Guid userId, Guid sportId, int rating, int matches = 0)
     {

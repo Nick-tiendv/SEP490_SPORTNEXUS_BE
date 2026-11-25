@@ -75,6 +75,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     ApprovalNote = t.ApprovalNote,
                     OwnerApprovedAt = t.OwnerApprovedAt,
                     OwnerNote = t.OwnerNote,
+                    ContractFileUrl = t.ContractFileUrl,
                     StartDate = t.StartDate,
                     EndDate = t.EndDate,
                     CategoryId = t.CategoryId,
@@ -162,15 +163,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>
         /// Duyệt / từ chối yêu cầu tổ chức giải của người chơi.
-        /// Duyệt (public): chỉ khi chủ sân đã đồng ý (PENDING_ADMIN); giải hiện công khai và nhận đăng ký.
+        /// Duyệt (public): giải đang chờ Admin (PENDING_ADMIN); giải hiện công khai và nhận đăng ký. Admin giữ các ca sân đã thỏa thuận (court-blocks) trước khi duyệt.
         /// Từ chối: giải đang chờ duyệt bất kỳ cấp nào, bắt buộc lý do, giải không mở đăng ký
         /// </summary>
         public async Task<ApiResponse<AdminTournamentItemResponse?>> ReviewRequestAsync(Guid adminId, Guid tournamentId, bool approve, string? reason)
         {
             var tour = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
             if (tour == null) return Fail<AdminTournamentItemResponse?>(404, "Giải đấu không tồn tại");
-            if (approve && tour.ApprovalStatus == TournamentApprovalStatuses.PendingOwner)
-                return Fail<AdminTournamentItemResponse?>(400, "Chủ sân chưa đồng ý cho tổ chức giải tại cơ sở, chưa thể duyệt công khai");
             if (approve ? tour.ApprovalStatus != TournamentApprovalStatuses.PendingAdmin : !TournamentApprovalStatuses.IsPending(tour.ApprovalStatus))
                 return Fail<AdminTournamentItemResponse?>(400, "Giải đấu không ở trạng thái chờ duyệt");
             reason = reason?.Trim();
