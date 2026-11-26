@@ -24,10 +24,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private const int MaxBlockDays = 14;
 
         private readonly ApplicationDbContext _context;
+        private readonly SEP490_SPORTNEXUS_BE.Repositories.Repository.IWalletRepository _walletRepo;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
 
-        public TournamentCourtService(ApplicationDbContext context)
+        public TournamentCourtService(ApplicationDbContext context, SEP490_SPORTNEXUS_BE.Repositories.Repository.IWalletRepository walletRepo,
+            Microsoft.Extensions.Configuration.IConfiguration configuration)
         {
             _context = context;
+            _walletRepo = walletRepo;
+            _configuration = configuration;
         }
 
         public async Task<ApiResponse<TournamentCourtBlockResultResponse?>> BlockAsync(Guid userId, Guid tournamentId, TournamentCourtBlockRequest request, bool isAdmin = false)
@@ -160,6 +165,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (hasRange) slots = slots.Where(s => InRange(s, request)).ToList();
 
             var result = new TournamentCourtBlockResultResponse { MatchedSlots = slots.Count };
+            // Chủ sân / Admin tự trả ca: hoàn 100% tiền thuê của các ca đó cho Ban tổ chức
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            var rentals = await TournamentRentalHelper.HeldAsync(_context, tournamentId, slots.Select(sl => sl.Id).ToList());
+            await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals, now, 100m);
             foreach (var slot in slots)
             {
                 slot.TournamentId = null;
@@ -172,8 +181,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 else result.AlreadyBlockedSlots++;
             }
             await _context.SaveChangesAsync();
+            await tx.CommitAsync();
 
             var message = slots.Count == 0 ? "Không có ca nào đang giữ cho giải trong khung giờ này" : $"Đã trả {result.BlockedSlots} ca cho khách đặt";
+            if (rentals.Count > 0) message += $", hoàn {rentals.Sum(r => r.RefundedAmount):N0} Điểm tiền thuê cho Ban tổ chức";
             if (result.AlreadyBlockedSlots > 0) message += $", {result.AlreadyBlockedSlots} ca vẫn giữ vì đã xếp trận đấu";
             return new ApiResponse<TournamentCourtBlockResultResponse?> { StatusCode = 200, Message = message, Data = result };
         }

@@ -13,7 +13,7 @@ namespace SportNexus.ServiceTests;
 public class CheckInWindowTests(DbFixture fx) : CheckInBase(fx)
 {
     ICheckInService S => Svc<ICheckInService>();
-    async Task<string> HostQr(Guid booking, Guid hostId) { await using var db = Db(); return (await db.BookingParticipants.FirstAsync(p => p.BookingId == booking && p.UserId == hostId)).QrCode!; }
+    async Task<string> HostQr(Guid booking, Guid hostId) => (await Booking.GetDynamicQrTicketAsync(hostId, booking)).Data!;
 
     [Fact, UT("CheckTimeWindowAsync", 'A', "Chưa cài đặt (mặc định 30 phút), ca bắt đầu sau 45 phút", "Chủ sân quét vé", "400", "Chưa tới giờ check-in ... (trước giờ chơi 30 phút)")]
     public async Task CheckInWindow_default30()

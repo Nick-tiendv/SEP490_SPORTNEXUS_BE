@@ -349,6 +349,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Ban tổ chức rút yêu cầu tổ chức giải đang chờ Admin duyệt: trả các ca đang giữ, hoàn 100% tiền thuê sân</summary>
+        [HttpPost("{id:guid}/withdraw-request")]
+        [Authorize(Roles = "Owner,Player")]
+        public async Task<IActionResult> WithdrawRequest(Guid id)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.WithdrawRequestAsync(userId, id);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>
         /// Hủy đăng ký / Rút lui khỏi giải đấu và hoàn lại lệ phí về ví (khi giải còn OPEN)
         /// </summary>

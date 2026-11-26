@@ -189,6 +189,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public bool Accept { get; set; }
     }
 
+    /// <summary>Admin chốt giải quá hạn chưa kết thúc</summary>
+    public class SettleOverdueTournamentRequest
+    {
+        /// <summary>PAY_ORGANIZER | REFUND_PLAYERS</summary>
+        public string Action { get; set; } = null!;
+        public string? Note { get; set; }
+    }
+
     public class CheckInTournamentRequest
     {
         public Guid? ParticipantId { get; set; }

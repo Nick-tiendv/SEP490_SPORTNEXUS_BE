@@ -6,7 +6,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
 {
     /// <summary>
     /// Mã QR check-in. Mã tĩnh là chuỗi ngẫu nhiên (không suy ra được từ id đơn / id người chơi), sinh mới mỗi lần đặt sân / nhận suất / đăng ký giải.
-    /// Mã động (đổi mỗi 30 giây, chống chụp màn hình gửi người khác) được ký HMAC bằng khóa máy chủ: TICKET_{participantId}_{window}_{chữ ký}
+    /// Mã động (đổi mỗi 30 giây, chống chụp màn hình gửi người khác) được ký HMAC bằng khóa máy chủ: {tiền tố loại vé}{participantId}_{window}_{chữ ký}.
+    /// Tiền tố: TICKET_ (vé đặt sân), TICKETL_ (vé kèo LFG), TICKETT_ (vé giải đấu). Quét vé chỉ nhận mã động; mã tĩnh chỉ là khóa ký, không đưa cho người dùng
     /// </summary>
     public static class QrTokens
     {
@@ -14,23 +15,42 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const string LfgPrefix = "LFG";
         public const string TournamentPrefix = "TN";
         public const string DynamicPrefix = "TICKET_";
+        public const string DynamicLfgPrefix = "TICKETL_";
+        public const string DynamicTournamentPrefix = "TICKETT_";
         /// <summary>Độ dài một khung thời gian của mã động (giây)</summary>
         public const int DynamicWindowSeconds = 30;
 
+        public enum TicketKind { Booking, Lfg, Tournament }
+
         public static string New(string prefix) => $"{prefix}-{Base64Url(RandomNumberGenerator.GetBytes(18))}";
 
-        public static string Dynamic(Guid participantId, string staticCode, string signingKey, DateTimeOffset? now = null)
+        public static string Dynamic(Guid participantId, string staticCode, string signingKey, DateTimeOffset? now = null, TicketKind kind = TicketKind.Booking)
         {
             long window = (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds() / DynamicWindowSeconds;
-            return $"{DynamicPrefix}{participantId:N}_{window}_{Sign(participantId, staticCode, window, signingKey)}";
+            return $"{PrefixOf(kind)}{participantId:N}_{window}_{Sign(participantId, staticCode, window, signingKey)}";
         }
 
-        /// <summary>Tách mã động; trả về false nếu sai định dạng</summary>
-        public static bool TryParseDynamic(string code, out Guid participantId, out long window, out string signature)
+        private static string PrefixOf(TicketKind kind) => kind switch
         {
-            participantId = Guid.Empty; window = 0; signature = "";
-            if (!code.StartsWith(DynamicPrefix, StringComparison.Ordinal)) return false;
-            var parts = code[DynamicPrefix.Length..].Split('_', 3); // chữ ký base64url có thể chứa '_'
+            TicketKind.Lfg => DynamicLfgPrefix,
+            TicketKind.Tournament => DynamicTournamentPrefix,
+            _ => DynamicPrefix
+        };
+
+        /// <summary>Tách mã động vé đặt sân; trả về false nếu sai định dạng hoặc là vé loại khác</summary>
+        public static bool TryParseDynamic(string code, out Guid participantId, out long window, out string signature)
+            => TryParseDynamic(code, out var kind, out participantId, out window, out signature) && kind == TicketKind.Booking;
+
+        /// <summary>Tách mã động của mọi loại vé; trả về false nếu sai định dạng</summary>
+        public static bool TryParseDynamic(string code, out TicketKind kind, out Guid participantId, out long window, out string signature)
+        {
+            kind = TicketKind.Booking; participantId = Guid.Empty; window = 0; signature = "";
+            string prefix;
+            if (code.StartsWith(DynamicLfgPrefix, StringComparison.Ordinal)) { kind = TicketKind.Lfg; prefix = DynamicLfgPrefix; }
+            else if (code.StartsWith(DynamicTournamentPrefix, StringComparison.Ordinal)) { kind = TicketKind.Tournament; prefix = DynamicTournamentPrefix; }
+            else if (code.StartsWith(DynamicPrefix, StringComparison.Ordinal)) prefix = DynamicPrefix;
+            else return false;
+            var parts = code[prefix.Length..].Split('_', 3); // chữ ký base64url có thể chứa '_'
             return parts.Length == 3 && Guid.TryParseExact(parts[0], "N", out participantId) && long.TryParse(parts[1], out window)
                 && (signature = parts[2]).Length > 0;
         }

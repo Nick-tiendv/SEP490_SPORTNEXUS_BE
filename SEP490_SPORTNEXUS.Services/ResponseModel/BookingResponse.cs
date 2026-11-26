@@ -25,6 +25,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal MyAmount { get; set; }
         public string MyPaymentStatus { get; set; } = null!;
         public int ParticipantCount { get; set; }
+        /// <summary>Đơn chủ sân tạo tại quầy (gắn vào tài khoản khách theo SĐT): khách không tự hủy trên app</summary>
+        public bool IsWalkIn { get; set; }
+        /// <summary>Đơn chia tiền PENDING: hạn mọi người góp đủ (giờ VN). Quá hạn đơn tự hủy (job chạy mỗi 5 phút). null = không phải đơn chờ góp</summary>
+        public DateTimeOffset? PaymentDeadline { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
     }
 
@@ -83,6 +87,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal TotalAmount { get; set; }
         public decimal PaidAmount { get; set; }
         public decimal PendingAmount { get; set; }
+        /// <summary>Đơn chia tiền PENDING: hạn mọi người góp đủ (giờ VN). null = không phải đơn chờ góp</summary>
+        public DateTimeOffset? PaymentDeadline { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
 
         public List<BookingParticipantResponse> Participants { get; set; } = new();

@@ -79,6 +79,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Chốt giải quá ngày kết thúc 48h mà chưa có kết quả (awaitingAdminSettlementAt != null).
+        /// action: PAY_ORGANIZER (chuyển lệ phí cho Ban tổ chức, giải FINISHED) | REFUND_PLAYERS (hoàn 100% lệ phí người chơi, giải CANCELLED)
+        /// </summary>
+        [HttpPost("{id:guid}/settle-overdue")]
+        public async Task<IActionResult> SettleOverdue(Guid id, [FromBody] SettleOverdueTournamentRequest request)
+        {
+            if (!TryGetAdminId(out var adminId)) return Unauthorized();
+            var res = await _tournamentService.SettleOverdueAsync(adminId, id, request?.Action, request?.Note);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Admin hủy giải: hoàn lệ phí, trả quỹ thưởng chưa dùng cho chủ sân, thông báo mọi người</summary>
         [HttpPatch("{id:guid}/cancel")]
         public async Task<IActionResult> Cancel(Guid id, [FromBody] ReasonRequest request)

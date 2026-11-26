@@ -199,6 +199,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             bool isFacilityOwner = facility.OwnerId == ownerId;
             string approvalStatus = TournamentApprovalStatuses.PendingAdmin;
 
+            int pendingCount = await _context.Tournaments.CountAsync(t => t.OrganizerId == ownerId && !t.IsDeleted
+                && (t.ApprovalStatus == TournamentApprovalStatuses.PendingOwner || t.ApprovalStatus == TournamentApprovalStatuses.PendingAdmin));
+            if (pendingCount >= MaxPendingPerOrganizer)
+                return new ApiResponse<object?> { StatusCode = 400, Message = $"Bạn đang có {pendingCount} giải chờ duyệt (tối đa {MaxPendingPerOrganizer}). Hãy chờ Quản trị viên duyệt hoặc rút bớt yêu cầu trước khi gửi giải mới." };
+
             // Cơ sở chưa được duyệt hoặc đang bị khóa thì không được tổ chức giải
             if (facility.ApprovalStatus != FacilityApprovalStatuses.Approved || facility.IsLocked)
             {
@@ -301,7 +306,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     ContractFileUrl = contractFileUrl,
                     DefaultBracketFormat = defaultFormat,
                     Format = defaultFormat ?? FormatKnockout,
-                    RequestedScheduleJson = requestedScheduleJson
+                    RequestedScheduleJson = requestedScheduleJson,
+                    ApprovalDeadline = DateTimeOffset.UtcNow.Add(ApprovalWindow)
                 });
 
                 // Giải thưởng chỉ để hiển thị: BTC tự trao ngoài hệ thống, không giữ quỹ trong ví
@@ -317,7 +323,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 await _context.SaveChangesAsync();
+
+                // Giữ ngay các ca Ban tổ chức chọn (khóa dòng, ai giữ trước được trước) và tiền thuê sân trong ví Ban tổ chức
+                decimal rentHeld = 0;
+                var requestedSlotIds = RequestedSlotIds(requestedScheduleJson);
+                if (requestedSlotIds.Count > 0)
+                {
+                    var hold = await RequestedSlotReservation.ReserveAsync(_context, tournamentId, requestedSlotIds, DateTimeOffset.UtcNow);
+                    if (hold.Conflicts.Count > 0 || hold.BlockedSlots < requestedSlotIds.Count)
+                    {
+                        await tx.RollbackAsync();
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 409,
+                            Message = $"{Math.Max(hold.Conflicts.Count, requestedSlotIds.Count - hold.BlockedSlots)} ca vừa có người đặt hoặc đang được giữ, chưa gửi giải. Vui lòng tải lại lịch và chọn ca khác.",
+                            Data = hold
+                        };
+                    }
+                    var heldSlots = await _context.CourtSlots.Where(sl => requestedSlotIds.Contains(sl.Id)).ToListAsync();
+                    var created = await _context.Tournaments.FirstAsync(t => t.Id == tournamentId);
+                    var (held, holdError) = await TournamentRentalHelper.HoldAsync(_context, _walletRepo, created, facility.OwnerId, heldSlots);
+                    if (holdError != null)
+                    {
+                        await tx.RollbackAsync();
+                        return new ApiResponse<object?> { StatusCode = 400, Message = holdError };
+                    }
+                    rentHeld = held;
+                    await _context.SaveChangesAsync();
+                }
                 await tx.CommitAsync();
+                var approvalDeadline = DateTimeOffset.UtcNow.Add(ApprovalWindow);
 
                 var hostName = await _context.Accounts.AsNoTracking().Where(a => a.Id == ownerId).Select(a => a.FullName).FirstOrDefaultAsync();
                 var when = startDate.HasValue ? $", thi đấu từ {VietnamTime.Format(startDate.Value)}" : "";
@@ -325,18 +360,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (!isFacilityOwner)
                     await NotifyTournamentAsync(new[] { facility.OwnerId }, "Có giải đấu đăng ký tổ chức tại cơ sở của bạn",
                         $"{hostName} đăng ký tổ chức giải \"{request.Name}\" tại {facility.Name}{when}, kèm hợp đồng thuê sân. Giải đang chờ Quản trị viên duyệt."
+                        + (rentHeld > 0 ? $" Các ca đã chọn đang được giữ, tiền thuê {rentHeld:N0} Điểm được tạm giữ và chuyển cho bạn sau khi đá xong từng ca." : "")
                         + " Nếu bạn không ký thỏa thuận này, hãy báo Quản trị viên.", tournamentId);
                 var adminIds = await _context.Accounts.AsNoTracking()
                     .Where(a => a.RoleId == RoleIds.Admin && a.IsActive && !a.IsDeleted).Select(a => a.Id).ToListAsync();
                 await NotifyTournamentAsync(adminIds, "Có giải đấu chờ duyệt",
                     $"{hostName} tạo giải \"{request.Name}\" tại {facility.Name}{when}. Hãy kiểm tra"
-                    + (isFacilityOwner ? "" : " hợp đồng thuê sân,") + " giữ các ca sân đã thỏa thuận rồi duyệt.", tournamentId);
+                    + (isFacilityOwner ? "" : " hợp đồng thuê sân") + $" và duyệt trước {VietnamTime.Format(approvalDeadline)}; quá hạn giải tự bị từ chối, ca sân được trả lại.", tournamentId);
 
                 return new ApiResponse<object?>
                 {
                     StatusCode = 201,
-                    Message = "Đã tạo giải, chờ Quản trị viên duyệt trước khi công khai và nhận đăng ký.",
-                    Data = new { tournamentId, approvalStatus }
+                    Message = "Đã tạo giải, chờ Quản trị viên duyệt trước khi công khai và nhận đăng ký."
+                        + (requestedSlotIds.Count > 0 ? $" Đã giữ {requestedSlotIds.Count} ca sân" + (rentHeld > 0 ? $" và tạm giữ {rentHeld:N0} Điểm tiền thuê sân" : "") + "." : "")
+                        + $" Hạn duyệt: {VietnamTime.Format(approvalDeadline)}.",
+                    Data = new { tournamentId, approvalStatus, heldSlots = requestedSlotIds.Count, courtRentHeld = rentHeld, approvalDeadline = VietnamTime.ToVietnam(approvalDeadline) }
                 };
             }
             catch (Exception ex)
@@ -447,6 +485,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         private const int MaxRequestedSlots = 500;
+        /// <summary>Ca đầu tiên Ban tổ chức chọn phải cách lúc gửi form ít nhất chừng này (24h chờ duyệt + 24h nhận đăng ký)</summary>
+        internal static readonly TimeSpan MinSlotLead = TimeSpan.FromHours(48);
+        /// <summary>Admin phải duyệt trong chừng này kể từ lúc gửi form; quá hạn tự từ chối, trả ca, hoàn tiền thuê sân</summary>
+        internal static readonly TimeSpan ApprovalWindow = TimeSpan.FromHours(24);
+        /// <summary>Số giải đang chờ duyệt tối đa của 1 Ban tổ chức (chống gửi form ảo chiếm sân)</summary>
+        internal const int MaxPendingPerOrganizer = 2;
         private static readonly System.Text.Json.JsonSerializerOptions ScheduleJsonOptions = new() { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
 
         /// <summary>
@@ -479,6 +523,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             foreach (var s in slotInfo.Values)
             {
                 if (s.StartTime <= now) return (null, $"Ca {VietnamTime.Format(s.StartTime)} đã qua giờ, vui lòng chọn ca khác.");
+                if (s.StartTime - now < MinSlotLead)
+                    return (null, $"Ca {VietnamTime.Format(s.StartTime)} quá gần: ca thi đấu phải cách lúc gửi ít nhất {MinSlotLead.TotalHours:0} giờ (24 giờ chờ duyệt + 24 giờ nhận đăng ký).");
                 if (s.Status != CourtSlotStatus.Available || s.HasBooking)
                     return (null, $"Ca {VietnamTime.Format(s.StartTime)} không còn trống (đã có khách đặt / đang được giữ), vui lòng chọn ca khác.");
             }
@@ -984,6 +1030,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ Ban tổ chức, Quản trị viên hoặc trọng tài của giải mới được điểm danh." };
 
             Guid targetParticipantId = Guid.Empty;
+            (long Window, string Signature)? dynamicQr = null;
 
             if (request.ParticipantId.HasValue)
             {
@@ -992,13 +1039,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             else if (!string.IsNullOrEmpty(request.QrCode))
             {
                 var qr = request.QrCode.Trim();
-                // Mã trên vé (TN-xxxx): tra thẳng theo QrCode của bảng đấu
-                var byCode = await _context.TournamentParticipants.AsNoTracking()
-                    .Where(p => p.TournamentId == tournamentId && p.QrCode == qr && !p.IsDeleted)
-                    .Select(p => (Guid?)p.Id).FirstOrDefaultAsync();
-                if (byCode.HasValue)
+                // Mã động trên vé (TICKETT_..., đổi mỗi 30 giây): kiểm chữ ký sau khi nạp người tham gia
+                if (QrTokens.TryParseDynamic(qr, out var qrKind, out var qrParticipantId, out var qrWindow, out var qrSignature))
                 {
-                    targetParticipantId = byCode.Value;
+                    if (qrKind != QrTokens.TicketKind.Tournament)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = "Đây không phải vé giải đấu." };
+                    targetParticipantId = qrParticipantId;
+                    dynamicQr = (qrWindow, qrSignature);
                 }
                 else if (qr.StartsWith("TOURNAMENT:"))
                 {
@@ -1013,11 +1060,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     targetParticipantId = directGuid;
                 }
+                else
+                {
+                    // Mã tĩnh TN-xxxx không còn dùng để điểm danh
+                    return new ApiResponse<object?> { StatusCode = 400, Message = CheckInService.InvalidQrMessage };
+                }
             }
 
             if (targetParticipantId == Guid.Empty)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng cung cấp mã QR vé hoặc ID người tham gia (participantId) hợp lệ để điểm danh." };
 
+            using var tx = await _context.Database.BeginTransactionAsync();
             var participant = await _context.TournamentParticipants
                 .Include(p => p.User)
                 .Include(p => p.Team)
@@ -1027,25 +1080,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (participant == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin đăng ký hợp lệ trong bảng đấu này." };
 
-            if (participant.IsCheckedIn || participant.PaymentStatus == PaymentStatus.CHECKED_IN)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Người tham gia này đã được điểm danh trước đó." };
+            if (dynamicQr.HasValue && (string.IsNullOrEmpty(participant.QrCode)
+                || !QrTokens.VerifyDynamic(participant.Id, participant.QrCode, dynamicQr.Value.Window, dynamicQr.Value.Signature, BookingService.QrSigningKey(_configuration))))
+                return new ApiResponse<object?> { StatusCode = 400, Message = CheckInService.ExpiredQrMessage };
 
-            if (participant.PaymentStatus != PaymentStatus.PAID)
-                return new ApiResponse<object?> { StatusCode = 400, Message = $"Trạng thái thanh toán của người tham gia là '{participant.PaymentStatus}', chưa thể điểm danh thi đấu." };
+            // Cùng điều kiện với chủ sân quét QR: chưa điểm danh, đã thanh toán, giải còn diễn ra, từ 45 phút trước trận
+            await CheckInService.LockTournamentParticipantAsync(_context, participant);
+            var checkInError = await CheckInService.TournamentCheckInErrorAsync(_context, participant);
+            if (checkInError != null)
+                return new ApiResponse<object?> { StatusCode = 400, Message = checkInError };
 
-            participant.PaymentStatus = PaymentStatus.CHECKED_IN;
-            participant.IsCheckedIn = true;
-            _context.TournamentParticipants.Update(participant);
-
-            _context.CheckInLogs.Add(new SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.CheckInLog
-            {
-                Id = Guid.NewGuid(),
-                FacilityId = tour.FacilityId,
-                TournamentParticipantId = participant.Id,
-                CheckedInAt = DateTimeOffset.UtcNow
-            });
-
+            CheckInService.MarkTournamentCheckedIn(_context, participant, tour.FacilityId, ownerId);
             await _context.SaveChangesAsync();
+            await tx.CommitAsync();
 
             // Báo người chơi để màn vé QR làm mờ mã ngay (thông báo là phụ, lỗi không ảnh hưởng điểm danh)
             if (participant.UserId.HasValue)
@@ -1207,6 +1254,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     OwnerApprovedAt = tour.OwnerApprovedAt,
                     OwnerNote = tour.OwnerNote,
                     RequestedSchedule = ParseRequestedSchedule(tour.RequestedScheduleJson),
+                    ApprovalDeadline = tour.ApprovalDeadline,
+                    CourtRentHeld = await _context.TournamentCourtRentals.Where(r => r.TournamentId == tour.Id && !r.IsDeleted && r.Status == TournamentRentalStatuses.Held).SumAsync(r => (decimal?)r.Amount) ?? 0,
                     Prizes = tour.Prizes.Select(pr => new TournamentPrizeResponse
                     {
                         Id = pr.Id,
@@ -1622,7 +1671,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     participant.QrCode = QrTokens.New(QrTokens.TournamentPrefix);
                     await _context.SaveChangesAsync();
                 }
-                var qrCode = participant.QrCode;
+                // Mã động đổi mỗi 30 giây (chống chụp màn hình gửi người khác): FE gọi lại API để làm mới
+                var qrCode = QrTokens.Dynamic(participant.Id, participant.QrCode, BookingService.QrSigningKey(_configuration), kind: QrTokens.TicketKind.Tournament);
 
                 var ticket = new TournamentQrTicketResponse
                 {
@@ -2872,14 +2922,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Giải kết thúc: trả mọi ca chưa tới giờ của giải - ca giữ cho từng trận và khung giờ đã giữ cho giải (court-blocks).
-        /// Trả về số ca giữ chỗ đã được mở lại
+        /// Giải kết thúc / bị hủy / bị xóa: trả mọi ca chưa tới giờ của giải - ca giữ cho từng trận và khung giờ đã giữ cho giải (court-blocks).
+        /// Chốt luôn tiền thuê sân còn giữ: ca đã đá về chủ sân, ca chưa đá hoàn Ban tổ chức theo mốc hủy đặt sân
+        /// (giải chưa được duyệt thì hoàn 100%). Trả về số ca giữ chỗ đã được mở lại
         /// </summary>
         private async Task<int> ReleaseTournamentCourtTimeAsync(Guid tournamentId)
         {
             await ReleaseFutureReservedSlotsAsync(_context.BracketMatches.Where(m => m.TournamentId == tournamentId));
 
             var now = DateTimeOffset.UtcNow;
+            var rentals = await TournamentRentalHelper.HeldAsync(_context, tournamentId);
+            if (rentals.Count > 0)
+            {
+                var approval = await _context.Tournaments.Where(t => t.Id == tournamentId).Select(t => t.ApprovalStatus).FirstAsync();
+                await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals, now,
+                    approval == TournamentApprovalStatuses.Approved ? null : 100m);
+                await _context.SaveChangesAsync();
+            }
             return await _context.CourtSlots
                 .Where(s => s.TournamentId == tournamentId && s.Status == CourtSlotStatus.Reserved && s.StartTime > now
                     && !_context.BracketMatches.Any(m => m.CourtSlotId == s.Id && !m.IsDeleted && m.Status != "FINISHED"

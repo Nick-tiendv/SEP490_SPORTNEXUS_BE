@@ -182,6 +182,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private const string CourtNotBookableMessage ="Sân này hiện đang tạm ngưng nhận đặt (sân con hoặc cơ sở đang bảo trì / ngưng hoạt động)";
 
+        internal const string OwnerCancelStartedMessage = "Ca sân đã bắt đầu, đã check-in hoặc đã kết thúc nên không thể hủy đơn. Nếu có sự cố, khách hàng gửi khiếu nại để Quản trị viên xử lý hoàn tiền.";
+        internal const string WalkInSuspendedMessage = "Cơ sở đang bị tạm ngưng do có khiếu nại quá 48 giờ chưa phản hồi nên chưa thể tạo đơn mới. Vui lòng phản hồi khiếu nại và chờ Quản trị viên phân xử.";
+        internal const string SplitSingleBookingMessage = "Chia tiền chỉ áp dụng cho 1 khung giờ liền nhau trên 1 sân con. Vui lòng đặt riêng từng khung giờ để chia tiền.";
+        internal const string WalkInSelfCancelMessage = "Đơn này được đặt trực tiếp tại quầy. Vui lòng liên hệ chủ sân để hủy đơn.";
+
+        /// <summary>
+        /// Khóa dòng đơn (SELECT ... FOR UPDATE) trong transaction hiện tại trước khi đọc / đổi tiền của đơn.
+        /// Đơn thuộc gói định kỳ: khóa cả gói theo thứ tự Id, để 2 lần hủy các buổi khác nhau của cùng gói không deadlock.
+        /// Kèo LFG gắn với đơn được khóa TRƯỚC đơn, cùng thứ tự với job hủy kèo / chuyển tiền kèo (LfgCards -> Bookings)
+        /// </summary>
+        private async Task LockBookingsAsync(Guid bookingId)
+        {
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"LfgCards\" WHERE \"BookingId\" = {bookingId} AND NOT \"IsDeleted\" AND \"Status\" <> 'CANCELLED' ORDER BY \"Id\" FOR UPDATE");
+            var groupId = await _context.Bookings.AsNoTracking().Where(b => b.Id == bookingId).Select(b => b.RecurringGroupId).FirstOrDefaultAsync();
+            if (groupId.HasValue)
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"RecurringGroupId\" = {groupId.Value} ORDER BY \"Id\" FOR UPDATE");
+            else
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {bookingId} FOR UPDATE");
+        }
+
         private Task<bool> IsCourtBookableAsync(Guid courtId) =>
             _context.Courts.Where(c => c.Id == courtId).Where(FacilityRules.IsBookable).AnyAsync();
 
@@ -200,7 +220,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     && p.User.IsEmailVerified && p.Booking.Status == BookingStatus.PAID)
                 .Select(p => new
                 {
-                    p.User.Email, p.User.FullName, p.QrCode,
+                    p.User.Email, p.User.FullName,
                     Facility = p.Booking.CourtSlot.Court.Facility.Name, Court = p.Booking.CourtSlot.Court.Name,
                     p.Booking.CourtSlot.StartTime, p.Booking.CourtSlot.EndTime
                 })
@@ -212,8 +232,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     string body = $"<p>Chào {WebUtility.HtmlEncode(t.FullName)},</p>"
                         + $"<p>Đơn đặt sân của bạn đã được xác nhận:</p><ul>"
                         + $"<li>Sân: {WebUtility.HtmlEncode(t.Facility)} - {WebUtility.HtmlEncode(t.Court)}</li>"
-                        + $"<li>Thời gian: {PlayTime(t.StartTime)} – {VietnamTime.ToVietnam(t.EndTime):HH:mm}</li>"
-                        + $"<li>Mã vé: <b>{WebUtility.HtmlEncode(t.QrCode)}</b></li></ul>"
+                        + $"<li>Thời gian: {PlayTime(t.StartTime)} – {VietnamTime.ToVietnam(t.EndTime):HH:mm}</li></ul>"
+                        // Không gửi mã vé qua email: chỉ mã QR động trên ứng dụng (đổi mỗi 30 giây) mới check-in được
                         + "<p>Khi đến sân, mở ứng dụng SportNexus để hiện mã QR cho chủ sân quét.</p>";
                     await _emailSender.SendAsync(t.Email, "Xác nhận đặt sân SportNexus", body);
                 }
@@ -397,6 +417,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 // 4. Kiểm tra và áp dụng voucher.
                 bool isSplit = friendIds.Count > 0;
+                // Bạn bè góp tiền theo từng đơn: chỉ chia tiền khi tạo đúng 1 đơn (các ca liền nhau trên 1 sân con),
+                // tránh bạn bè chỉ góp đơn đầu còn các đơn khác tự hủy sau hạn góp
+                if (isSplit && lockedSlots.Count != 1)
+                {
+                    await transaction.RollbackAsync();
+                    return new ApiResponse<object?> { StatusCode = 400, Message = SplitSingleBookingMessage, Data = null };
+                }
                 if (request.VoucherId.HasValue)
                 {
                     // Tạm thời chưa hỗ trợ voucher với thanh toán chia tiền.
@@ -714,6 +741,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ người tạo đơn mới được trả thay", Data = null };
                 if (booking.Status != BookingStatus.PENDING)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn không ở trạng thái chờ góp tiền", Data = null };
+                if (booking.PaymentDeadline.HasValue && booking.PaymentDeadline <= DateTimeOffset.UtcNow)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Đã quá hạn góp tiền, đơn sẽ tự hủy", Data = null };
 
                 var unpaid = booking.Participants.Where(p => !p.IsDeleted && p.PaymentStatus == PaymentStatus.PENDING).ToList();
                 decimal amount = unpaid.Sum(p => p.AmountContributed);
@@ -1008,6 +1037,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = ownsTransaction ? await _context.Database.BeginTransactionAsync() : null;
             try
             {
+                // Khóa đơn (gói định kỳ: khóa cả gói) trước khi đọc: 2 lần hủy đồng thời / hủy trùng lúc chốt tiền không hoàn tiền 2 lần
+                await LockBookingsAsync(bookingId);
+
                 var booking = await _context.Bookings
                     .Include(b => b.CourtSlot)
                     .Include(b => b.Participants)
@@ -1018,6 +1050,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 if (booking.HostId != userId)
                     return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ người tạo đơn (Host) mới có quyền hủy đặt sân", Data = null };
+
+                // Đơn đặt tại quầy (chủ sân đã thu tiền trực tiếp): khách không tự hủy trên app
+                if (ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = WalkInSelfCancelMessage, Data = null };
 
                 if (booking.Status == BookingStatus.CANCELLED)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã được hủy trước đó", Data = null };
@@ -1042,18 +1078,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return await CancelPackageAsync(booking, userId, ResolveCancellationReason(request), tx);
 
                 string finalReason = ResolveCancellationReason(request);
-                bool isWalkIn = ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn;
+                bool wasPendingSplit = booking.Status == BookingStatus.PENDING;
+                bool hadVoucher = booking.VoucherId != null;
 
                 // Chính sách hoàn tiền bậc thang (BookingCancelPolicy); đơn chia tiền chưa đủ người trả luôn được hoàn 100%
                 var now = DateTimeOffset.UtcNow;
-                var (_, refundPercent, policyTier) = BookingCancelPolicy.Evaluate(booking.CourtSlot!.StartTime - now, false, booking.Status == BookingStatus.PENDING);
+                var (_, refundPercent, policyTier) = BookingCancelPolicy.Evaluate(booking.CourtSlot!.StartTime - now, false, wasPendingSplit);
                 bool isEligibleForRefund = refundPercent > 0;
 
                 decimal refundAmount = Math.Round(booking.TotalAmount * refundPercent / 100m, 0);
-                decimal penaltyAmount = booking.TotalAmount - refundAmount;
-                string refundTransactionStatus = isWalkIn
-                    ? "WALKIN_CANCELLED"
-                    : (isEligibleForRefund ? "REFUNDED" : "NO_REFUND_LATE_CANCEL");
+                string refundTransactionStatus = isEligibleForRefund ? "REFUNDED" : "NO_REFUND_LATE_CANCEL";
 
                 var cancelLog = new BookingCancellation
                 {
@@ -1061,43 +1095,46 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     BookingId = bookingId,
                     CancelledBy = userId,
                     Reason = finalReason,
-                    RefundAmount = isWalkIn ? 0m : refundAmount,
-                    PenaltyAmount = isWalkIn ? 0m : penaltyAmount,
-                    PolicyTier = isWalkIn ? null : policyTier
+                    PolicyTier = policyTier
                 };
                 _context.Set<BookingCancellation>().Add(cancelLog);
 
-                CancelBanResult? ban = null;
-                if (!isWalkIn)
-                {
-                    // Hoàn phần được hoàn từ tiền đang giữ của từng người đã trả; phần giữ lại chuyển cho chủ sân (trừ phí nền tảng ghi vào PlatformFee)
-                    refundAmount = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, refundAmount, refundTransactionStatus);
-                    penaltyAmount = Math.Max(0, booking.PaidAmount - booking.RefundedAmount);
-                    cancelLog.RefundAmount = refundAmount;
-                    cancelLog.PenaltyAmount = penaltyAmount;
-                    ban = await ApplyCancelBanAsync(userId, policyTier, now);
-                }
+                // Hoàn phần được hoàn từ tiền đang giữ của từng người đã trả; phần giữ lại chuyển cho chủ sân (trừ phí nền tảng ghi vào PlatformFee)
+                refundAmount = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, refundAmount, refundTransactionStatus);
+                decimal penaltyAmount = Math.Max(0, booking.PaidAmount - booking.RefundedAmount);
+                cancelLog.RefundAmount = refundAmount;
+                cancelLog.PenaltyAmount = penaltyAmount;
+                var ban = await ApplyCancelBanAsync(userId, policyTier, now);
+                bool voucherReturned = hadVoucher && booking.VoucherId == null;
 
                 booking.Status = BookingStatus.CANCELLED;
+                booking.PaymentDeadline = null;
                 booking.CourtSlot.Status = CourtSlotStatus.Available;
 
                 await _context.SaveChangesAsync();
                 if (tx != null) await tx.CommitAsync();
 
-                if (!isWalkIn)
+                var cancelInfo = await GetBookingNotifyInfoAsync(booking.Id);
+                if (cancelInfo != null)
                 {
-                    var cancelInfo = await GetBookingNotifyInfoAsync(booking.Id);
-                    if (cancelInfo != null && cancelInfo.OwnerId != userId)
+                    // Chủ sân chỉ biết đơn khi đã xác nhận: đơn chia tiền chưa đủ tiền thì không báo chủ sân
+                    if (!wasPendingSplit && cancelInfo.OwnerId != userId)
                         await NotifyBookingAsync(cancelInfo.OwnerId, "Khách đã hủy đơn đặt sân",
                             $"{cancelInfo.HostName} đã hủy đơn tại {cancelInfo.FacilityName} - {cancelInfo.CourtName} ({PlayTime(cancelInfo.StartTime)}). Lý do: {finalReason}. Ca sân đã được mở lại.", booking.Id);
-                    await NotifyCancelBanAsync(userId, ban, booking.Id);
+                    // Báo bạn bè trong đơn chia tiền (người đã góp được hoàn theo cùng tỷ lệ, người chưa góp không cần trả nữa)
+                    foreach (var p in booking.Participants.Where(p => !p.IsDeleted && p.UserId != userId).GroupBy(p => p.UserId).Select(g => g.First()))
+                        await NotifyBookingAsync(p.UserId, "Đơn đặt sân đã bị người tạo hủy",
+                            $"{cancelInfo.HostName} đã hủy đơn tại {cancelInfo.FacilityName} - {cancelInfo.CourtName} ({PlayTime(cancelInfo.StartTime)}). "
+                            + (p.PaymentStatus is PaymentStatus.REFUNDED or PaymentStatus.RELEASED
+                                ? $"Phần bạn đã góp được hoàn {refundPercent:0}% vào ví."
+                                : "Bạn không cần góp tiền cho đơn này nữa."), booking.Id);
                 }
+                await NotifyCancelBanAsync(userId, ban, booking.Id);
 
-                string policyMessage = isWalkIn
-                    ? "Đã hủy đơn đặt sân vãng lai và mở lại ca sân."
-                    : (isEligibleForRefund
+                string policyMessage = (isEligibleForRefund
                         ? $"Hủy đơn thành công. Hoàn tiền {refundPercent:0}%: {refundAmount:N0} Điểm." + (penaltyAmount > 0 ? $" Phí hủy: {penaltyAmount:N0} Điểm." : "")
                         : $"Hủy đơn thành công (dưới 48h trước giờ chơi nên không được hoàn tiền). Phí phạt: {penaltyAmount:N0} Điểm.")
+                      + (voucherReturned ? " Voucher đã được trả lại vào ví voucher của bạn." : "")
                       + BanMessage(ban);
 
                 return new ApiResponse<object?>
@@ -1110,10 +1147,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         status = booking.Status.ToString(),
                         reason = finalReason,
                         refundStatus = refundTransactionStatus,
-                        refundPercent = isWalkIn ? 0m : refundPercent,
-                        policyTier = isWalkIn ? null : policyTier,
-                        refundAmount = isWalkIn ? 0m : refundAmount,
-                        penaltyAmount = isWalkIn ? 0m : penaltyAmount,
+                        refundPercent,
+                        policyTier,
+                        refundAmount,
+                        penaltyAmount,
+                        voucherReturned,
                         bookingBannedUntil = ban?.BannedUntil
                     }
                 };
@@ -1269,8 +1307,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var bannedUntil = await _context.Accounts.AsNoTracking().Where(a => a.Id == userId).Select(a => a.BookingBannedUntil).FirstOrDefaultAsync();
             var (cancelCount30d, _) = await CountRecentCancelsAsync(userId, now, null);
 
+            bool isWalkIn = BookingPayoutHelper.IsWalkIn(booking.DynamicQRCode);
             string? blockReason = null;
-            if (booking.Status == BookingStatus.CANCELLED) blockReason = "Đơn đặt sân này đã được hủy trước đó";
+            if (isWalkIn) blockReason = WalkInSelfCancelMessage;
+            else if (booking.Status == BookingStatus.CANCELLED) blockReason = "Đơn đặt sân này đã được hủy trước đó";
             else if (booking.Status == BookingStatus.CHECKED_IN) blockReason = "Đơn đặt sân đã check-in, không thể hủy";
             else if (booking.CourtSlot.StartTime <= now) blockReason = "Ca sân đã bắt đầu hoặc đã kết thúc, không thể hủy đơn đặt sân";
             else if (await _context.LfgCards.AnyAsync(c => c.BookingId == bookingId && !c.IsDeleted && c.Status != LfgCardStatus.CANCELLED))
@@ -1287,7 +1327,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!canCancel && blockReason == null)
                 blockReason = $"Gói đặt sân định kỳ phải hủy trước buổi đầu tiên ít nhất {PackageCancelWindow.TotalHours:0}h";
 
-            bool isWalkIn = BookingPayoutHelper.IsWalkIn(booking.DynamicQRCode);
             decimal total = sessions.Sum(s => s.TotalAmount);
             decimal refundAmount = isWalkIn ? 0m : sessions.Sum(s => Math.Round(s.TotalAmount * refundPercent / 100m, 0));
 
@@ -1304,6 +1343,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     refundAmount,
                     retainedAmount = isWalkIn ? 0m : total - refundAmount,
                     policyTier,
+                    // Hủy có hoàn tiền thì voucher của đơn được trả lại cho khách
+                    voucherWillBeReturned = booking.VoucherId != null && refundAmount > 0,
                     cancelCount30d,
                     bookingBannedUntil = bannedUntil.HasValue && bannedUntil > now ? bannedUntil : null
                 }
@@ -1316,8 +1357,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .AsNoTracking()
                 .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
                 .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
-                .Include(b => b.Participants)
-                .Where(b => b.HostId == userId || b.Participants.Any(p => p.UserId == userId));
+                .Include(b => b.Participants.Where(p => !p.IsDeleted))
+                .Where(b => b.HostId == userId || b.Participants.Any(p => p.UserId == userId && !p.IsDeleted));
 
             if (!string.IsNullOrWhiteSpace(status))
             {
@@ -1346,8 +1387,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .AsNoTracking()
                 .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
                 .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
-                .Include(b => b.Participants)
-                .Where(b => (b.HostId == userId || b.Participants.Any(p => p.UserId == userId))
+                .Include(b => b.Participants.Where(p => !p.IsDeleted))
+                .Where(b => (b.HostId == userId || b.Participants.Any(p => p.UserId == userId && !p.IsDeleted))
                             && b.Status != BookingStatus.CANCELLED
                             && b.CourtSlot.EndTime >= now)
                 .OrderBy(b => b.CourtSlot.StartTime)
@@ -1385,7 +1426,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     TotalAmount = b.TotalAmount,
                     MyAmount = myPart?.AmountContributed ?? 0,
                     MyPaymentStatus = myPart?.PaymentStatus.ToString() ?? PaymentStatus.PAID.ToString(),
-                    ParticipantCount = b.Participants.Count,
+                    ParticipantCount = b.Participants.Select(p => p.UserId).Distinct().Count(),
+                    IsWalkIn = ParseWalkInMetadata(b.DynamicQRCode).IsWalkIn,
+                    PaymentDeadline = b.Status == BookingStatus.PENDING && b.PaymentDeadline.HasValue ? VietnamTime.ToVietnam(b.PaymentDeadline.Value) : null,
                     CreatedAt = b.CreatedAt
                 };
             }).ToList();
@@ -1398,7 +1441,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Include(b => b.Host)
                 .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
                 .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
-                .Include(b => b.Participants).ThenInclude(p => p.User)
+                .Include(b => b.Participants.Where(p => !p.IsDeleted)).ThenInclude(p => p.User)
                 .FirstOrDefaultAsync(b => b.Id == bookingId);
 
             if (booking == null)
@@ -1454,6 +1497,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 TotalAmount = booking.TotalAmount,
                 PaidAmount = booking.Participants.Where(p => !p.IsDeleted && (p.PaymentStatus == PaymentStatus.PAID || p.PaymentStatus == PaymentStatus.HELD || p.PaymentStatus == PaymentStatus.RELEASED)).Sum(p => p.AmountContributed),
                 PendingAmount = booking.Participants.Where(p => !p.IsDeleted && p.PaymentStatus == PaymentStatus.PENDING).Sum(p => p.AmountContributed),
+                PaymentDeadline = booking.Status == BookingStatus.PENDING && booking.PaymentDeadline.HasValue ? VietnamTime.ToVietnam(booking.PaymentDeadline.Value) : null,
                 CreatedAt = booking.CreatedAt,
                 Participants = booking.Participants
                     .OrderByDescending(p => p.UserId == booking.HostId)
@@ -1547,6 +1591,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (string.IsNullOrWhiteSpace(participant.QrCode))
             {
+                // Dòng góp tiền của người chơi kèo LFG (thêm khi check-in kèo): không cấp vé đơn, tránh check-in 2 lần
+                var lfgCardId = await LfgShareCardIdAsync(booking.Id, booking.HostId, userId);
+                if (lfgCardId.HasValue)
+                    return new ApiResponse<string?> { StatusCode = 400, Message = $"Bạn tham gia kèo LFG của đơn này, hãy dùng vé kèo: GET /api/v1/lfgs/{lfgCardId}/qr-ticket", Data = null };
+
                 participant.QrCode = QrTokens.New(QrTokens.BookingPrefix);
                 _context.BookingParticipants.Update(participant);
                 await _context.SaveChangesAsync();
@@ -1557,9 +1606,31 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<string?> { StatusCode = 200, Message = "Success", Data = dynamicQr };
         }
 
+        /// <summary>
+        /// Kèo LFG mà người này tham gia (không phải chủ kèo) trên đơn sân: dòng góp tiền không vé của họ trong đơn
+        /// do LfgEscrowHelper.ReleaseAsync thêm khi check-in kèo, không phải người tham gia đơn thật
+        /// </summary>
+        private Task<Guid?> LfgShareCardIdAsync(Guid bookingId, Guid hostId, Guid userId) =>
+            userId == hostId ? Task.FromResult<Guid?>(null)
+            : _context.LfgParticipants.AsNoTracking()
+                .Where(p => p.LfgCard.BookingId == bookingId && p.UserId == userId && !p.IsDeleted)
+                .Select(p => (Guid?)p.LfgCardId).FirstOrDefaultAsync();
+
         // =========================================================================
         // PHẦN 2: ROLE COURTOWNER (QUẢN LÝ ĐẶT SÂN, WALK-IN, HỦY SÂN & CHECK-IN)
         // =========================================================================
+
+        /// <summary>Đếm số đơn theo trạng thái và doanh thu đơn còn hiệu lực (PAID / CHECKED_IN) trên DB</summary>
+        private static async Task<(int Total, decimal ActiveRevenue, int Paid, int CheckedIn, int Cancelled)> CountByStatusAsync(IQueryable<Booking> query)
+        {
+            var rows = await query.GroupBy(b => b.Status)
+                .Select(g => new { Status = g.Key, Count = g.Count(), Amount = g.Sum(b => b.TotalAmount) })
+                .ToListAsync();
+            int Count(BookingStatus s) => rows.Where(r => r.Status == s).Sum(r => r.Count);
+            return (rows.Sum(r => r.Count),
+                rows.Where(r => r.Status == BookingStatus.PAID || r.Status == BookingStatus.CHECKED_IN).Sum(r => r.Amount),
+                Count(BookingStatus.PAID), Count(BookingStatus.CHECKED_IN), Count(BookingStatus.CANCELLED));
+        }
 
         public async Task<ApiResponse<OwnerBookingListResponse>> GetOwnerBookingsAsync(Guid ownerId, OwnerBookingFilterRequest filter)
         {
@@ -1578,10 +1649,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var query = _context.Bookings
                 .AsNoTracking()
-                .Include(b => b.Host)
-                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
-                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
-                .Include(b => b.Participants)
                 .Where(b => b.CourtSlot.Court.Facility.OwnerId == ownerId);
 
             if (filter.FacilityId.HasValue)
@@ -1631,22 +1698,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     b.Id.ToString().ToLower().Contains(kw));
             }
 
-            var allMatching = await query
+            var (totalCount, totalActiveRevenue, paidCount, checkedInCount, cancelledCount) = await CountByStatusAsync(query);
+
+            var pagedBookings = await query
+                .Include(b => b.Host)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants.Where(p => !p.IsDeleted))
                 .OrderByDescending(b => b.CourtSlot.StartTime)
-                .ToListAsync();
-
-            int totalCount = allMatching.Count;
-            decimal totalActiveRevenue = allMatching
-                .Where(b => b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN)
-                .Sum(b => b.TotalAmount);
-            int paidCount = allMatching.Count(b => b.Status == BookingStatus.PAID);
-            int checkedInCount = allMatching.Count(b => b.Status == BookingStatus.CHECKED_IN);
-            int cancelledCount = allMatching.Count(b => b.Status == BookingStatus.CANCELLED);
-
-            var pagedBookings = allMatching
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
-                .ToList();
+                .AsSplitQuery()
+                .ToListAsync();
 
             var items = pagedBookings.Select(b =>
             {
@@ -1808,10 +1871,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         };
                     }
 
+                    // Tại quầy vẫn nhận ca đang diễn ra (khách tới chơi ngay), nhưng không nhận ca đã kết thúc
+                    if (slot.EndTime <= DateTimeOffset.UtcNow)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = $"Ca sân ({VietnamTime.Format(slot.StartTime, "HH:mm")} - {VietnamTime.Format(slot.EndTime, "HH:mm")} ngày {VietnamTime.Format(slot.StartTime, "dd/MM/yyyy")}) đã kết thúc, không thể tạo đơn",
+                            Data = null
+                        };
+                    }
+
                     if (!await IsCourtBookableAsync(slot.CourtId))
                     {
                         await transaction.RollbackAsync();
                         return new ApiResponse<object?> { StatusCode = 400, Message = CourtNotBookableMessage, Data = null };
+                    }
+
+                    if (court.Facility.IsSuspended)
+                    {
+                        await transaction.RollbackAsync();
+                        return new ApiResponse<object?> { StatusCode = 400, Message = WalkInSuspendedMessage, Data = null };
                     }
 
                     lockedSlots.Add(slot);
@@ -1962,6 +2043,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                await LockBookingsAsync(bookingId);
                 var booking = await _context.Bookings
                     .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
                     .Include(b => b.Participants)
@@ -1980,6 +2062,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (reasonError != null)
                     return new ApiResponse<object?> { StatusCode = 400, Message = reasonError, Data = null };
                 bool isWalkIn = ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn;
+
+                // Đơn qua app đã tới giờ chơi / đã check-in / đã chốt tiền: chủ sân không hủy được nữa, hoàn tiền phải qua khiếu nại -> Admin.
+                // Đơn tại quầy chỉ chặn khi ca đã kết thúc (không có tiền qua ví)
+                var nowUtc = DateTimeOffset.UtcNow;
+                if (isWalkIn ? booking.CourtSlot.EndTime <= nowUtc
+                        : booking.CourtSlot.StartTime <= nowUtc || booking.Status == BookingStatus.CHECKED_IN || booking.SettledAt != null)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = OwnerCancelStartedMessage, Data = null };
 
                 // Chủ sân chủ động hủy (do sự cố sân, mưa bão, bảo trì...) -> Luôn hoàn tiền 100% cho khách đặt qua App bất kể trước hay dưới 24h
                 decimal refundAmount = isWalkIn ? 0m : booking.TotalAmount;
@@ -2125,10 +2214,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                // Khóa đơn (cùng thứ tự với quét QR / kết thúc ca): hai thao tác cùng lúc không tạo 2 lượt check-in
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {bookingId} FOR UPDATE");
                 var booking = await _context.Bookings
                     .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
                     .Include(b => b.Participants)
-                    .FirstOrDefaultAsync(b => b.Id == bookingId);
+                    .FirstOrDefaultAsync(b => b.Id == bookingId && !b.IsDeleted);
 
                 if (booking == null)
                     return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
@@ -2151,25 +2242,35 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 Guid facilityId = booking.CourtSlot.Court.FacilityId;
                 var targetParticipants = new List<BookingParticipant>();
+                // Người đã bị bỏ khỏi đơn (người tạo đơn trả thay) / đã hoàn tiền không được điểm danh.
+                // Dòng góp tiền không vé của người chơi kèo LFG cũng bỏ qua: họ check-in bằng vé kèo
+                var lfgShareUserIds = (await _context.LfgParticipants.AsNoTracking()
+                    .Where(p => p.LfgCard.BookingId == booking.Id && !p.IsDeleted && p.UserId != null && p.UserId != booking.HostId)
+                    .Select(p => p.UserId!.Value).ToListAsync()).ToHashSet();
+                var activeParticipants = booking.Participants
+                    .Where(x => !x.IsDeleted && x.PaymentStatus != PaymentStatus.REFUNDED
+                        && !(string.IsNullOrEmpty(x.QrCode) && lfgShareUserIds.Contains(x.UserId)))
+                    .ToList();
 
                 if (request?.ParticipantUserId.HasValue == true && request.ParticipantUserId.Value != Guid.Empty)
                 {
-                    var p = booking.Participants.FirstOrDefault(x => x.UserId == request.ParticipantUserId.Value);
+                    var p = activeParticipants.FirstOrDefault(x => x.UserId == request.ParticipantUserId.Value);
                     if (p == null)
                         return new ApiResponse<object?> { StatusCode = 404, Message = "Người chơi này không nằm trong danh sách tham gia đơn đặt sân", Data = null };
                     targetParticipants.Add(p);
                 }
                 else if (request == null || request.CheckInAllParticipants)
                 {
-                    targetParticipants.AddRange(booking.Participants);
+                    targetParticipants.AddRange(activeParticipants);
                 }
                 else
                 {
-                    var hostPart = booking.Participants.FirstOrDefault(x => x.UserId == booking.HostId);
+                    var hostPart = activeParticipants.FirstOrDefault(x => x.UserId == booking.HostId);
                     if (hostPart != null) targetParticipants.Add(hostPart);
                 }
 
                 int newlyCheckedIn = 0;
+                string lateNote = "";
                 foreach (var part in targetParticipants)
                 {
                     if (!part.IsCheckedIn)
@@ -2180,8 +2281,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         {
                             Id = Guid.NewGuid(),
                             FacilityId = facilityId,
-                            BookingParticipantId = part.Id
+                            BookingParticipantId = part.Id,
+                            ScannedById = ownerId
                         });
+                        // Cùng luật với quét QR: chủ kèo LFG của đơn check-in trễ quá 15 phút bị trừ Fair Play
+                        lateNote += await CheckInService.PenalizeLfgHostLateAsync(_context, booking.Id, part.UserId, booking.CourtSlot.StartTime);
                         newlyCheckedIn++;
                     }
                 }
@@ -2198,16 +2302,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = newlyCheckedIn > 0
+                    Message = (newlyCheckedIn > 0
                         ? $"Điểm danh thủ công thành công cho {newlyCheckedIn} người chơi!"
-                        : "Tất cả người chơi được chọn đã được điểm danh trước đó.",
+                        : "Tất cả người chơi được chọn đã được điểm danh trước đó.") + lateNote,
                     Data = new
                     {
                         bookingId = booking.Id,
                         bookingStatus = booking.Status.ToString(),
                         newlyCheckedInCount = newlyCheckedIn,
-                        totalCheckedInCount = booking.Participants.Count(p => p.IsCheckedIn),
-                        totalParticipants = booking.Participants.Count
+                        totalCheckedInCount = activeParticipants.Count(p => p.IsCheckedIn),
+                        totalParticipants = activeParticipants.Count
                     }
                 };
             }
@@ -2242,26 +2346,44 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (now >= booking.EndTime)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Ca chơi đã hết giờ, hệ thống sẽ tự check-out", Data = null };
 
-            var openLogs = await _context.CheckInLogs
-                .Where(c => !c.IsDeleted && c.CheckedOutAt == null
-                    && ((c.BookingParticipantId != null && c.BookingParticipant!.BookingId == bookingId)
-                        || (c.LfgParticipantId != null && c.LfgParticipant!.LfgCard.BookingId == bookingId)))
-                .ToListAsync();
-            if (openLogs.Count == 0)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Chưa có người chơi nào đang check-in trong ca này", Data = null };
-
-            foreach (var log in openLogs)
+            List<Guid> playerIds;
+            int checkedOutCount;
+            using (var tx = await _context.Database.BeginTransactionAsync())
             {
-                log.CheckedOutAt = now;
-                log.CheckOutType = CheckOutType.OWNER;
+                // Khóa đơn: không xen giữa lúc đang quét QR / điểm danh thủ công cùng đơn
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {bookingId} FOR UPDATE");
+                var openLogs = await _context.CheckInLogs
+                    .Include(c => c.BookingParticipant)
+                    .Include(c => c.LfgParticipant)
+                    .Where(c => !c.IsDeleted && c.CheckedOutAt == null
+                        && ((c.BookingParticipantId != null && c.BookingParticipant!.BookingId == bookingId)
+                            || (c.LfgParticipantId != null && c.LfgParticipant!.LfgCard.BookingId == bookingId)))
+                    .ToListAsync();
+                if (openLogs.Count == 0)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Chưa có người chơi nào đang check-in trong ca này", Data = null };
+
+                foreach (var log in openLogs)
+                {
+                    log.CheckedOutAt = now;
+                    log.CheckOutType = CheckOutType.OWNER;
+                }
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+
+                checkedOutCount = openLogs.Count;
+                playerIds = openLogs.Select(l => l.BookingParticipant?.UserId ?? l.LfgParticipant?.UserId)
+                    .Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToList();
             }
-            await _context.SaveChangesAsync();
+
+            foreach (var playerId in playerIds)
+                await NotifyBookingAsync(playerId, "Ca chơi đã kết thúc",
+                    $"Chủ sân đã kết thúc ca chơi lúc {VietnamTime.ToVietnam(now):HH:mm}. Bạn đã được check-out.", bookingId);
 
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = $"Đã kết thúc ca chơi, check-out {openLogs.Count} người chơi.",
-                Data = new { bookingId, checkedOutCount = openLogs.Count, checkedOutAt = VietnamTime.ToVietnam(now) }
+                Message = $"Đã kết thúc ca chơi, check-out {checkedOutCount} người chơi.",
+                Data = new { bookingId, checkedOutCount, checkedOutAt = VietnamTime.ToVietnam(now) }
             };
         }
 
@@ -2277,10 +2399,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var query = _context.Bookings
                 .AsNoTracking()
-                .Include(b => b.Host)
-                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility).ThenInclude(f => f.Owner)
-                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
-                .Include(b => b.Participants)
                 .AsQueryable();
 
             if (filter.FacilityId.HasValue)
@@ -2354,28 +2472,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     b.Id.ToString().ToLower().Contains(kw));
             }
 
-            var allMatching = await query
+            var (totalCount, totalActiveRevenue, paidCount, checkedInCount, cancelledCount) = await CountByStatusAsync(query);
+
+            var pagedBookings = await query
+                .Include(b => b.Host)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility).ThenInclude(f => f.Owner)
+                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
+                .Include(b => b.Participants.Where(p => !p.IsDeleted))
                 .OrderByDescending(b => b.CreatedAt)
-                .ToListAsync();
-
-            int totalCount = allMatching.Count;
-            decimal totalActiveRevenue = allMatching
-                .Where(b => b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN)
-                .Sum(b => b.TotalAmount);
-            int paidCount = allMatching.Count(b => b.Status == BookingStatus.PAID);
-            int checkedInCount = allMatching.Count(b => b.Status == BookingStatus.CHECKED_IN);
-            int cancelledCount = allMatching.Count(b => b.Status == BookingStatus.CANCELLED);
-
-            var pagedBookings = allMatching
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
-                .ToList();
+                .AsSplitQuery()
+                .ToListAsync();
 
+            // 1 đơn có thể có nhiều dòng hủy (vd kèo LFG + đơn sân): lấy dòng mới nhất
             var pagedBookingIds = pagedBookings.Select(b => b.Id).ToList();
-            var cancellationsMap = await _context.BookingCancellations
-                .AsNoTracking()
-                .Where(c => pagedBookingIds.Contains(c.BookingId))
-                .ToDictionaryAsync(c => c.BookingId);
+            var cancellationsMap = (await _context.BookingCancellations
+                    .AsNoTracking()
+                    .Where(c => pagedBookingIds.Contains(c.BookingId))
+                    .ToListAsync())
+                .GroupBy(c => c.BookingId)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(c => c.CreatedAt).First());
 
             var items = pagedBookings.Select(b =>
             {
@@ -2441,7 +2558,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Include(b => b.Host)
                 .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
                 .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
-                .Include(b => b.Participants).ThenInclude(p => p.User)
+                .Include(b => b.Participants.Where(p => !p.IsDeleted)).ThenInclude(p => p.User)
                 .FirstOrDefaultAsync(b => b.Id == bookingId);
 
             if (booking == null)
@@ -2488,6 +2605,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 TotalAmount = booking.TotalAmount,
                 PaidAmount = booking.Participants.Where(p => !p.IsDeleted && (p.PaymentStatus == PaymentStatus.PAID || p.PaymentStatus == PaymentStatus.HELD || p.PaymentStatus == PaymentStatus.RELEASED)).Sum(p => p.AmountContributed),
                 PendingAmount = booking.Participants.Where(p => !p.IsDeleted && p.PaymentStatus == PaymentStatus.PENDING).Sum(p => p.AmountContributed),
+                PaymentDeadline = booking.Status == BookingStatus.PENDING && booking.PaymentDeadline.HasValue ? VietnamTime.ToVietnam(booking.PaymentDeadline.Value) : null,
                 CreatedAt = booking.CreatedAt,
                 Participants = booking.Participants
                     .OrderByDescending(p => p.UserId == booking.HostId)
@@ -2660,6 +2778,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                await LockBookingsAsync(bookingId);
                 var booking = await _context.Bookings
                     .Include(b => b.CourtSlot)
                     .Include(b => b.Participants)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 {
@@ -16,6 +17,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     public class AiConfirmBookingRequest
     {
         public Guid CourtSlotId { get; set; }
+        /// <summary>Số ca liên tiếp tính từ courtSlotId (mặc định 1), giống POST /api/v1/bookings</summary>
+        public int NumberOfSlots { get; set; } = 1;
+        /// <summary>Mã giảm giá của người dùng (không bắt buộc)</summary>
+        public Guid? VoucherId { get; set; }
+        /// <summary>Chia tiền với bạn bè (không bắt buộc)</summary>
+        public bool IsSplitPayment { get; set; }
+        /// <summary>Id bạn bè góp tiền khi chia tiền (không gồm người đặt)</summary>
+        public List<Guid>? ParticipantIds { get; set; }
     }
 
     /// <summary>Mở kèo LFG ở 1 ca trợ lý AI gợi ý</summary>

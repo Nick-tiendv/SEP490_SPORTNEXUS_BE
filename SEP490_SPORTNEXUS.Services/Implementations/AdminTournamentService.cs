@@ -16,11 +16,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         private readonly ApplicationDbContext _context;
         private readonly INotificationService _notificationService;
+        private readonly SEP490_SPORTNEXUS_BE.Repositories.Repository.IWalletRepository _walletRepo;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
 
-        public AdminTournamentService(ApplicationDbContext context, INotificationService notificationService)
+        public AdminTournamentService(ApplicationDbContext context, INotificationService notificationService,
+            SEP490_SPORTNEXUS_BE.Repositories.Repository.IWalletRepository walletRepo, Microsoft.Extensions.Configuration.IConfiguration configuration)
         {
             _context = context;
             _notificationService = notificationService;
+            _walletRepo = walletRepo;
+            _configuration = configuration;
         }
 
         /// <summary>Dòng giải trong danh sách Admin (dùng chung cho danh sách và lấy lại 1 giải sau khi duyệt)</summary>
@@ -54,7 +59,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 LockReason = t.LockReason,
                 CancelledAt = t.CancelledAt,
                 CancelReason = t.CancelReason,
-                SettledAt = t.SettledAt
+                SettledAt = t.SettledAt,
+                ApprovalDeadline = t.ApprovalDeadline,
+                AwaitingAdminSettlementAt = t.AwaitingAdminSettlementAt
             };
 
         public async Task<ApiResponse<PagedResponse<AdminTournamentItemResponse>?>> GetTournamentsAsync(string? keyword, string? status, Guid? facilityId, Guid? ownerId, bool? isLocked, int page, int pageSize, string? approvalStatus = null)
@@ -182,14 +189,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             reason = reason?.Trim();
             if (!approve && string.IsNullOrEmpty(reason)) return Fail<AdminTournamentItemResponse?>(400, "Vui lòng nhập lý do từ chối");
             if (reason?.Length > 500) return Fail<AdminTournamentItemResponse?>(400, "Lý do tối đa 500 ký tự");
+            if (approve && tour.ApprovalDeadline.HasValue && tour.ApprovalDeadline <= DateTimeOffset.UtcNow)
+                return Fail<AdminTournamentItemResponse?>(400, "Đã quá hạn duyệt 24 giờ, giải sẽ tự bị từ chối và trả ca sân. Ban tổ chức cần gửi lại yêu cầu.");
 
             tour.ApprovalStatus = approve ? TournamentApprovalStatuses.Approved : TournamentApprovalStatuses.Rejected;
             tour.ApprovalNote = approve ? null : reason;
             TournamentCourtBlockResultResponse? reservation = null;
+            int releasedSlots = 0;
+            decimal refundedRent = 0;
             await using (var tx = await _context.Database.BeginTransactionAsync())
             {
+                // Ca đã được giữ từ lúc gửi form; giải cũ (chưa giữ) thì khóa các ca còn trống lúc duyệt
                 if (approve)
                     reservation = await RequestedSlotReservation.ReserveAsync(_context, tour.Id, TournamentService.RequestedSlotIds(tour.RequestedScheduleJson), DateTimeOffset.UtcNow);
+                else
+                    (releasedSlots, refundedRent) = await TournamentRentalHelper.ReturnPendingAsync(_context, _walletRepo, _configuration, tour.Id);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
             }
@@ -203,7 +217,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await _notificationService.SendAndLogNotificationAsync(tour.OrganizerId,
                     approve ? "Yêu cầu tổ chức giải đã được duyệt" : "Yêu cầu tổ chức giải bị từ chối",
                     approve ? $"Giải \"{tour.Name}\" đã được duyệt và bắt đầu nhận đăng ký.{reservationText}"
-                            : $"Giải \"{tour.Name}\" không được duyệt. Lý do: {reason}",
+                            : $"Giải \"{tour.Name}\" không được duyệt. Lý do: {reason}"
+                              + (releasedSlots > 0 ? $" Đã trả {releasedSlots} ca sân đang giữ" : "")
+                              + (refundedRent > 0 ? $", hoàn {refundedRent:N0} Điểm tiền thuê sân về ví." : (releasedSlots > 0 ? "." : "")),
                     NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tour.Id);
 
                 // Giải do người khác tổ chức tại cơ sở: báo chủ sân tên giải, cơ sở, thời gian để giữ sân

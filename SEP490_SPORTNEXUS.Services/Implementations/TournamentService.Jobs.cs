@@ -14,7 +14,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     /// <summary>
     /// Việc định kỳ của giải đấu:
-    /// - Giải chờ duyệt (chờ chủ sân / chờ Admin) quá hạn đăng ký mà chưa duyệt: tự từ chối, báo Ban tổ chức
+    /// - Giải chờ duyệt quá hạn duyệt 24h mà chưa duyệt: tự từ chối, trả ca, hoàn tiền thuê sân, báo Ban tổ chức
+    /// - Ca đã đá xong: chuyển tiền thuê sân cho chủ sân; giải quá ngày kết thúc chưa xong: nhắc Ban tổ chức, rồi chuyển Admin chốt
     /// - Hết hạn đăng ký mà bảng đấu thiếu người: báo Ban tổ chức chọn hủy / gia hạn / vẫn thi đấu trong Tournament:DecisionWindowMinutes (mặc định 24 giờ); quá hạn không chọn thì tự hủy, hoàn 100% lệ phí
     /// - Quá giờ thi đấu 15 phút mà chỉ 1 bên đã check-in: bên vắng bị xử thua (walkover) và trừ điểm Fair Play
     /// - Trận đã có kết quả, hết hạn khiếu nại (MatchComplaintMinutes, mặc định 15 phút) và không còn khiếu nại đang mở: cộng / trừ Elo
@@ -32,6 +33,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             done += await ProcessRegistrationDeadlinesAsync(now);
             done += await ProcessMatchNoShowsAsync(now);
             done += await ProcessPendingRatingsAsync(now);
+            done += await ProcessRentalPayoutsAsync(now);
+            done += await ProcessOverdueTournamentsAsync(now);
             return done;
         }
 

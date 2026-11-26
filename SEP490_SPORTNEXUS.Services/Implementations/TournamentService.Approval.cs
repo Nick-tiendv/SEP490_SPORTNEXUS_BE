@@ -20,27 +20,70 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     public partial class TournamentService
     {
         /// <summary>
-        /// Job: giải chờ Admin duyệt đã quá hạn đăng ký (giải cũ không có hạn thì theo ngày bắt đầu) mà chưa duyệt
-        /// thì tự từ chối và báo Ban tổ chức
+        /// Job: giải chờ duyệt quá hạn duyệt 24h (giải cũ chưa có hạn duyệt thì theo hạn đăng ký / ngày bắt đầu) mà chưa duyệt
+        /// thì tự từ chối, trả các ca đang giữ, hoàn 100% tiền thuê sân và báo Ban tổ chức
         /// </summary>
         private async Task<int> ProcessExpiredApprovalsAsync(DateTimeOffset now)
         {
             var expired = await _context.Tournaments
                 .Where(t => !t.IsDeleted
                     && (t.ApprovalStatus == TournamentApprovalStatuses.PendingOwner || t.ApprovalStatus == TournamentApprovalStatuses.PendingAdmin)
-                    && ((t.RegistrationDeadline != null && t.RegistrationDeadline <= now) || (t.RegistrationDeadline == null && t.StartDate != null && t.StartDate <= now)))
-                .Take(50).ToListAsync();
-            foreach (var t in expired)
+                    && ((t.ApprovalDeadline != null && t.ApprovalDeadline <= now)
+                        || (t.RegistrationDeadline != null && t.RegistrationDeadline <= now) || (t.RegistrationDeadline == null && t.StartDate != null && t.StartDate <= now)))
+                .Select(t => t.Id).Take(50).ToListAsync();
+            int done = 0;
+            foreach (var id in expired)
             {
-                var waitingFor = t.ApprovalStatus == TournamentApprovalStatuses.PendingOwner ? "chủ sân" : "Quản trị viên";
-                var reason = $"Quá hạn mà {waitingFor} chưa duyệt yêu cầu tổ chức giải.";
-                t.ApprovalStatus = TournamentApprovalStatuses.Rejected;
-                t.ApprovalNote = reason;
-                await _context.SaveChangesAsync();
-                await NotifyTournamentAsync(new[] { t.OrganizerId }, "Yêu cầu tổ chức giải đã hết hạn",
-                    $"Giải \"{t.Name}\" bị từ chối tự động: {reason}", t.Id);
+                var waitingFor = "Quản trị viên";
+                var result = await RejectPendingCoreAsync(id, t =>
+                {
+                    if (t.ApprovalStatus == TournamentApprovalStatuses.PendingOwner) waitingFor = "chủ sân";
+                    return $"Quá hạn mà {waitingFor} chưa duyệt yêu cầu tổ chức giải.";
+                });
+                if (result == null) continue;
+                done++;
+                await NotifyTournamentAsync(new[] { result.Value.Tour.OrganizerId }, "Yêu cầu tổ chức giải đã hết hạn",
+                    $"Giải \"{result.Value.Tour.Name}\" bị từ chối tự động: {result.Value.Tour.ApprovalNote}"
+                    + (result.Value.Released > 0 ? $" Đã trả {result.Value.Released} ca sân đang giữ" : "")
+                    + (result.Value.Refunded > 0 ? $", hoàn {result.Value.Refunded:N0} Điểm tiền thuê sân về ví." : (result.Value.Released > 0 ? "." : "")), result.Value.Tour.Id);
             }
-            return expired.Count;
+            return done;
+        }
+
+        /// <summary>
+        /// Từ chối 1 giải đang chờ duyệt (khóa dòng giải, đọc lại trạng thái): trả ca đang giữ, hoàn 100% tiền thuê sân.
+        /// null = giải không còn ở trạng thái chờ duyệt (đã được xử lý trước)
+        /// </summary>
+        private async Task<(Tournament Tour, int Released, decimal Refunded)?> RejectPendingCoreAsync(Guid tournamentId, Func<Tournament, string> note)
+        {
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Tournaments\" WHERE \"Id\" = {tournamentId} FOR UPDATE");
+            var tour = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
+            if (tour == null) return null;
+            await _context.Entry(tour).ReloadAsync();
+            if (!TournamentApprovalStatuses.IsPending(tour.ApprovalStatus)) return null;
+            tour.ApprovalNote = note(tour);
+            tour.ApprovalStatus = TournamentApprovalStatuses.Rejected;
+            var (released, refunded) = await TournamentRentalHelper.ReturnPendingAsync(_context, _walletRepo, _configuration, tour.Id);
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+            return (tour, released, refunded);
+        }
+
+        /// <summary>Ban tổ chức rút yêu cầu tổ chức giải đang chờ duyệt: trả ca đang giữ, hoàn 100% tiền thuê sân</summary>
+        public async Task<ApiResponse<object?>> WithdrawRequestAsync(Guid actorId, Guid tournamentId)
+        {
+            var tour = await _context.Tournaments.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
+            if (tour == null) return Res(404, "Giải đấu không tồn tại.");
+            if (tour.OrganizerId != actorId) return Res(403, "Chỉ Ban tổ chức của giải mới được rút yêu cầu.");
+            if (!TournamentApprovalStatuses.IsPending(tour.ApprovalStatus)) return Res(400, "Giải không ở trạng thái chờ duyệt, không thể rút yêu cầu.");
+
+            var result = await RejectPendingCoreAsync(tournamentId, _ => "Ban tổ chức đã rút yêu cầu tổ chức giải.");
+            if (result == null) return Res(400, "Trạng thái giải vừa thay đổi, vui lòng tải lại.");
+            var (_, released, refunded) = result.Value;
+            return Res(200, "Đã rút yêu cầu tổ chức giải." + (released > 0 ? $" Đã trả {released} ca sân" : "")
+                + (refunded > 0 ? $", hoàn {refunded:N0} Điểm tiền thuê sân về ví." : (released > 0 ? "." : "")),
+                new { tournamentId, releasedSlots = released, refundedCourtRent = refunded });
         }
 
         /// <summary>

@@ -25,7 +25,9 @@ if (string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("Default
 // Add services to the container.
 // Thời gian client gửi lên (body và query) luôn được đổi sang UTC trước khi tới service / DB
 builder.Services.AddControllers(options => options.ModelBinderProviders.Insert(0, new UtcDateTimeOffsetModelBinderProvider()))
-    .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new UtcDateTimeOffsetJsonConverter()));
+    .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new UtcDateTimeOffsetJsonConverter()))
+    // Lỗi validation tự động trả cùng dạng ApiResponse { statusCode, message, data, errors }
+    .ConfigureApiBehaviorOptions(options => options.InvalidModelStateResponseFactory = ValidationErrorResponse.Create);
 
 // Giới hạn số lần gọi các API đăng nhập / OTP theo IP (chống dò mật khẩu, spam OTP)
 builder.Services.AddRateLimiter(options =>

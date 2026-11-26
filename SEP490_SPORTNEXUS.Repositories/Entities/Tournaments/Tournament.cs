@@ -135,6 +135,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [MaxLength(500)]
         public string? CancelReason { get; set; }
 
+        /// <summary>Hạn Admin duyệt (24h từ lúc gửi form); quá hạn thì tự từ chối, trả ca, hoàn tiền thuê sân</summary>
+        public DateTimeOffset? ApprovalDeadline { get; set; }
+        /// <summary>Đã nhắc Ban tổ chức nhập kết quả (giải quá ngày kết thúc 24h mà chưa xong)</summary>
+        public DateTimeOffset? OverdueRemindedAt { get; set; }
+        /// <summary>Giải quá ngày kết thúc 48h mà chưa xong: chờ Admin chốt lệ phí (chuyển Ban tổ chức hay hoàn người chơi)</summary>
+        public DateTimeOffset? AwaitingAdminSettlementAt { get; set; }
+
         public ICollection<TournamentPrize> Prizes { get; set; } = new List<TournamentPrize>();
         public ICollection<TournamentParticipant> Participants { get; set; } = new List<TournamentParticipant>();
     }

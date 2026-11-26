@@ -34,7 +34,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Tạo cuộc trò chuyện trống</summary>
+        /// <summary>Tạo cuộc trò chuyện trống. Đã có cuộc trò chuyện trống (chưa có tin nhắn) thì trả lại cuộc đó (200) thay vì tạo thêm</summary>
         [HttpPost("sessions")]
         public async Task<IActionResult> CreateSession()
         {
@@ -43,21 +43,27 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Danh sách cuộc trò chuyện của tôi (mới nhất trước, kèm tin nhắn cuối)</summary>
+        /// <summary>
+        /// Danh sách cuộc trò chuyện của tôi (mới nhất trước, kèm tin nhắn cuối).
+        /// page / pageSize (1-50) không bắt buộc: bỏ trống = trả hết; trả ít hơn pageSize = đã hết
+        /// </summary>
         [HttpGet("sessions")]
-        public async Task<IActionResult> GetSessions()
+        public async Task<IActionResult> GetSessions([FromQuery] int? page, [FromQuery] int? pageSize)
         {
             if (!TryGetUserId(out var userId)) return Unauthorized();
-            var res = await _service.GetSessionsAsync(userId);
+            var res = await _service.GetSessionsAsync(userId, page, pageSize);
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Toàn bộ tin nhắn của một cuộc trò chuyện (chỉ chủ cuộc trò chuyện xem được)</summary>
+        /// <summary>
+        /// Tin nhắn của một cuộc trò chuyện (cũ trước, mới sau; chỉ chủ cuộc trò chuyện xem được).
+        /// limit (1-100) = lấy các tin gần nhất; before = id tin nhắn cũ nhất đang hiện để tải thêm tin cũ hơn. Bỏ trống cả 2 = trả hết
+        /// </summary>
         [HttpGet("sessions/{id:guid}/messages")]
-        public async Task<IActionResult> GetMessages(Guid id)
+        public async Task<IActionResult> GetMessages(Guid id, [FromQuery] Guid? before, [FromQuery] int? limit)
         {
             if (!TryGetUserId(out var userId)) return Unauthorized();
-            var res = await _service.GetMessagesAsync(userId, id);
+            var res = await _service.GetMessagesAsync(userId, id, before, limit);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -70,16 +76,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Xóa một cuộc trò chuyện</summary>
         /// <summary>
         /// Người dùng xác nhận đặt 1 ca trong danh sách trợ lý AI vừa gợi ý (messageId = tin trả lời của AI).
+        /// Có thể đặt thêm ca liên tiếp (numberOfSlots), dùng mã giảm giá (voucherId), chia tiền (isSplitPayment, participantIds).
         /// Đi qua luồng đặt sân chuẩn: kiểm tra số dư, giữ tiền, gửi vé QR
         /// </summary>
         [HttpPost("messages/{messageId:guid}/book")]
         public async Task<IActionResult> ConfirmBooking(Guid messageId, [FromBody] AiConfirmBookingRequest request)
         {
             if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
-            var res = await _service.ConfirmBookingAsync(userId, messageId, request.CourtSlotId);
+            var res = await _service.ConfirmBookingAsync(userId, messageId, request);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -95,6 +101,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Xóa một cuộc trò chuyện</summary>
         [HttpDelete("sessions/{id:guid}")]
         public async Task<IActionResult> DeleteSession(Guid id)
         {
