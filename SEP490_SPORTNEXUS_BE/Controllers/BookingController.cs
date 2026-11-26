@@ -174,7 +174,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId)) return Unauthorized();
 
-            var res = await _service.GetBookingDetailAsync(ownerId, bookingId);
+            var res = await _service.GetBookingDetailAsync(ownerId, bookingId, asOwner: true);
             return StatusCode(res.StatusCode, res);
         }
 

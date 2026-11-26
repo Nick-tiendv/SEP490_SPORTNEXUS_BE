@@ -27,7 +27,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> GetCancelPreviewAsync(Guid bookingId, Guid userId);
         Task<ApiResponse<IEnumerable<BookingSummaryResponse>>> GetMyBookingsAsync(Guid userId, string? status);
         Task<ApiResponse<IEnumerable<BookingSummaryResponse>>> GetUpcomingBookingsAsync(Guid userId);
-        Task<ApiResponse<BookingDetailResponse?>> GetBookingDetailAsync(Guid userId, Guid bookingId);
+        Task<ApiResponse<BookingDetailResponse?>> GetBookingDetailAsync(Guid userId, Guid bookingId, bool asOwner = false);
 
         // Role CourtOwner
         Task<ApiResponse<OwnerBookingListResponse>> GetOwnerBookingsAsync(Guid ownerId, OwnerBookingFilterRequest filter);

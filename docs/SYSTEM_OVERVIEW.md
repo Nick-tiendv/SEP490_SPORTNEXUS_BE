@@ -340,7 +340,7 @@ Code: `CheckInService.cs`, `BookingService.OwnerManualCheckInAsync / OwnerEndSes
 
 Khung giờ check-in vé đơn / kèo: từ **30 phút trước** giờ bắt đầu (Admin chỉnh `CheckInOpenBeforeMinutes`, 0–180) tới **hết ca**.
 
-**Điểm danh thủ công** (`POST bookings/owner/{id}/check-in`): cùng khung giờ và điều kiện với quét QR vé đơn; bỏ qua người đã bị bỏ khỏi đơn / đã hoàn tiền và dòng góp tiền không vé của người chơi kèo (họ check-in bằng vé kèo); ghi người điểm danh; chủ kèo trễ > 15 phút cũng bị −10 Fair Play.
+**Điểm danh thủ công** (`POST bookings/owner/{id}/check-in`): cùng khung giờ và điều kiện với quét QR vé đơn; bỏ qua người đã bị bỏ khỏi đơn / đã hoàn tiền và dòng góp tiền không vé của người chơi kèo; ghi người điểm danh; chủ kèo trễ > 15 phút cũng bị −10 Fair Play. `participantUserId` là người chơi kèo LFG của đơn → điểm danh theo vé kèo (cùng điều kiện, chuyển tiền tạm giữ, phạt trễ như quét QR vé kèo); "điểm danh tất cả" không điểm danh người chơi kèo. Check-in vé đơn / vé kèo (quét hoặc điểm danh tay) gửi thông báo "Đã check-in" cho người chơi. Walk-in `autoCheckIn` chỉ check-in ca đang trong khung check-in.
 
 **Điểm danh giải** (`POST tournaments/{id}/check-in`, Ban tổ chức / Admin / trọng tài): nhận mã động `TICKETT_` hoặc `participantId`; cùng điều kiện với dòng "Giải đấu" ở bảng trên.
 

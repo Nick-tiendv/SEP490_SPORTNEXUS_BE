@@ -550,6 +550,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .ToListAsync())
                 .GroupBy(b => b.CourtSlotId).ToDictionary(g => g.Key, g => g.First());
 
+            // Kèo LFG (chưa hủy) của các đơn: chủ sân biết sẽ có người chơi kèo tới
+            var bookingIds = bookings.Values.Select(b => b.Id).ToList();
+            var lfgCards = (await _context.LfgCards.AsNoTracking()
+                .Where(c => bookingIds.Contains(c.BookingId) && !c.IsDeleted && c.Status != LfgCardStatus.CANCELLED)
+                .Select(c => new { c.Id, c.BookingId }).ToListAsync())
+                .GroupBy(c => c.BookingId).ToDictionary(g => g.Key, g => g.First().Id);
+
             // Trận đấu giải đang giữ ca
             var matches = (await _context.BracketMatches.AsNoTracking()
                 .Where(m => m.CourtSlotId != null && slotIds.Contains(m.CourtSlotId.Value) && !m.IsDeleted)
@@ -579,6 +586,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     dto.IsWalkIn = parts != null;
                     dto.CustomerName = parts != null && parts.Length >= 2 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : b.HostName;
                     dto.CustomerPhone = parts != null && parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[2]) ? parts[2] : b.HostPhone;
+                    dto.LfgCardId = lfgCards.TryGetValue(b.Id, out var cardId) ? cardId : null;
                 }
                 if (s.TournamentId.HasValue)
                 {
@@ -606,6 +614,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     AvailableSlots = daySlots.Count(s => s.Status == CourtSlotStatus.Available),
                     LockedSlots = daySlots.Count(s => s.Status == CourtSlotStatus.Maintenance),
                     ReservedSlots = daySlots.Count(s => s.Status == CourtSlotStatus.Reserved),
+                    PendingSlots = daySlots.Count(s => s.Status == CourtSlotStatus.Locking),
                     Courts = courts.Select(c => new CalendarCourtDto
                     {
                         CourtId = c.Id,
@@ -632,6 +641,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     AvailableSlots = slots.Count(s => s.Status == CourtSlotStatus.Available),
                     LockedSlots = slots.Count(s => s.Status == CourtSlotStatus.Maintenance),
                     ReservedSlots = slots.Count(s => s.Status == CourtSlotStatus.Reserved),
+                    PendingSlots = slots.Count(s => s.Status == CourtSlotStatus.Locking),
                     Days = days
                 }
             };

@@ -28,6 +28,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int LockedSlots { get; set; }
         /// <summary>Ca đang giữ cho trận đấu giải</summary>
         public int ReservedSlots { get; set; }
+        /// <summary>Ca đang giữ chỗ cho đơn chia tiền chưa góp đủ (Locking)</summary>
+        public int PendingSlots { get; set; }
         public List<CalendarCourtDto> Courts { get; set; } = new();
     }
 
@@ -43,6 +45,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int AvailableSlots { get; set; }
         public int LockedSlots { get; set; }
         public int ReservedSlots { get; set; }
+        /// <summary>Ca đang giữ chỗ cho đơn chia tiền chưa góp đủ (Locking)</summary>
+        public int PendingSlots { get; set; }
         public List<FacilityCalendarResponse> Days { get; set; } = new();
     }
 
@@ -108,6 +112,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Trận đấu giải đang giữ ca (Status = Reserved)</summary>
         public Guid? MatchId { get; set; }
         public string? MatchName { get; set; }
+        /// <summary>Kèo LFG gắn với đơn của ca (null = không có kèo)</summary>
+        public Guid? LfgCardId { get; set; }
     }
 
     public class BulkSlotResultResponse

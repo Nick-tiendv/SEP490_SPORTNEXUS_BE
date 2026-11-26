@@ -42,6 +42,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal AmountContributed { get; set; }
         public string PaymentStatus { get; set; } = null!;
         public bool IsCheckedIn { get; set; }
+        /// <summary>Giờ check-in (giờ VN), null = chưa check-in</summary>
+        public DateTimeOffset? CheckedInAt { get; set; }
+        /// <summary>Check-in sau giờ bắt đầu quá 15 phút</summary>
+        public bool IsLate { get; set; }
+        /// <summary>Giờ check-out (giờ VN), null = chưa check-out</summary>
+        public DateTimeOffset? CheckedOutAt { get; set; }
+        /// <summary>AUTO (hết ca) | OWNER (chủ sân kết thúc ca sớm) | null</summary>
+        public string? CheckOutType { get; set; }
     }
 
     public class BookingCancellationInfo
@@ -97,8 +105,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? PaymentDeadline { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
 
+        /// <summary>Người tham gia đơn (vé đơn). Người chơi kèo LFG không nằm ở đây mà ở Lfg.Participants</summary>
         public List<BookingParticipantResponse> Participants { get; set; } = new();
         public BookingCancellationInfo? Cancellation { get; set; }
+
+        /// <summary>Giờ mở check-in (giờ VN) = giờ chơi - CheckInOpenBeforeMinutes</summary>
+        public DateTimeOffset CheckInOpensAt { get; set; }
+        /// <summary>Giờ chủ sân kết thúc ca sớm (giờ VN), null = chưa kết thúc sớm</summary>
+        public DateTimeOffset? SessionEndedAt { get; set; }
+        /// <summary>Chỉ có nghĩa với chủ sân: đang trong khung check-in và còn người chưa check-in</summary>
+        public bool CanCheckIn { get; set; }
+        /// <summary>Chỉ có nghĩa với chủ sân: đang trong giờ chơi và có người đang check-in</summary>
+        public bool CanEndSession { get; set; }
+        /// <summary>Chỉ có nghĩa với chủ sân: chủ sân còn hủy được đơn</summary>
+        public bool CanCancel { get; set; }
 
         /// <summary>Kèo LFG gắn với đơn đặt sân này (null nếu đơn không dùng để ghép kèo)</summary>
         public BookingLfgInfo? Lfg { get; set; }
@@ -133,6 +153,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal AmountPaid { get; set; }
         public bool IsCheckedIn { get; set; }
         public DateTimeOffset JoinedAt { get; set; }
+        /// <summary>Giờ check-in vé kèo (giờ VN), null = chưa check-in</summary>
+        public DateTimeOffset? CheckedInAt { get; set; }
+        /// <summary>Check-in sau giờ bắt đầu quá 15 phút</summary>
+        public bool IsLate { get; set; }
+        public DateTimeOffset? CheckedOutAt { get; set; }
     }
 
     public class OwnerBookingSummaryResponse
@@ -155,8 +180,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string CustomerName { get; set; } = null!;
         public string? CustomerPhone { get; set; }
         public string? CustomerNote { get; set; }
+        /// <summary>Số người có vé đơn (không tính người chơi kèo LFG)</summary>
         public int ParticipantCount { get; set; }
+        /// <summary>Số người có vé đơn đã check-in</summary>
         public int CheckedInCount { get; set; }
+        /// <summary>Kèo LFG gắn với đơn, null = không có kèo</summary>
+        public Guid? LfgCardId { get; set; }
+        /// <summary>Số người chơi đã vào kèo (sẽ tới sân bằng vé kèo)</summary>
+        public int LfgAcceptedCount { get; set; }
+        /// <summary>Số người chơi kèo đã check-in</summary>
+        public int LfgCheckedInCount { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
     }
 
@@ -167,6 +200,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int PageSize { get; set; }
         public int TotalPages { get; set; }
         public decimal TotalActiveRevenue { get; set; }
+        /// <summary>4 ô đếm theo trạng thái + doanh thu: theo mọi bộ lọc trừ status (dùng làm số trên tab)</summary>
+        public int PendingCount { get; set; }
         public int PaidCount { get; set; }
         public int CheckedInCount { get; set; }
         public int CancelledCount { get; set; }

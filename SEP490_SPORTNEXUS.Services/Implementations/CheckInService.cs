@@ -99,6 +99,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, BookingParticipantId = bp.Id, ScannedById = ownerId });
                     var hostLateNote = await PenalizeLfgHostLateAsync(_context, bp.BookingId, bp.UserId, bp.Booking.CourtSlot.StartTime);
                     await _context.SaveChangesAsync(); await tx.CommitAsync();
+                    await NotifyCheckedInAsync(_notificationService, _logger, bp.UserId, NotificationTypes.Booking, NotificationReferenceTypes.Booking, bp.BookingId);
                     return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in Booking thành công!" + hostLateNote, Data = await TicketHolderAsync(bp.UserId, "BOOKING") };
                 }
 
@@ -114,39 +115,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         || !QrTokens.VerifyDynamic(lp.Id, lp.QrCode, window, signature, signingKey))
                         return new ApiResponse<object?> { StatusCode = 400, Message = ExpiredQrMessage };
 
-                    // Khóa dòng kèo rồi đơn sân (cùng thứ tự với rời kèo / hủy kèo / job chuyển tiền) rồi đọc lại trạng thái người chơi
-                    await _context.LfgCards.FromSqlInterpolated($"SELECT * FROM \"LfgCards\" WHERE \"Id\" = {lp.LfgCardId} FOR UPDATE").FirstAsync();
-                    await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {lp.LfgCard.BookingId} FOR UPDATE");
-                    await _context.Entry(lp).ReloadAsync();
-                    await _context.Entry(lp.LfgCard).ReloadAsync();
-
-                    if (lp.Status != Repositories.Enums.LfgParticipantStatus.ACCEPTED || lp.QrCode == null || lp.LfgCard.Status == Repositories.Enums.LfgCardStatus.CANCELLED)
-                        return new ApiResponse<object?> { StatusCode = 400, Message = "Vé LFG không còn hiệu lực (kèo đã hủy hoặc người chơi đã rời kèo)!" };
-
-                    if (lp.LfgCard.Booking.CourtSlot.Court.FacilityId != facilityId)
-                        return new ApiResponse<object?> { StatusCode = 400, Message = "Vé LFG này không thuộc cụm sân hiện tại!" };
-
-                    if (lp.IsCheckedIn) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
-                    // Check-in kèo gắn tiền tạm giữ vào đơn sân nên chỉ cho phép khi đã gần giờ chơi
-                    var lfgTimeError = await CheckTimeWindowAsync(_context, lp.LfgCard.Booking.CourtSlot.StartTime, lp.LfgCard.Booking.CourtSlot.EndTime);
-                    if (lfgTimeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = lfgTimeError };
-                    if (await IsSessionEndedAsync(_context, lp.LfgCard.BookingId)) return new ApiResponse<object?> { StatusCode = 400, Message = SessionEndedMessage };
-                    lp.IsCheckedIn = true;
-                    _context.LfgParticipants.Update(lp);
-                    _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, LfgParticipantId = lp.Id, ScannedById = ownerId });
-                    var lateNote = await PenalizeLateAsync(_context, lp.UserId!.Value, lp.LfgCardId, lp.LfgCard.SideSize, lp.InvitedById, lp.LfgCard.Booking.CourtSlot.StartTime);
-
-                    // Người chơi đã có mặt -> tiền đang tạm giữ thành phần góp tiền sân của người chơi (chủ kèo được hoàn phần đó)
-                    bool released = await LfgEscrowHelper.ReleaseAsync(_context, _walletRepo, _logger, lp, lp.LfgCard);
+                    var (lfgError, lfgMessage) = await CheckInLfgParticipantAsync(_context, _walletRepo, _logger, lp, facilityId, ownerId);
+                    if (lfgError != null) return new ApiResponse<object?> { StatusCode = 400, Message = lfgError };
                     await _context.SaveChangesAsync(); await tx.CommitAsync();
-                    return new ApiResponse<object?>
-                    {
-                        StatusCode = 200,
-                        Message = (released && lp.AmountPaid > 0
-                            ? $"Check-in LFG thành công! {lp.AmountPaid:N0} Điểm tạm giữ đã được tính vào tiền sân."
-                            : "Check-in LFG thành công!") + lateNote,
-                        Data = await TicketHolderAsync(lp.UserId, "LFG")
-                    };
+                    await NotifyCheckedInAsync(_notificationService, _logger, lp.UserId, NotificationTypes.Lfg, NotificationReferenceTypes.LfgCard, lp.LfgCardId);
+                    return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in LFG thành công!" + lfgMessage, Data = await TicketHolderAsync(lp.UserId, "LFG") };
                 }
 
                 // 3. Vé giải đấu: TICKETT_...
@@ -191,6 +164,55 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     || (c.LfgParticipantId != null && c.LfgParticipant!.LfgCard.BookingId == bookingId)));
 
         internal const string SessionEndedMessage = "Chủ sân đã kết thúc ca chơi này, không thể check-in thêm.";
+
+        /// <summary>
+        /// Check-in 1 vé kèo LFG, dùng chung cho quét QR và điểm danh thủ công (chưa SaveChanges). lp cần nạp sẵn LfgCard.Booking.CourtSlot.Court.
+        /// Khóa dòng kèo rồi đơn sân (cùng thứ tự với rời kèo / hủy kèo / job chuyển tiền) rồi đọc lại trạng thái người chơi.
+        /// Trả Error != null khi không check-in được; Message là phần nối sau "Check-in LFG thành công!"
+        /// </summary>
+        internal static async Task<(string? Error, string Message)> CheckInLfgParticipantAsync(ApplicationDbContext context, IWalletRepository walletRepo, ILogger logger,
+            LfgParticipant lp, Guid facilityId, Guid scannedById)
+        {
+            await context.LfgCards.FromSqlInterpolated($"SELECT * FROM \"LfgCards\" WHERE \"Id\" = {lp.LfgCardId} FOR UPDATE").FirstAsync();
+            await context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {lp.LfgCard.BookingId} FOR UPDATE");
+            await context.Entry(lp).ReloadAsync();
+            await context.Entry(lp.LfgCard).ReloadAsync();
+
+            if (lp.IsDeleted || lp.Status != LfgParticipantStatus.ACCEPTED || lp.QrCode == null || lp.LfgCard.Status == LfgCardStatus.CANCELLED)
+                return ("Vé LFG không còn hiệu lực (kèo đã hủy hoặc người chơi đã rời kèo)!", "");
+            if (lp.LfgCard.Booking.CourtSlot.Court.FacilityId != facilityId)
+                return ("Vé LFG này không thuộc cụm sân hiện tại!", "");
+            if (lp.IsCheckedIn) return ("Vé cá nhân này đã được điểm danh!", "");
+            // Check-in kèo gắn tiền tạm giữ vào đơn sân nên chỉ cho phép khi đã gần giờ chơi
+            var timeError = await CheckTimeWindowAsync(context, lp.LfgCard.Booking.CourtSlot.StartTime, lp.LfgCard.Booking.CourtSlot.EndTime);
+            if (timeError != null) return (timeError, "");
+            if (await IsSessionEndedAsync(context, lp.LfgCard.BookingId)) return (SessionEndedMessage, "");
+
+            lp.IsCheckedIn = true;
+            context.LfgParticipants.Update(lp);
+            context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, LfgParticipantId = lp.Id, ScannedById = scannedById });
+            var lateNote = await PenalizeLateAsync(context, lp.UserId!.Value, lp.LfgCardId, lp.LfgCard.SideSize, lp.InvitedById, lp.LfgCard.Booking.CourtSlot.StartTime);
+
+            // Người chơi đã có mặt -> tiền đang tạm giữ thành phần góp tiền sân của người chơi (chủ kèo được hoàn phần đó)
+            bool released = await LfgEscrowHelper.ReleaseAsync(context, walletRepo, logger, lp, lp.LfgCard);
+            return (null, (released && lp.AmountPaid > 0 ? $" {lp.AmountPaid:N0} Điểm tạm giữ đã được tính vào tiền sân." : "") + lateNote);
+        }
+
+        /// <summary>Báo người chơi đã được check-in vé đơn / vé kèo (màn vé làm mờ QR); lỗi gửi không ảnh hưởng check-in</summary>
+        internal static async Task NotifyCheckedInAsync(INotificationService notificationService, ILogger logger, Guid? userId, string type, string referenceType, Guid referenceId)
+        {
+            if (!userId.HasValue) return;
+            try
+            {
+                await notificationService.SendAndLogNotificationAsync(userId.Value, "Đã check-in",
+                    $"Bạn đã được check-in lúc {VietnamTime.ToVietnam(DateTimeOffset.UtcNow):HH:mm}. Mã QR vé không còn dùng được cho ca này.",
+                    type, referenceType, referenceId);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Send check-in notification failed for user {UserId}", userId);
+            }
+        }
 
         /// <summary>Khóa dòng vé giải (FOR UPDATE) rồi đọc lại trạng thái: hai người quét cùng lúc không tạo 2 lượt check-in</summary>
         internal static async Task LockTournamentParticipantAsync(ApplicationDbContext context, TournamentParticipant tp)

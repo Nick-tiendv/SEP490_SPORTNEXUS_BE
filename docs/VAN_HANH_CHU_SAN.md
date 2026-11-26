@@ -1,6 +1,8 @@
 # Luồng Vận hành của chủ sân: Lịch đặt sân, Đơn đặt sân, Quét QR check-in
 
-> Rà soát code nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` ngày 26/11/2026. Tài liệu chỉ **mô tả và đề xuất**, BE **chưa sửa** gì trong tài liệu này.
+> Rà soát code nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` ngày 26/11/2026.
+> **Cập nhật 26/11/2026: BE đã sửa CI-1, CI-2, BK-1 → BK-5, CAL-1, CAL-2** (test: `SEP490_SPORTNEXUS.Tests/OwnerOperationFixTests.cs`). Chưa làm: C10 (chờ chốt nghiệp vụ), CI-3 (không cần sau CI-2), CI-4 (chờ FE chuyển hẳn sang body JSON). Hướng dẫn FE: `docs/FE_VAN_HANH_CHU_SAN.md`.
+> Các bảng case bên dưới mô tả hiện trạng **trước khi sửa**; cột trạng thái sau sửa ở mục 5.
 > Code chính: `CourtSlotService.GetFacilityCalendarRangeAsync`, `BookingService` (phần 2 – ROLE COURTOWNER), `CheckInService`.
 > Tài liệu liên quan: `docs/SYSTEM_OVERVIEW.md` mục 6–8, `docs/FE_CHECKIN_CHECKOUT.md` (thay đổi check-in đã làm hôm nay).
 
@@ -235,19 +237,19 @@ Chi tiết đầy đủ ở `docs/FE_CHECKIN_CHECKOUT.md` và `SYSTEM_OVERVIEW.m
 
 ## 5. Tổng hợp vấn đề và đề xuất sửa
 
-| Mã | Khu vực | Vấn đề | Mức | Đổi API? | FE ảnh hưởng |
-|---|---|---|---|---|---|
-| CI-1 | Check-in | Không điểm danh tay được người chơi kèo LFG | Cao | Không (thêm hành vi) | Có – thêm nút |
-| BK-4 | Walk-in | `autoCheckIn` check-in cả ca tương lai | Cao | Không (đổi kết quả) | Có – hiển thị |
-| BK-1 | Đơn | Số người / trạng thái check-in sai với đơn kèo LFG | Trung bình | Đổi số liệu | Có – kiểm tra hiển thị |
-| CI-2 | Check-in | Không báo người chơi khi check-in vé đơn / kèo | Trung bình | Thêm thông báo | Có – xử lý thông báo |
-| BK-3 | Đơn | Chi tiết đơn thiếu giờ check-in, cờ hành động | Trung bình | Thêm trường | Có – dùng trường mới |
-| BK-2 | Đơn | `myRole` sai với đơn walk-in không tài khoản | Thấp | Đổi giá trị | Có nếu FE dùng `myRole` |
-| CAL-1 | Lịch | Không đếm ca đang chờ góp tiền | Thấp | Thêm trường | Tùy chọn |
-| CAL-2 | Lịch | Không đánh dấu ca có kèo LFG | Thấp | Thêm trường | Tùy chọn |
-| BK-5 | Đơn | Ô đếm bị lọc theo status, thiếu `pendingCount` | Thấp | Thêm trường (+ có thể đổi ý nghĩa) | Tùy chọn |
-| C10 | Hủy | Phạt chủ sân tính trên tổng đơn khi đơn đang chờ góp | Cần chốt nghiệp vụ | – | Không |
-| CI-4 | Check-in | Bỏ query string của API scan | Dọn dẹp | Có (bỏ cách cũ) | Có – đã có trong checklist cũ |
+| Mã | Khu vực | Vấn đề | Mức | Đổi API? | FE ảnh hưởng | Trạng thái |
+|---|---|---|---|---|---|---|
+| CI-1 | Check-in | Không điểm danh tay được người chơi kèo LFG | Cao | Không (thêm hành vi) | Có – thêm nút | Đã sửa |
+| BK-4 | Walk-in | `autoCheckIn` check-in cả ca tương lai | Cao | Không (đổi kết quả) | Có – hiển thị | Đã sửa |
+| BK-1 | Đơn | Số người / trạng thái check-in sai với đơn kèo LFG | Trung bình | Đổi số liệu | Có – kiểm tra hiển thị | Đã sửa |
+| CI-2 | Check-in | Không báo người chơi khi check-in vé đơn / kèo | Trung bình | Thêm thông báo | Có – xử lý thông báo | Đã sửa |
+| BK-3 | Đơn | Chi tiết đơn thiếu giờ check-in, cờ hành động | Trung bình | Thêm trường | Có – dùng trường mới | Đã sửa |
+| BK-2 | Đơn | `myRole` sai với đơn walk-in không tài khoản | Thấp | Đổi giá trị | Có nếu FE dùng `myRole` | Đã sửa |
+| CAL-1 | Lịch | Không đếm ca đang chờ góp tiền | Thấp | Thêm trường | Tùy chọn | Đã sửa |
+| CAL-2 | Lịch | Không đánh dấu ca có kèo LFG | Thấp | Thêm trường | Tùy chọn | Đã sửa |
+| BK-5 | Đơn | Ô đếm bị lọc theo status, thiếu `pendingCount` | Thấp | Thêm trường (+ có thể đổi ý nghĩa) | Tùy chọn | Đã sửa |
+| C10 | Hủy | Phạt chủ sân tính trên tổng đơn khi đơn đang chờ góp | Cần chốt nghiệp vụ | – | Không | Chưa (chờ chốt) |
+| CI-4 | Check-in | Bỏ query string của API scan | Dọn dẹp | Có (bỏ cách cũ) | Có – đã có trong checklist cũ | Chưa (chờ FE) |
 
 Không phát hiện lỗi về quyền (chủ sân không xem / thao tác được cơ sở người khác ở mọi API trên) và lỗi tranh chấp (quét / điểm danh / kết thúc ca / hủy đều khóa dòng).
 
@@ -257,7 +259,7 @@ Thứ tự đề xuất làm BE: CI-1 → BK-4 → BK-1 → CI-2 → BK-3 → BK
 
 ## 6. Ảnh hưởng FE và việc FE cần làm sau khi BE sửa
 
-> Hiện tại (chưa sửa) FE **không phải làm gì thêm** ngoài checklist trong `docs/FE_CHECKIN_CHECKOUT.md`. Mục dưới chỉ áp dụng sau khi BE làm các đề xuất tương ứng.
+> BE đã sửa. Hướng dẫn chi tiết cho FE (request / response, gợi ý giao diện): `docs/FE_VAN_HANH_CHU_SAN.md`. Mục dưới giữ lại bản tóm tắt.
 
 ### 6.1 Bắt buộc khi BE làm
 
