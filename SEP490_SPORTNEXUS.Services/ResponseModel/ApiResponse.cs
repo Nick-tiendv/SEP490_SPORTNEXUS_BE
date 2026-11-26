@@ -31,5 +31,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public const string RatingRequired = "RATING_REQUIRED";
         /// <summary>Đội chưa khai môn → ErrorDetail { teamId }, đội trưởng cập nhật môn của đội</summary>
         public const string TeamSportRequired = "TEAM_SPORT_REQUIRED";
+
+        // ----- Trợ lý AI -----
+        /// <summary>Câu hỏi rỗng hoặc quá 1000 ký tự</summary>
+        public const string AiMessageInvalid = "AI_MESSAGE_INVALID";
+        /// <summary>Server chưa cấu hình Gemini</summary>
+        public const string AiNotConfigured = "AI_NOT_CONFIGURED";
+        /// <summary>Câu trước của người dùng chưa trả lời xong → chờ rồi gửi lại</summary>
+        public const string AiBusy = "AI_BUSY";
+        /// <summary>Gửi quá 5 câu / phút → ErrorDetail { retryAfterSeconds }</summary>
+        public const string AiRateLimited = "AI_RATE_LIMITED";
+        /// <summary>Gemini hết lượt gọi → ErrorDetail { retryAfterSeconds }</summary>
+        public const string AiOverloaded = "AI_OVERLOADED";
+        /// <summary>Gemini lỗi / quá thời gian chờ → cho người dùng thử lại</summary>
+        public const string AiUnavailable = "AI_UNAVAILABLE";
+        /// <summary>Không tìm thấy cuộc trò chuyện (không tồn tại, của người khác hoặc đã xóa)</summary>
+        public const string AiSessionNotFound = "AI_SESSION_NOT_FOUND";
+        /// <summary>Không tìm thấy tin trả lời của trợ lý (messageId sai)</summary>
+        public const string AiSuggestionNotFound = "AI_SUGGESTION_NOT_FOUND";
+        /// <summary>Ca sân không nằm trong danh sách trợ lý đã gợi ý ở tin nhắn đó</summary>
+        public const string AiSlotNotSuggested = "AI_SLOT_NOT_SUGGESTED";
+        /// <summary>Mở kèo nhưng chưa chọn số người cần tìm thêm</summary>
+        public const string AiSlotsNeededRequired = "AI_SLOTS_NEEDED_REQUIRED";
     }
 }

@@ -421,13 +421,13 @@ public class AiAssistantServiceTests(DbFixture fx) : TestBase(fx)
     }
 
     [Fact, UT("ConfirmBookingAsync", 'N', "AI vừa gợi ý ca S trong cuộc trò chuyện của người dùng, ví 500.000đ", "Xác nhận đặt ca S", "201; đặt sân qua luồng chuẩn, giữ 100.000đ")]
-    public async Task ConfirmBookingAsync_01() { var (u, m, sl) = await Suggested(); Is(await S.ConfirmBookingAsync(u.Id, m, sl), 201); Assert.Equal(new[] { 400_000m, 100_000m }, await WalletOf(u.Id)); }
+    public async Task ConfirmBookingAsync_01() { var (u, m, sl) = await Suggested(); Is(await S.ConfirmBookingAsync(u.Id, m, new() { CourtSlotId = sl }), 201); Assert.Equal(new[] { 400_000m, 100_000m }, await WalletOf(u.Id)); }
 
     [Fact, UT("ConfirmBookingAsync", 'A', "AI đã gợi ý ca S", "Xác nhận đặt 1 ca khác không có trong gợi ý", "400", "Ca sân này không có trong danh sách trợ lý AI đã gợi ý")]
-    public async Task ConfirmBookingAsync_02() { var (u, m, _) = await Suggested(); Is(await S.ConfirmBookingAsync(u.Id, m, Guid.NewGuid()), 400, "không có trong danh sách"); }
+    public async Task ConfirmBookingAsync_02() { var (u, m, _) = await Suggested(); Is(await S.ConfirmBookingAsync(u.Id, m, new() { CourtSlotId = Guid.NewGuid() }), 400, "không có trong danh sách"); }
 
     [Fact, UT("ConfirmBookingAsync", 'A', "Gợi ý thuộc cuộc trò chuyện của người khác", "Người dùng khác xác nhận", "404", "Không tìm thấy gợi ý của trợ lý AI")]
-    public async Task ConfirmBookingAsync_03() { var (_, m, sl) = await Suggested(); Is(await S.ConfirmBookingAsync((await User()).Id, m, sl), 404); }
+    public async Task ConfirmBookingAsync_03() { var (_, m, sl) = await Suggested(); Is(await S.ConfirmBookingAsync((await User()).Id, m, new() { CourtSlotId = sl }), 404); }
 
     /// <summary>AI vừa gợi ý ca 3 ngày tới để mở kèo (ý định CREATE_LFG, số người cần tìm = slotsNeeded)</summary>
     async Task<(Account user, Guid message, Guid slot)> SuggestedLfg(int? slotsNeeded)
@@ -476,8 +476,15 @@ public class AiAssistantServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("CreateSessionAsync", 'N', "Người chơi đăng nhập", "userId", "201 / 200 + phiên mới \"Cuộc trò chuyện mới\"")]
     public async Task CreateSessionAsync_01() { var r = await S.CreateSessionAsync((await User()).Id); Assert.True(r.StatusCode is 200 or 201); Assert.Equal("Cuộc trò chuyện mới", r.Data!.Title); }
 
-    [Fact, UT("GetSessionsAsync", 'N', "Có 2 phiên", "userId", "200 + 2 phiên")]
-    public async Task GetSessionsAsync_01() { var u = await User(); await S.CreateSessionAsync(u.Id); await S.CreateSessionAsync(u.Id); Assert.Equal(2, (await S.GetSessionsAsync(u.Id)).Data!.Count); }
+    [Fact, UT("GetSessionsAsync", 'N', "Có 2 phiên đã chat", "userId", "200 + 2 phiên")]
+    public async Task GetSessionsAsync_01() { var u = await User(); await S.ChatAsync(u.Id, null, new() { Message = "hi" }); await S.ChatAsync(u.Id, null, new() { Message = "hello" }); Assert.Equal(2, (await S.GetSessionsAsync(u.Id)).Data!.Count); }
+
+    [Fact, UT("CreateSessionAsync", 'B', "Đã có 1 phiên trống (chưa có tin nhắn)", "Tạo phiên lần nữa", "200 + trả lại đúng phiên trống đó, không tạo thêm")]
+    public async Task CreateSessionAsync_reuseEmpty()
+    {
+        var u = await User(); var a = await S.CreateSessionAsync(u.Id); var b = await S.CreateSessionAsync(u.Id);
+        Is(a, 201); Is(b, 200); Assert.Equal(a.Data!.Id, b.Data!.Id); Assert.Single((await S.GetSessionsAsync(u.Id)).Data!);
+    }
 
     [Fact, UT("GetSessionsAsync", 'B', "Chưa có phiên", "userId", "200 + rỗng")]
     public async Task GetSessionsAsync_02() => Assert.Empty((await S.GetSessionsAsync((await User()).Id)).Data!);
@@ -497,7 +504,7 @@ public class AiAssistantServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("ChatAsync", 'A', "", "sessionId của người khác", "404", "Không tìm thấy cuộc trò chuyện")]
     public async Task ChatAsync_05() { var s = (await S.CreateSessionAsync((await User()).Id)).Data!.Id; Is(await S.ChatAsync((await User()).Id, s, new() { Message = "hi" }), 404); }
 
-    [Fact, UT("ChatAsync", 'B', "Đã gửi 5 câu trong 1 phút", "Câu thứ 6", "429", "Bạn gửi câu hỏi quá nhanh, vui lòng đợi khoảng 1 phút rồi thử lại")]
+    [Fact, UT("ChatAsync", 'B', "Đã gửi 5 câu trong 1 phút", "Câu thứ 6", "429 + errorCode AI_RATE_LIMITED", "Bạn gửi câu hỏi quá nhanh, vui lòng đợi khoảng N giây rồi thử lại")]
     public async Task ChatAsync_06() { var u = await User(); for (int i = 0; i < 5; i++) await S.ChatAsync(u.Id, null, new() { Message = "hi" }); Is(await S.ChatAsync(u.Id, null, new() { Message = "hi" }), 429); }
 
     [Fact, UT("ChatAsync", 'A', "Gemini trả lỗi 429 (hết lượt)", "Message hợp lệ", "503", "Trợ lý AI đang quá tải, vui lòng thử lại sau ít phút")]

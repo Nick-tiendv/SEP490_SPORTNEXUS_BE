@@ -72,6 +72,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int RemainingSlots { get; set; }
         public decimal PricePerPerson { get; set; }
         public string? SkillLevelTag { get; set; }
+        /// <summary>Kèo còn nhận suất ngay lúc này. Câu trả lời mới luôn true; khi tải lại lịch sử được tính lại</summary>
+        public bool IsAvailable { get; set; } = true;
     }
 
     /// <summary>Một tin nhắn trong phiên. Tin của BOT có thể kèm intent và gợi ý sân / kèo thật từ hệ thống</summary>
@@ -87,6 +89,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Tier { get; set; } = null!;
         /// <summary>Lệ phí của giải (giữ tên cũ để FE không phải đổi)</summary>
         public decimal MinEntryFee { get; set; }
+        /// <summary>Giải còn mở đăng ký ngay lúc này. Câu trả lời mới luôn true; khi tải lại lịch sử được tính lại</summary>
+        public bool IsAvailable { get; set; } = true;
     }
 
     public class AiMessageResponse

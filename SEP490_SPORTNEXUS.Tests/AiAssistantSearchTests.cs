@@ -293,8 +293,180 @@ public class AiAssistantSearchTests(DbFixture fx) : LfgBase(fx)
         var r = await Chat(u, Json("SEARCH_COURT", sp.Name));
         Assert.Contains(sl.Id, SlotIds(r));
         Is(await Svc<IBookingService>().CreateBookingAsync((await User(balance: 500_000)).Id, new CreateBookingRequest { CourtSlotId = sl.Id }), 201);
-        Is(await S.ConfirmBookingAsync(u.Id, r.Reply.Id, sl.Id), 400, "đã có người đặt");
+        Is(await S.ConfirmBookingAsync(u.Id, r.Reply.Id, new() { CourtSlotId = sl.Id }), 400, "đã có người đặt");
         Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id));
+    }
+
+    // ================= Các lỗi / cải thiện đã sửa =================
+
+    async Task SetAddress(Facility f, string address) { await using var db = Db(); (await db.Facilities.FindAsync(f.Id))!.StreetAddress = address; await db.SaveChangesAsync(); }
+
+    [Fact, UT("ChatAsync", 'A', "Cơ sở A ở \"Quận 1\", cơ sở B ở \"Quận 10\"", "SEARCH_COURT location = \"Quận 1\"", "200; chỉ gợi ý A (trước đây \"q1\" khớp nhầm cả \"q10\")")]
+    public async Task ChatAsync_location_numberBoundary()
+    {
+        var o = await Owner(); var sp = await Sport(); var a = await Place(o, sp); var b = await Place(o, sp);
+        var tag = Uniq("Đường ");
+        await SetAddress(a.f, $"5 {tag} Quận 1"); await SetAddress(b.f, $"5 {tag} Quận 10");
+        await Slot(a.c, Hour(30)); await Slot(b.c, Hour(30));
+        var ids = (await Chat(await User(), Json("SEARCH_COURT", sp.Name, location: $"{tag} Quận 1"))).Reply.Facilities.Select(f => f.FacilityId).ToList();
+        Assert.Equal(new[] { a.f.Id }, ids.ToArray());
+    }
+
+    [Fact, UT("ChatAsync", 'A', "Có kèo ở Hà Nội, người dùng đang ở TP.HCM (GPS)", "SEARCH_LFG location = phường của kèo",
+        "200; vẫn gợi ý kèo (trước đây bán kính 30 km quanh GPS lọc mất)")]
+    public async Task ChatAsync_searchLfg_locationIgnoresRadius()
+    {
+        var (_, card, slot) = await Card();
+        string sport, ward;
+        await using (var db = Db())
+        {
+            sport = await db.CourtSlots.Where(s => s.Id == slot.Id).Select(s => s.Court.Category.Name).FirstAsync();
+            ward = await db.CourtSlots.Where(s => s.Id == slot.Id).Select(s => s.Court.Facility.Ward.Name).FirstAsync();
+        }
+        var r = await Chat(await User(), Json("SEARCH_LFG", sport, location: ward), "tìm kèo", lat: 10.77, lng: 106.70);
+        Assert.Contains(r.Reply.LfgCards, k => k.LfgCardId == card);
+    }
+
+    [Fact, UT("ChatAsync", 'A', "Có sân trống", "SEARCH_COURT date = hôm nay, khung 00:00-00:01 (đã qua)", "200; báo khung giờ hôm nay đã qua, không gợi ý sân")]
+    public async Task ChatAsync_pastWindowToday()
+    {
+        if (VietnamTime.ToVietnam(DateTimeOffset.UtcNow).TimeOfDay < TimeSpan.FromMinutes(5)) return; // ngay sau nửa đêm khung giờ chưa qua
+        var sp = await Sport(); var (_, c) = await Place(await Owner(), sp); await Slot(c, Hour(3));
+        var r = await Chat(await User(), Json("SEARCH_COURT", sp.Name, date: VietnamTime.Today.ToString("yyyy-MM-dd"), timeFrom: "00:00", timeTo: "00:01"), "tìm sân 0h hôm nay");
+        Assert.Contains("hôm nay đã qua", r.Reply.Message); Assert.Empty(r.Reply.Facilities);
+    }
+
+    [Fact, UT("ChatAsync", 'N', "Ca 19:30 và 20:30 (giờ VN)", "SEARCH_COURT giờ cụ thể 19:00 (\"7h tối\" = 19:00-19:00)", "200; gợi ý ca 19:30 (lệch 30 phút), không có ca 20:30")]
+    public async Task ChatAsync_exactTimeTolerance()
+    {
+        var sp = await Sport(); var (_, c) = await Place(await Owner(), sp); var day = VietnamTime.Today.AddDays(3);
+        var near = await Slot(c, VietnamTime.ToUtc(day, new TimeSpan(19, 30, 0))); var far = await Slot(c, VietnamTime.ToUtc(day, new TimeSpan(20, 30, 0)));
+        var ids = SlotIds(await Chat(await User(), Json("SEARCH_COURT", sp.Name, date: day.ToString("yyyy-MM-dd"), timeFrom: "19:00", timeTo: "19:00"), "tìm sân 7h tối"));
+        Assert.Contains(near.Id, ids); Assert.DoesNotContain(far.Id, ids);
+    }
+
+    [Fact, UT("ChatAsync", 'A', "Gemini lỗi 5 lần liên tiếp trong 1 phút", "Gửi câu thứ 6",
+        "Các lần lỗi: 502 + AI_UNAVAILABLE; câu thứ 6: 429 + AI_RATE_LIMITED + retryAfterSeconds (trước đây lần lỗi không bị tính)")]
+    public async Task ChatAsync_failuresCountTowardRateLimit()
+    {
+        var u = await User();
+        Fakes.Gemini.Error = new HttpRequestException("network");
+        try
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                var e = await S.ChatAsync(u.Id, null, new() { Message = "hi" });
+                Is(e, 502); Assert.Equal(ErrorCodes.AiUnavailable, e.ErrorCode);
+            }
+        }
+        finally { Fakes.Gemini.Error = null; }
+        var r = await S.ChatAsync(u.Id, null, new() { Message = "hi" });
+        Is(r, 429); Assert.Equal(ErrorCodes.AiRateLimited, r.ErrorCode);
+        var retry = (int)r.ErrorDetail!.GetType().GetProperty("retryAfterSeconds")!.GetValue(r.ErrorDetail)!;
+        Assert.InRange(retry, 1, 60);
+    }
+
+    [Fact, UT("ChatAsync", 'A', "Gemini (bị dụ) trả lời kèm tên miền, email, số điện thoại", "APP_HELP", "200; đã bỏ tên miền / email / số điện thoại, giữ số tiền")]
+    public async Task ChatAsync_contactsRemoved()
+    {
+        var r = await Chat(await User(), Json("APP_HELP", reply: "Liên hệ quatang.vn, admin@evil.com hoặc 0901 234 567 / +84901234567, nạp tối thiểu 10.000 Điểm"), "liên hệ ở đâu");
+        Assert.DoesNotContain("quatang.vn", r.Reply.Message); Assert.DoesNotContain("@", r.Reply.Message);
+        Assert.DoesNotContain("0901", r.Reply.Message); Assert.DoesNotContain("+84", r.Reply.Message);
+        Assert.Contains("10.000 Điểm", r.Reply.Message);
+    }
+
+    [Fact, UT("ChatAsync", 'N', "Có giải đang mở đăng ký ở cơ sở F", "SEARCH_TOURNAMENT location = tên cơ sở F; location không khớp",
+        "200; tên F: có giải; không khớp: rỗng + nhắc khu vực (trước đây bỏ qua khu vực)")]
+    public async Task ChatAsync_tournamentLocation()
+    {
+        var o = await Owner(); var f = await Facility(o); var sp = await Sport();
+        var id = await CreateApproved(new() { FacilityId = f.Id, CategoryId = sp.Id, Name = Uniq("Giải "), StartDate = Now.AddDays(7),
+            CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 }, o.Id);
+        var u = await User();
+        Assert.Contains((await Chat(u, Json("SEARCH_TOURNAMENT", sp.Name, location: f.Name), "giải")).Reply.Tournaments, t => t.TournamentId == id);
+        var none = await Chat(u, Json("SEARCH_TOURNAMENT", sp.Name, location: "Nơi không có " + Uniq()), "giải");
+        Assert.Empty(none.Reply.Tournaments); Assert.Contains("khu vực", none.Reply.Message);
+    }
+
+    [Fact, UT("GetMessagesAsync", 'N', "AI gợi ý 1 kèo và 1 giải, sau đó kèo bị hủy, giải bị khóa", "Tải lại tin nhắn",
+        "200; lfgCards[].isAvailable = false, tournaments[].isAvailable = false")]
+    public async Task GetMessagesAsync_lfgAndTournamentAvailability()
+    {
+        var (_, card, slot) = await Card();
+        var o = await Owner(); var f = await Facility(o);
+        string sport; Guid sportId;
+        await using (var db = Db()) { var c = await db.CourtSlots.Where(s => s.Id == slot.Id).Select(s => s.Court.Category).FirstAsync(); sport = c.Name; sportId = c.Id; }
+        var tid = await CreateApproved(new() { FacilityId = f.Id, CategoryId = sportId, Name = Uniq("Giải "), StartDate = Now.AddDays(7),
+            CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4 }, o.Id);
+        var u = await User();
+        var lfg = await Chat(u, Json("SEARCH_LFG", sport), "tìm kèo");
+        var tour = await Chat(u, Json("SEARCH_TOURNAMENT", sport), "tìm giải", lfg.SessionId);
+        Assert.Contains(lfg.Reply.LfgCards, k => k.LfgCardId == card); Assert.Contains(tour.Reply.Tournaments, t => t.TournamentId == tid);
+
+        var before = (await S.GetMessagesAsync(u.Id, lfg.SessionId)).Data!;
+        Assert.True(before.SelectMany(m => m.LfgCards).Single(k => k.LfgCardId == card).IsAvailable);
+        Assert.True(before.SelectMany(m => m.Tournaments).Single(t => t.TournamentId == tid).IsAvailable);
+
+        await using (var db = Db())
+        {
+            (await db.LfgCards.FindAsync(card))!.IsDeleted = true;
+            (await db.Tournaments.FindAsync(tid))!.IsLocked = true;
+            await db.SaveChangesAsync();
+        }
+        var after = (await S.GetMessagesAsync(u.Id, lfg.SessionId)).Data!;
+        Assert.False(after.SelectMany(m => m.LfgCards).Single(k => k.LfgCardId == card).IsAvailable);
+        Assert.False(after.SelectMany(m => m.Tournaments).Single(t => t.TournamentId == tid).IsAvailable);
+    }
+
+    [Fact, UT("GetSessionsAsync / GetMessagesAsync", 'N', "3 phiên; 1 phiên có 3 lượt hỏi đáp (6 tin)",
+        "sessions page=1,pageSize=2 / page=2; messages limit=2, rồi before = tin cũ nhất vừa nhận",
+        "Trang 1: 2 phiên mới nhất, trang 2: 1 phiên; messages: 2 tin mới nhất, rồi 2 tin liền trước; không truyền tham số: trả hết như cũ")]
+    public async Task Pagination()
+    {
+        var u = await User();
+        var s1 = await Chat(u, Json("OTHER", reply: "a"), "câu 1");
+        await Chat(u, Json("OTHER", reply: "b"), "câu 2", s1.SessionId);
+        await Chat(u, Json("OTHER", reply: "c"), "câu 3", s1.SessionId);
+        await Chat(u, Json("OTHER", reply: "x"), "phiên 2");
+        await Chat(u, Json("OTHER", reply: "y"), "phiên 3");
+
+        var p1 = (await S.GetSessionsAsync(u.Id, 1, 2)).Data!; var p2 = (await S.GetSessionsAsync(u.Id, 2, 2)).Data!;
+        Assert.Equal(2, p1.Count); Assert.Single(p2); Assert.Equal(s1.SessionId, p2[0].Id);
+        Assert.Equal(3, (await S.GetSessionsAsync(u.Id)).Data!.Count);
+
+        var all = (await S.GetMessagesAsync(u.Id, s1.SessionId)).Data!;
+        Assert.Equal(6, all.Count);
+        var last2 = (await S.GetMessagesAsync(u.Id, s1.SessionId, limit: 2)).Data!;
+        Assert.Equal(all.Skip(4).Select(m => m.Id), last2.Select(m => m.Id));
+        var prev2 = (await S.GetMessagesAsync(u.Id, s1.SessionId, before: last2[0].Id, limit: 2)).Data!;
+        Assert.Equal(all.Skip(2).Take(2).Select(m => m.Id), prev2.Select(m => m.Id));
+    }
+
+    [Fact, UT("ConfirmBookingAsync", 'N', "AI gợi ý 2 ca liền nhau trên cùng sân, ví 500.000", "Xác nhận đặt ca đầu với numberOfSlots = 2",
+        "201; đặt cả 2 ca, giữ 200.000")]
+    public async Task ConfirmBookingAsync_numberOfSlots()
+    {
+        var sp = await Sport(); var (_, c) = await Place(await Owner(), sp);
+        var a = await Slot(c, Hour(30)); var b = await Slot(c, Hour(31));
+        var u = await User(balance: 500_000);
+        var r = await Chat(u, Json("SEARCH_COURT", sp.Name));
+        Assert.Contains(a.Id, SlotIds(r));
+        Is(await S.ConfirmBookingAsync(u.Id, r.Reply.Id, new() { CourtSlotId = a.Id, NumberOfSlots = 2 }), 201);
+        Assert.Equal(new[] { 300_000m, 200_000m }, await WalletOf(u.Id));
+        await using var db = Db();
+        // Luồng đặt sân gộp 2 ca liền nhau thành 1 ca dài (ca sau bị xóa mềm)
+        var merged = (await db.CourtSlots.FindAsync(a.Id))!;
+        Assert.Equal(b.EndTime, merged.EndTime); Assert.True((await db.CourtSlots.FindAsync(b.Id))!.IsDeleted);
+    }
+
+    [Fact, UT("ConfirmBookingAsync", 'A', "AI đã gợi ý ca S", "Xác nhận đặt ca không có trong gợi ý", "400 + errorCode AI_SLOT_NOT_SUGGESTED")]
+    public async Task ConfirmBookingAsync_errorCode()
+    {
+        var sp = await Sport(); var (_, c) = await Place(await Owner(), sp); await Slot(c, Hour(30));
+        var u = await User();
+        var r = await Chat(u, Json("SEARCH_COURT", sp.Name));
+        var e = await S.ConfirmBookingAsync(u.Id, r.Reply.Id, new() { CourtSlotId = Guid.NewGuid() });
+        Is(e, 400); Assert.Equal(ErrorCodes.AiSlotNotSuggested, e.ErrorCode);
     }
 }
 

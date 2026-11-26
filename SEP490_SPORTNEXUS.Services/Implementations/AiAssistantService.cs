@@ -34,6 +34,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static string Money(decimal v) => v.ToString("N0", Vi) + " Điểm";
         /// <summary>Người dùng đang có câu hỏi chờ Gemini trả lời (chặn gửi song song vượt giới hạn mỗi phút)</summary>
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> InFlight = new();
+        /// <summary>Lần gọi Gemini lỗi của từng người dùng (không lưu DB) để vẫn tính vào giới hạn mỗi phút</summary>
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, System.Collections.Concurrent.ConcurrentQueue<DateTimeOffset>> FailedCalls = new();
+
+        private static void RecordFailure(Guid userId) =>
+            FailedCalls.GetOrAdd(userId, _ => new()).Enqueue(DateTimeOffset.UtcNow);
+
+        private static List<DateTimeOffset> RecentFailures(Guid userId, DateTimeOffset since)
+        {
+            if (!FailedCalls.TryGetValue(userId, out var queue)) return new();
+            while (queue.TryPeek(out var t) && t < since) queue.TryDequeue(out _);
+            if (queue.IsEmpty) FailedCalls.TryRemove(userId, out _);
+            return queue.Where(t => t >= since).ToList();
+        }
+        /// <summary>Lọc khỏi câu trả lời của Gemini: link có http / www, tên miền trần (abc.vn), email, số điện thoại VN</summary>
+        private static readonly System.Text.RegularExpressions.Regex EmailRegex =
+            new(@"[\w.+-]+@[\w-]+(\.[\w-]+)+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        private static readonly System.Text.RegularExpressions.Regex DomainRegex =
+            new(@"(?<![\w@])[\w-]+(\.[\w-]+)*\.(com|vn|net|org|io|info|biz|xyz|link|online|site|shop|top|club|store)(?![\w-])(/\S*)?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        private static readonly System.Text.RegularExpressions.Regex PhoneRegex =
+            new(@"(?<![\d.,])(\+84|0)([\s.\-]?\d){9,10}(?![\d])");
         private static readonly System.Text.RegularExpressions.Regex LinkRegex =
             new(@"(https?://|www\.)\S+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
@@ -56,15 +76,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<AiSessionResponse?>> CreateSessionAsync(Guid userId)
         {
+            // Đã có phiên trống (chưa có tin nhắn): dùng lại, tránh bấm "Cuộc trò chuyện mới" nhiều lần tạo hàng loạt phiên rỗng
+            var empty = await _context.AiChatSessions.AsNoTracking()
+                .Where(s => s.UserId == userId && !s.IsDeleted && !s.Logs.Any())
+                .OrderByDescending(s => s.CreatedAt).FirstOrDefaultAsync();
+            if (empty != null)
+                return Ok<AiSessionResponse?>(new AiSessionResponse { Id = empty.Id, Title = empty.SessionTitle, CreatedAt = empty.CreatedAt }, "Bạn đang có một cuộc trò chuyện trống");
+
             var session = new AiChatSession { Id = Guid.NewGuid(), UserId = userId, SessionTitle = DefaultTitle };
             _context.AiChatSessions.Add(session);
             await _context.SaveChangesAsync();
             return Ok<AiSessionResponse?>(new AiSessionResponse { Id = session.Id, Title = session.SessionTitle, CreatedAt = session.CreatedAt }, "Tạo phiên chat thành công", 201);
         }
 
-        public async Task<ApiResponse<List<AiSessionResponse>?>> GetSessionsAsync(Guid userId)
+        public async Task<ApiResponse<List<AiSessionResponse>?>> GetSessionsAsync(Guid userId, int? page = null, int? pageSize = null)
         {
-            var sessions = await _context.AiChatSessions.AsNoTracking()
+            IQueryable<AiSessionResponse> query = _context.AiChatSessions.AsNoTracking()
                 .Where(s => s.UserId == userId && !s.IsDeleted)
                 .Select(s => new AiSessionResponse
                 {
@@ -75,30 +102,46 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     LastMessage = s.Logs.Where(l => !l.IsDeleted).OrderByDescending(l => l.CreatedAt).Select(l => l.Message).FirstOrDefault(),
                     LastMessageAt = s.Logs.Where(l => !l.IsDeleted).OrderByDescending(l => l.CreatedAt).Select(l => (DateTimeOffset?)l.CreatedAt).FirstOrDefault()
                 })
-                .ToListAsync();
+                .OrderByDescending(s => s.LastMessageAt ?? s.CreatedAt).ThenByDescending(s => s.Id);
+            if (page.HasValue || pageSize.HasValue)
+            {
+                int p = Math.Max(page ?? 1, 1), size = Math.Clamp(pageSize ?? 20, 1, 50);
+                query = query.Skip((p - 1) * size).Take(size);
+            }
+            var sessions = await query.ToListAsync();
             foreach (var s in sessions)
                 if (s.LastMessage != null && s.LastMessage.Length > 80) s.LastMessage = s.LastMessage[..80] + "…";
-            sessions = sessions.OrderByDescending(s => s.LastMessageAt ?? s.CreatedAt).ToList();
             return Ok<List<AiSessionResponse>?>(sessions, sessions.Count == 0 ? "Bạn chưa có cuộc trò chuyện nào với trợ lý AI" : "Success");
         }
 
-        public async Task<ApiResponse<List<AiMessageResponse>?>> GetMessagesAsync(Guid userId, Guid sessionId)
+        public async Task<ApiResponse<List<AiMessageResponse>?>> GetMessagesAsync(Guid userId, Guid sessionId, Guid? before = null, int? limit = null)
         {
             var owned = await _context.AiChatSessions.AsNoTracking().AnyAsync(s => s.Id == sessionId && s.UserId == userId && !s.IsDeleted);
-            if (!owned) return Fail<List<AiMessageResponse>?>(404, "Không tìm thấy cuộc trò chuyện");
-            var logs = await _context.AiPromptLogs.AsNoTracking()
-                .Where(l => l.SessionId == sessionId && !l.IsDeleted)
-                .OrderBy(l => l.CreatedAt)
-                .ToListAsync();
+            if (!owned) return Fail<List<AiMessageResponse>?>(404, "Không tìm thấy cuộc trò chuyện").WithError(ErrorCodes.AiSessionNotFound);
+            var query = _context.AiPromptLogs.AsNoTracking().Where(l => l.SessionId == sessionId && !l.IsDeleted);
+            if (before.HasValue)
+            {
+                var cursor = await query.Where(l => l.Id == before.Value).Select(l => (DateTimeOffset?)l.CreatedAt).FirstOrDefaultAsync();
+                if (cursor == null) return Fail<List<AiMessageResponse>?>(404, "Không tìm thấy tin nhắn (before)");
+                query = query.Where(l => l.CreatedAt < cursor.Value);
+            }
+            List<AiPromptLog> logs;
+            if (limit.HasValue)
+            {
+                // Lấy các tin gần nhất rồi đảo lại cho cũ trước, mới sau
+                logs = await query.OrderByDescending(l => l.CreatedAt).Take(Math.Clamp(limit.Value, 1, 100)).ToListAsync();
+                logs.Reverse();
+            }
+            else logs = await query.OrderBy(l => l.CreatedAt).ToListAsync();
             var messages = logs.Select(ToResponse).ToList();
-            await MarkSlotAvailabilityAsync(messages);
+            await MarkAvailabilityAsync(messages);
             return Ok<List<AiMessageResponse>?>(messages);
         }
 
         public async Task<ApiResponse<object?>> DeleteSessionAsync(Guid userId, Guid sessionId)
         {
             var session = await _context.AiChatSessions.FirstOrDefaultAsync(s => s.Id == sessionId && s.UserId == userId && !s.IsDeleted);
-            if (session == null) return Fail<object?>(404, "Không tìm thấy cuộc trò chuyện");
+            if (session == null) return Fail<object?>(404, "Không tìm thấy cuộc trò chuyện").WithError(ErrorCodes.AiSessionNotFound);
             session.IsDeleted = true;
             await _context.SaveChangesAsync();
             return Ok<object?>(null, "Đã xóa cuộc trò chuyện");
@@ -109,12 +152,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<AiChatResponse?>> ChatAsync(Guid userId, Guid? sessionId, AiChatRequest request)
         {
             var text = request?.Message?.Trim();
-            if (string.IsNullOrEmpty(text)) return Fail<AiChatResponse?>(400, "Vui lòng nhập câu hỏi");
-            if (text.Length > MaxMessageLength) return Fail<AiChatResponse?>(400, $"Câu hỏi tối đa {MaxMessageLength} ký tự");
-            if (!_gemini.IsConfigured) return Fail<AiChatResponse?>(503, "Trợ lý AI chưa được cấu hình, vui lòng thử lại sau");
+            if (string.IsNullOrEmpty(text)) return Fail<AiChatResponse?>(400, "Vui lòng nhập câu hỏi").WithError(ErrorCodes.AiMessageInvalid);
+            if (text.Length > MaxMessageLength) return Fail<AiChatResponse?>(400, $"Câu hỏi tối đa {MaxMessageLength} ký tự").WithError(ErrorCodes.AiMessageInvalid);
+            if (!_gemini.IsConfigured) return Fail<AiChatResponse?>(503, "Trợ lý AI chưa được cấu hình, vui lòng thử lại sau").WithError(ErrorCodes.AiNotConfigured);
 
             // Mỗi người dùng chỉ 1 câu đang chờ trả lời: câu hỏi chỉ được lưu sau khi Gemini trả lời nên gửi song song sẽ lọt giới hạn mỗi phút
-            if (!InFlight.TryAdd(userId, 0)) return Fail<AiChatResponse?>(429, "Trợ lý đang trả lời câu trước của bạn, vui lòng đợi một chút rồi gửi tiếp");
+            if (!InFlight.TryAdd(userId, 0)) return Fail<AiChatResponse?>(429, "Trợ lý đang trả lời câu trước của bạn, vui lòng đợi một chút rồi gửi tiếp").WithError(ErrorCodes.AiBusy);
             try { return await ChatCoreAsync(userId, sessionId, request!, text); }
             finally { InFlight.TryRemove(userId, out _); }
         }
@@ -125,7 +168,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (sessionId.HasValue)
             {
                 session = await _context.AiChatSessions.FirstOrDefaultAsync(s => s.Id == sessionId && s.UserId == userId && !s.IsDeleted);
-                if (session == null) return Fail<AiChatResponse?>(404, "Không tìm thấy cuộc trò chuyện");
+                if (session == null) return Fail<AiChatResponse?>(404, "Không tìm thấy cuộc trò chuyện").WithError(ErrorCodes.AiSessionNotFound);
             }
             else
             {
@@ -133,10 +176,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 _context.AiChatSessions.Add(session);
             }
 
-            // Chống gửi dồn dập (Gemini miễn phí giới hạn số lượt mỗi phút)
-            var oneMinuteAgo = DateTimeOffset.UtcNow.AddMinutes(-1);
-            var recent = await _context.AiPromptLogs.CountAsync(l => l.Sender == "USER" && l.CreatedAt >= oneMinuteAgo && l.Session.UserId == userId);
-            if (recent >= MaxMessagesPerMinute) return Fail<AiChatResponse?>(429, "Bạn gửi câu hỏi quá nhanh, vui lòng đợi khoảng 1 phút rồi thử lại");
+            // Chống gửi dồn dập (Gemini miễn phí giới hạn số lượt mỗi phút): đếm câu đã trả lời (DB) + lần gọi Gemini lỗi (không được lưu DB)
+            var nowUtc = DateTimeOffset.UtcNow;
+            var oneMinuteAgo = nowUtc.AddMinutes(-1);
+            var recent = await _context.AiPromptLogs.Where(l => l.Sender == "USER" && l.CreatedAt >= oneMinuteAgo && l.Session.UserId == userId)
+                .Select(l => l.CreatedAt).ToListAsync();
+            recent.AddRange(RecentFailures(userId, oneMinuteAgo));
+            if (recent.Count >= MaxMessagesPerMinute)
+            {
+                // Chờ tới khi lượt cũ nhất cần thiết ra khỏi cửa sổ 1 phút
+                recent.Sort();
+                var retry = (int)Math.Ceiling((recent[recent.Count - MaxMessagesPerMinute] + TimeSpan.FromMinutes(1) - nowUtc).TotalSeconds);
+                retry = Math.Clamp(retry, 1, 60);
+                return Fail<AiChatResponse?>(429, $"Bạn gửi câu hỏi quá nhanh, vui lòng đợi khoảng {retry} giây rồi thử lại")
+                    .WithError(ErrorCodes.AiRateLimited, new { retryAfterSeconds = retry });
+            }
 
             var history = sessionId.HasValue
                 ? await _context.AiPromptLogs.AsNoTracking()
@@ -160,14 +214,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (GeminiException ex)
             {
                 _logger.LogWarning(ex, "Gemini error {Status}", ex.StatusCode);
+                RecordFailure(userId);
                 return ex.StatusCode == 429
-                    ? Fail<AiChatResponse?>(503, "Trợ lý AI đang quá tải, vui lòng thử lại sau ít phút")
-                    : Fail<AiChatResponse?>(502, "Trợ lý AI tạm thời không phản hồi, vui lòng thử lại sau");
+                    ? Fail<AiChatResponse?>(503, "Trợ lý AI đang quá tải, vui lòng thử lại sau ít phút").WithError(ErrorCodes.AiOverloaded, new { retryAfterSeconds = 60 })
+                    : Fail<AiChatResponse?>(502, "Trợ lý AI tạm thời không phản hồi, vui lòng thử lại sau").WithError(ErrorCodes.AiUnavailable);
             }
             catch (Exception ex) when (ex is JsonException || ex is System.Net.Http.HttpRequestException || ex is TaskCanceledException)
             {
                 _logger.LogWarning(ex, "Gemini call failed");
-                return Fail<AiChatResponse?>(502, "Trợ lý AI tạm thời không phản hồi, vui lòng thử lại sau");
+                RecordFailure(userId);
+                return Fail<AiChatResponse?>(502, "Trợ lý AI tạm thời không phản hồi, vui lòng thử lại sau").WithError(ErrorCodes.AiUnavailable);
             }
 
             // 2. Chuẩn hóa ý định và tra dữ liệu thật
@@ -193,9 +249,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var invalidClock = intent.Intent is ("SEARCH_COURT" or "SEARCH_LFG" or "CREATE_LFG") ? FindInvalidClock(text) : null;
             // Ngày đã qua (vd "hôm qua"): báo lại thay vì lặng lẽ tìm 7 ngày tới
             var pastDate = isSearch ? PastDate(ai.Date) : null;
+            // Khung giờ hôm nay đã trôi qua (vd 15h hỏi "sáng nay"): báo lại thay vì trả "chưa có sân trống"
+            var pastWindow = intent.Intent is ("SEARCH_COURT" or "SEARCH_LFG" or "CREATE_LFG") ? PastWindowToday(intent) : null;
             string? blocked = !isSearch ? null
                 : invalidClock != null ? $"Khung giờ \"{invalidClock}\" không hợp lệ. Giờ chơi chỉ từ 00:00 đến 24:00 và giờ bắt đầu, kết thúc không được trùng nhau, bạn nhập lại giúp mình nhé."
                 : pastDate != null ? $"Ngày {pastDate} đã qua rồi. Bạn chọn ngày từ hôm nay ({VietnamTime.Today:dd/MM/yyyy}) trở đi giúp mình nhé."
+                : pastWindow != null ? $"Khung giờ {pastWindow} hôm nay đã qua rồi (bây giờ là {VietnamTime.Format(DateTimeOffset.UtcNow, "HH:mm")}). Bạn chọn khung giờ muộn hơn hoặc ngày khác giúp mình nhé."
                 : unsupportedSport ? $"Hiện SportNexus chưa có sân / kèo cho môn {intent.Sport}. Bạn thử tìm môn khác nhé."
                 : null;
             if (blocked == null && intent.Intent == "SEARCH_COURT") facilities = await SearchCourtsAsync(intent, lat, lng);
@@ -376,15 +435,37 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
         // ================= Tra cứu dữ liệu thật =================
 
         /// <summary>Khoảng thời gian tìm (UTC) theo ngày + khung giờ; không nói ngày thì tìm 7 ngày tới</summary>
-        private static (DateTimeOffset From, DateTimeOffset To, TimeSpan? TimeFrom, TimeSpan? TimeTo) Window(AiIntent intent)
+        /// <summary>Độ lệch cho giờ cụ thể (vd "7h tối" = 19:00-19:00 → ca bắt đầu 18:30-19:30)</summary>
+        private static readonly TimeSpan ExactTimeTolerance = TimeSpan.FromMinutes(30);
+
+        /// <summary>Khung giờ bắt đầu (tính từ 0h ngày chơi, có thể âm hoặc quá 24h); null = không lọc giờ</summary>
+        private static (TimeSpan? TimeFrom, TimeSpan? TimeTo) Clock(AiIntent intent)
         {
-            var now = DateTimeOffset.UtcNow;
             TimeSpan? tf = intent.TimeFrom != null ? TimeSpan.Parse(intent.TimeFrom) : null;
             TimeSpan? tt = intent.TimeTo != null ? TimeSpan.Parse(intent.TimeTo) : null;
             if (tf.HasValue && !tt.HasValue) tt = tf.Value.Add(TimeSpan.FromHours(2));
             if (!tf.HasValue && tt.HasValue) tf = tt.Value.Add(TimeSpan.FromHours(-2));
+            // Giờ cụ thể: nới thêm 30 phút mỗi bên để không bỏ sót ca 18:30 / 19:30
+            if (tf.HasValue && tf == tt) { tf -= ExactTimeTolerance; tt += ExactTimeTolerance; }
             // Khung giờ qua nửa đêm (vd 22:00-01:00): giờ kết thúc tính sang ngày hôm sau
-            if (tf.HasValue && tt.HasValue && tt < tf) tt = tt.Value.Add(TimeSpan.FromDays(1));
+            else if (tf.HasValue && tt.HasValue && tt < tf) tt = tt.Value.Add(TimeSpan.FromDays(1));
+            return (tf, tt);
+        }
+
+        /// <summary>Ngày chơi là hôm nay và cả khung giờ bắt đầu đã qua: trả khung giờ (vd "05:00-11:00"), không thì null</summary>
+        private static string? PastWindowToday(AiIntent intent)
+        {
+            if (intent.Date != VietnamTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) return null;
+            var (_, tt) = Clock(intent);
+            if (!tt.HasValue || VietnamTime.StartOfDayUtc(VietnamTime.Today) + tt.Value >= DateTimeOffset.UtcNow) return null;
+            return intent.TimeFrom != null && intent.TimeTo != null && intent.TimeFrom != intent.TimeTo
+                ? $"{intent.TimeFrom}-{intent.TimeTo}" : intent.TimeFrom ?? intent.TimeTo;
+        }
+
+        private static (DateTimeOffset From, DateTimeOffset To, TimeSpan? TimeFrom, TimeSpan? TimeTo) Window(AiIntent intent)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var (tf, tt) = Clock(intent);
 
             DateTimeOffset from, to;
             if (intent.Date != null)
@@ -435,7 +516,26 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
                 .Where(f => !f.IsDeleted)
                 .Select(f => new { f.Id, f.Name, f.StreetAddress, Ward = f.Ward.Name, Province = f.Province.Name })
                 .ToListAsync();
-            return facilities.Where(f => Normalize($"{f.Name} {f.StreetAddress} {f.Ward} {f.Province}").Contains(key)).Select(f => f.Id).ToHashSet();
+            // Chuẩn hóa từng trường rồi nối bằng "|" để số cuối tên cơ sở không dính vào số nhà ("Sân 1" + "23 Lê Lợi" ≠ "san123...")
+            return facilities.Where(f => ContainsArea(string.Join("|", new[] { f.Name, f.StreetAddress, f.Ward, f.Province }.Select(x => Normalize(x ?? ""))), key))
+                .Select(f => f.Id).ToHashSet();
+        }
+
+        /// <summary>
+        /// text chứa key nhưng không cắt ngang một con số: "q1" không khớp "q10", "phuong1" không khớp "phuong12"
+        /// (key kết thúc / bắt đầu bằng chữ số thì ký tự liền sau / liền trước không được là chữ số)
+        /// </summary>
+        private static bool ContainsArea(string text, string key)
+        {
+            if (key.Length == 0) return false;
+            for (int i = text.IndexOf(key, StringComparison.Ordinal); i >= 0; i = text.IndexOf(key, i + 1, StringComparison.Ordinal))
+            {
+                int after = i + key.Length;
+                bool cutsAfter = char.IsDigit(key[^1]) && after < text.Length && char.IsDigit(text[after]);
+                bool cutsBefore = char.IsDigit(key[0]) && i > 0 && char.IsDigit(text[i - 1]);
+                if (!cutsAfter && !cutsBefore) return true;
+            }
+            return false;
         }
 
         /// <param name="earliestStart">Chỉ lấy ca bắt đầu từ mốc này (mở kèo phải trước mốc chốt người)</param>
@@ -534,7 +634,9 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
                     FromTime = from,
                     ToTime = to,
                     MaxPricePerPerson = intent.MaxPrice,
-                    Lat = lat, Lng = lng, RadiusKm = lat.HasValue && lng.HasValue ? 30 : null,
+                    // Người dùng đã nói khu vực thì lọc theo khu vực đó, không giới hạn bán kính quanh vị trí hiện tại
+                    // (đang ở TP.HCM hỏi kèo ở Đà Nẵng); vị trí chỉ dùng để sắp xếp gần trước
+                    Lat = lat, Lng = lng, RadiusKm = lat.HasValue && lng.HasValue && area == null ? 30 : null,
                     SortBy = lat.HasValue && lng.HasValue ? "nearest" : null,
                     Page = page, PageSize = LfgPageSize
                 }, userId);
@@ -561,7 +663,7 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
         private static string ComposeReply(string? aiReply, AiIntent intent, List<AiFacilitySuggestion> facilities, List<AiLfgSuggestion> lfg, List<AiTournamentSuggestion> tournaments)
         {
             // Trợ lý không được gửi đường link (chống bị dụ chèn link lừa đảo qua prompt injection)
-            var cleaned = string.IsNullOrWhiteSpace(aiReply) ? "" : LinkRegex.Replace(aiReply, "").Trim();
+            var cleaned = string.IsNullOrWhiteSpace(aiReply) ? "" : StripContacts(aiReply);
             var intro = cleaned.Length == 0 ? "Mình đã tìm giúp bạn." : cleaned;
             if (intent.Intent is "APP_HELP" or "OTHER") return intro;
 
@@ -621,7 +723,9 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
             {
                 if (tournaments.Count == 0)
                 {
-                    sb.Append("\n\nHiện chưa có giải nào đang mở đăng ký phù hợp. Bạn thử môn khác hoặc quay lại sau nhé.");
+                    sb.Append("\n\nHiện chưa có giải nào đang mở đăng ký phù hợp");
+                    sb.Append(intent.Location != null ? $" ở khu vực \"{intent.Location}\"" : "");
+                    sb.Append(". Bạn thử môn hoặc khu vực khác, hoặc quay lại sau nhé.");
                     return sb.ToString();
                 }
                 sb.Append($"\n\nMình tìm được {tournaments.Count} giải đang mở đăng ký:");
@@ -629,25 +733,44 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
                 foreach (var t in tournaments)
                     sb.Append($"\n{++i}. {t.Name} ({t.SportName}) tại {t.FacilityName}"
                         + (t.StartDate.HasValue ? $", khai mạc {VietnamTime.Format(t.StartDate.Value, "dd/MM")}" : "")
-                        + $", {TierLabel(t.Tier)}, lệ phí {Money(t.MinEntryFee)}");
+                        + $", {TierLabel(t.Tier)}, {(t.MinEntryFee > 0 ? "lệ phí " + Money(t.MinEntryFee) : "miễn phí đăng ký")}");
                 sb.Append("\n\nBạn bấm vào giải để xem chi tiết và đăng ký nhé.");
             }
             return sb.ToString();
         }
 
+        /// <summary>Bỏ link, tên miền, email, số điện thoại khỏi câu Gemini viết (chống bị dụ chèn thông tin liên hệ lừa đảo)</summary>
+        private static string StripContacts(string s)
+        {
+            s = LinkRegex.Replace(s, "");
+            s = EmailRegex.Replace(s, "");
+            s = DomainRegex.Replace(s, "");
+            s = PhoneRegex.Replace(s, "");
+            return System.Text.RegularExpressions.Regex.Replace(s, @"[ \t]{2,}", " ").Trim();
+        }
+
         private static string TierLabel(string tier) => tier switch { "SEMI_PRO" => "bán chuyên", "PRO" => "chuyên nghiệp", _ => "ao làng" };
 
-        /// <summary>Giải đang mở đăng ký (đã duyệt, không khóa), đúng môn và từ ngày người dùng hỏi (nếu có)</summary>
-        private async Task<List<AiTournamentSuggestion>> SearchTournamentsAsync(AiIntent intent)
-        {
-            var now = DateTimeOffset.UtcNow;
-            var query = _context.Tournaments.AsNoTracking().Where(t => !t.IsDeleted && !t.IsLocked
+        /// <summary>Giải đang mở đăng ký công khai (đã duyệt, không khóa, không phải giải nội bộ)</summary>
+        private IQueryable<SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.Tournament> OpenTournaments(DateTimeOffset now) =>
+            _context.Tournaments.AsNoTracking().Where(t => !t.IsDeleted && !t.IsLocked
                 && t.ApprovalStatus == SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentApprovalStatuses.Approved
                 && t.Purpose != SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentPurposes.Internal
                 // Cùng điều kiện TournamentService.IsRegistrationOpen: không có hạn đăng ký thì hết nhận khi giải đã bắt đầu
                 && t.Status == TournamentStatus.OPEN
                 && (t.RegistrationDeadline != null ? now <= t.RegistrationDeadline : (t.StartDate == null || now < t.StartDate)));
+
+        /// <summary>Giải đang mở đăng ký, đúng môn, khu vực (cơ sở tổ chức) và từ ngày người dùng hỏi (nếu có)</summary>
+        private async Task<List<AiTournamentSuggestion>> SearchTournamentsAsync(AiIntent intent)
+        {
+            var query = OpenTournaments(DateTimeOffset.UtcNow);
             if (intent.SportCategoryId.HasValue) query = query.Where(t => t.CategoryId == intent.SportCategoryId);
+            if (intent.Location != null)
+            {
+                var ids = await FacilitiesInAreaAsync(intent.Location);
+                if (ids.Count == 0) return new();
+                query = query.Where(t => ids.Contains(t.FacilityId));
+            }
             if (DateTime.TryParseExact(intent.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d))
             {
                 var from = new DateTimeOffset(d, VietnamTime.Offset);
@@ -670,7 +793,7 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
             var (payload, error) = await LoadSuggestionAsync(userId, messageId, request?.CourtSlotId ?? Guid.Empty);
             if (error != null) return error;
             int? slots = request!.SlotsNeeded ?? payload!.Intent?.SlotsNeeded;
-            if (slots == null) return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn số người cần tìm thêm cho kèo (slotsNeeded)." };
+            if (slots == null) return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn số người cần tìm thêm cho kèo (slotsNeeded)." }.WithError(ErrorCodes.AiSlotsNeededRequired);
             var res = await _lfgService.CreateAsync(userId, new CreateLfgRequest
             {
                 CourtSlotId = request.CourtSlotId, SlotsNeeded = slots.Value, SkillLevelTag = request.SkillLevelTag, Description = request.Description
@@ -683,12 +806,12 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
         {
             var log = await _context.AiPromptLogs.AsNoTracking()
                 .FirstOrDefaultAsync(l => l.Id == messageId && l.Sender == "BOT" && !l.IsDeleted && l.Session.UserId == userId && !l.Session.IsDeleted);
-            if (log == null) return (null, new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy gợi ý của trợ lý AI" });
+            if (log == null) return (null, new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy gợi ý của trợ lý AI" }.WithError(ErrorCodes.AiSuggestionNotFound));
             StoredPayload? payload = null;
             try { payload = string.IsNullOrWhiteSpace(log.IntentExtracted) ? null : JsonSerializer.Deserialize<StoredPayload>(log.IntentExtracted, Json); }
             catch (JsonException) { }
             if (payload?.Facilities.Any(f => f.Slots.Any(s => s.CourtSlotId == courtSlotId)) != true)
-                return (null, new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân này không có trong danh sách trợ lý AI đã gợi ý" });
+                return (null, new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân này không có trong danh sách trợ lý AI đã gợi ý" }.WithError(ErrorCodes.AiSlotNotSuggested));
             return (payload, null);
         }
 
@@ -696,32 +819,71 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
         /// Đặt sân theo gợi ý của AI: ca phải nằm trong danh sách AI vừa trả lời trong chính cuộc trò chuyện của người dùng.
         /// AI chỉ gợi ý; việc giữ tiền / xác nhận đơn đi qua luồng đặt sân chuẩn (số dư, luật hủy, QR)
         /// </summary>
-        public async Task<ApiResponse<object?>> ConfirmBookingAsync(Guid userId, Guid messageId, Guid courtSlotId)
+        /// <remarks>Ca gốc (courtSlotId) phải là ca AI gợi ý; các ca liên tiếp sau đó (numberOfSlots), mã giảm giá, chia tiền do luồng đặt sân chuẩn kiểm tra</remarks>
+        public async Task<ApiResponse<object?>> ConfirmBookingAsync(Guid userId, Guid messageId, AiConfirmBookingRequest request)
         {
-            var (_, error) = await LoadSuggestionAsync(userId, messageId, courtSlotId);
+            var (_, error) = await LoadSuggestionAsync(userId, messageId, request?.CourtSlotId ?? Guid.Empty);
             if (error != null) return error;
-            return await _bookingService.CreateBookingAsync(userId, new CreateBookingRequest { CourtSlotId = courtSlotId });
+            return await _bookingService.CreateBookingAsync(userId, new CreateBookingRequest
+            {
+                CourtSlotId = request!.CourtSlotId,
+                NumberOfSlots = request.NumberOfSlots < 1 ? 1 : request.NumberOfSlots,
+                VoucherId = request.VoucherId,
+                IsSplitPayment = request.IsSplitPayment,
+                ParticipantIds = request.ParticipantIds
+            });
         }
 
         // ================= Tiện ích =================
 
         /// <summary>
-        /// Gợi ý cũ trong lịch sử: đánh dấu ca nào còn đặt được ngay lúc này (còn trống, chưa tới giờ, cơ sở đang nhận đặt)
-        /// để giao diện ẩn / làm mờ nút Đặt của ca đã có người đặt hoặc đã qua
+        /// Gợi ý cũ trong lịch sử: đánh dấu ca / kèo / giải nào còn dùng được ngay lúc này
+        /// (ca còn trống, chưa tới giờ; kèo còn suất, chưa tới giờ; giải còn mở đăng ký; cơ sở đang nhận đặt)
+        /// để giao diện ẩn / làm mờ nút Đặt / Nhận suất / Đăng ký
         /// </summary>
-        private async Task MarkSlotAvailabilityAsync(List<AiMessageResponse> messages)
+        private async Task MarkAvailabilityAsync(List<AiMessageResponse> messages)
         {
-            var slots = messages.SelectMany(m => m.Facilities).SelectMany(f => f.Slots).ToList();
-            if (slots.Count == 0) return;
-            var ids = slots.Select(s => s.CourtSlotId).Distinct().ToList();
             var now = DateTimeOffset.UtcNow;
-            var available = (await _context.CourtSlots.AsNoTracking()
-                .Where(s => ids.Contains(s.Id) && !s.IsDeleted && s.Status == CourtSlotStatus.Available && s.StartTime > now
-                    && !s.Court.IsDeleted && s.Court.Status == CourtStatuses.Active
-                    && !s.Court.Facility.IsDeleted && !s.Court.Facility.IsLocked && !s.Court.Facility.IsSuspended
-                    && s.Court.Facility.ApprovalStatus == FacilityApprovalStatuses.Approved && s.Court.Facility.Status == FacilityStatuses.Active)
-                .Select(s => s.Id).ToListAsync()).ToHashSet();
-            foreach (var s in slots) s.IsAvailable = available.Contains(s.CourtSlotId);
+            var slots = messages.SelectMany(m => m.Facilities).SelectMany(f => f.Slots).ToList();
+            if (slots.Count > 0)
+            {
+                var ids = slots.Select(s => s.CourtSlotId).Distinct().ToList();
+                var available = (await _context.CourtSlots.AsNoTracking()
+                    .Where(s => ids.Contains(s.Id) && !s.IsDeleted && s.Status == CourtSlotStatus.Available && s.StartTime > now
+                        && !s.Court.IsDeleted && s.Court.Status == CourtStatuses.Active
+                        && !s.Court.Facility.IsDeleted && !s.Court.Facility.IsLocked && !s.Court.Facility.IsSuspended
+                        && s.Court.Facility.ApprovalStatus == FacilityApprovalStatuses.Approved && s.Court.Facility.Status == FacilityStatuses.Active)
+                    .Select(s => s.Id).ToListAsync()).ToHashSet();
+                foreach (var s in slots) s.IsAvailable = available.Contains(s.CourtSlotId);
+            }
+
+            var cards = messages.SelectMany(m => m.LfgCards).ToList();
+            if (cards.Count > 0)
+            {
+                var ids = cards.Select(c => c.LfgCardId).Distinct().ToList();
+                // Cùng điều kiện LfgService.SearchAsync + cơ sở đang nhận đặt; cập nhật luôn số suất còn lại
+                var open = await _context.LfgCards.AsNoTracking()
+                    .Where(c => ids.Contains(c.Id) && !c.IsDeleted && c.Status == LfgCardStatus.PENDING && c.SlotsNeeded > 0
+                        && c.Booking.Status != BookingStatus.CANCELLED && c.Booking.CourtSlot.StartTime > now
+                        && !c.Booking.CourtSlot.Court.Facility.IsDeleted && !c.Booking.CourtSlot.Court.Facility.IsLocked
+                        && !c.Booking.CourtSlot.Court.Facility.IsSuspended
+                        && c.Booking.CourtSlot.Court.Facility.ApprovalStatus == FacilityApprovalStatuses.Approved
+                        && c.Booking.CourtSlot.Court.Facility.Status == FacilityStatuses.Active)
+                    .Select(c => new { c.Id, c.SlotsNeeded }).ToDictionaryAsync(c => c.Id, c => c.SlotsNeeded);
+                foreach (var c in cards)
+                {
+                    c.IsAvailable = open.TryGetValue(c.LfgCardId, out var remaining);
+                    if (c.IsAvailable) c.RemainingSlots = remaining;
+                }
+            }
+
+            var tournaments = messages.SelectMany(m => m.Tournaments).ToList();
+            if (tournaments.Count > 0)
+            {
+                var ids = tournaments.Select(t => t.TournamentId).Distinct().ToList();
+                var open = (await OpenTournaments(now).Where(t => ids.Contains(t.Id)).Select(t => t.Id).ToListAsync()).ToHashSet();
+                foreach (var t in tournaments) t.IsAvailable = open.Contains(t.TournamentId);
+            }
         }
 
         /// <summary>
