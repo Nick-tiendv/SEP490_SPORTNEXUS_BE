@@ -1,6 +1,7 @@
 # Luồng Cộng đồng (Community): mô tả, các case, đề xuất sửa và việc FE cần làm
 
-> Phân tích ngày 26/11/2026 trên nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking`. **Chưa sửa code BE**, tài liệu này chỉ mô tả hiện trạng và đề xuất.
+> Phân tích ngày 26/11/2026 trên nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking`, mô tả hiện trạng **trước khi sửa**.
+> **Cập nhật 26/11/2026:** đã sửa P1–P13 (P14 để sau). Thay đổi và việc FE cần làm: `docs/FE_CONG_DONG.md`.
 > Code: `CommunityController`, `AdminCommunityController`, `CommunityService`, `AdminCommunityService`, phần `COMMUNITY_POST` / `POST_COMMENT` trong `ReportService`.
 > Bảng: `CommunityPosts`, `PostComments`, `PostReactions` (unique `PostId + UserId`), `ContentEditHistories`.
 > Test: `SocialTests.cs` (bài viết, thích, bình luận, Admin ẩn), `CommunityUploadImagesTests.cs`.
@@ -166,10 +167,11 @@ Xếp theo mức ưu tiên. Mỗi dòng ghi rõ có ảnh hưởng FE hay không
 | P13 | Thấp | Docs ghi `hot` = "nhiều tương tác trong 7 ngày", thực tế là "bài đăng trong 7 ngày, xếp theo tổng tương tác" | Sửa mô tả cho đúng (không đổi logic) | Không |
 | P14 | Thấp | Ảnh đã upload nhưng không đăng bài thì nằm mãi trong kho | Để sau (job dọn ảnh mồ côi). Không cần làm trong đợt này | Không |
 
-**Câu hỏi nghiệp vụ cần chốt (chưa đề xuất sửa):**
-- Chủ sân / Admin có được đăng bài, thích, bình luận không? Hiện tại **mọi tài khoản đăng nhập đều được**.
-- Người bị cấm ghép kèo hoặc điểm Fair Play thấp có bị hạn chế đăng bài không? Hiện tại **không**.
-- Có cần chức năng chặn người dùng (không thấy bài / bình luận của nhau) không? Hiện tại **chưa có**.
+**Nghiệp vụ đã chốt (26/11/2026):**
+- Chủ sân / Admin **được** đăng bài, thích, bình luận (giữ như hiện tại).
+- Người bị cấm ghép kèo hoặc điểm Fair Play thấp **không** bị hạn chế trong Cộng đồng.
+- **Không** làm chức năng chặn người dùng.
+- Làm thêm: đẩy realtime **toàn bộ** thông báo của module Khiếu nại (không chỉ thông báo ẩn nội dung).
 
 ## 6. FE cần làm
 

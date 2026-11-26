@@ -9,6 +9,12 @@ namespace SEP490_SPORTNEXUS_BE.API
         public const string Auth = "auth";
         public const string Otp = "otp";
         public const string Lookup = "lookup";
+        /// <summary>Cộng đồng: đăng bài, tải ảnh bài viết</summary>
+        public const string CommunityPost = "community-post";
+        /// <summary>Cộng đồng: bình luận</summary>
+        public const string CommunityComment = "community-comment";
+        /// <summary>Cộng đồng: thích / bỏ thích</summary>
+        public const string CommunityReact = "community-react";
 
         /// <summary>Khóa giới hạn theo tài khoản đã đăng nhập (không có thì theo IP)</summary>
         public static string UserOrIp(HttpContext context)

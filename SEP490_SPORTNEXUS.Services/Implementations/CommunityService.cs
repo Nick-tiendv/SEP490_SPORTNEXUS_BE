@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -27,6 +28,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public static readonly TimeSpan CommentEditWindow = TimeSpan.FromMinutes(15);
         private const long MaxImageBytes = 5 * 1024 * 1024;
         private static readonly string[] AllowedImageTypes = { "image/jpeg", "image/png", "image/webp" };
+        /// <summary>Ảnh bài viết phải nằm trong kho ảnh của hệ thống (tải qua POST /api/v1/community/posts/images)</summary>
+        private static readonly string[] AllowedMediaHosts = { "res.cloudinary.com" };
 
         private readonly ApplicationDbContext _context;
         private readonly IFileStorageService _fileStorage;
@@ -64,7 +67,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 CreatedAt = p.CreatedAt,
                 UpdatedAt = p.UpdatedAt,
                 LikeCount = p.Reactions.Count(r => !r.IsDeleted),
-                CommentCount = p.Comments.Count(c => !c.IsDeleted && !c.IsHidden),
+                // Câu trả lời của bình luận gốc đã xóa / bị ẩn không hiện nên không đếm
+                CommentCount = p.Comments.Count(c => !c.IsDeleted && !c.IsHidden
+                    && (c.ParentComment == null || (!c.ParentComment.IsDeleted && !c.ParentComment.IsHidden))),
                 IsLikedByMe = currentUserId != null && p.Reactions.Any(r => !r.IsDeleted && r.UserId == currentUserId),
                 IsMine = currentUserId != null && p.AuthorId == currentUserId,
                 SharedLfg = p.LfgCard == null || p.LfgCard.IsDeleted ? null : new SharedLfgCardResponse
@@ -89,7 +94,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     FacilityName = p.Tournament.Facility.Name,
                     Status = p.Tournament.Status.ToString(),
                     EntryFee = p.Tournament.EntryFee,
-                    MaxParticipants = p.Tournament.MaxParticipants
+                    MaxParticipants = p.Tournament.MaxParticipants,
+                    StartDate = p.Tournament.StartDate,
+                    RegistrationDeadline = p.Tournament.RegistrationDeadline,
+                    // Giống TournamentService.IsRegistrationOpen (chưa xét đủ suất)
+                    IsJoinable = p.Tournament.Status == TournamentStatus.OPEN && !p.Tournament.IsLocked
+                        && p.Tournament.ApprovalStatus == TournamentApprovalStatuses.Approved
+                        && (p.Tournament.RegistrationDeadline != null ? now <= p.Tournament.RegistrationDeadline : (p.Tournament.StartDate == null || now < p.Tournament.StartDate))
                 }
             };
         }
@@ -114,8 +125,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (r.AuthorId.HasValue) query = query.Where(p => p.AuthorId == r.AuthorId.Value);
             if (!string.IsNullOrWhiteSpace(r.Keyword))
             {
-                var pattern = $"%{r.Keyword.Trim()}%";
-                query = query.Where(p => EF.Functions.ILike(p.Content, pattern) || EF.Functions.ILike(p.Author.FullName, pattern));
+                // Escape ký tự đại diện: gõ "%" hoặc "_" thì tìm đúng ký tự đó
+                var escaped = r.Keyword.Trim().Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
+                var pattern = $"%{escaped}%";
+                query = query.Where(p => EF.Functions.ILike(p.Content, pattern, @"\") || EF.Functions.ILike(p.Author.FullName, pattern, @"\"));
             }
 
             IQueryable<CommunityPost> ordered;
@@ -125,7 +138,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var since = DateTimeOffset.UtcNow.AddDays(-HotWindowDays);
                 query = query.Where(p => p.CreatedAt >= since);
                 ordered = query
-                    .OrderByDescending(p => p.Reactions.Count(x => !x.IsDeleted) + 2 * p.Comments.Count(c => !c.IsDeleted && !c.IsHidden))
+                    .OrderByDescending(p => p.Reactions.Count(x => !x.IsDeleted) + 2 * p.Comments.Count(c => !c.IsDeleted && !c.IsHidden
+                        && (c.ParentComment == null || (!c.ParentComment.IsDeleted && !c.ParentComment.IsHidden))))
                     .ThenByDescending(p => p.CreatedAt);
             }
             else
@@ -146,15 +160,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<PostResponse?>> GetPostAsync(Guid postId, Guid? currentUserId)
         {
-            var post = await VisiblePosts.AsNoTracking().Where(p => p.Id == postId).Select(ToPostResponse(currentUserId)).FirstOrDefaultAsync();
+            // Tác giả xem được bài của mình cả khi đã xóa / bị ẩn (chỉ đọc, xem status); người khác chỉ thấy bài đang hiển thị
+            var post = await _context.CommunityPosts.AsNoTracking()
+                .Where(p => p.Id == postId && ((!p.IsDeleted && !p.IsHidden) || (currentUserId != null && p.AuthorId == currentUserId)))
+                .Select(ToPostResponse(currentUserId)).FirstOrDefaultAsync();
             if (post == null) return Fail<PostResponse?>(404, "Không tìm thấy bài viết hoặc bài đã bị gỡ.");
             return new ApiResponse<PostResponse?> { StatusCode = 200, Message = "Success", Data = post };
         }
 
         public async Task<ApiResponse<PostResponse?>> CreatePostAsync(Guid authorId, CreatePostRequest request)
         {
-            var (media, mediaError) = NormalizeMedia(request.MediaUrls);
+            var (media, mediaError) = NormalizeMedia(request.MediaUrls, null);
             if (mediaError != null) return Fail<PostResponse?>(400, mediaError);
+            if (request.LfgCardId.HasValue && request.TournamentId.HasValue)
+                return Fail<PostResponse?>(400, "Mỗi bài viết chỉ chia sẻ được 1 kèo hoặc 1 giải đấu.");
             if (string.IsNullOrWhiteSpace(request.Content)) return Fail<PostResponse?>(400, "Nội dung bài viết không được để trống.");
             if (request.Content.Trim().Length > 5000) return Fail<PostResponse?>(400, "Nội dung bài viết tối đa 5000 ký tự.");
 
@@ -172,8 +191,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return Fail<PostResponse?>(400, "Chỉ chia sẻ được kèo đang mở, còn suất và chưa tới giờ chơi.");
             }
 
-            if (request.TournamentId.HasValue && !await _context.Tournaments.AnyAsync(t => t.Id == request.TournamentId.Value && !t.IsDeleted))
-                return Fail<PostResponse?>(404, "Không tìm thấy giải đấu.");
+            if (request.TournamentId.HasValue)
+            {
+                var tour = await _context.Tournaments.AsNoTracking()
+                    .Where(t => t.Id == request.TournamentId.Value && !t.IsDeleted)
+                    .Select(t => new { t.Status, t.IsLocked, t.ApprovalStatus })
+                    .FirstOrDefaultAsync();
+                if (tour == null) return Fail<PostResponse?>(404, "Không tìm thấy giải đấu.");
+                if (tour.Status != TournamentStatus.OPEN || tour.IsLocked || tour.ApprovalStatus != TournamentApprovalStatuses.Approved)
+                    return Fail<PostResponse?>(400, "Chỉ chia sẻ được giải đấu đang mở.");
+            }
 
             var post = new CommunityPost
             {
@@ -213,7 +240,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             if (request.MediaUrls != null)
             {
-                var (media, mediaError) = NormalizeMedia(request.MediaUrls);
+                // Ảnh cũ của bài (kể cả link ngoài từ trước) được giữ lại khi sửa
+                var (media, mediaError) = NormalizeMedia(request.MediaUrls, post.MediaUrls);
                 if (mediaError != null) return Fail<PostResponse?>(400, mediaError);
                 post.MediaUrls = media;
             }
@@ -331,21 +359,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<PagedResponse<CommentResponse>?>> GetCommentsAsync(Guid postId, Guid? currentUserId, int page, int pageSize)
         {
-            if (!await VisiblePosts.AnyAsync(p => p.Id == postId))
+            // Tác giả xem được bình luận của bài mình cả khi bài đã xóa / bị ẩn (chỉ đọc)
+            if (!await _context.CommunityPosts.AnyAsync(p => p.Id == postId && ((!p.IsDeleted && !p.IsHidden) || (currentUserId != null && p.AuthorId == currentUserId))))
                 return Fail<PagedResponse<CommentResponse>?>(404, "Không tìm thấy bài viết hoặc bài đã bị gỡ.");
 
             page = page < 1 ? 1 : page;
             pageSize = pageSize < 1 ? 20 : Math.Min(pageSize, 50);
 
             // Phân trang theo bình luận gốc (cũ trước), trả kèm toàn bộ câu trả lời của từng bình luận
-            var roots = _context.PostComments.AsNoTracking().Where(c => c.PostId == postId && c.ParentCommentId == null && !c.IsDeleted && !c.IsHidden);
+            // Bình luận bị Admin ẩn: chỉ người viết thấy (status = HIDDEN + lý do), người khác không thấy
+            var roots = _context.PostComments.AsNoTracking().Where(c => c.PostId == postId && c.ParentCommentId == null && !c.IsDeleted
+                && (!c.IsHidden || (currentUserId != null && c.UserId == currentUserId)));
             int total = await roots.CountAsync();
             var items = await roots.OrderBy(c => c.CreatedAt).Skip((page - 1) * pageSize).Take(pageSize)
                 .Select(ToCommentResponse(currentUserId)).ToListAsync();
 
             var rootIds = items.Select(i => i.Id).ToList();
             var replies = await _context.PostComments.AsNoTracking()
-                .Where(c => c.ParentCommentId != null && rootIds.Contains(c.ParentCommentId.Value) && !c.IsDeleted && !c.IsHidden)
+                .Where(c => c.ParentCommentId != null && rootIds.Contains(c.ParentCommentId.Value) && !c.IsDeleted
+                    && (!c.IsHidden || (currentUserId != null && c.UserId == currentUserId)))
                 .OrderBy(c => c.CreatedAt)
                 .Select(ToCommentResponse(currentUserId))
                 .ToListAsync();
@@ -465,8 +497,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var editableFrom = DateTimeOffset.UtcNow - CommentEditWindow;
             return c => new CommentResponse
         {
+            Status = c.IsHidden ? "HIDDEN" : "ACTIVE",
+            HiddenReason = c.IsHidden && currentUserId != null && c.UserId == currentUserId ? c.HiddenReason : null,
             IsEdited = _context.ContentEditHistories.Any(h => h.TargetType == ContentEditTargets.Comment && h.TargetId == c.Id),
-            CanEdit = currentUserId != null && c.UserId == currentUserId && c.CreatedAt >= editableFrom,
+            CanEdit = currentUserId != null && c.UserId == currentUserId && !c.IsHidden && c.CreatedAt >= editableFrom,
             Id = c.Id,
             PostId = c.PostId,
             ParentCommentId = c.ParentCommentId,
@@ -493,12 +527,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<List<ContentEditResponse>?> { StatusCode = 200, Message = data.Count == 0 ? "Chưa chỉnh sửa lần nào" : "Success", Data = data };
         }
 
-        private static (List<string> Media, string? Error) NormalizeMedia(List<string>? urls)
+        /// <summary>Chuẩn hóa ảnh: bỏ rỗng / trùng, tối đa 10, phải là ảnh trong kho của hệ thống (trừ ảnh bài đang có sẵn)</summary>
+        private static (List<string> Media, string? Error) NormalizeMedia(List<string>? urls, List<string>? existing)
         {
             var media = (urls ?? new List<string>()).Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim()).Distinct().ToList();
             if (media.Count > MaxMediaPerPost) return (media, $"Mỗi bài viết tối đa {MaxMediaPerPost} ảnh.");
             if (media.Any(u => !Uri.TryCreate(u, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)))
                 return (media, "Link ảnh không hợp lệ (phải là http/https).");
+            if (media.Any(u => existing?.Contains(u) != true && !AllowedMediaHosts.Contains(new Uri(u).Host.ToLowerInvariant())))
+                return (media, "Ảnh phải được tải lên qua hệ thống, không dùng link ảnh bên ngoài.");
             return (media, null);
         }
 

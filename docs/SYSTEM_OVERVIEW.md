@@ -526,6 +526,7 @@ stateDiagram-v2
 - Kèm theo (tùy chọn, khi không bác): trừ điểm Fair Play người bị báo cáo, xóa bài viết bị báo cáo.
 - Ghi `AuditLogs`, thông báo người gửi và chủ sân.
 - Khiếu nại đang mở (`PENDING` / `OWNER_RESPONDED`) về đơn / kèo sẽ **chặn việc chuyển tiền kèo LFG** cho chủ kèo. Lưu ý: không chặn việc chốt tiền đơn đặt sân cho chủ sân (tiền đơn vẫn chuyển khi hết ca; hoàn sau thì trừ lại).
+- Mọi thông báo của module (khiếu nại mới, phản hồi, hoàn tiền, phân xử, tạm ngưng / mở lại cơ sở, khiếu nại trận) ghi `NotificationLogs` rồi **đẩy realtime** sau khi lưu / commit (`ReportService.SaveWithNotificationsAsync`).
 
 ---
 
@@ -544,14 +545,16 @@ Code: `FacilityReviewService.cs`, `OwnerFacilityReviewService.cs`, `AdminFacilit
 
 Code: `CommunityService.cs`.
 
-- Bài viết: nội dung, ảnh (`MediaUrls` jsonb), gắn môn, có thể chia sẻ kèo LFG hoặc giải đấu.
+- Bài viết: nội dung, ảnh (`MediaUrls` jsonb, chỉ nhận ảnh trong kho `res.cloudinary.com`; khi sửa bài giữ được ảnh cũ), gắn môn, chia sẻ **1 trong 2**: kèo LFG đang mở hoặc giải đấu đang mở (`OPEN`, đã duyệt, không khóa). `sharedTournament.isJoinable` = còn nhận đăng ký.
 - Bình luận lồng **1 cấp** (trả lời một câu trả lời thì gắn vào bình luận gốc). Xóa bình luận gốc xóa luôn câu trả lời. Chủ bài được xóa bình luận trong bài mình.
 - Lượt thích: unique `(PostId, UserId)`, thích lại thì dùng lại bản ghi cũ.
-- Bảng tin "nổi bật": bài 7 ngày gần nhất, nhiều tương tác (bình luận tính gấp đôi lượt thích).
-- Bài / bình luận bị xóa hoặc bị Admin ẩn thì không hiện và không tương tác được.
+- Bảng tin "nổi bật": bài đăng trong 7 ngày gần nhất, xếp theo lượt thích + 2 × bình luận. `keyword` tìm đúng ký tự `%`, `_`.
+- `commentCount` không đếm câu trả lời của bình luận gốc đã xóa / bị ẩn.
+- Chống spam (theo tài khoản, quá thì 429): đăng bài + tải ảnh 20 lần / 10 phút, bình luận 20 lần / phút, thích / bỏ thích 60 lần / phút.
+- Bài / bình luận bị xóa hoặc bị Admin ẩn thì không hiện với người khác và không tương tác được. Tác giả vẫn mở được chi tiết bài + bình luận của bài mình (chỉ đọc); bình luận bị ẩn chỉ người viết thấy (`status = HIDDEN`, `hiddenReason`).
 - **Sửa**: bình luận chỉ sửa được trong 15 phút sau khi đăng; bài viết sửa lúc nào cũng được. Mỗi lần sửa lưu nội dung (và ảnh) cũ vào `ContentEditHistories`, ai xem được bài / bình luận thì xem được lịch sử (`/posts/{id}/edits`, `/comments/{id}/edits`); response có `isEdited`.
 - **Bài viết của tôi** (`my-posts?includeRemoved=true`): gồm cả bài đã xóa / bị ẩn, có `status` và lý do ẩn.
-- **Xử lý vi phạm**: theo báo cáo (`COMMUNITY_POST` / `POST_COMMENT` gắn tác giả làm `TargetUserId`; Admin chọn `deleteCommunityPost` thì **ẩn** nội dung kèm lý do, có thể trừ Fair Play tác giả) hoặc trực tiếp (`AdminCommunityService`, `/api/v1/admin/community`: ẩn / bỏ ẩn bài viết, bình luận). Ẩn / bỏ ẩn đều báo tác giả.
+- **Xử lý vi phạm**: theo báo cáo (`COMMUNITY_POST` / `POST_COMMENT` gắn tác giả làm `TargetUserId`; Admin chọn `deleteCommunityPost` thì **ẩn** nội dung kèm lý do, có thể trừ Fair Play tác giả) hoặc trực tiếp (`AdminCommunityService`, `/api/v1/admin/community`: ẩn / bỏ ẩn bài viết, bình luận). Mọi tài khoản đăng nhập (kể cả chủ sân, Admin) đều đăng bài / thích / bình luận được, không xét Fair Play. Ẩn / bỏ ẩn đều báo tác giả (đẩy realtime) và ghi `AuditLogs` (Admin, lý do). Ẩn lần 2 / bỏ ẩn nội dung đang hiện: 409. Không báo cáo được nội dung đang bị ẩn.
 
 ---
 

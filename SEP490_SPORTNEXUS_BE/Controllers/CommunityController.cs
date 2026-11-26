@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -30,7 +31,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
         /// <summary>
         /// News feed. Lọc: sportCategoryId, authorId, keyword (nội dung / tên tác giả).
-        /// sortBy: newest (mặc định) | hot (nhiều tương tác trong 7 ngày). Có phân trang
+        /// sortBy: newest (mặc định) | hot (bài đăng trong 7 ngày gần nhất, xếp theo lượt thích + 2 × bình luận). Có phân trang
         /// </summary>
         [HttpGet("posts")]
         public async Task<IActionResult> GetFeed([FromQuery] CommunityFeedRequest request)
@@ -64,7 +65,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Chi tiết bài viết: số lượt thích, số bình luận, tôi đã thích chưa, kèo / giải đấu được chia sẻ
+        /// Chi tiết bài viết: số lượt thích, số bình luận, tôi đã thích chưa, kèo / giải đấu được chia sẻ.
+        /// Tác giả xem được cả bài đã xóa / bị ẩn của mình (chỉ đọc, xem status, hiddenReason)
         /// </summary>
         [HttpGet("posts/{postId:guid}")]
         public async Task<IActionResult> GetPost(Guid postId)
@@ -95,6 +97,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// </summary>
         [HttpPost("posts")]
         [Authorize]
+        [EnableRateLimiting(RateLimitPolicies.CommunityPost)]
         public async Task<IActionResult> CreatePost([FromBody] CreatePostRequest request)
         {
             var userId = GetCurrentUserId();
@@ -138,6 +141,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// </summary>
         [HttpPost("posts/images")]
         [Authorize]
+        [EnableRateLimiting(RateLimitPolicies.CommunityPost)]
         [Consumes("multipart/form-data")]
         [RequestSizeLimit(55 * 1024 * 1024)]
         public async Task<IActionResult> UploadImage(IFormFile? file, [FromForm] List<IFormFile>? files)
@@ -173,6 +177,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// </summary>
         [HttpPost("posts/{postId:guid}/like")]
         [Authorize]
+        [EnableRateLimiting(RateLimitPolicies.CommunityReact)]
         public async Task<IActionResult> Like(Guid postId)
         {
             var userId = GetCurrentUserId();
@@ -187,6 +192,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// </summary>
         [HttpDelete("posts/{postId:guid}/like")]
         [Authorize]
+        [EnableRateLimiting(RateLimitPolicies.CommunityReact)]
         public async Task<IActionResult> Unlike(Guid postId)
         {
             var userId = GetCurrentUserId();
@@ -199,7 +205,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         // ============================== BÌNH LUẬN ==============================
 
         /// <summary>
-        /// Bình luận của bài viết: phân trang theo bình luận gốc (cũ trước), mỗi bình luận kèm các câu trả lời
+        /// Bình luận của bài viết: phân trang theo bình luận gốc (cũ trước), mỗi bình luận kèm các câu trả lời.
+        /// Bình luận bị Admin ẩn chỉ người viết thấy (status = HIDDEN, hiddenReason)
         /// </summary>
         [HttpGet("posts/{postId:guid}/comments")]
         public async Task<IActionResult> GetComments(Guid postId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
@@ -213,6 +220,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// </summary>
         [HttpPost("posts/{postId:guid}/comments")]
         [Authorize]
+        [EnableRateLimiting(RateLimitPolicies.CommunityComment)]
         public async Task<IActionResult> CreateComment(Guid postId, [FromBody] CreateCommentRequest request)
         {
             var userId = GetCurrentUserId();

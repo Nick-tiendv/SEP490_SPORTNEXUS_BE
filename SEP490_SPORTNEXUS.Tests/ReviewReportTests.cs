@@ -433,6 +433,43 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
     [Fact, UT("OwnerAcceptRefundAsync", 'B', "Khiếu nại đơn đặt sân", "RefundPercentage = 0", "400", "Mức phần trăm hoàn tiền (RefundPercentage) phải nằm trong khoảng từ 1 đến 100.")]
     public async Task OwnerAcceptRefundAsync_02() { var (o, _, _, _, r) = await BookingReport(); Is(await S.OwnerAcceptRefundAsync(o.Id, r, new() { RefundPercentage = 0 }), 400, "1 đến 100"); }
 
+    // ---------------- Đẩy realtime thông báo của module Khiếu nại
+    [Fact, UT("CreateReportAsync / RespondToReportAsync", 'N', "Người chơi khiếu nại đơn đặt sân", "Tạo khiếu nại, chủ sân phản hồi", "Chủ sân rồi người chơi nhận thông báo realtime")]
+    public async Task ReportNotifications_pushedOnCreateAndRespond()
+    {
+        var (o, _, p, _, r) = await BookingReport();
+        Assert.Contains(o.Id, Fakes.Pusher.Users);
+        Is(await S.RespondToReportAsync(o.Id, r, new() { OwnerResponse = "Đã sửa đèn" }), 200);
+        Assert.Contains(p.Id, Fakes.Pusher.Users);
+    }
+
+    [Fact, UT("OwnerAcceptRefundAsync", 'N', "Khiếu nại đơn đặt sân", "Chủ sân đồng ý hoàn 50%", "Người chơi nhận thông báo realtime (sau khi commit)")]
+    public async Task ReportNotifications_pushedOnOwnerAccept()
+    {
+        var (o, _, p, _, r) = await BookingReport();
+        Is(await S.OwnerAcceptRefundAsync(o.Id, r, new() { RefundPercentage = 50 }), 200);
+        Assert.Contains(p.Id, Fakes.Pusher.Users);
+    }
+
+    [Fact, UT("AdminResolveReportAsync", 'N', "Khiếu nại đơn đặt sân", "Admin RESOLVE_NO_REFUND", "Người chơi nhận thông báo realtime")]
+    public async Task ReportNotifications_pushedOnAdminResolve()
+    {
+        var (_, _, p, _, r) = await BookingReport();
+        int before = Fakes.Pusher.Users.Count(u => u == p.Id);
+        Is(await S.AdminResolveReportAsync((await User("Admin")).Id, r, new() { Decision = "RESOLVE_NO_REFUND", AdminNote = "Đã xác minh" }), 200);
+        Assert.True(Fakes.Pusher.Users.Count(u => u == p.Id) > before);
+    }
+
+    [Fact, UT("SuspendOverdueFacilitiesAsync", 'N', "Khiếu nại quá hạn phản hồi", "Job tạm ngưng cơ sở", "Chủ sân nhận thông báo \"Cơ sở bị tạm ngưng\" realtime")]
+    public async Task ReportNotifications_pushedOnSuspend()
+    {
+        var (o, _, _, _, r) = await BookingReport();
+        await using (var db = Db()) { (await db.SystemReports.FindAsync(r))!.CreatedAt = DateTimeOffset.UtcNow.AddDays(-5); await db.SaveChangesAsync(); }
+        int before = Fakes.Pusher.Users.Count(u => u == o.Id);
+        Assert.True(await S.SuspendOverdueFacilitiesAsync(DateTimeOffset.UtcNow) >= 1);
+        Assert.True(Fakes.Pusher.Users.Count(u => u == o.Id) > before);
+    }
+
     [Fact, UT("OwnerAcceptRefundAsync", 'A', "Khiếu nại cơ sở (không gắn đơn đặt sân)", "RefundPercentage = 50", "400", "Chức năng đồng ý hoàn tiền chỉ áp dụng cho khiếu nại gắn với đơn đặt sân (TargetType = BOOKING).")]
     public async Task OwnerAcceptRefundAsync_03()
     {
