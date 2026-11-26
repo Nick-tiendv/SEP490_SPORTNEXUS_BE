@@ -3104,6 +3104,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ApprovalDeadline")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("ApprovalNote")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
@@ -3112,6 +3115,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
+
+                    b.Property<DateTimeOffset?>("AwaitingAdminSettlementAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("CancelReason")
                         .HasMaxLength(500)
@@ -3205,6 +3211,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<Guid>("OrganizerId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("OverdueRemindedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("OwnerApprovedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -3263,6 +3272,59 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasIndex("OrganizerId");
 
                     b.ToTable("Tournaments");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentCourtRental", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("CourtSlotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("OwnerEarning")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PayerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("PlatformFee")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("RefundedAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTimeOffset?>("SettledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("TournamentId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CourtSlotId");
+
+                    b.HasIndex("TournamentId");
+
+                    b.ToTable("TournamentCourtRentals");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentInvitation", b =>
@@ -4386,6 +4448,25 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Navigation("Facility");
 
                     b.Navigation("Organizer");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentCourtRental", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.CourtSlot", "CourtSlot")
+                        .WithMany()
+                        .HasForeignKey("CourtSlotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.Tournament", "Tournament")
+                        .WithMany()
+                        .HasForeignKey("TournamentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CourtSlot");
+
+                    b.Navigation("Tournament");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentInvitation", b =>

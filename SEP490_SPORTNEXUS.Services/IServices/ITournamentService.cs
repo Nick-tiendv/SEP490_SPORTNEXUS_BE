@@ -58,6 +58,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin = false);
         Task<ApiResponse<object?>> AssignMatchCourtAsync(Guid ownerId, Guid matchId, Guid courtSlotId, bool isAdmin = false);
         Task<ApiResponse<object?>> CancelTournamentAsync(Guid actorId, Guid tournamentId, string? reason, bool isAdmin = false);
+        /// <summary>Ban tổ chức rút yêu cầu tổ chức giải đang chờ duyệt: trả ca, hoàn 100% tiền thuê sân</summary>
+        Task<ApiResponse<object?>> WithdrawRequestAsync(Guid actorId, Guid tournamentId);
+        /// <summary>Admin chốt giải quá hạn chưa kết thúc: PAY_ORGANIZER (chuyển lệ phí cho Ban tổ chức) | REFUND_PLAYERS (hoàn người chơi)</summary>
+        Task<ApiResponse<object?>> SettleOverdueAsync(Guid adminId, Guid tournamentId, string? action, string? note);
         Task<ApiResponse<object?>> DeleteTournamentAsync(Guid actorId, Guid tournamentId, bool isAdmin = false);
     }
 }

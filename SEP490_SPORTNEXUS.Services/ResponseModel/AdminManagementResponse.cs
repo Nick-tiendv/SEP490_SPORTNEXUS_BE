@@ -111,6 +111,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? CancelledAt { get; set; }
         public string? CancelReason { get; set; }
         public DateTimeOffset? SettledAt { get; set; }
+        /// <summary>Hạn Admin duyệt (24h từ lúc gửi); quá hạn giải tự bị từ chối</summary>
+        public DateTimeOffset? ApprovalDeadline { get; set; }
+        /// <summary>Khác null: giải quá ngày kết thúc 48h chưa có kết quả, chờ Admin chốt lệ phí (settle-overdue)</summary>
+        public DateTimeOffset? AwaitingAdminSettlementAt { get; set; }
         /// <summary>Chỉ có khi Admin vừa duyệt giải: kết quả khóa các ca Ban tổ chức đã chọn (null nếu không duyệt)</summary>
         public TournamentCourtBlockResultResponse? CourtReservation { get; set; }
     }

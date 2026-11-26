@@ -99,6 +99,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Luồng cũ (chủ sân đồng ý trong app), giải mới luôn null</summary>
         public DateTimeOffset? OwnerApprovedAt { get; set; }
         public string? OwnerNote { get; set; }
+        /// <summary>Hạn Admin duyệt (24h từ lúc gửi form); quá hạn giải tự bị từ chối, trả ca, hoàn tiền thuê sân</summary>
+        public DateTimeOffset? ApprovalDeadline { get; set; }
+        /// <summary>Tiền thuê sân Ban tổ chức đang bị tạm giữ (chưa chốt)</summary>
+        public decimal CourtRentHeld { get; set; }
         /// <summary>Lịch sân Ban tổ chức yêu cầu</summary>
         public List<RequestedScheduleResponse> RequestedSchedule { get; set; } = new();
         /// <summary>Giải thưởng chỉ để hiển thị, Ban tổ chức tự trao ngoài hệ thống</summary>

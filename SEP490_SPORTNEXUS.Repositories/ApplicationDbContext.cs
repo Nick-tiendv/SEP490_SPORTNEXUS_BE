@@ -63,6 +63,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<SkillQuestionOption> SkillQuestionOptions { get; set; }
         public DbSet<TournamentStaff> TournamentStaffs { get; set; }
         public DbSet<MatchOfficial> MatchOfficials { get; set; }
+        public DbSet<TournamentCourtRental> TournamentCourtRentals { get; set; }
         public DbSet<UserActivityLog> UserActivityLogs { get; set; }
         public DbSet<Product> Products { get; set; }
         public DbSet<ProductOrder> ProductOrders { get; set; }
