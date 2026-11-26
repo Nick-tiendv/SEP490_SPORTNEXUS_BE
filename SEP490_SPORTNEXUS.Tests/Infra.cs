@@ -289,7 +289,9 @@ public sealed class FakeGemini : IGeminiClient
 public sealed class FakePusher : INotificationPusher
 {
     public int Pushed;
-    public Task NotificationCreatedAsync(Guid userId, NotificationResponse notification, int unreadCount) { Interlocked.Increment(ref Pushed); return Task.CompletedTask; }
+    /// <summary>Người nhận của từng thông báo đã đẩy (kiểm tra theo người dùng, an toàn khi test chạy song song)</summary>
+    public System.Collections.Concurrent.ConcurrentBag<Guid> Users { get; } = new();
+    public Task NotificationCreatedAsync(Guid userId, NotificationResponse notification, int unreadCount) { Interlocked.Increment(ref Pushed); Users.Add(userId); return Task.CompletedTask; }
     public Task NotificationsBroadcastAsync(IReadOnlyCollection<Guid> userIds, NotificationResponse notification) { Interlocked.Add(ref Pushed, userIds.Count); return Task.CompletedTask; }
     public Task UnreadCountChangedAsync(Guid userId, int unreadCount) => Task.CompletedTask;
 }

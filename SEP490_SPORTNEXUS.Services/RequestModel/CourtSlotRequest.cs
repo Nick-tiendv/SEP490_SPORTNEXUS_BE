@@ -36,8 +36,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
     public class UpdateSlotStatusRequest
     {
-        /// <summary>Available (mở) hoặc Maintenance (khóa / bảo trì)</summary>
-        public CourtSlotStatus Status { get; set; }
+        /// <summary>Available (mở) hoặc Maintenance (khóa / bảo trì). Bỏ trống = giữ trạng thái hiện tại (chỉ đổi giá)</summary>
+        public CourtSlotStatus? Status { get; set; }
         public decimal? Price { get; set; }
     }
 }

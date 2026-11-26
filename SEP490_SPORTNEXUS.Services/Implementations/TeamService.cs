@@ -41,10 +41,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<TeamResponse> { StatusCode = 400, Message = "Tên đội không được để trống." };
             var sportError = await ValidateTeamSportAsync(request.SportCategoryId);
             if (sportError != null) return new ApiResponse<TeamResponse> { StatusCode = 400, Message = sportError };
+            if (!IsValidLogoUrl(request.LogoUrl))
+                return new ApiResponse<TeamResponse> { StatusCode = 400, Message = InvalidLogoUrlMessage };
 
             var creator = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == creatorUserId && !a.IsDeleted);
             if (creator == null)
                 return new ApiResponse<TeamResponse> { StatusCode = 404, Message = "Người dùng không tồn tại." };
+            if (creator.RoleId != RoleIds.Player)
+                return new ApiResponse<TeamResponse> { StatusCode = 403, Message = "Chỉ tài khoản người chơi mới tạo được đội." };
             // Elo đội khởi đầu = trung bình Elo cá nhân thành viên: người tạo phải có Elo môn này (đã làm khảo sát toàn diện)
             if ((await SportRatingHelper.MissingPersonalAsync(_context, new[] { creatorUserId }, request.SportCategoryId)).Count > 0)
                 return new ApiResponse<TeamResponse> { StatusCode = 403, Message = "Bạn chưa có Elo môn này. " + SportRatingHelper.MissingRatingMessage }
@@ -58,7 +62,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Id = Guid.NewGuid(),
                     Name = request.Name.Trim(),
                     Description = request.Description,
-                    LogoUrl = request.LogoUrl,
+                    LogoUrl = string.IsNullOrWhiteSpace(request.LogoUrl) ? null : request.LogoUrl.Trim(),
                     SportCategoryId = request.SportCategoryId,
                     CreatedById = creatorUserId,
                     CreateAt = DateTimeOffset.UtcNow
@@ -74,7 +78,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     JoinedAt = DateTimeOffset.UtcNow
                 });
 
-                // Người trong danh sách nhận LỜI MỜI (phải chấp nhận mới vào đội), không bị thêm thẳng
+                // Người trong danh sách nhận LỜI MỜI (phải chấp nhận mới vào đội), không bị thêm thẳng. Chỉ mời tài khoản người chơi
                 var requestedIds = new HashSet<Guid>(request.MemberAccountIds ?? new List<Guid>());
                 var cleanPhones = (request.MemberPhones ?? new List<string>())
                     .Select(p => Helpers.AccountRules.NormalizePhone(p))
@@ -83,7 +87,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .ToList();
 
                 var found = await _context.Accounts
-                    .Where(a => !a.IsDeleted && a.IsActive && a.Id != creatorUserId
+                    .Where(a => !a.IsDeleted && a.IsActive && a.Id != creatorUserId && a.RoleId == RoleIds.Player
                         && (requestedIds.Contains(a.Id) || cleanPhones.Contains(a.Phone)))
                     .Select(a => new { a.Id, a.Phone })
                     .ToListAsync();
@@ -97,9 +101,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 var now = DateTimeOffset.UtcNow;
+                var invitations = new List<TeamInvitation>();
                 foreach (var inviteeId in inviteeIds)
                 {
-                    _context.TeamInvitations.Add(new TeamInvitation
+                    invitations.Add(new TeamInvitation
                     {
                         Id = Guid.NewGuid(),
                         TeamId = team.Id,
@@ -110,16 +115,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         ExpiresAt = now.AddDays(InvitationExpiryDays)
                     });
                 }
+                _context.TeamInvitations.AddRange(invitations);
 
                 await _context.SaveChangesAsync();
                 await SportRatingHelper.RecalculateTeamAsync(_context, team.Id);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
-                foreach (var inviteeId in inviteeIds)
-                    await NotifySafelyAsync(inviteeId, "Lời mời tham gia đội", $"Bạn được mời tham gia đội \"{team.Name}\". Lời mời hết hạn sau {InvitationExpiryDays} ngày.", NotificationReferenceTypes.Team, team.Id);
+                // Thông báo trỏ tới lời mời (giống mời lẻ) để FE mở đúng lời mời
+                foreach (var inv in invitations)
+                    await NotifySafelyAsync(inv.InviteeId, "Lời mời tham gia đội", $"Bạn được mời tham gia đội \"{team.Name}\". Lời mời hết hạn sau {InvitationExpiryDays} ngày.", NotificationReferenceTypes.TeamInvitation, inv.Id);
 
-                // Tài khoản không tìm thấy, bị khóa hoặc là chính đội trưởng sẽ bị bỏ qua
+                // Người được mời chưa có Elo môn của đội phải làm khảo sát môn trước khi chấp nhận
+                int missingRating = inviteeIds.Count == 0 ? 0 : (await SportRatingHelper.MissingPersonalAsync(_context, inviteeIds, request.SportCategoryId)).Count;
+                string missingRatingNote = missingRating > 0 ? $" {missingRating} người được mời chưa có Elo môn này, cần làm khảo sát môn trước khi chấp nhận." : "";
+
+                // Tài khoản không tìm thấy, bị khóa, không phải người chơi hoặc là chính đội trưởng sẽ bị bỏ qua
                 var missingPhones = cleanPhones.Where(ph => found.All(a => a.Phone != ph)).ToList();
                 bool hasSkipped = requestedIds.Any(id => found.All(a => a.Id != id)) || missingPhones.Count > 0;
                 string skippedPhones = missingPhones.Count > 0 ? $" Không tìm thấy tài khoản hợp lệ với số: {string.Join(", ", missingPhones)}." : "";
@@ -127,7 +138,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 res.StatusCode = 201;
                 res.Message = inviteeIds.Count == 0
                     ? (hasSkipped ? "Tạo đội thành công. Không có tài khoản hợp lệ nào để gửi lời mời." + skippedPhones : "Tạo đội thành công.")
-                    : $"Tạo đội thành công và đã gửi {inviteeIds.Count} lời mời." + (hasSkipped ? " Một số tài khoản không hợp lệ hoặc bị khóa đã được bỏ qua." + skippedPhones : "");
+                    : $"Tạo đội thành công và đã gửi {inviteeIds.Count} lời mời." + (hasSkipped ? " Một số tài khoản không hợp lệ, bị khóa hoặc không phải người chơi đã được bỏ qua." + skippedPhones : "") + missingRatingNote;
                 return res;
             }
             catch (Exception ex)
@@ -153,7 +164,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .Include(t => t.CreatedBy)
                     .Include(t => t.SportCategory)
                     .Include(t => t.Members.Where(m => !m.IsDeleted)).ThenInclude(m => m.Account)
-                    .Where(t => myTeamIds.Contains(t.Id) && !t.IsDeleted)
+                    .Where(t => myTeamIds.Contains(t.Id) && !t.IsDeleted && !t.IsAutoGenerated)
                     .OrderByDescending(t => t.CreateAt)
                     .ToListAsync();
 
@@ -169,6 +180,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CreatedById = t.CreatedById,
                     CreatedByName = t.CreatedBy?.FullName,
                     CreateAt = t.CreateAt,
+                    IsAutoGenerated = t.IsAutoGenerated,
                     IsLocked = t.IsLocked,
                     LockedReason = t.LockedReason,
                     Members = t.Members.Select(m => new TeamMemberResponse
@@ -220,6 +232,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CreatedById = team.CreatedById,
                     CreatedByName = team.CreatedBy?.FullName,
                     CreateAt = team.CreateAt,
+                    IsAutoGenerated = team.IsAutoGenerated,
                     IsLocked = team.IsLocked,
                     LockedReason = team.LockedReason,
                     Members = team.Members.Select(m => new TeamMemberResponse
@@ -297,6 +310,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (await HasActiveTournamentAsync(teamId))
                 return Fail<object?>(400, "Đội đang tham gia giải đấu chưa kết thúc, không thể xóa thành viên lúc này.");
+            if (await HasOpenTeamLfgAsync(teamId))
+                return Fail<object?>(400, OpenTeamLfgMessage("xóa thành viên"));
 
             member.IsDeleted = true;
             await _context.SaveChangesAsync();
@@ -321,6 +336,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (await HasActiveTournamentAsync(teamId))
                 return Fail<object?>(400, "Đội đang tham gia giải đấu chưa kết thúc, bạn chưa thể rời đội lúc này.");
+            if (await HasOpenTeamLfgAsync(teamId))
+                return Fail<object?>(400, OpenTeamLfgMessage("rời đội"));
 
             member.IsDeleted = true;
             await _context.SaveChangesAsync();
@@ -364,6 +381,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (request.Name == null && request.Description == null && request.LogoUrl == null && request.SportCategoryId == null)
                 return Fail<TeamResponse>(400, "Vui lòng nhập thông tin cần sửa.");
+            if (!IsValidLogoUrl(request.LogoUrl))
+                return Fail<TeamResponse>(400, InvalidLogoUrlMessage);
 
             // Đội cũ chưa khai môn: khai môn 1 lần (Elo đội tính từ Elo cá nhân thành viên). Đội đã có môn thì không đổi được môn
             bool sportDeclared = false;
@@ -404,8 +423,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (team.CreatedById != captainUserId)
                 return Fail<object?>(403, "Chỉ đội trưởng mới có quyền giải tán đội.");
 
+            // Đội vi phạm không tự giải tán để "thoát" kiểm duyệt: chỉ Quản trị viên giải tán đội đang bị khóa
+            if (team.IsLocked)
+                return Fail<object?>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Không thể tự giải tán đội, vui lòng liên hệ Quản trị viên.");
+
             if (await HasActiveTournamentAsync(teamId))
                 return Fail<object?>(400, "Đội đang tham gia giải đấu chưa kết thúc, không thể giải tán. Vui lòng hủy đăng ký giải trước.");
+            if (await HasOpenTeamLfgAsync(teamId))
+                return Fail<object?>(400, OpenTeamLfgMessage("giải tán đội"));
 
             var members = await _context.TeamMembers.Where(m => m.TeamId == teamId && !m.IsDeleted).ToListAsync();
             var pendingInvites = await _context.TeamInvitations.Where(i => i.TeamId == teamId && i.Status == TeamInvitationStatus.PENDING).ToListAsync();
@@ -449,9 +474,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             team.CreatedById = request.NewCaptainId;
             team.ModifiedAt = DateTimeOffset.UtcNow;
+            Helpers.AuditTrail.Add(_context, captainUserId, Helpers.AuditTrail.TransferTeamCaptain, "Teams",
+                new { TeamId = teamId, CaptainId = captainUserId }, new { TeamId = teamId, CaptainId = request.NewCaptainId });
             await _context.SaveChangesAsync();
 
             await NotifySafelyAsync(request.NewCaptainId, "Bạn đã trở thành đội trưởng", $"Bạn đã được chuyển giao quyền đội trưởng của đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
+            // Các thành viên còn lại biết đội trưởng mới
+            var newCaptainName = await _context.Accounts.Where(a => a.Id == request.NewCaptainId).Select(a => a.FullName).FirstOrDefaultAsync();
+            var others = await _context.TeamMembers.Where(m => m.TeamId == teamId && !m.IsDeleted && m.AccountId != request.NewCaptainId && m.AccountId != captainUserId)
+                .Select(m => m.AccountId).ToListAsync();
+            foreach (var id in others)
+                await NotifySafelyAsync(id, "Đội có đội trưởng mới", $"{newCaptainName} là đội trưởng mới của đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
 
             var res = await GetTeamDetailAsync(teamId, captainUserId);
             res.Message = "Chuyển quyền đội trưởng thành công.";
@@ -501,12 +534,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         // TÌM KIẾM & LỊCH SỬ GIẢI
         // =========================================================================
 
-        public async Task<ApiResponse<PagedResponse<TeamSummaryResponse>?>> SearchTeamsAsync(string? keyword, int page, int pageSize)
+        public async Task<ApiResponse<PagedResponse<TeamSummaryResponse>?>> SearchTeamsAsync(string? keyword, int page, int pageSize, Guid? sportCategoryId = null, bool excludeLocked = false)
         {
             page = page < 1 ? 1 : page;
             pageSize = pageSize < 1 ? 10 : Math.Min(pageSize, 50);
 
-            var query = _context.Teams.AsNoTracking().Where(t => !t.IsDeleted);
+            var query = _context.Teams.AsNoTracking().Where(t => !t.IsDeleted && !t.IsAutoGenerated);
+            if (sportCategoryId.HasValue) query = query.Where(t => t.SportCategoryId == sportCategoryId.Value);
+            if (excludeLocked) query = query.Where(t => !t.IsLocked);
             if (!string.IsNullOrWhiteSpace(keyword))
             {
                 var pattern = $"%{keyword.Trim()}%";
@@ -526,6 +561,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     LogoUrl = t.LogoUrl,
                     CaptainId = t.CreatedById,
                     CaptainName = t.CreatedBy.FullName,
+                    SportCategoryId = t.SportCategoryId,
+                    SportName = t.SportCategory != null ? t.SportCategory.Name : null,
                     TotalMembers = t.Members.Count(m => !m.IsDeleted),
                     CreateAt = t.CreateAt,
                     IsLocked = t.IsLocked
@@ -588,6 +625,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return Fail<TeamInvitationResponse?>(403, "Chỉ đội trưởng mới có quyền mời thành viên.");
             if (team.IsLocked)
                 return Fail<TeamInvitationResponse?>(403, "Đội đang bị Quản trị viên khóa" + (string.IsNullOrEmpty(team.LockedReason) ? "." : $" (lý do: {team.LockedReason}).") + " Không thể mời thành viên.");
+            if (team.IsAutoGenerated)
+                return Fail<TeamInvitationResponse?>(400, "Đội ghép cặp tự động của giải không nhận thêm thành viên.");
 
             var (target, error) = await ResolveAccountAsync(request.AccountId, request.Phone);
             if (error != null) return Fail<TeamInvitationResponse?>(error.Value.StatusCode, error.Value.Message);
@@ -622,7 +661,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await NotifySafelyAsync(target.Id, "Lời mời tham gia đội", $"Bạn được mời tham gia đội \"{team.Name}\". Lời mời hết hạn sau {InvitationExpiryDays} ngày.", NotificationReferenceTypes.TeamInvitation, invitation.Id);
 
             var data = await LoadInvitationAsync(invitation.Id);
-            return new ApiResponse<TeamInvitationResponse?> { StatusCode = 201, Message = "Đã gửi lời mời.", Data = data };
+            // Cảnh báo sớm cho đội trưởng: người chưa có Elo môn của đội chưa chấp nhận được
+            data.InviteeMissingRating = team.SportCategoryId.HasValue
+                && (await SportRatingHelper.MissingPersonalAsync(_context, new[] { target.Id }, team.SportCategoryId.Value)).Count > 0;
+            return new ApiResponse<TeamInvitationResponse?>
+            {
+                StatusCode = 201,
+                Message = data.InviteeMissingRating == true ? "Đã gửi lời mời. Người này chưa có Elo môn của đội, cần làm khảo sát môn trước khi chấp nhận." : "Đã gửi lời mời.",
+                Data = data
+            };
         }
 
         public async Task<ApiResponse<IEnumerable<TeamInvitationResponse>>> GetMyInvitationsAsync(Guid userId, string? status)
@@ -668,26 +715,57 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!inviteeActive)
                 return Fail<TeamResponse>(403, "Tài khoản của bạn đang bị khóa.");
 
-            var now = DateTimeOffset.UtcNow;
-            bool alreadyMember = await _context.TeamMembers.AnyAsync(m => m.TeamId == team.Id && m.AccountId == userId && !m.IsDeleted);
-            if (!alreadyMember)
+            // Kiểm tra cấp Elo trước (không cần khóa); phần đếm thành viên / ghi dữ liệu chạy trong transaction có khóa dòng đội
+            if (team.SportCategoryId.HasValue && (await SportRatingHelper.MissingPersonalAsync(_context, new[] { userId }, team.SportCategoryId.Value)).Count > 0
+                && !await _context.TeamMembers.AnyAsync(m => m.TeamId == team.Id && m.AccountId == userId && !m.IsDeleted))
+                return Fail<TeamResponse>(403, "Bạn chưa có Elo môn của đội. " + SportRatingHelper.MissingRatingMessage)
+                    .WithError(ErrorCodes.RatingRequired, new { sportCategoryId = team.SportCategoryId.Value, missingUserIds = new[] { userId } });
+
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            bool alreadyMember;
+            try
             {
-                if (await CountMembersAsync(team.Id) >= MaxTeamMembers)
-                    return Fail<TeamResponse>(400, $"Đội đã đủ tối đa {MaxTeamMembers} thành viên.");
-                // Đổi thành viên làm Elo đội tính lại: không cho vào đội khi đội đang thi đấu giải
-                if (await HasActiveTournamentAsync(team.Id))
-                    return Fail<TeamResponse>(400, "Đội đang tham gia giải đấu chưa kết thúc, chưa thể nhận thêm thành viên.");
-                if (team.SportCategoryId.HasValue && (await SportRatingHelper.MissingPersonalAsync(_context, new[] { userId }, team.SportCategoryId.Value)).Count > 0)
-                    return Fail<TeamResponse>(403, "Bạn chưa có Elo môn của đội. " + SportRatingHelper.MissingRatingMessage)
-                        .WithError(ErrorCodes.RatingRequired, new { sportCategoryId = team.SportCategoryId.Value, missingUserIds = new[] { userId } });
+                // Khóa dòng đội: 2 lời mời chấp nhận cùng lúc phải chờ nhau, không vượt giới hạn thành viên
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Teams\" WHERE \"Id\" = {team.Id} FOR UPDATE");
+                // Đọc lại lời mời sau khi khóa: lần bấm thứ 2 thấy lời mời đã được xử lý
+                var status = await _context.TeamInvitations.Where(i => i.Id == invitation.Id).Select(i => i.Status).FirstAsync();
+                if (status != TeamInvitationStatus.PENDING)
+                {
+                    await tx.RollbackAsync();
+                    return Fail<TeamResponse>(409, "Lời mời này đã được xử lý trước đó.");
+                }
 
-                _context.TeamMembers.Add(new TeamMember { Id = Guid.NewGuid(), TeamId = team.Id, AccountId = userId, JoinedAt = now });
+                var now = DateTimeOffset.UtcNow;
+                alreadyMember = await _context.TeamMembers.AnyAsync(m => m.TeamId == team.Id && m.AccountId == userId && !m.IsDeleted);
+                if (!alreadyMember)
+                {
+                    if (await CountMembersAsync(team.Id) >= MaxTeamMembers)
+                    {
+                        await tx.RollbackAsync();
+                        return Fail<TeamResponse>(400, $"Đội đã đủ tối đa {MaxTeamMembers} thành viên.");
+                    }
+                    // Đổi thành viên làm Elo đội tính lại: không cho vào đội khi đội đang thi đấu giải
+                    if (await HasActiveTournamentAsync(team.Id))
+                    {
+                        await tx.RollbackAsync();
+                        return Fail<TeamResponse>(400, "Đội đang tham gia giải đấu chưa kết thúc, chưa thể nhận thêm thành viên.");
+                    }
+
+                    _context.TeamMembers.Add(new TeamMember { Id = Guid.NewGuid(), TeamId = team.Id, AccountId = userId, JoinedAt = now });
+                }
+
+                invitation.Status = TeamInvitationStatus.ACCEPTED;
+                invitation.RespondedAt = now;
+                await _context.SaveChangesAsync();
+                if (!alreadyMember) await RecalculateRatingAsync(team.Id);
+                await tx.CommitAsync();
             }
-
-            invitation.Status = TeamInvitationStatus.ACCEPTED;
-            invitation.RespondedAt = now;
-            await _context.SaveChangesAsync();
-            if (!alreadyMember) await RecalculateRatingAsync(team.Id);
+            catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+            {
+                // Chặn cuối ở DB (unique index thành viên đang hoạt động)
+                await tx.RollbackAsync();
+                return Fail<TeamResponse>(409, "Bạn đã là thành viên của đội này.");
+            }
 
             var inviteeName = await _context.Accounts.Where(a => a.Id == userId).Select(a => a.FullName).FirstOrDefaultAsync();
             await NotifySafelyAsync(team.CreatedById, "Lời mời đã được chấp nhận", $"{inviteeName} đã tham gia đội \"{team.Name}\".", NotificationReferenceTypes.Team, team.Id);
@@ -740,6 +818,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 && !p.Tournament.IsDeleted
                 && p.Tournament.Status != TournamentStatus.FINISHED && p.Tournament.Status != TournamentStatus.CANCELLED);
 
+        /// <summary>Đội đang làm chủ một kèo đội (Team vs Team) còn chờ đội nhận, chưa diễn ra: đổi người sẽ làm kèo không nhận được</summary>
+        private Task<bool> HasOpenTeamLfgAsync(Guid teamId)
+        {
+            var now = DateTimeOffset.UtcNow;
+            return _context.LfgCards.AnyAsync(c => c.HostTeamId == teamId && !c.IsDeleted
+                && c.Status == LfgCardStatus.PENDING && c.Booking.CourtSlot.StartTime > now);
+        }
+
+        private static string OpenTeamLfgMessage(string action) =>
+            $"Đội đang có kèo đội chờ đội khác nhận, chưa thể {action}. Hãy hủy kèo đội trước.";
+
+        private const string InvalidLogoUrlMessage = "Link logo không hợp lệ (phải là link http/https). Nên dùng chức năng tải logo lên.";
+
+        /// <summary>Logo URL (tùy chọn) phải là link http/https tuyệt đối; null / rỗng là hợp lệ</summary>
+        private static bool IsValidLogoUrl(string? url) =>
+            string.IsNullOrWhiteSpace(url)
+            || (Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps));
+
         private Task<int> CountMembersAsync(Guid teamId) =>
             _context.TeamMembers.CountAsync(m => m.TeamId == teamId && !m.IsDeleted);
 
@@ -765,6 +861,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (!account.IsActive)
                 return (null, (400, "Tài khoản này đang bị khóa, không thể thêm vào đội."));
+            if (account.RoleId != RoleIds.Player)
+                return (null, (400, "Chỉ mời được tài khoản người chơi vào đội."));
 
             return (account, null);
         }

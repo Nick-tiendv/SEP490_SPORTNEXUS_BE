@@ -61,9 +61,9 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
         [HttpGet("orders/me")]
         [Authorize]
-        public async Task<IActionResult> MyOrders()
+        public async Task<IActionResult> MyOrders([FromQuery] int page = 1, [FromQuery] int pageSize = 100)
         {
-            var res = await _service.GetMyOrdersAsync(UserId!.Value);
+            var res = await _service.GetMyOrdersAsync(UserId!.Value, page, pageSize);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -78,9 +78,9 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// <summary>Đơn của cơ sở (lọc status: PENDING | READY | PICKED_UP | CANCELLED)</summary>
         [HttpGet("facilities/{facilityId:guid}/orders")]
         [Authorize(Roles = "Owner")]
-        public async Task<IActionResult> FacilityOrders(Guid facilityId, [FromQuery] string? status)
+        public async Task<IActionResult> FacilityOrders(Guid facilityId, [FromQuery] string? status, [FromQuery] int page = 1, [FromQuery] int pageSize = 200)
         {
-            var res = await _service.GetFacilityOrdersAsync(UserId!.Value, facilityId, status);
+            var res = await _service.GetFacilityOrdersAsync(UserId!.Value, facilityId, status, page, pageSize);
             return StatusCode(res.StatusCode, res);
         }
 

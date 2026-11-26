@@ -160,6 +160,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasForeignKey(tm => tm.AccountId)
                 .OnDelete(DeleteBehavior.Cascade);
 
+            // 1 tài khoản chỉ có 1 dòng thành viên đang hoạt động trong 1 đội (chống chấp nhận lời mời 2 lần cùng lúc)
+            modelBuilder.Entity<TeamMember>()
+                .HasIndex(tm => new { tm.TeamId, tm.AccountId })
+                .IsUnique()
+                .HasFilter("\"IsDeleted\" = false")
+                .HasDatabaseName("UX_TeamMembers_Team_Account_Active");
+
             modelBuilder.Entity<TeamInvitation>()
                 .HasOne(ti => ti.Team)
                 .WithMany()

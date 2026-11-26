@@ -67,16 +67,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// (đơn được chốt tiền). Đơn của kèo LFG: người nhận suất (phần đã gắn vào đơn khi check-in) luôn được hoàn đủ, phần thiếu
         /// trừ vào phần hoàn của chủ kèo, không đủ thì chủ sân chịu. Gọi khi hủy đơn / xử lý khiếu nại. Trả về số tiền đã hoàn thực tế.
         /// Voucher của đơn được trả lại cho khách khi đơn được hoàn hết, hoặc khi hủy đơn có hoàn tiền (releaseVoucher = true);
-        /// khiếu nại hoàn một phần (releaseVoucher = false) thì khách vẫn dùng voucher và chủ sân giữ tiền bù
+        /// khiếu nại hoàn một phần (releaseVoucher = false) thì khách vẫn dùng voucher và chủ sân giữ tiền bù.
+        /// refundPercent: mức hoàn theo chính sách, dùng cho đơn 0đ (voucher 100%) vì không có tiền để so; null = giữ voucher của đơn 0đ
         /// </summary>
         public static async Task<decimal> RefundAsync(ApplicationDbContext context, IWalletRepository walletRepo, IConfiguration configuration,
-            Booking booking, decimal amount, string refundStatus, bool releaseVoucher = true)
+            Booking booking, decimal amount, string refundStatus, bool releaseVoucher = true, decimal? refundPercent = null)
         {
             if (IsWalkIn(booking.DynamicQRCode)) return 0;
             await LoadParticipantsAsync(context, booking);
             return booking.SettledAt == null
-                ? await SettleHeldAsync(context, walletRepo, configuration, booking, amount, refundStatus, lfgFull: true, isRefund: true, releaseVoucher: releaseVoucher)
-                : await RefundAfterSettlementAsync(context, walletRepo, configuration, booking, amount, refundStatus, releaseVoucher);
+                ? await SettleHeldAsync(context, walletRepo, configuration, booking, amount, refundStatus, lfgFull: true, isRefund: true, releaseVoucher: releaseVoucher, refundPercent: refundPercent)
+                : await RefundAfterSettlementAsync(context, walletRepo, configuration, booking, amount, refundStatus, releaseVoucher, refundPercent);
         }
 
         /// <summary>Chơi xong: chuyển toàn bộ tiền đang giữ của đơn cho chủ sân</summary>
@@ -89,7 +90,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         private static async Task<decimal> SettleHeldAsync(ApplicationDbContext context, IWalletRepository walletRepo, IConfiguration configuration,
-            Booking booking, decimal refundAmount, string refundStatus, bool lfgFull = false, bool isRefund = false, bool releaseVoucher = false)
+            Booking booking, decimal refundAmount, string refundStatus, bool lfgFull = false, bool isRefund = false, bool releaseVoucher = false, decimal? refundPercent = null)
         {
             var held = booking.Participants.Where(p => !p.IsDeleted && p.PaymentStatus == PaymentStatus.HELD && p.AmountContributed > 0).ToList();
             decimal paid = held.Sum(p => p.AmountContributed);
@@ -131,13 +132,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             booking.PaidAmount = paid;
             booking.RefundedAmount += refunds.Sum();
             booking.SettledAt = DateTimeOffset.UtcNow;
-            if (isRefund) await ReleaseVoucherIfReturnedAsync(context, booking, refunds.Sum(), releaseVoucher);
+            if (isRefund) await ReleaseVoucherIfReturnedAsync(context, booking, refunds.Sum(), releaseVoucher, refundPercent);
             await SyncOwnerAsync(context, await Helpers.PlatformSettings.GetBookingFeePercentAsync(context, configuration), booking, wallets, ownerId);
             return refunds.Sum();
         }
 
         private static async Task<decimal> RefundAfterSettlementAsync(ApplicationDbContext context, IWalletRepository walletRepo, IConfiguration configuration,
-            Booking booking, decimal amount, string refundStatus, bool releaseVoucher)
+            Booking booking, decimal amount, string refundStatus, bool releaseVoucher, decimal? refundPercent)
         {
             amount = Math.Clamp(amount, 0, booking.PaidAmount - booking.RefundedAmount);
             // Đơn kèo LFG vẫn hoàn đủ cho người nhận suất kể cả khi Admin chọn hoàn 0%
@@ -163,7 +164,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 });
             }
             booking.RefundedAmount += refunds.Sum();
-            await ReleaseVoucherIfReturnedAsync(context, booking, refunds.Sum(), releaseVoucher);
+            await ReleaseVoucherIfReturnedAsync(context, booking, refunds.Sum(), releaseVoucher, refundPercent);
             // Chủ sân trả lại phần hoàn (ví có thể âm nếu đã tiêu hết)
             await SyncOwnerAsync(context, await Helpers.PlatformSettings.GetBookingFeePercentAsync(context, configuration), booking, wallets, ownerId);
             return refunds.Sum();
@@ -176,12 +177,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return booking.DiscountAmount > 0 ? ids.Append(SystemAccount.Id) : ids;
         }
 
-        /// <summary>Trả voucher cho khách khi đơn được hoàn hết, hoặc khi hủy đơn có hoàn tiền. Gọi trước SyncOwnerAsync để chủ sân bị trừ lại tiền bù</summary>
-        private static async Task ReleaseVoucherIfReturnedAsync(ApplicationDbContext context, Booking booking, decimal refunded, bool releaseVoucher)
+        /// <summary>
+        /// Trả voucher cho khách khi đơn được hoàn hết, hoặc khi hủy đơn có hoàn tiền. Gọi trước SyncOwnerAsync để chủ sân bị trừ lại tiền bù.
+        /// Đơn 0đ (voucher 100%) không có tiền để so nên dựa vào mức hoàn theo chính sách (refundPercent)
+        /// </summary>
+        private static async Task ReleaseVoucherIfReturnedAsync(ApplicationDbContext context, Booking booking, decimal refunded, bool releaseVoucher, decimal? refundPercent)
         {
             if (booking.VoucherId == null) return;
-            bool fullyRefunded = booking.RefundedAmount >= booking.PaidAmount;
-            if (fullyRefunded || (releaseVoucher && refunded > 0))
+            bool free = booking.PaidAmount <= 0;
+            bool fullyRefunded = free ? refundPercent >= 100 : booking.RefundedAmount >= booking.PaidAmount;
+            bool refundedSome = free ? refundPercent > 0 : refunded > 0;
+            if (fullyRefunded || (releaseVoucher && refundedSome))
                 await VoucherService.ReleaseBookingVoucherAsync(context, booking);
         }
 

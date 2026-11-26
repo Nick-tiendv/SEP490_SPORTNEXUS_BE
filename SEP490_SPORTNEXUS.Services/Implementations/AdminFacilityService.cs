@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
@@ -24,9 +24,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly ILogger<AdminFacilityService> _logger;
         private readonly IOwnerDashboardService _ownerDashboard;
 
+        private readonly SEP490_SPORTNEXUS_BE.Repositories.Repository.IWalletRepository _walletRepo;
+
         public AdminFacilityService(ApplicationDbContext context, IBookingService bookingService, INotificationService notificationService, ILogger<AdminFacilityService> logger,
-            IOwnerDashboardService ownerDashboard)
+            IOwnerDashboardService ownerDashboard, SEP490_SPORTNEXUS_BE.Repositories.Repository.IWalletRepository walletRepo)
         {
+            _walletRepo = walletRepo;
             _context = context;
             _bookingService = bookingService;
             _notificationService = notificationService;
@@ -354,7 +357,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             facility.LockedReason = reason;
             facility.LockedAt = DateTimeOffset.UtcNow;
             facility.LockedById = adminId;
-            await _context.SaveChangesAsync();
+            decimal promotionRefunded;
+            await using (var tx = await _context.Database.BeginTransactionAsync())
+            {
+                // Lượt đẩy tin cơ sở còn hạn: kết thúc và hoàn phần ngày chưa dùng cho chủ sân
+                promotionRefunded = await PromotionService.EndAndRefundAsync(_context, _walletRepo, PromotionService.Facility, facility.Id);
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
 
             // Tùy chọn: hủy + hoàn tiền 100% các đơn sắp tới (mỗi đơn 1 giao dịch riêng, đơn lỗi không ảnh hưởng đơn khác)
             int cancelled = 0, failed = 0;
@@ -385,7 +395,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             await NotifyOwnerAsync(facility.OwnerId, "Cơ sở bị khóa",
                 $"Cơ sở \"{facility.Name}\" đã bị Quản trị viên khóa. Lý do: {reason}. Cơ sở tạm ẩn khỏi tìm kiếm và không nhận đặt mới."
-                + (cancelled > 0 ? $" {cancelled} đơn đặt sắp tới đã được hủy và hoàn tiền cho khách." : ""), facility.Id);
+                + (cancelled > 0 ? $" {cancelled} đơn đặt sắp tới đã được hủy và hoàn tiền cho khách." : "")
+                + (promotionRefunded > 0 ? $" Gói đẩy tin đang chạy đã kết thúc, hoàn {promotionRefunded:N0} Điểm phần chưa dùng về ví." : ""), facility.Id);
 
             // Giải chưa kết thúc tại cơ sở: tạm hoãn (khóa) theo cơ sở, mở khóa cơ sở thì mở lại
             int postponed = await SetFacilityTournamentsLockAsync(facility, true, reason);
@@ -399,7 +410,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 StatusCode = 200,
                 Message = message,
-                Data = new { facility.Id, facility.IsLocked, facility.LockedReason, UpcomingBookings = upcomingIds.Count, CancelledBookings = cancelled, FailedCancellations = failed, PostponedTournaments = postponed }
+                Data = new { facility.Id, facility.IsLocked, facility.LockedReason, UpcomingBookings = upcomingIds.Count, CancelledBookings = cancelled, FailedCancellations = failed, PostponedTournaments = postponed, PromotionRefunded = promotionRefunded }
             };
         }
 

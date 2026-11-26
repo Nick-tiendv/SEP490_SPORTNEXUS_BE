@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -30,14 +30,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     && r.Tournament.ApprovalStatus == TournamentApprovalStatuses.Approved)
                 .Select(r => r.TournamentId).Distinct().Take(50).ToListAsync();
             int done = 0;
+            var refundedByLock = new List<(Guid TournamentId, decimal Amount)>();
             foreach (var id in tournamentIds)
             {
                 await using var tx = await _context.Database.BeginTransactionAsync();
                 var rentals = (await TournamentRentalHelper.HeldAsync(_context, id)).Where(r => r.CourtSlot.EndTime <= now).ToList();
-                await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals, now, 0m);
+                // Cơ sở đang bị Admin khóa (lỗi phía cơ sở, giải tạm hoãn không đá được): ca qua giờ hoàn 100% cho Ban tổ chức
+                bool facilityLocked = await _context.Tournaments.Where(t => t.Id == id).Select(t => t.Facility.IsLocked).FirstAsync();
+                await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals, now, facilityLocked ? 100m : 0m);
+                if (facilityLocked && rentals.Count > 0)
+                    refundedByLock.Add((id, rentals.Sum(r => r.RefundedAmount)));
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
                 done += rentals.Count;
+            }
+            foreach (var (tid, amount) in refundedByLock.Where(x => x.Amount > 0))
+            {
+                var t = await _context.Tournaments.AsNoTracking().Where(x => x.Id == tid).Select(x => new { x.OrganizerId, x.Name }).FirstAsync();
+                await NotifyTournamentAsync(new[] { t.OrganizerId }, "Hoàn tiền thuê sân do cơ sở bị khóa",
+                    $"Cơ sở của giải \"{t.Name}\" đang bị Quản trị viên khóa nên các ca đã qua không thi đấu được. Đã hoàn {amount:N0} Điểm tiền thuê sân về ví của bạn.", tid);
             }
             return done;
         }
@@ -119,6 +130,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             else
             {
                 (amount, _) = await ReturnTournamentMoneyAsync(tour);
+                await PromotionService.EndAndRefundAsync(_context, _walletRepo, PromotionService.Tournament, tour.Id);
                 tour.Status = TournamentStatus.CANCELLED;
                 tour.CancelledAt = DateTimeOffset.UtcNow;
                 tour.CancelReason = string.IsNullOrEmpty(note) ? "Giải quá hạn không có kết quả, Quản trị viên hoàn lệ phí." : note;

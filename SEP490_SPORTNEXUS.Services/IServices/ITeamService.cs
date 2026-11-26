@@ -18,7 +18,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> DisbandTeamAsync(Guid captainUserId, Guid teamId);
         Task<ApiResponse<TeamResponse>> TransferCaptainAsync(Guid captainUserId, Guid teamId, TransferCaptainRequest request);
         Task<ApiResponse<TeamResponse>> UploadLogoAsync(Guid captainUserId, Guid teamId, System.IO.Stream fileStream, string fileName, string contentType, long length);
-        Task<ApiResponse<PagedResponse<TeamSummaryResponse>?>> SearchTeamsAsync(string? keyword, int page, int pageSize);
+        Task<ApiResponse<PagedResponse<TeamSummaryResponse>?>> SearchTeamsAsync(string? keyword, int page, int pageSize, Guid? sportCategoryId = null, bool excludeLocked = false);
         Task<ApiResponse<IEnumerable<TeamTournamentHistoryResponse>>> GetTeamTournamentsAsync(Guid teamId);
         Task<ApiResponse<TeamInvitationResponse?>> InviteMemberAsync(Guid captainUserId, Guid teamId, CreateTeamInvitationRequest request);
         Task<ApiResponse<IEnumerable<TeamInvitationResponse>>> GetMyInvitationsAsync(Guid userId, string? status);

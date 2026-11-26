@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
@@ -245,14 +245,17 @@ public class TournamentRequestedSlotTests(DbFixture fx) : TeamBase(fx)
         Assert.Equal(new[] { 0m, 0m }, await WalletOf(owner.Id));
     }
 
-    [Fact, UT("ReleaseAsync (court-blocks/release)", 'N', "Giải đã duyệt của người chơi, 2 ca đã giữ", "Chủ sân tự trả 1 ca", "Hoàn 100% tiền thuê ca đó cho Ban tổ chức")]
+    [Fact, UT("ReleaseAsync (court-blocks/release)", 'N', "Giải đã duyệt của người chơi, 2 ca đã giữ", "Chủ sân tự trả 1 ca (bị chặn); Admin trả 1 ca", "Chủ sân 400; Admin trả được, hoàn 100% tiền thuê ca đó cho Ban tổ chức")]
     public async Task OwnerReleasesSlot_fullRefund()
     {
         var (owner, court, s1, s2) = await Setup(); var u = await Organizer();
         var id = await Submit(u, court, s1, s2);
-        Is(await Svc<IAdminTournamentService>().ReviewRequestAsync(await Admin(), id, true, null), 200);
+        var admin = await Admin();
+        Is(await Svc<IAdminTournamentService>().ReviewRequestAsync(admin, id, true, null), 200);
         var day = VietnamTime.ToVietnam(s1.StartTime).Date;
-        Is(await Svc<ITournamentCourtService>().ReleaseAsync(owner.Id, id, new() { CourtIds = new() { court.Id }, DateFrom = day, StartTime = TimeSpan.FromHours(8), EndTime = TimeSpan.FromHours(9) }), 200);
+        var range = new TournamentCourtReleaseRequest { CourtIds = new() { court.Id }, DateFrom = day, StartTime = TimeSpan.FromHours(8), EndTime = TimeSpan.FromHours(9) };
+        Is(await Svc<ITournamentCourtService>().ReleaseAsync(owner.Id, id, range), 400, "chủ sân không tự trả được");
+        Is(await Svc<ITournamentCourtService>().ReleaseAsync(admin, id, range, isAdmin: true), 200);
         Assert.Equal(CourtSlotStatus.Available, (await SlotOf(s1.Id)).Status);
         Assert.Equal(new[] { 400_000m, 100_000m }, await WalletOf(u.Id));
     }

@@ -62,7 +62,8 @@ public class PostGisDistanceTests(DbFixture fx) : LfgBase(fx)
     {
         var (_, _, _, ca, cb, _, sport) = await Venues();
         var h = await User(balance: 1_000_000);
-        var sa = await Slot(ca, Hour(72), price: 150_000); var sb = await Slot(cb, Hour(72), price: 150_000);
+        // Cùng chủ kèo nên 2 ca phải khác giờ (BE chặn tạo kèo trùng khung giờ với lịch chơi của chủ kèo)
+        var sa = await Slot(ca, Hour(72), price: 150_000); var sb = await Slot(cb, Hour(75), price: 150_000);
         var cardA = (await Lfg.CreateAsync(h.Id, new() { CourtSlotId = sa.Id, SlotsNeeded = 2 })).Data!.Id;
         var cardB = (await Lfg.CreateAsync(h.Id, new() { CourtSlotId = sb.Id, SlotsNeeded = 2 })).Data!.Id;
         var u = await Player(sport);

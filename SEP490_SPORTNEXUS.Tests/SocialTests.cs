@@ -19,7 +19,7 @@ public class CommunityServiceTests(DbFixture fx) : TestBase(fx)
 
     // ---------------- CreatePostAsync
     [Fact, UT("CreatePostAsync", 'N', "Người chơi đăng nhập", "Content hợp lệ, 2 ảnh https", "201", "Đăng bài thành công.")]
-    public async Task CreatePostAsync_01() { var a = await User(); Is(await S.CreatePostAsync(a.Id, new() { Content = "Tìm bạn đá bóng", MediaUrls = new() { "https://img/a.png", "https://img/b.png" } }), 201, "Đăng bài"); }
+    public async Task CreatePostAsync_01() { var a = await User(); Is(await S.CreatePostAsync(a.Id, new() { Content = "Tìm bạn đá bóng", MediaUrls = new() { "https://res.cloudinary.com/ut/a.png", "https://res.cloudinary.com/ut/b.png" } }), 201, "Đăng bài"); }
 
     [Fact, UT("CreatePostAsync", 'N', "Có kèo LFG đang mở", "Content, LfgCardId", "201; bài viết đính kèm kèo", "Đăng bài thành công.")]
     public async Task CreatePostAsync_02()
@@ -548,18 +548,18 @@ public class AdminCommunityServiceTests(DbFixture fx) : TestBase(fx)
         Is(await S.SetPostHiddenAsync(admin.Id, post, true, "Ngôn từ thô tục"), 200, "Đã ẩn");
         Is(await C.GetPostAsync(post, null), 404);
         Assert.Equal("Ngôn từ thô tục", (await C.GetFeedAsync(new() { AuthorId = a.Id, IncludeRemoved = true }, a.Id)).Data!.Items.Single().HiddenReason);
-        Is(await S.SetPostHiddenAsync(admin.Id, post, true, "x"), 400, "trước đó");
+        Is(await S.SetPostHiddenAsync(admin.Id, post, true, "x"), 409, "trước đó");
         Is(await S.SetPostHiddenAsync(admin.Id, post, false, null), 200, "bỏ ẩn");
         Is(await C.GetPostAsync(post, null), 200);
         await using var db = Db(); Assert.Equal(2, await db.NotificationLogs.CountAsync(n => n.UserId == a.Id && n.ReferenceId == post));
     }
 
-    [Fact, UT("SetPostHiddenAsync", 'A', "Bài viết đang hiện", "Ẩn không có lý do; bỏ ẩn bài đang hiện; bài không tồn tại", "400 / 400 / 404", "Vui lòng nhập lý do ẩn.")]
+    [Fact, UT("SetPostHiddenAsync", 'A', "Bài viết đang hiện", "Ẩn không có lý do; bỏ ẩn bài đang hiện; bài không tồn tại", "400 / 409 / 404", "Vui lòng nhập lý do ẩn.")]
     public async Task SetPostHiddenAsync_invalid()
     {
         var admin = await User("Admin"); var a = await User(); var post = (await C.CreatePostAsync(a.Id, new() { Content = "x" })).Data!.Id;
         Is(await S.SetPostHiddenAsync(admin.Id, post, true, " "), 400, "lý do");
-        Is(await S.SetPostHiddenAsync(admin.Id, post, false, null), 400, "không cần bỏ ẩn");
+        Is(await S.SetPostHiddenAsync(admin.Id, post, false, null), 409, "không cần bỏ ẩn");
         Is(await S.SetPostHiddenAsync(admin.Id, Guid.NewGuid(), true, "x"), 404);
     }
 

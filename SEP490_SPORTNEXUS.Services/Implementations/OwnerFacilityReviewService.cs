@@ -1,6 +1,7 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
+using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -16,11 +17,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private const int MaxReplyLength = 1000;
 
         private readonly ApplicationDbContext _context;
+        private readonly INotificationService _notificationService;
 
-        public OwnerFacilityReviewService(ApplicationDbContext context)
+        public OwnerFacilityReviewService(ApplicationDbContext context, INotificationService notificationService)
         {
             _context = context;
+            _notificationService = notificationService;
         }
+
+        /// <summary>Báo người viết đánh giá khi chủ sân phản hồi / sửa phản hồi (lỗi gửi không ảnh hưởng)</summary>
+        private async Task NotifyReviewerAsync(FacilityReview review, bool updated)
+        {
+            try
+            {
+                await _notificationService.SendAndLogNotificationAsync(review.UserId,
+                    updated ? "Chủ sân đã sửa phản hồi đánh giá của bạn" : "Chủ sân đã phản hồi đánh giá của bạn",
+                    $"\"{review.Facility.Name}\": {Truncate(review.OwnerReply!, 200)}",
+                    NotificationTypes.Review, NotificationReferenceTypes.FacilityReview, review.Id);
+            }
+            catch { /* Thông báo là phụ */ }
+        }
+
+        private static string Truncate(string v, int max) => v.Length <= max ? v : v[..max] + "...";
 
         /// <summary>Review còn hiệu lực thuộc các cơ sở (chưa xóa) của chủ sân</summary>
         private IQueryable<FacilityReview> OwnerReviews(Guid ownerId) =>
@@ -137,6 +155,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             review.OwnerReply = request!.Reply.Trim();
             review.RepliedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
+            await NotifyReviewerAsync(review, false);
 
             return await ReloadAsync(reviewId, 201, "Đã phản hồi đánh giá.");
         }
@@ -155,6 +174,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             review.OwnerReply = request!.Reply.Trim();
             review.RepliedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
+            await NotifyReviewerAsync(review, true);
 
             return await ReloadAsync(reviewId, 200, "Đã cập nhật phản hồi.");
         }

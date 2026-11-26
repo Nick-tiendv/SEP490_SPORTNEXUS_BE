@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
@@ -62,11 +62,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .ToListAsync();
 
         /// <summary>
-        /// Chốt tiền thuê: refundPercent = null thì hoàn theo mốc hủy đặt sân tính tới giờ bắt đầu ca (ca đã bắt đầu = 0%).
+        /// Chốt tiền thuê: refundPercent = null thì hoàn theo mốc hủy đặt sân tính tới giờ bắt đầu ca (ca đã bắt đầu = 0%),
+        /// không thấp hơn minRefundPercent với ca chưa tới giờ.
         /// Phần không hoàn chuyển cho chủ sân, trừ phí nền tảng. Trả về (đã hoàn Ban tổ chức, chủ sân thực nhận)
         /// </summary>
         public static async Task<(decimal Refunded, decimal OwnerEarning)> SettleAsync(ApplicationDbContext context, IWalletRepository walletRepo,
-            IConfiguration configuration, IReadOnlyCollection<TournamentCourtRental> rentals, DateTimeOffset now, decimal? refundPercent)
+            IConfiguration configuration, IReadOnlyCollection<TournamentCourtRental> rentals, DateTimeOffset now, decimal? refundPercent,
+            decimal minRefundPercent = 0)
         {
             var held = rentals.Where(r => r.Status == TournamentRentalStatuses.Held && !r.IsDeleted).ToList();
             if (held.Count == 0) return (0, 0);
@@ -81,7 +83,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             foreach (var r in held)
             {
                 var start = slotStarts.TryGetValue(r.CourtSlotId, out var st) ? st : now;
-                decimal pct = refundPercent ?? (start <= now ? 0m : BookingCancelPolicy.Evaluate(start - now, false, false).RefundPercent);
+                // minRefundPercent: sàn hoàn cho ca chưa tới giờ (vd giải kết thúc sớm, ca được trả lại cho khách đặt)
+                decimal pct = refundPercent ?? (start <= now ? 0m : Math.Max(minRefundPercent, BookingCancelPolicy.Evaluate(start - now, false, false).RefundPercent));
                 decimal refund = Math.Round(r.Amount * pct / 100m, 0);
                 decimal toOwner = r.Amount - refund;
                 decimal fee = Math.Round(toOwner * feePercent / 100m, 0);

@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -91,12 +91,15 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Admin hủy giải: hoàn lệ phí, trả quỹ thưởng chưa dùng cho chủ sân, thông báo mọi người</summary>
+        /// <summary>
+        /// Admin hủy giải: hoàn lệ phí, trả quỹ thưởng chưa dùng cho chủ sân, thông báo mọi người.
+        /// rentRefundPercent: % hoàn tiền thuê các ca chưa đá cho Ban tổ chức (bỏ trống = 100%)
+        /// </summary>
         [HttpPatch("{id:guid}/cancel")]
-        public async Task<IActionResult> Cancel(Guid id, [FromBody] ReasonRequest request)
+        public async Task<IActionResult> Cancel(Guid id, [FromBody] AdminCancelTournamentRequest request)
         {
             if (!TryGetAdminId(out var adminId)) return Unauthorized();
-            var res = await _tournamentService.CancelTournamentAsync(adminId, id, request?.Reason, true);
+            var res = await _tournamentService.CancelTournamentAsync(adminId, id, request?.Reason, true, request?.RentRefundPercent);
             return StatusCode(res.StatusCode, res);
         }
     }

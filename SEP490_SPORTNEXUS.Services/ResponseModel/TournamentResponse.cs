@@ -254,6 +254,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 
     public class MyTournamentOwnerResponse
     {
+        /// <summary>Tiền thuê sân Ban tổ chức đang bị tạm giữ cho các ca chưa chốt (chỉ có khi bạn là chủ cơ sở và người khác tổ chức)</summary>
+        public decimal CourtRentHeld { get; set; }
+        /// <summary>Tiền thuê sân bạn đã nhận từ giải này (đã trừ phí nền tảng)</summary>
+        public decimal CourtRentEarned { get; set; }
         public Guid Id { get; set; }
         public string Name { get; set; } = null!;
         /// <summary>Ban tổ chức (người tạo giải)</summary>

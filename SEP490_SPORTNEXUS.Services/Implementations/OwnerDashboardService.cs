@@ -1,6 +1,8 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -57,6 +59,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     b.Id,
                     b.Status,
                     b.TotalAmount,
+                    b.RefundedAmount,
+                    b.OwnerEarning,
+                    b.PlatformFee,
+                    b.SettledAt,
+                    // Phần voucher hệ thống bù cho chủ sân (đơn còn giữ voucher)
+                    Subsidy = b.VoucherId != null ? b.DiscountAmount : 0,
                     b.DynamicQRCode,
                     b.CourtSlot.StartTime,
                     b.CourtSlot.CourtId,
@@ -78,16 +86,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             bool IsWalkIn(string? qr) => qr != null && qr.StartsWith("WALKIN|", StringComparison.OrdinalIgnoreCase);
             decimal RevenueOf(BookingStatus status, decimal amount, decimal penalty) =>
                 IsCompleted(status) ? amount : status == BookingStatus.CANCELLED ? penalty : 0;
+            // Giá trị đơn đã chơi: tiền khách trả + tiền bù voucher - tiền đã hoàn (khiếu nại hoàn một phần vẫn giữ trạng thái đơn)
+            decimal ValueOf(decimal total, decimal subsidy, decimal refunded) => Math.Max(0, total + subsidy - refunded);
 
             var completed = bookings.Where(b => IsCompleted(b.Status)).ToList();
             var cancelled = bookings.Where(b => b.Status == BookingStatus.CANCELLED).ToList();
             var active = bookings.Where(b => b.Status != BookingStatus.CANCELLED).ToList();
 
-            decimal bookingRevenue = completed.Sum(b => b.TotalAmount);
+            decimal bookingRevenue = completed.Sum(b => ValueOf(b.TotalAmount, b.Subsidy, b.RefundedAmount));
             decimal cancellationFee = cancelled.Sum(b => b.Penalty);
             decimal walkInRevenue = completed.Where(b => IsWalkIn(b.DynamicQRCode)).Sum(b => b.TotalAmount);
             int bookedSlots = slots.Count(s => s.Status == CourtSlotStatus.Booked);
 
+            decimal ownerEarning = bookings.Where(b => !IsWalkIn(b.DynamicQRCode)).Sum(b => b.OwnerEarning);
+            decimal pendingSettlement = completed.Where(b => !IsWalkIn(b.DynamicQRCode) && b.SettledAt == null).Sum(b => ValueOf(b.TotalAmount, b.Subsidy, b.RefundedAmount));
+            decimal tournamentRent = await _context.TournamentCourtRentals.AsNoTracking()
+                .Where(r => !r.IsDeleted && r.OwnerId == ownerId && r.Status == TournamentRentalStatuses.Settled
+                    && facilityIds.Contains(r.CourtSlot.Court.FacilityId) && r.CourtSlot.StartTime >= fromUtc && r.CourtSlot.StartTime < toUtc)
+                .SumAsync(r => (decimal?)r.OwnerEarning) ?? 0;
+            var shop = await _context.ProductOrders.AsNoTracking()
+                .Where(o => !o.IsDeleted && facilityIds.Contains(o.FacilityId) && o.Status == ProductOrderStatuses.PickedUp
+                    && (o.UpdatedAt ?? o.CreatedAt) >= fromUtc && (o.UpdatedAt ?? o.CreatedAt) < toUtc)
+                .GroupBy(o => 1).Select(g => new { Count = g.Count(), Sum = g.Sum(o => o.TotalAmount) }).FirstOrDefaultAsync();
             var ratings = _context.FacilityReviews.Where(r => facilityIds.Contains(r.FacilityId) && !r.IsDeleted && !r.IsHidden);
             var now = DateTimeOffset.UtcNow;
             var todayEnd = VietnamTime.StartOfDayUtc(VietnamTime.Today.AddDays(1));
@@ -112,6 +132,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 CancellationFeeRevenue = cancellationFee,
                 TotalRevenue = bookingRevenue + cancellationFee,
                 WalkInRevenue = walkInRevenue,
+                OwnerEarning = ownerEarning,
+                PlatformFee = bookings.Where(b => !IsWalkIn(b.DynamicQRCode)).Sum(b => b.PlatformFee),
+                PendingSettlement = pendingSettlement,
+                TournamentRentRevenue = tournamentRent,
+                WalletRevenue = ownerEarning + tournamentRent,
+                ShopRevenue = shop?.Sum ?? 0,
+                ShopOrders = shop?.Count ?? 0,
                 OnlineRevenue = bookingRevenue - walkInRevenue,
                 SellableSlots = slots.Count,
                 BookedSlots = bookedSlots,
@@ -133,7 +160,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         {
                             Date = day,
                             Bookings = ofDay.Count(b => b.Status != BookingStatus.CANCELLED),
-                            Revenue = ofDay.Sum(b => RevenueOf(b.Status, b.TotalAmount, b.Penalty))
+                            Revenue = ofDay.Sum(b => RevenueOf(b.Status, ValueOf(b.TotalAmount, b.Subsidy, b.RefundedAmount), b.Penalty))
                         };
                     }).ToList(),
 
@@ -150,7 +177,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Bookings = ofCourt.Count(b => b.Status != BookingStatus.CANCELLED),
                         CancelledBookings = ofCourt.Count(b => b.Status == BookingStatus.CANCELLED),
                         UpcomingBookings = ofCourt.Count(b => b.Status != BookingStatus.CANCELLED && b.StartTime > now),
-                        Revenue = ofCourt.Sum(b => RevenueOf(b.Status, b.TotalAmount, b.Penalty)),
+                        Revenue = ofCourt.Sum(b => RevenueOf(b.Status, ValueOf(b.TotalAmount, b.Subsidy, b.RefundedAmount), b.Penalty)),
                         SellableSlots = sellable,
                         BookedSlots = booked,
                         OccupancyRate = sellable == 0 ? 0 : Math.Round(booked * 100.0 / sellable, 1)
@@ -163,7 +190,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         FacilityId = g.Key.FacilityId,
                         FacilityName = g.Key.FacilityName,
                         Bookings = g.Count(b => b.Status != BookingStatus.CANCELLED),
-                        Revenue = g.Sum(b => RevenueOf(b.Status, b.TotalAmount, b.Penalty))
+                        Revenue = g.Sum(b => RevenueOf(b.Status, ValueOf(b.TotalAmount, b.Subsidy, b.RefundedAmount), b.Penalty))
                     })
                     .OrderByDescending(f => f.Revenue).ToList(),
 

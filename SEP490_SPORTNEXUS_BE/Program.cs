@@ -52,6 +52,13 @@ builder.Services.AddRateLimiter(options =>
     // Tra cứu người dùng theo SĐT: 20 lần / phút / tài khoản (chống dò SĐT ra họ tên)
     options.AddPolicy(RateLimitPolicies.Lookup, ctx => RateLimitPartition.GetFixedWindowLimiter(RateLimitPolicies.UserOrIp(ctx),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Cộng đồng (chống spam), theo tài khoản: đăng bài + tải ảnh 20 lần / 10 phút, bình luận 20 lần / phút, thích / bỏ thích 60 lần / phút
+    options.AddPolicy(RateLimitPolicies.CommunityPost, ctx => RateLimitPartition.GetFixedWindowLimiter(RateLimitPolicies.UserOrIp(ctx),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(10), QueueLimit = 0 }));
+    options.AddPolicy(RateLimitPolicies.CommunityComment, ctx => RateLimitPartition.GetFixedWindowLimiter(RateLimitPolicies.UserOrIp(ctx),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy(RateLimitPolicies.CommunityReact, ctx => RateLimitPartition.GetFixedWindowLimiter(RateLimitPolicies.UserOrIp(ctx),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 // Configure JWT Authentication
@@ -195,6 +202,7 @@ builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.SlotAu
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.FairPlayWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.TournamentWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.FacilitySuspensionWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.ShopOrderExpiryWorker>();
 builder.Services.AddScoped<ICommunityService, CommunityService>();
 builder.Services.AddScoped<ITournamentRepository, TournamentRepository>();
 builder.Services.AddScoped<IBracketMatchRepository, BracketMatchRepository>();

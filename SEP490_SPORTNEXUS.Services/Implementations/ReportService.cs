@@ -33,11 +33,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Id = Guid.NewGuid(), UserId = userId, Title = title, Body = body, Type = "COMMUNITY",
                 ReferenceType = "REPORT", ReferenceId = reportId, IsRead = false, CreatedAt = DateTimeOffset.UtcNow
             });
+
+        /// <summary>
+        /// Lưu thay đổi, trả về các thông báo vừa ghi trong lần lưu này để đẩy realtime (SignalR / FCM) sau khi lưu / commit.
+        /// Mọi thông báo của module Khiếu nại ghi thẳng NotificationLogs nên phải đẩy qua đây
+        /// </summary>
+        private async Task<List<NotificationLog>> SaveWithNotificationsAsync(System.Threading.CancellationToken ct = default)
+        {
+            var added = _context.ChangeTracker.Entries<NotificationLog>().Where(e => e.State == EntityState.Added).Select(e => e.Entity).ToList();
+            await _context.SaveChangesAsync(ct);
+            return added;
+        }
+
+        private Task PushAsync(List<NotificationLog> logs) => NotificationPush.PushAsync(_context, _pusher, logs, _logger);
         private readonly IWalletRepository _walletRepo;
         private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
 
-        public ReportService(ApplicationDbContext context, IWalletRepository walletRepo, Microsoft.Extensions.Configuration.IConfiguration configuration, Microsoft.Extensions.Logging.ILogger<ReportService> logger)
+        private readonly INotificationPusher _pusher;
+
+        public ReportService(ApplicationDbContext context, IWalletRepository walletRepo, Microsoft.Extensions.Configuration.IConfiguration configuration, Microsoft.Extensions.Logging.ILogger<ReportService> logger,
+            INotificationPusher pusher)
         {
+            _pusher = pusher;
             _configuration = configuration;
             _logger = logger;
             _context = context;
@@ -137,6 +154,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 TargetType = "POST_COMMENT",
                 Title = "Bình luận xúc phạm / spam / nội dung phản cảm",
                 Description = "Bình luận vi phạm tiêu chuẩn cộng đồng. Admin xác nhận có thể ẩn bình luận và trừ điểm Fair Play người viết.",
+                SuggestedRefundPercentage = null
+            },
+            // FACILITY_REVIEW reasons (chủ sân báo cáo đánh giá)
+            new ReportReasonOptionResponse
+            {
+                Code = "FAKE_OR_ABUSIVE_REVIEW",
+                TargetType = "FACILITY_REVIEW",
+                Title = "Đánh giá sai sự thật / xúc phạm / spam",
+                Description = "Đánh giá có nội dung bịa đặt, lời lẽ xúc phạm hoặc quảng cáo. Admin xác nhận sẽ ẩn đánh giá.",
                 SuggestedRefundPercentage = null
             },
             // MATCH reasons
@@ -262,14 +288,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 // Đơn đã chơi: chỉ khiếu nại trong hạn sau khi hết ca; quá hạn thì tiền đã chuyển cho chủ sân
+                // Đơn đã hủy: hạn tính từ lúc hủy hoặc giờ kết thúc ca, lấy mốc muộn hơn (tránh khiếu nại đơn hủy sau nhiều tuần)
                 var complaintWindow = PlatformSettings.BookingComplaintWindow(_configuration);
-                if (booking.Status != BookingStatus.CANCELLED && booking.CourtSlot != null
-                    && booking.CourtSlot.EndTime + complaintWindow <= DateTimeOffset.UtcNow)
+                DateTimeOffset? windowStart = booking.CourtSlot?.EndTime;
+                if (booking.Status == BookingStatus.CANCELLED)
+                {
+                    var cancelledAt = await _context.BookingCancellations.Where(c => c.BookingId == booking.Id)
+                        .MinAsync(c => (DateTimeOffset?)c.CreatedAt);
+                    if (cancelledAt.HasValue && (windowStart == null || cancelledAt > windowStart)) windowStart = cancelledAt;
+                }
+                if (windowStart.HasValue && windowStart.Value + complaintWindow <= DateTimeOffset.UtcNow)
                 {
                     return new ApiResponse<ReportDetailResponse?>
                     {
                         StatusCode = 400,
-                        Message = $"Đã quá hạn khiếu nại đơn đặt sân ({complaintWindow.TotalHours:0} giờ sau khi hết giờ chơi)."
+                        Message = booking.Status == BookingStatus.CANCELLED
+                            ? $"Đã quá hạn khiếu nại đơn đặt sân đã hủy ({complaintWindow.TotalHours:0} giờ sau khi hủy / hết giờ chơi)."
+                            : $"Đã quá hạn khiếu nại đơn đặt sân ({complaintWindow.TotalHours:0} giờ sau khi hết giờ chơi)."
                     };
                 }
 
@@ -361,8 +396,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     };
                 }
 
-                var postAuthor = await _context.CommunityPosts.Where(p => p.Id == request.TargetObjectId.Value && !p.IsDeleted)
-                    .Select(p => (Guid?)p.AuthorId).FirstOrDefaultAsync();
+                var reportedPost = await _context.CommunityPosts.Where(p => p.Id == request.TargetObjectId.Value && !p.IsDeleted)
+                    .Select(p => new { p.AuthorId, p.IsHidden }).FirstOrDefaultAsync();
+                var postAuthor = reportedPost?.AuthorId;
                 if (postAuthor == null)
                 {
                     return new ApiResponse<ReportDetailResponse?>
@@ -373,6 +409,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
                 if (postAuthor == reporterId)
                     return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "Bạn không thể báo cáo bài viết của chính mình." };
+                if (reportedPost!.IsHidden)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "Bài viết đã bị ẩn do vi phạm, không cần báo cáo thêm." };
                 contentAuthorId = postAuthor;
 
                 requestedRefundPct = null;
@@ -384,12 +422,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "TargetObjectId (id bình luận) là bắt buộc khi báo cáo bình luận." };
                 var comment = await _context.PostComments.AsNoTracking()
                     .Where(c => c.Id == request.TargetObjectId.Value && !c.IsDeleted && !c.Post.IsDeleted)
-                    .Select(c => new { c.UserId }).FirstOrDefaultAsync();
+                    .Select(c => new { c.UserId, Hidden = c.IsHidden || c.Post.IsHidden }).FirstOrDefaultAsync();
                 if (comment == null)
                     return new ApiResponse<ReportDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy bình luận." };
                 if (comment.UserId == reporterId)
                     return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "Bạn không thể báo cáo bình luận của chính mình." };
+                if (comment.Hidden)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "Bình luận đã bị ẩn do vi phạm, không cần báo cáo thêm." };
                 contentAuthorId = comment.UserId;
+                requestedRefundPct = null;
+            }
+
+            else if (parsedTargetType == ReportTargetType.FACILITY_REVIEW)
+            {
+                if (!request.TargetObjectId.HasValue)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "TargetObjectId (id đánh giá) là bắt buộc khi báo cáo đánh giá cơ sở." };
+                var review = await _context.FacilityReviews.AsNoTracking()
+                    .Where(r => r.Id == request.TargetObjectId.Value && !r.IsDeleted && !r.Facility.IsDeleted)
+                    .Select(r => new { r.UserId, r.FacilityId, r.IsHidden, r.Facility.OwnerId }).FirstOrDefaultAsync();
+                if (review == null)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy đánh giá." };
+                if (review.OwnerId != reporterId)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 403, Message = "Chỉ chủ cơ sở được báo cáo đánh giá của cơ sở mình." };
+                if (review.IsHidden)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "Đánh giá này đã bị ẩn." };
+                bool duplicate = await _context.SystemReports.AnyAsync(r => !r.IsDeleted && r.TargetType == ReportTargetType.FACILITY_REVIEW
+                    && r.TargetObjectId == request.TargetObjectId && (r.Status == ReportStatus.PENDING || r.Status == ReportStatus.OWNER_RESPONDED));
+                if (duplicate)
+                    return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "Đánh giá này đã có báo cáo đang chờ xử lý." };
+                contentAuthorId = review.UserId;
+                resolvedFacilityId = review.FacilityId;
                 requestedRefundPct = null;
             }
 
@@ -465,7 +527,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 });
             }
 
-            await _context.SaveChangesAsync();
+            await PushAsync(await SaveWithNotificationsAsync());
 
             var detailRes = await GetReportDetailAsync(reporterId, "Player", report.Id);
             detailRes.StatusCode = 201;
@@ -616,7 +678,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             report.UpdatedAt = DateTimeOffset.UtcNow;
-            await _context.SaveChangesAsync();
+            await PushAsync(await SaveWithNotificationsAsync());
 
             var detailRes = await GetReportDetailAsync(reporterId, "Player", report.Id);
             detailRes.Message = "Cập nhật đơn báo cáo / khiếu nại thành công.";
@@ -665,7 +727,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             report.UpdatedAt = DateTimeOffset.UtcNow;
 
-            await _context.SaveChangesAsync();
+            await PushAsync(await SaveWithNotificationsAsync());
 
             return new ApiResponse<object?>
             {
@@ -876,6 +938,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
+            if (report.TargetType == ReportTargetType.FACILITY_REVIEW)
+                return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = "Đây là báo cáo đánh giá do bạn gửi, không cần giải trình. Vui lòng chờ Quản trị viên xử lý." };
+
             var cleanUrls = request.OwnerEvidenceUrls?
                 .Where(u => !string.IsNullOrWhiteSpace(u))
                 .Select(u => u.Trim())
@@ -904,7 +969,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 CreatedAt = DateTimeOffset.UtcNow
             });
 
-            await _context.SaveChangesAsync();
+            await PushAsync(await SaveWithNotificationsAsync());
 
             var detailRes = await GetOwnerReportDetailAsync(ownerId, report.Id);
             detailRes.Message = "Gửi phản hồi giải trình khiếu nại thành công (OWNER_RESPONDED).";
@@ -916,6 +981,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                // Khóa đơn khiếu nại + đơn đặt sân: chủ sân đồng ý hoàn trùng lúc Admin phân xử không hoàn tiền 2 lần
+                await LockReportAndBookingAsync(reportId);
                 var report = await _context.SystemReports
                     .Include(r => r.Facility)
                     .Include(r => r.Booking)
@@ -948,8 +1015,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     return new ApiResponse<object?>
                     {
-                        StatusCode = 400,
-                        Message = $"Đơn khiếu nại này đã được giải quyết hoặc đóng (Trạng thái hiện tại: {report.Status})."
+                        StatusCode = 409,
+                        Message = $"Đơn khiếu nại này đã được giải quyết hoặc đóng (Trạng thái hiện tại: {report.Status}). Vui lòng tải lại để xem kết quả."
                     };
                 }
 
@@ -961,6 +1028,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Message = "Chức năng đồng ý hoàn tiền chỉ áp dụng cho khiếu nại gắn với đơn đặt sân (TargetType = BOOKING)."
                     };
                 }
+
+                if (BookingPayoutHelper.IsWalkIn(report.Booking.DynamicQRCode))
+                    return new ApiResponse<object?> { StatusCode = 400, Message = WalkInRefundMessage };
 
                 if (await IsSuspensionLockedAsync(report))
                     return new ApiResponse<object?> { StatusCode = 400, Message = FacilitySuspensionRules.CloseReportBlockedMessage };
@@ -1020,8 +1090,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CreatedAt = DateTimeOffset.UtcNow
                 });
 
-                await _context.SaveChangesAsync();
+                var notifications = await SaveWithNotificationsAsync();
                 await tx.CommitAsync();
+                await PushAsync(notifications);
 
                 return new ApiResponse<object?>
                 {
@@ -1352,6 +1423,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                await LockReportAndBookingAsync(reportId);
                 var report = await _context.SystemReports
                     .Include(r => r.Facility)
                     .Include(r => r.TargetUser)
@@ -1376,8 +1448,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     return new ApiResponse<object?>
                     {
-                        StatusCode = 400,
-                        Message = $"Đơn khiếu nại này đã được giải quyết hoặc đã đóng trước đó (Trạng thái hiện tại: {report.Status})."
+                        StatusCode = 409,
+                        Message = $"Đơn khiếu nại này đã được giải quyết hoặc đã đóng trước đó (Trạng thái hiện tại: {report.Status}). Vui lòng tải lại để xem kết quả."
                     };
                 }
 
@@ -1411,6 +1483,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         DiscountPercent = VoucherService.ForceMajeureVoucherPercent,
                         Status = VoucherStatuses.Active,
                         ExpiredDate = DateTimeOffset.UtcNow + VoucherService.OwnerCancelVoucherValidity,
+                        Source = VoucherSources.ForceMajeure,
                         SourceBookingId = report.BookingId
                     });
                     forceMajeureVoucher = true;
@@ -1425,6 +1498,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             Message = "Phán quyết REFUND (hoàn tiền) chỉ áp dụng cho khiếu nại gắn với đơn đặt sân (TargetType = BOOKING). Với các báo cáo khác vui lòng chọn RESOLVE_NO_REFUND hoặc REJECT."
                         };
                     }
+
+                    if (BookingPayoutHelper.IsWalkIn(report.Booking.DynamicQRCode))
+                        return new ApiResponse<object?> { StatusCode = 400, Message = WalkInRefundMessage };
 
                     appliedRefundPct = request.RefundPercentage ?? report.RequestedRefundPercentage ?? 100;
                     if (appliedRefundPct < 1 || appliedRefundPct > 100)
@@ -1506,6 +1582,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         postDeleted = true;
                         AddContentNotification(post.AuthorId, "Bài viết của bạn đã bị ẩn",
                             $"Bài viết của bạn bị ẩn do vi phạm tiêu chuẩn cộng đồng. Lý do: {post.HiddenReason}", report.Id);
+                    }
+                }
+
+                // Báo cáo đánh giá cơ sở: Admin xác nhận vi phạm (RESOLVE_NO_REFUND) thì ẩn đánh giá, báo người viết
+                if (decision == "RESOLVE_NO_REFUND" && report.TargetType == ReportTargetType.FACILITY_REVIEW && report.TargetObjectId.HasValue)
+                {
+                    var review = await _context.FacilityReviews.Include(r => r.Facility).FirstOrDefaultAsync(r => r.Id == report.TargetObjectId.Value);
+                    if (review != null && !review.IsDeleted && !review.IsHidden)
+                    {
+                        review.IsHidden = true;
+                        review.HiddenReason = Truncate(request.AdminNote.Trim(), 500);
+                        review.HiddenAt = DateTimeOffset.UtcNow;
+                        review.HiddenById = adminId;
+                        postDeleted = true;
+                        AddContentNotification(review.UserId, "Đánh giá của bạn đã bị ẩn",
+                            $"Đánh giá của bạn tại \"{review.Facility.Name}\" đã bị Quản trị viên ẩn theo báo cáo của chủ sân. Lý do: {review.HiddenReason}", report.Id);
                     }
                 }
 
@@ -1612,8 +1704,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CreatedAt = DateTimeOffset.UtcNow
                 });
 
-                await _context.SaveChangesAsync();
+                var notifications = await SaveWithNotificationsAsync();
                 await tx.CommitAsync();
+                await PushAsync(notifications);
 
                 return new ApiResponse<object?>
                 {
@@ -1668,8 +1761,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Đơn đã hủy trước đó (vd hủy sát giờ không được hoàn) thì chỉ hoàn thêm phần chênh lệch
             decimal amount = Math.Max(0m, targetTotalRefund - booking.RefundedAmount);
             decimal actualRefundIssued = isWalkIn ? 0m
-                : await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, amount, transactionStatus, releaseVoucher: false);
+                : await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, amount, transactionStatus, releaseVoucher: false, refundPercent: refundPercentage);
             decimal penaltyAmount = isWalkIn ? 0m : Math.Max(0m, booking.PaidAmount - booking.RefundedAmount);
+
+            // Đơn đã chơi (đã check-in hoặc đã qua giờ ca, chưa từng hủy): chỉ hoàn tiền, giữ nguyên trạng thái đơn và ca
+            // để lịch sử / thống kê không coi là đơn hủy
+            bool played = existingCancel == null && booking.Status != BookingStatus.CANCELLED
+                && (booking.Status == BookingStatus.CHECKED_IN || (booking.CourtSlot != null && booking.CourtSlot.EndTime <= DateTimeOffset.UtcNow));
+            if (played) return actualRefundIssued;
 
             if (existingCancel == null)
             {
@@ -1760,7 +1859,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Type = "REPORT", ReferenceType = "FACILITY", ReferenceId = f.Id, IsRead = false, CreatedAt = now
                 });
             }
-            if (facilities.Count > 0) await _context.SaveChangesAsync(ct);
+            if (facilities.Count > 0) await PushAsync(await SaveWithNotificationsAsync(ct));
             return facilities.Count;
         }
 
@@ -1769,6 +1868,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             if (report.FacilityId == null || !FacilitySuspensionRules.MissedOwnerDeadline(DateTimeOffset.UtcNow).Compile()(report)) return false;
             return await _context.Facilities.AnyAsync(f => f.Id == report.FacilityId && f.IsSuspended);
+        }
+
+        private const string WalkInRefundMessage = "Đơn đặt sân vãng lai trả tiền tại quầy, không hoàn tiền qua ví được. Vui lòng hoàn trực tiếp cho khách rồi chọn xử lý không hoàn tiền.";
+
+        /// <summary>Khóa dòng đơn khiếu nại và đơn đặt sân của nó (gọi trong transaction, trước khi đọc)</summary>
+        private async Task LockReportAndBookingAsync(Guid reportId)
+        {
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"SystemReports\" WHERE \"Id\" = {reportId} FOR UPDATE");
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = (SELECT \"BookingId\" FROM \"SystemReports\" WHERE \"Id\" = {reportId}) FOR UPDATE");
         }
 
         private static bool IsOpen(SystemReport r) => r.Status is ReportStatus.PENDING or ReportStatus.OWNER_RESPONDED;
@@ -1823,7 +1932,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var body = $"Trọng tài đã {(updated ? "cập nhật" : "gửi")} biên bản cho khiếu nại trận đấu (Mã: {report.Id}): {note}";
             AddReportNotification(match!.Tournament.OrganizerId, "Có biên bản trọng tài cho khiếu nại trận", body, report.Id);
             AddReportNotification(report.ReporterId, "Có biên bản trọng tài cho khiếu nại của bạn", body, report.Id);
-            await _context.SaveChangesAsync();
+            await PushAsync(await SaveWithNotificationsAsync());
             return await MatchComplaintDetailAsync(report.Id, updated ? "Đã cập nhật biên bản trọng tài." : "Đã gửi biên bản trọng tài.");
         }
 
@@ -1852,7 +1961,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             report.UpdatedAt = now;
             AddReportNotification(report.ReporterId, decision == "ACCEPT" ? "Ban tổ chức đã chấp nhận khiếu nại trận của bạn" : "Ban tổ chức đã bác khiếu nại trận của bạn",
                 $"Kết luận của Ban tổ chức (khiếu nại {report.Id}): {note}. Nếu không đồng ý, bạn có thể yêu cầu Admin phân xử trước {VietnamTime.Format(now + MatchEscalationWindow)}.", report.Id);
-            await _context.SaveChangesAsync();
+            await PushAsync(await SaveWithNotificationsAsync());
             return await MatchComplaintDetailAsync(report.Id, decision == "ACCEPT"
                 ? "Đã chấp nhận khiếu nại. Nếu kết quả trận cần thay đổi, hãy sửa tỉ số trận (Elo sẽ được tính lại)."
                 : "Đã bác khiếu nại, giữ nguyên kết quả trận.");
@@ -1897,7 +2006,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Select(a => a.Id).ToListAsync();
             foreach (var id in adminIds) AddReportNotification(id, "Khiếu nại trận cần Admin phân xử", body, report.Id);
             AddReportNotification(match.Tournament.OrganizerId, "Khiếu nại trận đã được chuyển Admin", body, report.Id);
-            await _context.SaveChangesAsync();
+            await PushAsync(await SaveWithNotificationsAsync());
             return await MatchComplaintDetailAsync(report.Id, "Đã chuyển khiếu nại lên Admin phân xử. Elo của trận sẽ được tính sau khi Admin đóng khiếu nại.");
         }
 
@@ -1959,7 +2068,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 RefundedAmount = r.RefundedAmount,
                 CreatedAt = r.CreatedAt,
                 UpdatedAt = r.UpdatedAt
-            };
+            }.WithDeadline(r);
         }
 
         private static ReportDetailResponse MapToDetailResponse(SystemReport r)
@@ -2011,7 +2120,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 EscalatedReason = r.EscalatedReason,
                 EscalatedAt = r.EscalatedAt,
                 EscalationClosedAt = r.EscalationClosedAt
-            };
+            }.WithDeadline(r);
         }
     }
 }

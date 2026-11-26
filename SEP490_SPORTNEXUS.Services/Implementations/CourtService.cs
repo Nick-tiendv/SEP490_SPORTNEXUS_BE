@@ -61,9 +61,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 && b.Status != BookingStatus.CANCELLED && b.CourtSlot.EndTime > now);
         }
 
-        public async Task<ApiResponse<IEnumerable<CourtResponse>>> GetCourtsByFacilityAsync(Guid facilityId)
+        /// <summary>Cơ sở người ngoài xem được: đã duyệt và không bị khóa; chủ sân và Admin xem được mọi cơ sở chưa xóa (giống chi tiết cơ sở)</summary>
+        private IQueryable<Facility> VisibleFacilities(Guid? viewerId, bool isAdmin) =>
+            _context.Facilities.Where(f => !f.IsDeleted
+                && (isAdmin || f.OwnerId == viewerId || (f.ApprovalStatus == FacilityApprovalStatuses.Approved && !f.IsLocked)));
+
+        public async Task<ApiResponse<IEnumerable<CourtResponse>>> GetCourtsByFacilityAsync(Guid facilityId, Guid? viewerId = null, bool isAdmin = false)
         {
-            if (!await _context.Facilities.AnyAsync(f => f.Id == facilityId && !f.IsDeleted))
+            if (!await VisibleFacilities(viewerId, isAdmin).AnyAsync(f => f.Id == facilityId))
                 return new ApiResponse<IEnumerable<CourtResponse>> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
 
             var mapped = (await _courtRepo.GetCourtsByFacilityAsync(facilityId)).Select(Map).ToList();
@@ -71,10 +76,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<IEnumerable<CourtResponse>> { StatusCode = 200, Message = "Success", Data = mapped };
         }
 
-        public async Task<ApiResponse<CourtDetailResponse?>> GetCourtDetailAsync(Guid facilityId, Guid courtId)
+        public async Task<ApiResponse<CourtDetailResponse?>> GetCourtDetailAsync(Guid facilityId, Guid courtId, Guid? viewerId = null, bool isAdmin = false)
         {
             var now = DateTimeOffset.UtcNow;
             var weekLater = now.AddDays(7);
+            if (!await VisibleFacilities(viewerId, isAdmin).AnyAsync(f => f.Id == facilityId))
+                return new ApiResponse<CourtDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy sân con trong cơ sở này", Data = null };
             var data = await _context.Courts.AsNoTracking()
                 .Where(c => c.Id == courtId && c.FacilityId == facilityId && !c.IsDeleted && !c.Facility.IsDeleted)
                 .Select(c => new CourtDetailResponse
@@ -189,6 +196,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.CategoryId.HasValue) court.CategoryId = request.CategoryId.Value;
             if (name != null) court.Name = name;
             if (status != null) court.Status = status;
+            bool defaultPriceChanged = request.DefaultPrice.HasValue && request.DefaultPrice.Value != court.DefaultPrice;
             if (request.DefaultPrice.HasValue) court.DefaultPrice = request.DefaultPrice.Value;
             if (request.CourtType != null) court.CourtType = CleanText(request.CourtType);
             if (request.ClearIsIndoor == true) court.IsIndoor = null;
@@ -206,11 +214,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var updated = await _context.Courts.AsNoTracking().Include(c => c.Category).FirstAsync(c => c.Id == courtId);
 
             var message = "Cập nhật sân con thành công";
-            if (slotLengthChanged || priceRulesChanged)
+            bool slotConfigChanged = slotLengthChanged || priceRulesChanged || defaultPriceChanged;
+            if (slotConfigChanged)
                 message += ". Cấu hình ca mới áp dụng cho các ca sinh từ bây giờ; ca đã sinh giữ nguyên (dùng \"Áp dụng lại từ ngày\" để cập nhật các ca còn trống)";
             if (status != null && status != CourtStatuses.Active && upcoming > 0)
                 message += $". Lưu ý: còn {upcoming} đơn đặt sắp tới vẫn giữ nguyên, hãy hủy và hoàn tiền nếu sân không phục vụ được";
-            return new ApiResponse<CourtResponse?> { StatusCode = 200, Message = message, Data = Map(updated) };
+            var data = Map(updated);
+            data.SlotConfigChanged = slotConfigChanged;
+            return new ApiResponse<CourtResponse?> { StatusCode = 200, Message = message, Data = data };
         }
 
         public async Task<ApiResponse<object?>> DeleteCourtAsync(Guid facilityId, Guid courtId, Guid ownerId, bool isAdmin = false)
@@ -219,6 +230,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .FirstOrDefaultAsync(c => c.Id == courtId && c.FacilityId == facilityId && !c.IsDeleted);
             if (court == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy sân con trong cơ sở này", Data = null };
             if (court.Facility.OwnerId != ownerId && !isAdmin) return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không có quyền xóa sân con này", Data = null };
+
+            // Khóa các ca chưa kết thúc của sân (luồng đặt sân cũng khóa ca) rồi mới đếm đơn: không có đơn mới chen vào giữa lúc kiểm tra và lúc xóa
+            using var tx = await _context.Database.BeginTransactionAsync();
+            var lockNow = DateTimeOffset.UtcNow;
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"CourtSlots\" WHERE \"CourtId\" = {courtId} AND \"IsDeleted\" = false AND \"EndTime\" > {lockNow} ORDER BY \"Id\" FOR UPDATE");
 
             int upcoming = await UpcomingBookings(courtId).CountAsync();
             if (upcoming > 0)
@@ -246,6 +263,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             court.IsDeleted = true;
             court.Status = CourtStatuses.Inactive;
             await _context.SaveChangesAsync();
+            await tx.CommitAsync();
 
             return new ApiResponse<object?> { StatusCode = 200, Message = "Đã xóa sân con", Data = new { CourtId = courtId, RemovedFutureSlots = removedSlots } };
         }

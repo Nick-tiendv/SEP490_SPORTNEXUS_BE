@@ -90,12 +90,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Tìm kiếm đội theo tên đội hoặc tên đội trưởng (có phân trang)
+        /// Tìm kiếm đội theo tên đội hoặc tên đội trưởng (có phân trang).
+        /// sportCategoryId: chỉ đội của môn này; excludeLocked = true: bỏ đội đang bị khóa (dùng cho màn chọn đội thách đấu / đăng ký giải)
         /// </summary>
         [HttpGet]
-        public async Task<IActionResult> SearchTeams([FromQuery] string? keyword, [FromQuery] int page = 1, [FromQuery] int pageSize = 10)
+        public async Task<IActionResult> SearchTeams([FromQuery] string? keyword, [FromQuery] int page = 1, [FromQuery] int pageSize = 10,
+            [FromQuery] Guid? sportCategoryId = null, [FromQuery] bool excludeLocked = false)
         {
-            var res = await _service.SearchTeamsAsync(keyword, page, pageSize);
+            var res = await _service.SearchTeamsAsync(keyword, page, pageSize, sportCategoryId, excludeLocked);
             return StatusCode(res.StatusCode, res);
         }
 

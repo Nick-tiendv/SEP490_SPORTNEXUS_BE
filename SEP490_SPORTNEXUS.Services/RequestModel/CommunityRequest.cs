@@ -10,7 +10,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         [MaxLength(5000, ErrorMessage = "Nội dung bài viết tối đa 5000 ký tự.")]
         public string Content { get; set; } = null!;
 
-        /// <summary>Link ảnh (upload trước qua POST /api/v1/community/posts/images), tối đa 10 ảnh</summary>
+        /// <summary>Link ảnh (bắt buộc upload trước qua POST /api/v1/community/posts/images, không nhận link ngoài), tối đa 10 ảnh</summary>
         public List<string>? MediaUrls { get; set; }
 
         /// <summary>Môn thể thao của bài (không bắt buộc)</summary>
@@ -19,7 +19,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// <summary>Chia sẻ một kèo LFG đang mở để rủ người vào kèo</summary>
         public Guid? LfgCardId { get; set; }
 
-        /// <summary>Chia sẻ một giải đấu</summary>
+        /// <summary>Chia sẻ một giải đấu đang mở (chỉ gắn 1 trong 2: lfgCardId hoặc tournamentId)</summary>
         public Guid? TournamentId { get; set; }
     }
 
@@ -43,7 +43,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid? AuthorId { get; set; }
         /// <summary>Tìm trong nội dung bài viết hoặc tên tác giả</summary>
         public string? Keyword { get; set; }
-        /// <summary>newest (mặc định) | hot (nhiều tương tác trong 7 ngày gần nhất)</summary>
+        /// <summary>newest (mặc định) | hot (bài đăng trong 7 ngày gần nhất, xếp theo lượt thích + 2 × bình luận)</summary>
         public string? SortBy { get; set; }
         public int Page { get; set; } = 1;
         public int PageSize { get; set; } = 10;

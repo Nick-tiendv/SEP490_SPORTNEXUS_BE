@@ -5,7 +5,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
     public class PostResponse
     {
-        /// <summary>ACTIVE | DELETED (tác giả đã xóa) | HIDDEN (Admin ẩn); bài khác ACTIVE chỉ thấy ở "bài viết của tôi"</summary>
+        /// <summary>ACTIVE | DELETED (tác giả đã xóa) | HIDDEN (Admin ẩn); bài khác ACTIVE chỉ tác giả thấy ("bài viết của tôi", chi tiết bài)</summary>
         public string Status { get; set; } = "ACTIVE";
         /// <summary>Lý do Admin ẩn (chỉ tác giả thấy)</summary>
         public string? HiddenReason { get; set; }
@@ -58,6 +58,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Status { get; set; } = null!;
         public decimal EntryFee { get; set; }
         public int MaxParticipants { get; set; }
+        public DateTimeOffset? StartDate { get; set; }
+        public DateTimeOffset? RegistrationDeadline { get; set; }
+        /// <summary>Còn nhận đăng ký: đang mở, đã duyệt, không bị khóa, chưa quá hạn đăng ký (chưa xét đủ suất)</summary>
+        public bool IsJoinable { get; set; }
     }
 
     public class ContentEditResponse
@@ -70,9 +74,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 
     public class CommentResponse
     {
+        /// <summary>ACTIVE | HIDDEN (Admin ẩn; chỉ người viết thấy bình luận ở trạng thái này)</summary>
+        public string Status { get; set; } = "ACTIVE";
+        /// <summary>Lý do Admin ẩn (chỉ người viết thấy)</summary>
+        public string? HiddenReason { get; set; }
         /// <summary>Đã từng sửa (xem lịch sử: GET /api/v1/community/comments/{id}/edits)</summary>
         public bool IsEdited { get; set; }
-        /// <summary>Còn sửa được (của tôi và trong 15 phút sau khi đăng)</summary>
+        /// <summary>Còn sửa được (của tôi, không bị ẩn và trong 15 phút sau khi đăng)</summary>
         public bool CanEdit { get; set; }
         public Guid Id { get; set; }
         public Guid PostId { get; set; }

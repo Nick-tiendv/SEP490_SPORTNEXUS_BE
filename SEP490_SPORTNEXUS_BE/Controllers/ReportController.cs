@@ -35,7 +35,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         // =========================================================================
 
         /// <summary>
-        /// Lấy danh sách các lý do báo cáo / khiếu nại mẫu (có thể lọc theo targetType: BOOKING, FACILITY, USER, COMMUNITY_POST).
+        /// Lấy danh sách các lý do báo cáo / khiếu nại mẫu (có thể lọc theo targetType: BOOKING, FACILITY, USER, COMMUNITY_POST, POST_COMMENT, MATCH, FACILITY_REVIEW).
         /// </summary>
         [HttpGet("reasons")]
         [AllowAnonymous]
@@ -124,7 +124,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// [CourtOwner] Xem danh sách các đơn khiếu nại / báo cáo của khách tại các cụm sân thuộc sở hữu của mình (hỗ trợ lọc theo FacilityId, CourtId, Status, TargetType, Từ khóa).
         /// </summary>
         [HttpGet("owner")]
-        [Authorize(Roles = "Owner,Admin")]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> GetOwnerReports([FromQuery] OwnerReportFilterRequest filter)
         {
             var ownerId = GetCurrentUserId();
@@ -138,7 +138,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// [CourtOwner] Xem chi tiết một đơn khiếu nại gửi tới cụm sân của mình.
         /// </summary>
         [HttpGet("owner/{reportId:guid}")]
-        [Authorize(Roles = "Owner,Admin")]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> GetOwnerReportDetail(Guid reportId)
         {
             var ownerId = GetCurrentUserId();
@@ -152,7 +152,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// [CourtOwner] Chủ sân gửi nội dung giải trình và đính kèm hình ảnh bằng chứng đối với khiếu nại của khách (chuyển trạng thái sang OWNER_RESPONDED để Admin xem xét).
         /// </summary>
         [HttpPost("owner/{reportId:guid}/respond")]
-        [Authorize(Roles = "Owner,Admin")]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> RespondToReport(Guid reportId, [FromBody] OwnerRespondReportRequest request)
         {
             var ownerId = GetCurrentUserId();
@@ -166,7 +166,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// [CourtOwner] Chủ sân chủ động đồng ý giải quyết khiếu nại và hoàn tiền ngay cho khách (không cần chờ Admin phân xử).
         /// </summary>
         [HttpPost("owner/{reportId:guid}/accept-refund")]
-        [Authorize(Roles = "Owner,Admin")]
+        [Authorize(Roles = "Owner")]
         public async Task<IActionResult> OwnerAcceptRefund(Guid reportId, [FromBody] OwnerAcceptRefundReportRequest? request)
         {
             var ownerId = GetCurrentUserId();

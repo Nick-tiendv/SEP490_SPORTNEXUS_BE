@@ -9,7 +9,9 @@
         /// <summary>Bình luận trong bài viết cộng đồng (TargetObjectId = id bình luận)</summary>
         POST_COMMENT,
         /// <summary>Kết quả trận đấu giải (TargetObjectId = id trận)</summary>
-        MATCH
+        MATCH,
+        /// <summary>Chủ sân báo cáo đánh giá cơ sở sai sự thật / xúc phạm (TargetObjectId = id đánh giá)</summary>
+        FACILITY_REVIEW
     }
 
     public enum ReportStatus

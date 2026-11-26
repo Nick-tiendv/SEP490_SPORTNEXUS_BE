@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
@@ -28,6 +28,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int LockedSlots { get; set; }
         /// <summary>Ca đang giữ cho trận đấu giải</summary>
         public int ReservedSlots { get; set; }
+        /// <summary>Ca đang giữ chỗ cho đơn chia tiền chưa góp đủ (Locking)</summary>
+        public int PendingSlots { get; set; }
         public List<CalendarCourtDto> Courts { get; set; } = new();
     }
 
@@ -43,6 +45,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int AvailableSlots { get; set; }
         public int LockedSlots { get; set; }
         public int ReservedSlots { get; set; }
+        /// <summary>Ca đang giữ chỗ cho đơn chia tiền chưa góp đủ (Locking)</summary>
+        public int PendingSlots { get; set; }
         public List<FacilityCalendarResponse> Days { get; set; } = new();
     }
 
@@ -108,6 +112,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Trận đấu giải đang giữ ca (Status = Reserved)</summary>
         public Guid? MatchId { get; set; }
         public string? MatchName { get; set; }
+        /// <summary>Kèo LFG gắn với đơn của ca (null = không có kèo)</summary>
+        public Guid? LfgCardId { get; set; }
     }
 
     public class BulkSlotResultResponse
@@ -117,6 +123,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int AffectedSlots { get; set; }
         /// <summary>Ca bị bỏ qua vì đã có người đặt hoặc không đúng trạng thái</summary>
         public int SkippedSlots { get; set; }
+        /// <summary>Chỉ có ở xóa hàng loạt: true = có ngày vừa bị xóa hết ca, job tự sinh ca sẽ sinh lại (muốn nghỉ cả ngày thì dùng LOCK)</summary>
+        public bool WillRegenerate { get; set; }
+        /// <summary>Các ngày (giờ Việt Nam) sẽ được tự sinh lại ca</summary>
+        public List<DateTime> RegenerateDates { get; set; } = new();
     }
 
     public class OwnerDashboardResponse
@@ -133,8 +143,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>% đơn bị hủy</summary>
         public double CancellationRate { get; set; }
 
-        /// <summary>Doanh thu từ đơn đã thanh toán / check-in</summary>
+        /// <summary>
+        /// Giá trị đơn đã thanh toán / check-in (gộp, chưa trừ phí nền tảng): tiền khách trả + tiền hệ thống bù voucher - tiền đã hoàn do khiếu nại
+        /// </summary>
         public decimal BookingRevenue { get; set; }
+        /// <summary>Tiền đặt sân đã thực về ví chủ sân (đã trừ phí nền tảng) của các đơn trong kỳ, không gồm đơn vãng lai trả tại quầy</summary>
+        public decimal OwnerEarning { get; set; }
+        /// <summary>Phí nền tảng đã trừ của các đơn trong kỳ</summary>
+        public decimal PlatformFee { get; set; }
+        /// <summary>Giá trị đơn online đã thanh toán nhưng chưa quyết toán về ví (chưa chơi / đang trong hạn khiếu nại)</summary>
+        public decimal PendingSettlement { get; set; }
+        /// <summary>Tiền thuê sân giải đấu đã về ví (đã trừ phí) cho các ca trong kỳ</summary>
+        public decimal TournamentRentRevenue { get; set; }
+        /// <summary>Tổng tiền đã về ví trong kỳ = OwnerEarning + TournamentRentRevenue</summary>
+        public decimal WalletRevenue { get; set; }
+        /// <summary>Doanh thu Shop tại sân (đơn PICKED_UP trong kỳ, tiền mặt tại quầy, không qua ví)</summary>
+        public decimal ShopRevenue { get; set; }
+        public int ShopOrders { get; set; }
         /// <summary>Phí hủy giữ lại từ các đơn bị hủy</summary>
         public decimal CancellationFeeRevenue { get; set; }
         public decimal TotalRevenue { get; set; }

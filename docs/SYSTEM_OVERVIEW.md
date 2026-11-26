@@ -118,7 +118,7 @@ Luồng một request: `Controller` → `I*Service` → `ApplicationDbContext` (
 | `FairPlayWorker` | 15 phút | Nhắc đánh giá sau trận, phạt vắng mặt kèo LFG, chốt điểm theo đánh giá khi hết hạn 24 giờ, tự hồi điểm dưới 40. |
 | `BookingReminderWorker` | 5 phút | Nhắc "sắp tới giờ chơi" trước 120 phút (chủ đơn, bạn đã góp tiền, người trong kèo LFG). |
 | `DepositExpiryWorker` | 5 phút | Đánh dấu `EXPIRED` các lệnh nạp PayOS quá hạn (15 phút + 10 phút chờ webhook trễ). |
-| `SlotAutoGenerateWorker` | 6 giờ | Tự sinh ca 14 ngày tới cho cơ sở bật `AutoGenerateSlots`. |
+| `SlotAutoGenerateWorker` | 6 giờ | Tự sinh ca 35 ngày tới cho cơ sở bật `AutoGenerateSlots`. |
 | `NotificationBroadcastWorker` | 60 giây | Gửi các đợt thông báo hệ thống đã tới giờ hẹn. |
 
 ---
@@ -243,9 +243,11 @@ Trạng thái `CourtSlotStatus`:
 | `Reserved` | Giữ cho giải đấu (trận cụ thể hoặc khung giờ của giải) |
 
 - **Sinh ca thủ công**: chủ sân chọn ngày, giờ (mặc định giờ mở / đóng cửa), thời lượng (mặc định theo môn: `SportCategory.DefaultSlotMinutes`, **1 ca = 120 phút**), giá (giá mỗi ca). Ca 60 phút cũ còn trống được gộp thành ca 120 phút bằng `POST /api/v1/admin/master-data/court-slots/merge-to-sport-length` (chạy 1 lần khi triển khai). Ca trùng ca trống có sẵn thì chỉ cập nhật giá; ca đã đặt / bảo trì giữ nguyên.
-- **Tự sinh ca** (`SlotAutoGenerateWorker`): chỉ sinh cho ngày sân con **chưa có ca nào** (kể cả ca đã xóa – để không sinh lại ngày chủ sân cố ý đóng). Khung giờ và giá copy từ cùng thứ của tuần trước (giữ giá giờ vàng); không có thì theo giờ mở cửa + giá mặc định. Không bao giờ sửa ca có sẵn.
+- **Tự sinh ca** (`SlotAutoGenerateWorker`, 35 ngày tới): chỉ sinh cho ngày sân con **không còn ca nào chưa xóa** (ngày bị xóa hết ca thì **được sinh lại**; muốn nghỉ cả ngày thì khóa ca). Luôn sinh theo giờ mở cửa của cơ sở + thời lượng ca + bảng giá của sân con + đợt giá đặc biệt (không chép tuần trước). Không bao giờ sửa ca có sẵn. Ngoài job, ca được sinh ngay khi: thêm sân con, Admin duyệt / mở khóa cơ sở, chủ sân bật lại cơ sở / bật tự sinh ca / chuyển sân con về `ACTIVE`.
+- **Xóa ca**: xóa 1 ca / xóa hàng loạt trả `willRegenerate` + `regenerateDates` khi có ngày bị xóa hết ca mà job sẽ sinh lại.
 - **Ràng buộc DB**: không có 2 ca chưa xóa cùng `(CourtId, StartTime)`.
 - Chủ sân có thể đổi giá / khóa / mở hàng loạt ca chưa bắt đầu theo bộ lọc (thứ, khung giờ).
+- Khóa / mở / đổi giá / xóa ca (lẻ và hàng loạt), xóa sân con, đóng cơ sở đều khóa dòng ca hoặc ghi có điều kiện trạng thái, nên không ghi đè ca khách vừa đặt.
 
 ---
 
@@ -338,7 +340,7 @@ Code: `CheckInService.cs`, `BookingService.OwnerManualCheckInAsync / OwnerEndSes
 
 Khung giờ check-in vé đơn / kèo: từ **30 phút trước** giờ bắt đầu (Admin chỉnh `CheckInOpenBeforeMinutes`, 0–180) tới **hết ca**.
 
-**Điểm danh thủ công** (`POST bookings/owner/{id}/check-in`): cùng khung giờ và điều kiện với quét QR vé đơn; bỏ qua người đã bị bỏ khỏi đơn / đã hoàn tiền và dòng góp tiền không vé của người chơi kèo (họ check-in bằng vé kèo); ghi người điểm danh; chủ kèo trễ > 15 phút cũng bị −10 Fair Play.
+**Điểm danh thủ công** (`POST bookings/owner/{id}/check-in`): cùng khung giờ và điều kiện với quét QR vé đơn; bỏ qua người đã bị bỏ khỏi đơn / đã hoàn tiền và dòng góp tiền không vé của người chơi kèo; ghi người điểm danh; chủ kèo trễ > 15 phút cũng bị −10 Fair Play. `participantUserId` là người chơi kèo LFG của đơn → điểm danh theo vé kèo (cùng điều kiện, chuyển tiền tạm giữ, phạt trễ như quét QR vé kèo); "điểm danh tất cả" không điểm danh người chơi kèo. Check-in vé đơn / vé kèo (quét hoặc điểm danh tay) gửi thông báo "Đã check-in" cho người chơi. Walk-in `autoCheckIn` chỉ check-in ca đang trong khung check-in.
 
 **Điểm danh giải** (`POST tournaments/{id}/check-in`, Ban tổ chức / Admin / trọng tài): nhận mã động `TICKETT_` hoặc `participantId`; cùng điều kiện với dòng "Giải đấu" ở bảng trên.
 
@@ -526,6 +528,7 @@ stateDiagram-v2
 - Kèm theo (tùy chọn, khi không bác): trừ điểm Fair Play người bị báo cáo, xóa bài viết bị báo cáo.
 - Ghi `AuditLogs`, thông báo người gửi và chủ sân.
 - Khiếu nại đang mở (`PENDING` / `OWNER_RESPONDED`) về đơn / kèo sẽ **chặn việc chuyển tiền kèo LFG** cho chủ kèo. Lưu ý: không chặn việc chốt tiền đơn đặt sân cho chủ sân (tiền đơn vẫn chuyển khi hết ca; hoàn sau thì trừ lại).
+- Mọi thông báo của module (khiếu nại mới, phản hồi, hoàn tiền, phân xử, tạm ngưng / mở lại cơ sở, khiếu nại trận) ghi `NotificationLogs` rồi **đẩy realtime** sau khi lưu / commit (`ReportService.SaveWithNotificationsAsync`).
 
 ---
 
@@ -544,14 +547,16 @@ Code: `FacilityReviewService.cs`, `OwnerFacilityReviewService.cs`, `AdminFacilit
 
 Code: `CommunityService.cs`.
 
-- Bài viết: nội dung, ảnh (`MediaUrls` jsonb), gắn môn, có thể chia sẻ kèo LFG hoặc giải đấu.
+- Bài viết: nội dung, ảnh (`MediaUrls` jsonb, chỉ nhận ảnh trong kho `res.cloudinary.com`; khi sửa bài giữ được ảnh cũ), gắn môn, chia sẻ **1 trong 2**: kèo LFG đang mở hoặc giải đấu đang mở (`OPEN`, đã duyệt, không khóa). `sharedTournament.isJoinable` = còn nhận đăng ký.
 - Bình luận lồng **1 cấp** (trả lời một câu trả lời thì gắn vào bình luận gốc). Xóa bình luận gốc xóa luôn câu trả lời. Chủ bài được xóa bình luận trong bài mình.
 - Lượt thích: unique `(PostId, UserId)`, thích lại thì dùng lại bản ghi cũ.
-- Bảng tin "nổi bật": bài 7 ngày gần nhất, nhiều tương tác (bình luận tính gấp đôi lượt thích).
-- Bài / bình luận bị xóa hoặc bị Admin ẩn thì không hiện và không tương tác được.
+- Bảng tin "nổi bật": bài đăng trong 7 ngày gần nhất, xếp theo lượt thích + 2 × bình luận. `keyword` tìm đúng ký tự `%`, `_`.
+- `commentCount` không đếm câu trả lời của bình luận gốc đã xóa / bị ẩn.
+- Chống spam (theo tài khoản, quá thì 429): đăng bài + tải ảnh 20 lần / 10 phút, bình luận 20 lần / phút, thích / bỏ thích 60 lần / phút.
+- Bài / bình luận bị xóa hoặc bị Admin ẩn thì không hiện với người khác và không tương tác được. Tác giả vẫn mở được chi tiết bài + bình luận của bài mình (chỉ đọc); bình luận bị ẩn chỉ người viết thấy (`status = HIDDEN`, `hiddenReason`).
 - **Sửa**: bình luận chỉ sửa được trong 15 phút sau khi đăng; bài viết sửa lúc nào cũng được. Mỗi lần sửa lưu nội dung (và ảnh) cũ vào `ContentEditHistories`, ai xem được bài / bình luận thì xem được lịch sử (`/posts/{id}/edits`, `/comments/{id}/edits`); response có `isEdited`.
 - **Bài viết của tôi** (`my-posts?includeRemoved=true`): gồm cả bài đã xóa / bị ẩn, có `status` và lý do ẩn.
-- **Xử lý vi phạm**: theo báo cáo (`COMMUNITY_POST` / `POST_COMMENT` gắn tác giả làm `TargetUserId`; Admin chọn `deleteCommunityPost` thì **ẩn** nội dung kèm lý do, có thể trừ Fair Play tác giả) hoặc trực tiếp (`AdminCommunityService`, `/api/v1/admin/community`: ẩn / bỏ ẩn bài viết, bình luận). Ẩn / bỏ ẩn đều báo tác giả.
+- **Xử lý vi phạm**: theo báo cáo (`COMMUNITY_POST` / `POST_COMMENT` gắn tác giả làm `TargetUserId`; Admin chọn `deleteCommunityPost` thì **ẩn** nội dung kèm lý do, có thể trừ Fair Play tác giả) hoặc trực tiếp (`AdminCommunityService`, `/api/v1/admin/community`: ẩn / bỏ ẩn bài viết, bình luận). Mọi tài khoản đăng nhập (kể cả chủ sân, Admin) đều đăng bài / thích / bình luận được, không xét Fair Play. Ẩn / bỏ ẩn đều báo tác giả (đẩy realtime) và ghi `AuditLogs` (Admin, lý do). Ẩn lần 2 / bỏ ẩn nội dung đang hiện: 409. Không báo cáo được nội dung đang bị ẩn.
 
 ---
 
@@ -626,7 +631,7 @@ Chủ sân có dashboard riêng (`OwnerDashboardService`): doanh thu tính theo 
 | `FairPlay:RatingWindowHours` | 24 | Hạn đánh giá sau trận |
 | `Booking:ReminderLeadMinutes` | 120 | Nhắc giờ chơi trước bao lâu |
 | `PayOS:*`, `PayOS:DepositExpireMinutes` | 15 | Thông tin PayOS, hạn link nạp |
-| `Slots:AutoGenerateDays` | 14 | Số ngày tự sinh ca |
+| `Slots:AutoGenerateDays` | 35 | Số ngày tự sinh ca (1 - 60) |
 | `*:Enabled` / `*:IntervalMinutes` của từng job | xem mục 3 | Bật / tắt và chu kỳ job |
 
 `SystemSettings` (Admin chỉnh trên giao diện): `BookingFeePercent`, `FairPlayMinClaimScore`.

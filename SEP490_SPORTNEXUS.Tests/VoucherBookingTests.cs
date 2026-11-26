@@ -23,10 +23,10 @@ public class VoucherBookingTests(DbFixture fx) : TestBase(fx)
     });
 
     /// <summary>Đơn 100.000đ áp voucher 20% (khách trả 80.000đ), ca bắt đầu sau 'hours' giờ</summary>
-    async Task<(Account owner, Account player, Guid slot, Guid booking, Guid voucher)> PaidWithVoucher(double hours = 48)
+    async Task<(Account owner, Account player, Guid slot, Guid booking, Guid voucher)> PaidWithVoucher(double hours = 48, int percent = 20)
     {
         var (o, _, c, _) = await Venue(); var p = await User(balance: 500_000); var sl = await Slot(c, At(hours));
-        var v = await NewVoucher(p.Id);
+        var v = await NewVoucher(p.Id, percent);
         Is(await S.CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id, VoucherId = v.Id }), 201);
         await using var db = Db();
         return (o, p, sl.Id, await db.Bookings.Where(b => b.CourtSlotId == sl.Id).Select(b => b.Id).FirstAsync(), v.Id);
@@ -213,5 +213,169 @@ public class VoucherBookingTests(DbFixture fx) : TestBase(fx)
         Assert.Equal(VoucherStatuses.Active, await VoucherStatus(v));
         Assert.Equal(38_000m, (await WalletOf(o.Id))[0]);
         Assert.Equal(0m, await OwnerSubsidy(b, o.Id));
+    }
+
+    // ---------------- V6: voucher 100% (đơn 0đ)
+    [Fact, UT("CancelBookingAsync", 'B', "Đơn 100.000đ áp voucher 100% (khách trả 0đ), còn 23 giờ", "Host hủy", "200; không hoàn nên voucher vẫn USED; chủ sân nhận phí hủy từ tiền bù (95.000đ)")]
+    public async Task CancelBookingAsync_freeVoucherLateKeepsVoucher()
+    {
+        var (o, p, _, b, v) = await PaidWithVoucher(23, percent: 100);
+        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
+        var r = await S.CancelBookingAsync(b, p.Id, null);
+        Is(r, 200);
+        Assert.Equal(VoucherStatuses.Used, await VoucherStatus(v));
+        Assert.Equal(95_000m, (await WalletOf(o.Id))[0]);
+        Assert.Equal(95_000m, await OwnerSubsidy(b, o.Id));
+    }
+
+    [Fact, UT("CancelBookingAsync", 'B', "Đơn áp voucher 100% (khách trả 0đ), còn 8 ngày", "Host hủy", "200; voucher về ACTIVE; chủ sân không nhận gì")]
+    public async Task CancelBookingAsync_freeVoucherEarlyReturnsVoucher()
+    {
+        var (o, p, _, b, v) = await PaidWithVoucher(24 * 8, percent: 100);
+        var preview = await S.GetCancelPreviewAsync(b, p.Id);
+        Assert.True((bool)preview.Data!.GetType().GetProperty("voucherWillBeReturned")!.GetValue(preview.Data)!);
+        Is(await S.CancelBookingAsync(b, p.Id, null), 200);
+        Assert.Equal(VoucherStatuses.Active, await VoucherStatus(v));
+        Assert.Equal(0m, (await WalletOf(o.Id))[0]);
+        Assert.Equal(0m, await OwnerSubsidy(b, o.Id));
+    }
+
+    // ---------------- V5: chi tiết đơn có thông tin voucher
+    [Fact, UT("GetBookingDetailAsync", 'N', "Đơn áp voucher 20% rồi khách hủy sớm", "bookingId", "Trước hủy: voucherId, voucherDiscountAmount 20.000, voucherReturned false; sau hủy: voucherId null, voucherReturned true")]
+    public async Task GetBookingDetailAsync_voucherInfo()
+    {
+        var (_, p, _, b, v) = await PaidWithVoucher(24 * 8);
+        var d = (await S.GetBookingDetailAsync(p.Id, b)).Data!;
+        Assert.Equal(v, d.VoucherId); Assert.Equal(20_000m, d.VoucherDiscountAmount); Assert.False(d.VoucherReturned);
+        Is(await S.CancelBookingAsync(b, p.Id, null), 200);
+        d = (await S.GetBookingDetailAsync(p.Id, b)).Data!;
+        Assert.Null(d.VoucherId); Assert.Equal(20_000m, d.VoucherDiscountAmount); Assert.True(d.VoucherReturned);
+    }
+
+    // ---------------- V7: thông báo chủ sân hủy nói rõ voucher được trả lại
+    [Fact, UT("OwnerCancelBookingAsync", 'N', "Đơn có voucher", "Chủ sân hủy", "200; voucherReturned = true; thông báo cho khách nói voucher được trả lại")]
+    public async Task OwnerCancelBookingAsync_notifiesVoucherReturned()
+    {
+        var (o, p, _, b, _) = await PaidWithVoucher(72);
+        var r = await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 1, Reason = "Sân hỏng" });
+        Is(r, 200);
+        Assert.True((bool)r.Data!.GetType().GetProperty("voucherReturned")!.GetValue(r.Data)!);
+        await using var db = Db();
+        Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == p.Id && n.ReferenceId == b && n.Body.Contains("Voucher đã dùng cho đơn được trả lại")));
+        Assert.True(await db.Vouchers.AnyAsync(x => x.UserId == p.Id && x.Source == VoucherSources.OwnerCancel && x.SourceBookingId == b));
+    }
+}
+
+/// <summary>Admin quản lý voucher và ví voucher của người chơi</summary>
+public class VoucherAdminTests(DbFixture fx) : TestBase(fx)
+{
+    IVoucherService V => Svc<IVoucherService>();
+    IBookingService B => Svc<IBookingService>();
+
+    Task<Voucher> NewVoucher(Guid userId, int percent = 20, double expiresInDays = 30, string status = VoucherStatuses.Active) => Add(new Voucher
+    {
+        Id = Guid.NewGuid(), UserId = userId, DiscountPercent = percent, Status = status, ExpiredDate = DateTimeOffset.UtcNow.AddDays(expiresInDays)
+    });
+
+    /// <summary>Voucher đã dùng cho 1 đơn đặt sân</summary>
+    async Task<Voucher> UsedVoucher()
+    {
+        var (_, _, c, _) = await Venue(); var p = await User(balance: 500_000); var sl = await Slot(c, Hour(48));
+        var v = await NewVoucher(p.Id);
+        Is(await B.CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id, VoucherId = v.Id }), 201);
+        return v;
+    }
+
+    // ---------------- V1
+    [Fact, UT("UpdateAsync", 'A', "Voucher đã dùng cho đơn đặt sân", "status = ACTIVE", "400; voucher vẫn USED", "Voucher đang gắn với đơn đặt sân, không thể sửa hoặc xóa")]
+    public async Task UpdateAsync_attachedToBooking()
+    {
+        var v = await UsedVoucher();
+        Is(await V.UpdateAsync(v.Id, new() { DiscountPercent = 20, Status = "ACTIVE", ExpiredDate = Now.AddDays(10) }), 400, "đang gắn với đơn");
+        await using var db = Db();
+        Assert.Equal(VoucherStatuses.Used, (await db.Vouchers.FindAsync(v.Id))!.Status);
+    }
+
+    [Fact, UT("DeleteAsync", 'A', "Voucher đã dùng cho đơn đặt sân", "id", "400; voucher không bị xóa", "Voucher đang gắn với đơn đặt sân, không thể sửa hoặc xóa")]
+    public async Task DeleteAsync_attachedToBooking()
+    {
+        var v = await UsedVoucher();
+        Is(await V.DeleteAsync(v.Id), 400, "đang gắn với đơn");
+        await using var db = Db();
+        Assert.False((await db.Vouchers.FindAsync(v.Id))!.IsDeleted);
+    }
+
+    [Fact, UT("CreateAsync", 'A', "Admin chọn status USED", "status = USED", "400", "status chỉ nhận: ACTIVE, EXPIRED")]
+    public async Task CreateAsync_usedRejected()
+    {
+        var u = await User();
+        Is(await V.CreateAsync(new() { UserId = u.Id, DiscountPercent = 10, Status = "USED", ExpiredDate = Now.AddDays(10) }), 400, "ACTIVE, EXPIRED");
+    }
+
+    [Fact, UT("CreateAsync", 'N', "User tồn tại", "10%, ACTIVE, hạn 10 ngày", "201; source ADMIN; có tên + email chủ voucher")]
+    public async Task CreateAsync_ok()
+    {
+        var u = await User();
+        var r = await V.CreateAsync(new() { UserId = u.Id, DiscountPercent = 10, Status = "active", ExpiredDate = Now.AddDays(10) });
+        Is(r, 201);
+        Assert.Equal(VoucherSources.Admin, r.Data!.Source); Assert.Equal(u.Email, r.Data.UserEmail); Assert.Equal(u.FullName, r.Data.UserName);
+        Assert.Equal(VoucherStatuses.Active, r.Data.Status); Assert.Null(r.Data.UsedBookingId);
+    }
+
+    // ---------------- V2
+    [Fact, UT("UpdateAsync", 'N', "Voucher ACTIVE chưa dùng", "status = EXPIRED, expiredDate ở quá khứ", "200; voucher EXPIRED, không dùng đặt sân được nữa")]
+    public async Task UpdateAsync_expireNow()
+    {
+        var u = await User(); var v = await NewVoucher(u.Id);
+        var r = await V.UpdateAsync(v.Id, new() { DiscountPercent = 20, Status = "EXPIRED", ExpiredDate = Now.AddDays(-1) });
+        Is(r, 200);
+        Assert.Equal(VoucherStatuses.Expired, r.Data!.Status);
+    }
+
+    [Fact, UT("UpdateAsync", 'A', "Voucher ACTIVE chưa dùng", "status = ACTIVE, expiredDate ở quá khứ", "400", "ExpiredDate phải nằm trong tương lai")]
+    public async Task UpdateAsync_activePastDate()
+    {
+        var u = await User(); var v = await NewVoucher(u.Id);
+        Is(await V.UpdateAsync(v.Id, new() { DiscountPercent = 20, Status = "ACTIVE", ExpiredDate = Now.AddDays(-1) }), 400, "tương lai");
+    }
+
+    // ---------------- V3
+    [Fact, UT("GetAllAsync", 'N', "1 voucher ACTIVE còn hạn, 1 ACTIVE quá hạn, 1 đã dùng cho đơn", "status = ACTIVE / EXPIRED, phân trang", "Mã quá hạn tính là EXPIRED; mã đã dùng có usedBookingId; phân trang đúng")]
+    public async Task GetAllAsync_statusAndPaging()
+    {
+        var u = await User();
+        var active = await NewVoucher(u.Id); var expired = await NewVoucher(u.Id, expiresInDays: -1);
+        var used = await UsedVoucher();
+
+        var act = (await V.GetAllAsync("ACTIVE", 1, 100)).Data!;
+        Assert.Contains(act.Items, x => x.Id == active.Id);
+        Assert.DoesNotContain(act.Items, x => x.Id == expired.Id);
+
+        var exp = (await V.GetAllAsync("EXPIRED", 1, 100)).Data!;
+        var e = Assert.Single(exp.Items, x => x.Id == expired.Id);
+        Assert.Equal(VoucherStatuses.Expired, e.Status);
+
+        var all = (await V.GetAllAsync(null, 1, 100)).Data!;
+        Assert.NotNull(Assert.Single(all.Items, x => x.Id == used.Id).UsedBookingId);
+
+        var page = (await V.GetAllAsync(null, 1, 2)).Data!;
+        Assert.Equal(2, page.Items.Count); Assert.Equal(2, page.PageSize); Assert.Equal(all.TotalItems, page.TotalItems);
+        Assert.True(page.TotalItems >= 3);
+    }
+
+    [Fact, UT("GetAllAsync", 'A', "", "status = abc", "400", "status chỉ nhận: ACTIVE, USED, EXPIRED")]
+    public async Task GetAllAsync_badStatus() => Is(await V.GetAllAsync("abc", 1, 20), 400, "status chỉ nhận");
+
+    // ---------------- V4
+    [Fact, UT("GetMyVouchersAsync", 'N', "User có mã Admin tặng và mã ACTIVE quá hạn", "status = (trống)", "Trả source; mã quá hạn có status EXPIRED")]
+    public async Task GetMyVouchersAsync_sourceAndStatus()
+    {
+        var u = await User();
+        var r1 = await V.CreateAsync(new() { UserId = u.Id, DiscountPercent = 10, Status = "ACTIVE", ExpiredDate = Now.AddDays(10) });
+        var old = await NewVoucher(u.Id, expiresInDays: -1);
+        var list = (await V.GetMyVouchersAsync(u.Id, null)).Data!;
+        Assert.Equal(VoucherSources.Admin, Assert.Single(list, x => x.Id == r1.Data!.Id).Source);
+        Assert.Equal(VoucherStatuses.Expired, Assert.Single(list, x => x.Id == old.Id).Status);
+        Assert.Single((await V.GetMyVouchersAsync(u.Id, "ACTIVE")).Data!);
     }
 }

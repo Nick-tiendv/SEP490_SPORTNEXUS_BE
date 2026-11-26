@@ -433,6 +433,43 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
     [Fact, UT("OwnerAcceptRefundAsync", 'B', "Khiếu nại đơn đặt sân", "RefundPercentage = 0", "400", "Mức phần trăm hoàn tiền (RefundPercentage) phải nằm trong khoảng từ 1 đến 100.")]
     public async Task OwnerAcceptRefundAsync_02() { var (o, _, _, _, r) = await BookingReport(); Is(await S.OwnerAcceptRefundAsync(o.Id, r, new() { RefundPercentage = 0 }), 400, "1 đến 100"); }
 
+    // ---------------- Đẩy realtime thông báo của module Khiếu nại
+    [Fact, UT("CreateReportAsync / RespondToReportAsync", 'N', "Người chơi khiếu nại đơn đặt sân", "Tạo khiếu nại, chủ sân phản hồi", "Chủ sân rồi người chơi nhận thông báo realtime")]
+    public async Task ReportNotifications_pushedOnCreateAndRespond()
+    {
+        var (o, _, p, _, r) = await BookingReport();
+        Assert.Contains(o.Id, Fakes.Pusher.Users);
+        Is(await S.RespondToReportAsync(o.Id, r, new() { OwnerResponse = "Đã sửa đèn" }), 200);
+        Assert.Contains(p.Id, Fakes.Pusher.Users);
+    }
+
+    [Fact, UT("OwnerAcceptRefundAsync", 'N', "Khiếu nại đơn đặt sân", "Chủ sân đồng ý hoàn 50%", "Người chơi nhận thông báo realtime (sau khi commit)")]
+    public async Task ReportNotifications_pushedOnOwnerAccept()
+    {
+        var (o, _, p, _, r) = await BookingReport();
+        Is(await S.OwnerAcceptRefundAsync(o.Id, r, new() { RefundPercentage = 50 }), 200);
+        Assert.Contains(p.Id, Fakes.Pusher.Users);
+    }
+
+    [Fact, UT("AdminResolveReportAsync", 'N', "Khiếu nại đơn đặt sân", "Admin RESOLVE_NO_REFUND", "Người chơi nhận thông báo realtime")]
+    public async Task ReportNotifications_pushedOnAdminResolve()
+    {
+        var (_, _, p, _, r) = await BookingReport();
+        int before = Fakes.Pusher.Users.Count(u => u == p.Id);
+        Is(await S.AdminResolveReportAsync((await User("Admin")).Id, r, new() { Decision = "RESOLVE_NO_REFUND", AdminNote = "Đã xác minh" }), 200);
+        Assert.True(Fakes.Pusher.Users.Count(u => u == p.Id) > before);
+    }
+
+    [Fact, UT("SuspendOverdueFacilitiesAsync", 'N', "Khiếu nại quá hạn phản hồi", "Job tạm ngưng cơ sở", "Chủ sân nhận thông báo \"Cơ sở bị tạm ngưng\" realtime")]
+    public async Task ReportNotifications_pushedOnSuspend()
+    {
+        var (o, _, _, _, r) = await BookingReport();
+        await using (var db = Db()) { (await db.SystemReports.FindAsync(r))!.CreatedAt = DateTimeOffset.UtcNow.AddDays(-5); await db.SaveChangesAsync(); }
+        int before = Fakes.Pusher.Users.Count(u => u == o.Id);
+        Assert.True(await S.SuspendOverdueFacilitiesAsync(DateTimeOffset.UtcNow) >= 1);
+        Assert.True(Fakes.Pusher.Users.Count(u => u == o.Id) > before);
+    }
+
     [Fact, UT("OwnerAcceptRefundAsync", 'A', "Khiếu nại cơ sở (không gắn đơn đặt sân)", "RefundPercentage = 50", "400", "Chức năng đồng ý hoàn tiền chỉ áp dụng cho khiếu nại gắn với đơn đặt sân (TargetType = BOOKING).")]
     public async Task OwnerAcceptRefundAsync_03()
     {
@@ -440,8 +477,8 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
         Is(await S.OwnerAcceptRefundAsync(o.Id, r.Data!.Id, new() { RefundPercentage = 50 }), 400, "BOOKING");
     }
 
-    [Fact, UT("OwnerAcceptRefundAsync", 'A', "Khiếu nại đã giải quyết", "Chấp thuận lần 2", "400", "Đơn khiếu nại này đã được giải quyết hoặc đóng ...")]
-    public async Task OwnerAcceptRefundAsync_04() { var (o, _, _, _, r) = await BookingReport(); await S.OwnerAcceptRefundAsync(o.Id, r, new() { RefundPercentage = 50 }); Is(await S.OwnerAcceptRefundAsync(o.Id, r, new() { RefundPercentage = 50 }), 400, "đã được giải quyết"); }
+    [Fact, UT("OwnerAcceptRefundAsync", 'A', "Khiếu nại đã giải quyết", "Chấp thuận lần 2", "409", "Đơn khiếu nại này đã được giải quyết hoặc đóng ...")]
+    public async Task OwnerAcceptRefundAsync_04() { var (o, _, _, _, r) = await BookingReport(); await S.OwnerAcceptRefundAsync(o.Id, r, new() { RefundPercentage = 50 }); Is(await S.OwnerAcceptRefundAsync(o.Id, r, new() { RefundPercentage = 50 }), 409, "đã được giải quyết"); }
 
     [Fact, UT("OwnerAcceptRefundAsync", 'A', "Khiếu nại thuộc cơ sở khác", "RefundPercentage = 50", "403", "Bạn không có quyền xử lý đơn khiếu nại không thuộc cụm sân của mình.")]
     public async Task OwnerAcceptRefundAsync_05() { var (_, _, _, _, r) = await BookingReport(); Is(await S.OwnerAcceptRefundAsync((await Owner()).Id, r, new() { RefundPercentage = 50 }), 403); }
@@ -503,8 +540,8 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
     [Fact, UT("AdminResolveReportAsync", 'A', "Báo cáo người chơi (không gắn đơn)", "Decision = REFUND", "400", "Phán quyết REFUND (hoàn tiền) chỉ áp dụng cho khiếu nại gắn với đơn đặt sân ...")]
     public async Task AdminResolveReportAsync_08() { var r = await S.CreateReportAsync((await User()).Id, new() { TargetType = "USER", TargetUserId = (await User()).Id, Reason = "x", Description = "x" }); Is(await S.AdminResolveReportAsync((await User("Admin")).Id, r.Data!.Id, new() { Decision = "REFUND", RefundPercentage = 50, AdminNote = "x" }), 400, "REFUND"); }
 
-    [Fact, UT("AdminResolveReportAsync", 'A', "Khiếu nại đã phân xử", "Phân xử lần 2", "400", "Đơn khiếu nại này đã được giải quyết hoặc đã đóng trước đó ...")]
-    public async Task AdminResolveReportAsync_09() { var (_, _, _, _, r) = await BookingReport(); var a = await User("Admin"); await S.AdminResolveReportAsync(a.Id, r, new() { Decision = "REJECT", AdminNote = "x" }); Is(await S.AdminResolveReportAsync(a.Id, r, new() { Decision = "REJECT", AdminNote = "x" }), 400); }
+    [Fact, UT("AdminResolveReportAsync", 'A', "Khiếu nại đã phân xử", "Phân xử lần 2", "409", "Đơn khiếu nại này đã được giải quyết hoặc đã đóng trước đó ...")]
+    public async Task AdminResolveReportAsync_09() { var (_, _, _, _, r) = await BookingReport(); var a = await User("Admin"); await S.AdminResolveReportAsync(a.Id, r, new() { Decision = "REJECT", AdminNote = "x" }); Is(await S.AdminResolveReportAsync(a.Id, r, new() { Decision = "REJECT", AdminNote = "x" }), 409); }
 
     [Fact, UT("AdminResolveReportAsync", 'A', "", "reportId không tồn tại", "404", "Không tìm thấy đơn báo cáo/khiếu nại.")]
     public async Task AdminResolveReportAsync_10() => Is(await S.AdminResolveReportAsync((await User("Admin")).Id, Guid.NewGuid(), new() { Decision = "REJECT", AdminNote = "x" }), 404);
@@ -522,7 +559,7 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
         Assert.Equal(BookingStatus.PAID, (await db.Bookings.FindAsync(b))!.Status);
         Assert.False(await db.Transactions.AnyAsync(t => t.ReferenceId == b && t.Type == TransactionType.REFUND));
         var v = await db.Vouchers.SingleAsync(x => x.UserId == p.Id);
-        Assert.Equal(5, v.DiscountPercent); Assert.Equal(VoucherStatuses.Active, v.Status); Assert.Equal(b, v.SourceBookingId);
+        Assert.Equal(5, v.DiscountPercent); Assert.Equal(VoucherStatuses.Active, v.Status); Assert.Equal(b, v.SourceBookingId); Assert.Equal(VoucherSources.ForceMajeure, v.Source);
         Assert.InRange(v.ExpiredDate, DateTimeOffset.UtcNow.AddDays(29), DateTimeOffset.UtcNow.AddDays(31));
         Assert.Equal(100m, (await db.Accounts.FindAsync(o.Id))!.FairPlayScore);
         Assert.Equal(100m, (await db.Accounts.FindAsync(p.Id))!.FairPlayScore);

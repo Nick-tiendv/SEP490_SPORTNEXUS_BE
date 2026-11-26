@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 {
@@ -12,6 +12,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     public class ReasonRequest
     {
         public string? Reason { get; set; }
+    }
+
+    /// <summary>Admin hủy giải: RentRefundPercent = % hoàn tiền thuê các ca chưa đá cho Ban tổ chức (0-100, bỏ trống = 100)</summary>
+    public class AdminCancelTournamentRequest : ReasonRequest
+    {
+        public decimal? RentRefundPercent { get; set; }
     }
 
     /// <summary>Cấm Flash Claim: Days = null là cấm vô thời hạn</summary>

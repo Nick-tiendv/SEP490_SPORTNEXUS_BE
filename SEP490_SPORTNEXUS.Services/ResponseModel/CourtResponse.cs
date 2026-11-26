@@ -25,5 +25,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int EffectiveSlotMinutes { get; set; }
         /// <summary>Bảng giá theo khung giờ / thứ đã lưu (rỗng = mọi ca theo DefaultPrice)</summary>
         public List<SlotPriceRule> PriceRules { get; set; } = new();
+        /// <summary>Chỉ có khi sửa sân con: true = đã đổi giá mặc định / thời lượng ca / bảng giá, ca đã sinh giữ nguyên (gợi ý "Áp dụng lại từ ngày")</summary>
+        public bool? SlotConfigChanged { get; set; }
     }
 }

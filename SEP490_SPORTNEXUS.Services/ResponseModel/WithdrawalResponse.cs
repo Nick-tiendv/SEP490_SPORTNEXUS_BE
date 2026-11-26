@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
@@ -7,6 +7,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? BankName { get; set; }
         public string? BankAccountNumber { get; set; }
         public string? BankAccountHolder { get; set; }
+        /// <summary>Tên chủ tài khoản có khớp tên eKYC đã duyệt (bỏ dấu); null = chưa có eKYC</summary>
+        public bool? HolderMatchesKyc { get; set; }
+    }
+
+    public class WithdrawalConfigResponse
+    {
+        public decimal MinAmount { get; set; }
+        public decimal Fee { get; set; }
+        public decimal Balance { get; set; }
+        public bool CanWithdraw { get; set; }
+        /// <summary>KYC_REQUIRED | NO_BANK_ACCOUNT | FACILITY_SUSPENDED | PENDING_REQUEST | NEGATIVE_BALANCE | INSUFFICIENT_BALANCE</summary>
+        public string? BlockedCode { get; set; }
+        public string? BlockedReason { get; set; }
     }
 
     public class WithdrawalResponse

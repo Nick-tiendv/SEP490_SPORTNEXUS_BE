@@ -1,7 +1,8 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -22,6 +23,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const string Facility = "FACILITY";
         public const string Tournament = "TOURNAMENT";
         public const string PaymentStatus = "PROMOTION";
+        /// <summary>Giao dịch REFUND hoàn phần ngày chưa dùng khi lượt đẩy tin bị kết thúc sớm</summary>
+        public const string RefundStatus = "PROMOTION_REFUND";
 
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
@@ -178,6 +181,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (f.OwnerId != ownerId) return Fail<PromotionResponse?>(403, "Bạn chỉ đẩy tin được cơ sở của mình");
                 if (f.ApprovalStatus != FacilityApprovalStatuses.Approved || f.IsLocked)
                     return Fail<PromotionResponse?>(400, "Cơ sở chưa được duyệt hoặc đang bị khóa, không thể đẩy tin");
+                if (f.IsSuspended)
+                    return Fail<PromotionResponse?>(400, "Cơ sở đang tạm ngưng do khiếu nại quá 48 giờ chưa phản hồi, không thể đẩy tin");
                 targetName = f.Name;
             }
             else
@@ -187,6 +192,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (t == null) return Fail<PromotionResponse?>(404, "Không tìm thấy giải đấu");
                 if (t.Facility.OwnerId != ownerId) return Fail<PromotionResponse?>(403, "Bạn chỉ đẩy tin được giải đấu của mình");
                 if (t.Status == TournamentStatus.FINISHED || t.Status == TournamentStatus.CANCELLED) return Fail<PromotionResponse?>(400, "Giải đấu đã kết thúc hoặc bị hủy, không thể đẩy tin");
+                if (t.ApprovalStatus != TournamentApprovalStatuses.Approved || t.IsLocked)
+                    return Fail<PromotionResponse?>(400, "Giải đấu chưa được Quản trị viên duyệt hoặc đang bị khóa, không thể đẩy tin");
+                if (t.Facility.ApprovalStatus != FacilityApprovalStatuses.Approved || t.Facility.IsLocked || t.Facility.IsSuspended)
+                    return Fail<PromotionResponse?>(400, "Cơ sở của giải đang bị khóa / tạm ngưng, không thể đẩy tin");
                 targetName = t.Name;
             }
 
@@ -235,7 +244,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var now = DateTimeOffset.UtcNow;
             var query = _context.Promotions.AsNoTracking().Where(p => !p.IsDeleted);
             if (ownerId.HasValue) query = query.Where(p => p.OwnerId == ownerId.Value);
-            if (!string.IsNullOrWhiteSpace(targetType)) query = query.Where(p => p.TargetType == targetType.Trim().ToUpper());
+            if (!string.IsNullOrWhiteSpace(targetType))
+            {
+                var type = targetType.Trim().ToUpperInvariant();
+                if (type is not (Facility or Tournament)) return Fail<PagedResponse<PromotionResponse>?>(400, "targetType chỉ nhận: FACILITY, TOURNAMENT");
+                query = query.Where(p => p.TargetType == type);
+            }
             if (activeOnly) query = query.Where(p => p.EndAt > now);
 
             int total = await query.CountAsync();
@@ -247,7 +261,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     OwnerName = p.Owner.FullName,
                     TargetName = p.TargetType == Facility
                         ? _context.Facilities.Where(f => f.Id == p.TargetId).Select(f => f.Name).FirstOrDefault()
-                        : _context.Tournaments.Where(t => t.Id == p.TargetId).Select(t => t.Name).FirstOrDefault()
+                        : _context.Tournaments.Where(t => t.Id == p.TargetId).Select(t => t.Name).FirstOrDefault(),
+                    Refunded = _context.Transactions.Where(t => t.ReferenceId == p.Id && t.Type == TransactionType.REFUND && t.Status == RefundStatus)
+                        .Sum(t => (decimal?)t.Amount) ?? 0,
+                    TargetStatus = p.TargetType == Facility
+                        ? _context.Facilities.Where(f => f.Id == p.TargetId)
+                            .Select(f => f.IsDeleted ? "DELETED" : f.IsLocked ? "LOCKED" : "ACTIVE").FirstOrDefault()
+                        : _context.Tournaments.Where(t => t.Id == p.TargetId)
+                            .Select(t => t.Status == TournamentStatus.CANCELLED || t.IsDeleted ? "CANCELLED" : t.Status == TournamentStatus.FINISHED ? "FINISHED"
+                                : t.IsLocked ? "LOCKED" : "ACTIVE").FirstOrDefault()
                 })
                 .ToListAsync();
             return new()
@@ -257,7 +279,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Data = new PagedResponse<PromotionResponse>
                 {
                     Page = page, PageSize = pageSize, TotalItems = total,
-                    Items = rows.Select(r => ToResponse(r.P, r.PackageName, r.TargetName ?? "", r.OwnerName)).ToList()
+                    Items = rows.Select(r =>
+                    {
+                        var item = ToResponse(r.P, r.PackageName, r.TargetName ?? "", r.OwnerName);
+                        item.RefundedAmount = r.Refunded;
+                        item.TargetStatus = r.TargetStatus ?? "DELETED";
+                        if (r.Refunded > 0) item.Status = "CANCELLED";
+                        return item;
+                    }).ToList()
                 }
             };
         }
@@ -272,6 +301,35 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 StartAt = Helpers.VietnamTime.ToVietnam(p.StartAt), EndAt = Helpers.VietnamTime.ToVietnam(p.EndAt),
                 Status = p.StartAt > now ? "SCHEDULED" : p.EndAt > now ? "ACTIVE" : "EXPIRED"
             };
+        }
+
+        /// <summary>
+        /// Kết thúc sớm các lượt đẩy tin còn hạn của 1 cơ sở / giải (giải bị hủy, cơ sở bị khóa / đóng) và hoàn phần ngày chưa dùng
+        /// về ví chủ sân. Không tự mở transaction / SaveChanges: gọi trong transaction của luồng gọi. Trả về tổng tiền đã hoàn
+        /// </summary>
+        public static async Task<decimal> EndAndRefundAsync(ApplicationDbContext context, IWalletRepository walletRepo, string targetType, Guid targetId)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var running = await context.Promotions.Where(p => !p.IsDeleted && p.TargetType == targetType && p.TargetId == targetId && p.EndAt > now).ToListAsync();
+            decimal total = 0;
+            foreach (var p in running)
+            {
+                double totalSeconds = (p.EndAt - p.StartAt).TotalSeconds;
+                double left = (p.EndAt - (p.StartAt > now ? p.StartAt : now)).TotalSeconds;
+                decimal refund = totalSeconds <= 0 ? 0 : Math.Min(p.Price, Math.Round(p.Price * (decimal)(left / totalSeconds), 0));
+                if (p.StartAt > now) p.StartAt = now;
+                p.EndAt = now;
+                if (refund <= 0) continue;
+                var wallet = await walletRepo.GetOrCreateWalletForUpdateAsync(p.OwnerId);
+                wallet.Balance += refund;
+                context.Transactions.Add(new Transaction
+                {
+                    Id = Guid.NewGuid(), WalletId = wallet.Id, Type = TransactionType.REFUND, Amount = refund, Status = RefundStatus, ReferenceId = p.Id,
+                    Note = "Hoàn phần ngày chưa dùng của gói đẩy tin"
+                });
+                total += refund;
+            }
+            return total;
         }
 
         private static string? Validate(PromotionPackageRequest r)
