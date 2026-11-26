@@ -23,7 +23,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
             Guid bookingId, IEnumerable<Guid> payerIds);
 
         // Admin
-        Task<ApiResponse<List<AdminVoucherResponse>?>> GetAllAsync(string? status);
+        Task<ApiResponse<AdminVoucherPageResponse?>> GetAllAsync(string? status, int page, int pageSize);
         Task<ApiResponse<AdminVoucherResponse?>> GetByIdAsync(Guid id);
         Task<ApiResponse<AdminVoucherResponse?>> CreateAsync(AdminCreateVoucherRequest request);
         Task<ApiResponse<AdminVoucherResponse?>> UpdateAsync(Guid id, AdminUpdateVoucherRequest request);

@@ -8,7 +8,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances
 {
     /// <summary>
-    /// Mã giảm giá của người chơi. Hiện được cấp khi chủ sân hủy đơn (hệ thống chịu phần giảm), hiển thị trong ví.
+    /// Mã giảm giá của người chơi (hệ thống chịu phần giảm), hiển thị trong ví. Nguồn cấp: xem Source.
     /// </summary>
     public class Voucher : Entity<Guid>
     {
@@ -27,7 +27,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances
 
         public DateTimeOffset ExpiredDate { get; set; }
 
-        /// <summary>Đơn đặt sân bị chủ sân hủy dẫn tới việc cấp mã (null nếu cấp vì lý do khác)</summary>
+        /// <summary>OWNER_CANCEL | FORCE_MAJEURE | ADMIN (VoucherSources)</summary>
+        [Required, MaxLength(20)]
+        public string Source { get; set; } = VoucherSources.Admin;
+
+        /// <summary>Đơn dẫn tới việc cấp mã: đơn bị chủ sân hủy / đơn bị khiếu nại (null nếu Admin tạo tay)</summary>
         public Guid? SourceBookingId { get; set; }
 
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

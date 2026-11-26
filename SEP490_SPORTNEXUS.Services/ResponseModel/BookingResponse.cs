@@ -62,6 +62,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal OriginalAmount { get; set; }
         /// <summary>BULK_BOOKING = gói định kỳ được giảm 10%. null = không giảm</summary>
         public string? DiscountType { get; set; }
+        /// <summary>Voucher đơn đang dùng (null = không dùng hoặc voucher đã được trả lại ví)</summary>
+        public Guid? VoucherId { get; set; }
+        /// <summary>Số tiền voucher đã giảm cho đơn (0 = không dùng voucher). Hệ thống bù phần này cho chủ sân</summary>
+        public decimal VoucherDiscountAmount { get; set; }
+        /// <summary>Đơn từng dùng voucher và voucher đã được trả lại ví khách (hủy có hoàn / hoàn hết)</summary>
+        public bool VoucherReturned { get; set; }
         public string BookingStatus { get; set; } = null!;
         /// <summary>Hết ca mà không ai check-in</summary>
         public bool IsNoShow { get; set; }

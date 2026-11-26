@@ -559,7 +559,7 @@ public class ReportServiceTests(DbFixture fx) : ReviewBase(fx)
         Assert.Equal(BookingStatus.PAID, (await db.Bookings.FindAsync(b))!.Status);
         Assert.False(await db.Transactions.AnyAsync(t => t.ReferenceId == b && t.Type == TransactionType.REFUND));
         var v = await db.Vouchers.SingleAsync(x => x.UserId == p.Id);
-        Assert.Equal(5, v.DiscountPercent); Assert.Equal(VoucherStatuses.Active, v.Status); Assert.Equal(b, v.SourceBookingId);
+        Assert.Equal(5, v.DiscountPercent); Assert.Equal(VoucherStatuses.Active, v.Status); Assert.Equal(b, v.SourceBookingId); Assert.Equal(VoucherSources.ForceMajeure, v.Source);
         Assert.InRange(v.ExpiredDate, DateTimeOffset.UtcNow.AddDays(29), DateTimeOffset.UtcNow.AddDays(31));
         Assert.Equal(100m, (await db.Accounts.FindAsync(o.Id))!.FairPlayScore);
         Assert.Equal(100m, (await db.Accounts.FindAsync(p.Id))!.FairPlayScore);

@@ -1100,7 +1100,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 _context.Set<BookingCancellation>().Add(cancelLog);
 
                 // Hoàn phần được hoàn từ tiền đang giữ của từng người đã trả; phần giữ lại chuyển cho chủ sân (trừ phí nền tảng ghi vào PlatformFee)
-                refundAmount = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, refundAmount, refundTransactionStatus);
+                refundAmount = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, refundAmount, refundTransactionStatus, refundPercent: refundPercent);
                 decimal penaltyAmount = Math.Max(0, booking.PaidAmount - booking.RefundedAmount);
                 cancelLog.RefundAmount = refundAmount;
                 cancelLog.PenaltyAmount = penaltyAmount;
@@ -1344,7 +1344,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     retainedAmount = isWalkIn ? 0m : total - refundAmount,
                     policyTier,
                     // Hủy có hoàn tiền thì voucher của đơn được trả lại cho khách
-                    voucherWillBeReturned = booking.VoucherId != null && refundAmount > 0,
+                    voucherWillBeReturned = booking.VoucherId != null && !isWalkIn && refundPercent > 0,
                     cancelCount30d,
                     bookingBannedUntil = bannedUntil.HasValue && bannedUntil > now ? bannedUntil : null
                 }
@@ -1477,6 +1477,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 RecurringGroupId = booking.RecurringGroupId,
                 OriginalAmount = booking.OriginalAmount,
                 DiscountType = booking.DiscountType,
+                VoucherId = booking.VoucherId,
+                VoucherDiscountAmount = booking.DiscountAmount,
+                VoucherReturned = booking.DiscountAmount > 0 && booking.VoucherId == null,
                 BookingStatus = booking.Status.ToString(),
                 IsNoShow = booking.IsNoShow,
                 MyRole = myRole,
@@ -2096,11 +2099,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
                 _context.Set<BookingCancellation>().Add(cancelLog);
 
+                bool hadVoucher = booking.VoucherId != null;
                 if (!isWalkIn)
                 {
-                    refundAmount = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, refundAmount, refundStatus);
+                    refundAmount = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, refundAmount, refundStatus, refundPercent: 100m);
                     cancelLog.RefundAmount = refundAmount;
                 }
+                bool voucherReturned = hadVoucher && booking.VoucherId == null;
 
                 booking.Status = BookingStatus.CANCELLED;
                 bool lockSlot = request?.LockSlotAfterCancel == true;
@@ -2158,7 +2163,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (lfg != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, lfg, "Chủ sân", finalReason, bookingCancelled: true);
                 if (!isWalkIn)
                     await NotifyBookingAsync(booking.HostId, "Đơn đặt sân bị chủ sân hủy",
-                        $"Chủ sân đã hủy đơn tại {booking.CourtSlot.Court.Facility.Name} - {booking.CourtSlot.Court.Name} ({PlayTime(booking.CourtSlot.StartTime)}). Lý do: {finalReason}. Bạn được hoàn 100% ({refundAmount:N0} Điểm) vào ví.", booking.Id);
+                        $"Chủ sân đã hủy đơn tại {booking.CourtSlot.Court.Facility.Name} - {booking.CourtSlot.Court.Name} ({PlayTime(booking.CourtSlot.StartTime)}). Lý do: {finalReason}. Bạn được hoàn 100% ({refundAmount:N0} Điểm) vào ví."
+                        + (voucherReturned ? " Voucher đã dùng cho đơn được trả lại vào ví voucher của bạn." : ""), booking.Id);
                 // Thông báo realtime (SignalR + push) cho từng người được đền bù
                 foreach (var userId in voucherUserIds)
                     await NotifyBookingAsync(
@@ -2195,6 +2201,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         lfgRefundedParticipants = lfg?.RefundedCount ?? 0,
                         lfgTotalRefunded = lfg?.TotalRefunded ?? 0m,
                         vouchersIssued = voucherUserIds.Count,
+                        voucherReturned,
                         lateCancel,
                         ownerPenaltyAmount = ownerFine,
                         ownerFairPlayPenalty = ownerFairPlay
@@ -2585,6 +2592,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 RecurringGroupId = booking.RecurringGroupId,
                 OriginalAmount = booking.OriginalAmount,
                 DiscountType = booking.DiscountType,
+                VoucherId = booking.VoucherId,
+                VoucherDiscountAmount = booking.DiscountAmount,
+                VoucherReturned = booking.DiscountAmount > 0 && booking.VoucherId == null,
                 BookingStatus = booking.Status.ToString(),
                 IsNoShow = booking.IsNoShow,
                 MyRole = "Admin",
@@ -2816,7 +2826,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (!isWalkIn)
                 {
                     // Tiền còn giữ: hoàn theo tỷ lệ, phần còn lại cho chủ sân. Tiền đã về chủ sân: trừ lại ví chủ sân để hoàn
-                    refundAmount = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, refundAmount, refundStatus);
+                    refundAmount = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, refundAmount, refundStatus, refundPercent: refundPctInput);
                     penaltyAmount = Math.Max(0, booking.PaidAmount - booking.RefundedAmount);
                     cancelLog.RefundAmount = refundAmount;
                     cancelLog.PenaltyAmount = penaltyAmount;

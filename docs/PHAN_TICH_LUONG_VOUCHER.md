@@ -3,7 +3,8 @@
 > Rà soát trên nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` (commit `d55d1c8`), ngày 26/11/2026.
 > Phạm vi: `VoucherService`, `AdminVoucherController`, `WalletController` (phần voucher), `BookingService` (đặt / hủy), `BookingPayoutHelper` (trợ giá, trả voucher), `ReportService` (FORCE_MAJEURE), `AiAssistantService` (đặt sân qua AI).
 > Test hiện có: `SEP490_SPORTNEXUS.Tests/VoucherBookingTests.cs` (13 test).
-> **Tài liệu này chỉ mô tả + đề xuất, chưa sửa code.**
+> **Trạng thái (26/11/2026): đã sửa V1–V7.** V6 chọn cách sửa code (dựa vào mức hoàn theo chính sách cho đơn 0đ), không giới hạn % voucher. Migration `20261126100014_VoucherSource`. Test mới trong `VoucherBookingTests.cs` (lớp `VoucherBookingTests` + `VoucherAdminTests`), toàn bộ 2256 test pass. Bàn giao FE: `docs/FE_VOUCHER.md` / `.docx`.
+> Còn lại (chưa sửa, rất hiếm): đơn 0đ (voucher 100%) **đã quyết toán** rồi mới có khiếu nại hoàn 100% thì voucher chưa được trả lại (luồng hoàn sau quyết toán dừng sớm vì không có tiền để hoàn).
 
 ---
 

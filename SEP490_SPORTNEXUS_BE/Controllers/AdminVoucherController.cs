@@ -19,11 +19,11 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             _voucherService = voucherService;
         }
 
-        // GET: api/v1/admin/vouchers?status=ACTIVE
+        // GET: api/v1/admin/vouchers?status=ACTIVE&page=1&pageSize=20
         [HttpGet]
-        public async Task<IActionResult> GetAll([FromQuery] string? status)
+        public async Task<IActionResult> GetAll([FromQuery] string? status, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
         {
-            var result = await _voucherService.GetAllAsync(status);
+            var result = await _voucherService.GetAllAsync(status, page, pageSize);
             return StatusCode(result.StatusCode, result);
         }
 

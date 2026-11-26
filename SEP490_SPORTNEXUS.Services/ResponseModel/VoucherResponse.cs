@@ -9,8 +9,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int DiscountPercent { get; set; }
         /// <summary>ACTIVE | USED | EXPIRED. Mã ACTIVE đã quá ExpiredDate trả về EXPIRED</summary>
         public string Status { get; set; } = null!;
+        /// <summary>OWNER_CANCEL (chủ sân hủy đơn) | FORCE_MAJEURE (bất khả kháng do thời tiết) | ADMIN (Admin tặng)</summary>
+        public string Source { get; set; } = null!;
         public DateTimeOffset ExpiredDate { get; set; }
-        /// <summary>Đơn đặt sân bị chủ sân hủy dẫn tới việc cấp mã</summary>
+        /// <summary>Đơn dẫn tới việc cấp mã (đơn bị chủ sân hủy / đơn bị khiếu nại)</summary>
         public Guid? SourceBookingId { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
     }
