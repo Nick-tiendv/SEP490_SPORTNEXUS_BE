@@ -1,7 +1,9 @@
 # Rà soát luồng Booking sân (BE) – Happy / Unhappy case, đề xuất sửa, ảnh hưởng FE
 
 > Phạm vi: `BookingController`, `BookingService`, `BookingPayoutHelper`, `BookingSettlementService` + `BookingSettlementWorker`, `CheckInService` (phần booking), `VoucherService` (phần booking), `CourtSlotService` (khóa ca).
-> Rà soát trên nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` (commit `f13fc6e`). Chưa sửa code nào.
+> Rà soát trên nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` (commit `f13fc6e`).
+>
+> **Trạng thái (26/11/2026):** đã sửa B1, B2, B3, B4, B5, B6, B8.1, B8.2, B8.3, B8.6; B8.4 giữ nguyên chính sách, chỉ trả thêm thông tin voucher cho FE; B8.5 kiểm tra lại không phải lỗi; **B7 chưa sửa** (giữ ca đã gộp, FE render theo giờ thực tế). Test: `SEP490_SPORTNEXUS.Tests/BookingFlowFixTests.cs`. Bàn giao FE: `docs/booking-fe-handoff.md` / `.docx`.
 
 ---
 
