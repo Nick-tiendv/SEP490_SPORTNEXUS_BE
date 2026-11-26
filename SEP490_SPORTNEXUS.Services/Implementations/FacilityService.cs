@@ -889,6 +889,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tournaments > 0)
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"Cơ sở đang có {tournaments} giải đấu chưa kết thúc, không thể đóng", Data = null };
 
+            int shopOrders = await _context.ProductOrders.CountAsync(o => o.FacilityId == facilityId && !o.IsDeleted
+                && (o.Status == ProductOrderStatuses.Pending || o.Status == ProductOrderStatuses.Ready));
+            if (shopOrders > 0)
+                return new ApiResponse<object?> { StatusCode = 400, Message = $"Cơ sở còn {shopOrders} đơn mua tại sân chưa giao. Vui lòng giao hoặc hủy các đơn này trước khi đóng cơ sở", Data = null };
+
             using var transaction = await _context.Database.BeginTransactionAsync();
             // Xóa mềm: ca tương lai chưa đặt, sân con, cơ sở. Lịch sử đặt sân / đánh giá giữ nguyên
             int removedSlots = await _context.CourtSlots
