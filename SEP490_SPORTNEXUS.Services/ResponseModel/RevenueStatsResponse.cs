@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
@@ -38,6 +38,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<RevenueSeriesItem> CurrentSeries { get; set; } = new();
         /// <summary>Cùng số phần tử và thứ tự với CurrentSeries (phần tử thứ i so với phần tử thứ i)</summary>
         public List<RevenueSeriesItem> ComparisonSeries { get; set; } = new();
+        /// <summary>Chỉ phạm vi OWNER: chi phí chủ sân trả cho nền tảng trong kỳ</summary>
+        public OwnerExpensesItem? Expenses { get; set; }
+        /// <summary>Chỉ phạm vi OWNER: TotalRevenue (thực nhận) - Expenses.Total</summary>
+        public decimal? NetProfit { get; set; }
+    }
+
+    public class OwnerExpensesItem
+    {
+        /// <summary>Mua gói đẩy tin (đã trừ phần được hoàn)</summary>
+        public decimal Promotion { get; set; }
+        /// <summary>Phạt chủ sân hủy đơn của khách</summary>
+        public decimal OwnerCancelPenalty { get; set; }
+        public decimal Total { get; set; }
     }
 
     public class RevenueSeriesItem

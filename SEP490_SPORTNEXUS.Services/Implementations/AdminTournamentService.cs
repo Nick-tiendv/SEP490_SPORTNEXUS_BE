@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -192,13 +192,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (approve && tour.ApprovalDeadline.HasValue && tour.ApprovalDeadline <= DateTimeOffset.UtcNow)
                 return Fail<AdminTournamentItemResponse?>(400, "Đã quá hạn duyệt 24 giờ, giải sẽ tự bị từ chối và trả ca sân. Ban tổ chức cần gửi lại yêu cầu.");
 
-            tour.ApprovalStatus = approve ? TournamentApprovalStatuses.Approved : TournamentApprovalStatuses.Rejected;
-            tour.ApprovalNote = approve ? null : reason;
             TournamentCourtBlockResultResponse? reservation = null;
             int releasedSlots = 0;
             decimal refundedRent = 0;
             await using (var tx = await _context.Database.BeginTransactionAsync())
             {
+                // Khóa dòng giải rồi đọc lại: duyệt trùng lúc Ban tổ chức rút form / job hết hạn duyệt không làm giải "đã duyệt" mà ca đã trả
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Tournaments\" WHERE \"Id\" = {tournamentId} FOR UPDATE");
+                await _context.Entry(tour).ReloadAsync();
+                if (tour.IsDeleted || (approve ? tour.ApprovalStatus != TournamentApprovalStatuses.PendingAdmin : !TournamentApprovalStatuses.IsPending(tour.ApprovalStatus)))
+                {
+                    await tx.RollbackAsync();
+                    return Fail<AdminTournamentItemResponse?>(409, "Trạng thái giải vừa thay đổi (Ban tổ chức rút yêu cầu hoặc đã quá hạn duyệt), vui lòng tải lại.");
+                }
+                tour.ApprovalStatus = approve ? TournamentApprovalStatuses.Approved : TournamentApprovalStatuses.Rejected;
+                tour.ApprovalNote = approve ? null : reason;
                 // Ca đã được giữ từ lúc gửi form; giải cũ (chưa giữ) thì khóa các ca còn trống lúc duyệt
                 if (approve)
                     reservation = await RequestedSlotReservation.ReserveAsync(_context, tour.Id, TournamentService.RequestedSlotIds(tour.RequestedScheduleJson), DateTimeOffset.UtcNow);

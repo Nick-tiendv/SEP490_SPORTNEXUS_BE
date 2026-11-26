@@ -1,4 +1,4 @@
-using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+﻿using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using System;
 
 namespace SEP490_SPORTNEXUS_BE.Services.Helpers
@@ -51,6 +51,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             ("REFUND", "WITHDRAW_REJECTED") => "Yêu cầu rút tiền bị từ chối, hoàn lại ví",
             ("REFUND", "WITHDRAW_CANCELLED") => "Hủy yêu cầu rút tiền, hoàn lại ví",
             ("PAYOUT", "PROMOTION") => "Mua gói đẩy tin",
+            ("REFUND", Implementations.PromotionService.RefundStatus) => "Hoàn tiền gói đẩy tin (phần ngày chưa dùng)",
+            ("FREEZE", Implementations.TournamentRentalHelper.HoldStatus) => "Tạm giữ tiền thuê sân giải đấu",
+            ("RELEASE", Implementations.TournamentRentalHelper.HoldStatus) => "Tiền thuê sân giải đã chuyển cho chủ sân",
+            ("REFUND", Implementations.TournamentRentalHelper.RefundStatus) => "Hoàn tiền thuê sân giải đấu",
+            ("DEPOSIT", Implementations.TournamentRentalHelper.EarningStatus) => "Nhận tiền thuê sân giải đấu",
             ("PAYOUT", OwnerCancelPenaltyStatus) => "Phạt chủ sân hủy đơn của khách",
             ("PAYOUT", LfgHostCancelCompensationStatus) => "Bồi thường người tham gia: hủy kèo đã chốt",
             ("DEPOSIT", LfgHostCancelCompensationStatus) => "Nhận bồi thường: chủ kèo hủy kèo đã chốt",

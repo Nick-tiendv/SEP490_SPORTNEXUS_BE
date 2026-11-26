@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
@@ -28,8 +28,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal Price { get; set; }
         public DateTimeOffset StartAt { get; set; }
         public DateTimeOffset EndAt { get; set; }
-        /// <summary>SCHEDULED (chờ tới lượt) | ACTIVE | EXPIRED</summary>
+        /// <summary>SCHEDULED (chờ tới lượt) | ACTIVE | EXPIRED | CANCELLED (kết thúc sớm do giải bị hủy / cơ sở bị khóa, đã hoàn phần chưa dùng)</summary>
         public string Status { get; set; } = null!;
+        /// <summary>Số tiền đã hoàn khi lượt bị kết thúc sớm</summary>
+        public decimal RefundedAmount { get; set; }
+        /// <summary>Tình trạng mục tiêu: ACTIVE | LOCKED | DELETED (cơ sở) ; ACTIVE | LOCKED | CANCELLED | FINISHED (giải)</summary>
+        public string TargetStatus { get; set; } = "ACTIVE";
     }
 
     public class CommissionSettingResponse

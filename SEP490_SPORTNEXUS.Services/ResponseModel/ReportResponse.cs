@@ -38,6 +38,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal? RefundedAmount { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
         public DateTimeOffset? UpdatedAt { get; set; }
+        /// <summary>Hạn chủ sân phản hồi (CreatedAt + 48 giờ); chỉ có với khiếu nại BOOKING / FACILITY</summary>
+        public DateTimeOffset? OwnerResponseDeadline { get; set; }
+        /// <summary>Đơn còn mở, chủ sân chưa phản hồi và đã quá hạn phản hồi</summary>
+        public bool IsOwnerResponseOverdue { get; set; }
+        /// <summary>Đơn đặt sân vãng lai trả tiền tại quầy: không hoàn tiền qua ví được</summary>
+        public bool IsWalkInBooking { get; set; }
     }
 
     public class ReportDetailResponse : ReportSummaryResponse

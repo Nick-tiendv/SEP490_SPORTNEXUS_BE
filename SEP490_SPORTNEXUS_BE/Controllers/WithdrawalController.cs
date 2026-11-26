@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -46,6 +46,15 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         {
             if (!TryGetUserId(out var userId)) return Unauthorized();
             var res = await _service.CreateAsync(userId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Mức rút tối thiểu, phí, số dư và lý do chưa rút được (blockedCode / blockedReason, null = rút được)</summary>
+        [HttpGet("withdrawals/config")]
+        public async Task<IActionResult> GetConfig()
+        {
+            if (!TryGetUserId(out var userId)) return Unauthorized();
+            var res = await _service.GetConfigAsync(userId);
             return StatusCode(res.StatusCode, res);
         }
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
@@ -137,8 +137,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>% đơn bị hủy</summary>
         public double CancellationRate { get; set; }
 
-        /// <summary>Doanh thu từ đơn đã thanh toán / check-in</summary>
+        /// <summary>
+        /// Giá trị đơn đã thanh toán / check-in (gộp, chưa trừ phí nền tảng): tiền khách trả + tiền hệ thống bù voucher - tiền đã hoàn do khiếu nại
+        /// </summary>
         public decimal BookingRevenue { get; set; }
+        /// <summary>Tiền đặt sân đã thực về ví chủ sân (đã trừ phí nền tảng) của các đơn trong kỳ, không gồm đơn vãng lai trả tại quầy</summary>
+        public decimal OwnerEarning { get; set; }
+        /// <summary>Phí nền tảng đã trừ của các đơn trong kỳ</summary>
+        public decimal PlatformFee { get; set; }
+        /// <summary>Giá trị đơn online đã thanh toán nhưng chưa quyết toán về ví (chưa chơi / đang trong hạn khiếu nại)</summary>
+        public decimal PendingSettlement { get; set; }
+        /// <summary>Tiền thuê sân giải đấu đã về ví (đã trừ phí) cho các ca trong kỳ</summary>
+        public decimal TournamentRentRevenue { get; set; }
+        /// <summary>Tổng tiền đã về ví trong kỳ = OwnerEarning + TournamentRentRevenue</summary>
+        public decimal WalletRevenue { get; set; }
+        /// <summary>Doanh thu Shop tại sân (đơn PICKED_UP trong kỳ, tiền mặt tại quầy, không qua ví)</summary>
+        public decimal ShopRevenue { get; set; }
+        public int ShopOrders { get; set; }
         /// <summary>Phí hủy giữ lại từ các đơn bị hủy</summary>
         public decimal CancellationFeeRevenue { get; set; }
         public decimal TotalRevenue { get; set; }

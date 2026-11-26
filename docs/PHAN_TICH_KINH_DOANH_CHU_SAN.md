@@ -1,7 +1,19 @@
 # Phân tích luồng Kinh doanh của Chủ sân
 
 > Rà soát trên nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` (commit `d55d1c8`), ngày 26/11/2026.
-> **Tài liệu chỉ mô tả hiện trạng + đề xuất, chưa sửa code.**
+> **Cập nhật 26/11/2026: BE đã sửa** (không migration). Việc FE cần làm: `docs/FE_KINH_DOANH_CHU_SAN.md`. Test: `SEP490_SPORTNEXUS.Tests/OwnerBusinessFixTests.cs`.
+>
+> | Nhóm | Đã sửa | Ghi chú |
+> |---|---|---|
+> | Khiếu nại | K1, K2, K3, K4, K5, K6 | K1: đơn đã xử lý trả 409 |
+> | Giải đấu | T1, T2, T3, T4, T5 (sửa chữ), T6, T8 (sàn 50%), T9 | T7 = D1, T10 = P1/P2 |
+> | Doanh thu | D1, D2, D3, D4, S1 | `totalRevenue` dashboard đổi cách tính (cộng bù voucher, trừ hoàn khiếu nại) |
+> | Quảng bá | P1 (hoàn theo thời gian chưa dùng), P2, P4, P5 | P3: nhãn đã có sẵn |
+> | Đánh giá | R1, R2, R3 (chỉ thông báo, không thêm `updatedAt` vì cần migration), R4 (xóa 2 lần thì không đánh giá lại, không dùng thời gian chờ) | |
+> | Rút tiền | W1, W3 (cảnh báo + thông báo, không chặn), W4 | W2 được giải quyết qua K2 |
+> | Shop | B1–B10 đã sửa ở commit `fac4e55` trước đó (B5 đã chặn sẵn ở đóng cơ sở) | |
+>
+> Phần dưới là hiện trạng **trước khi sửa**, giữ lại để đối chiếu.
 > Phạm vi: Quảng bá (đẩy tin), Shop tại sân, Đánh giá, Khiếu nại, Doanh thu, Rút tiền, Giải đấu (góc nhìn chủ sân: tổ chức giải tại sân mình và cho người ngoài thuê sân làm giải).
 > Tài liệu giải đấu liên quan: `TOURNAMENT_API.md`, `FE_GIU_CA_TIEN_THUE_GIAI.md`, `FE_CHANGES_TOURNAMENT_1_TANG.md`, `FE_CHON_CA_GIAI_DAU.md`. Lưu ý: mục 2 của `PHAN_TICH_LFG_TOURNAMENT_AI.md` (19/11) đã **cũ** ở các điểm "giải tổng + bảng con", "giải chủ sân được duyệt ngay", "BTC người ngoài tự đặt sân như khách".
 

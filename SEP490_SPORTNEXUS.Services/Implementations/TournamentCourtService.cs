@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
@@ -26,14 +26,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly ApplicationDbContext _context;
         private readonly SEP490_SPORTNEXUS_BE.Repositories.Repository.IWalletRepository _walletRepo;
         private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
+        private readonly INotificationService _notificationService;
 
         public TournamentCourtService(ApplicationDbContext context, SEP490_SPORTNEXUS_BE.Repositories.Repository.IWalletRepository walletRepo,
-            Microsoft.Extensions.Configuration.IConfiguration configuration)
+            Microsoft.Extensions.Configuration.IConfiguration configuration, INotificationService notificationService)
         {
             _context = context;
             _walletRepo = walletRepo;
             _configuration = configuration;
+            _notificationService = notificationService;
         }
+
+        public const string RentedSlotReleaseBlockedMessage =
+            "Các ca này Ban tổ chức đã thuê cho giải đã được duyệt, chủ sân không tự trả được. Vui lòng liên hệ Quản trị viên nếu cần đổi ca.";
 
         public async Task<ApiResponse<TournamentCourtBlockResultResponse?>> BlockAsync(Guid userId, Guid tournamentId, TournamentCourtBlockRequest request, bool isAdmin = false)
         {
@@ -144,7 +149,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<TournamentCourtBlockResultResponse?>> ReleaseAsync(Guid userId, Guid tournamentId, TournamentCourtReleaseRequest request, bool isAdmin = false)
         {
             request ??= new TournamentCourtReleaseRequest();
-            var (_, error) = await GetManagedTournamentAsync(userId, tournamentId, isAdmin);
+            var (tour, error) = await GetManagedTournamentAsync(userId, tournamentId, isAdmin);
             if (error != null) return Fail<TournamentCourtBlockResultResponse?>(error.Value.Status, error.Value.Message);
 
             bool hasRange = request.DateFrom.HasValue;
@@ -164,7 +169,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var slots = await query.ToListAsync();
             if (hasRange) slots = slots.Where(s => InRange(s, request)).ToList();
 
-            var result = new TournamentCourtBlockResultResponse { MatchedSlots = slots.Count };
+            // Giải người ngoài đã được duyệt: chủ sân không tự trả ca Ban tổ chức đã thuê (chỉ Admin trả được)
+            int rentedKept = 0;
+            if (!isAdmin && tour!.ApprovalStatus == TournamentApprovalStatuses.Approved && tour.OrganizerId != tour.Facility.OwnerId)
+            {
+                var ids = slots.Select(s => s.Id).ToList();
+                var rented = (await _context.TournamentCourtRentals.AsNoTracking()
+                    .Where(r => r.TournamentId == tournamentId && !r.IsDeleted && r.Status == TournamentRentalStatuses.Held && ids.Contains(r.CourtSlotId))
+                    .Select(r => r.CourtSlotId).ToListAsync()).ToHashSet();
+                rentedKept = slots.Count(s => rented.Contains(s.Id));
+                slots = slots.Where(s => !rented.Contains(s.Id)).ToList();
+                if (slots.Count == 0 && rentedKept > 0) return Fail<TournamentCourtBlockResultResponse?>(400, RentedSlotReleaseBlockedMessage);
+            }
+
+            var result = new TournamentCourtBlockResultResponse { MatchedSlots = slots.Count + rentedKept };
             // Chủ sân / Admin tự trả ca: hoàn 100% tiền thuê của các ca đó cho Ban tổ chức
             await using var tx = await _context.Database.BeginTransactionAsync();
             var rentals = await TournamentRentalHelper.HeldAsync(_context, tournamentId, slots.Select(sl => sl.Id).ToList());
@@ -186,6 +204,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var message = slots.Count == 0 ? "Không có ca nào đang giữ cho giải trong khung giờ này" : $"Đã trả {result.BlockedSlots} ca cho khách đặt";
             if (rentals.Count > 0) message += $", hoàn {rentals.Sum(r => r.RefundedAmount):N0} Điểm tiền thuê cho Ban tổ chức";
             if (result.AlreadyBlockedSlots > 0) message += $", {result.AlreadyBlockedSlots} ca vẫn giữ vì đã xếp trận đấu";
+            if (rentedKept > 0) message += $", {rentedKept} ca Ban tổ chức đã thuê vẫn giữ (chỉ Quản trị viên trả được)";
+
+            // Báo Ban tổ chức khi ca của giải bị trả (người trả không phải Ban tổ chức)
+            if (result.BlockedSlots > 0 && tour!.OrganizerId != userId)
+            {
+                decimal refunded = rentals.Sum(r => r.RefundedAmount);
+                try
+                {
+                    await _notificationService.SendAndLogNotificationAsync(tour.OrganizerId, "Ca sân của giải đã bị trả",
+                        $"{(isAdmin ? "Quản trị viên" : "Chủ sân")} đã trả {result.BlockedSlots} ca sân của giải \"{tour.Name}\""
+                        + (refunded > 0 ? $", hoàn {refunded:N0} Điểm tiền thuê về ví của bạn" : "") + ". Vui lòng xem lại lịch sân và phân sân cho các trận.",
+                        NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tour.Id);
+                }
+                catch { /* Thông báo là phụ */ }
+            }
             return new ApiResponse<TournamentCourtBlockResultResponse?> { StatusCode = 200, Message = message, Data = result };
         }
 

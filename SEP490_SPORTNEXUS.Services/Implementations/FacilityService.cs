@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite.Geometries;
 using SEP490_SPORTNEXUS_BE.Repositories;
@@ -24,8 +24,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly ILogger<FacilityService> _logger;
         private readonly IFileStorageService _fileStorage;
 
-        public FacilityService(IFacilityRepository repo, ApplicationDbContext context, ILogger<FacilityService> logger, IFileStorageService fileStorage, Microsoft.Extensions.Configuration.IConfiguration configuration)
+        private readonly SEP490_SPORTNEXUS_BE.Repositories.Repository.IWalletRepository _walletRepo;
+
+        public FacilityService(IFacilityRepository repo, ApplicationDbContext context, ILogger<FacilityService> logger, IFileStorageService fileStorage, Microsoft.Extensions.Configuration.IConfiguration configuration,
+            SEP490_SPORTNEXUS_BE.Repositories.Repository.IWalletRepository walletRepo)
         {
+            _walletRepo = walletRepo;
             _configuration = configuration;
             _repo = repo;
             _context = context;
@@ -919,6 +923,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             facility.IsDeleted = true;
             facility.Status = FacilityStatuses.Inactive;
             facility.ModifiedAt = now;
+            // Gói đẩy tin cơ sở còn hạn: kết thúc và hoàn phần ngày chưa dùng
+            await PromotionService.EndAndRefundAsync(_context, _walletRepo, PromotionService.Facility, facility.Id);
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
 

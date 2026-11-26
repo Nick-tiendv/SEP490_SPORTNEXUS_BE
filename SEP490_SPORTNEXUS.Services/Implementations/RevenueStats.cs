@@ -1,7 +1,8 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -30,6 +31,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const string SourceRecurring = "RECURRING_PACKAGE";
         public const string SourceLfg = "LFG";
         public const string SourceTournament = "TOURNAMENT_FEE";
+        public const string SourceTournamentRent = "TOURNAMENT_RENT";
         public const string SourcePromotion = "PROMOTION";
         public const string SourceOwnerCancelPenalty = "OWNER_CANCEL_PENALTY";
         public const string SourceWithdrawalFee = "WITHDRAWAL_FEE";
@@ -37,7 +39,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public static readonly IReadOnlyList<(string Code, string Label)> OwnerSources = new[]
         {
-            (SourceSingle, "Đặt lẻ"), (SourceRecurring, "Gói định kỳ"), (SourceLfg, "LFG"), (SourceTournament, "Phí giải đấu")
+            (SourceSingle, "Đặt lẻ"), (SourceRecurring, "Gói định kỳ"), (SourceLfg, "LFG"), (SourceTournament, "Phí giải đấu"), (SourceTournamentRent, "Thuê sân giải")
         };
         public static readonly IReadOnlyList<(string Code, string Label)> AdminSources = OwnerSources
             .Concat(new[] { (SourcePromotion, "Gói đẩy tin"), (SourceOwnerCancelPenalty, "Phạt chủ sân hủy đơn"), (SourceWithdrawalFee, "Phí rút tiền") }).ToList();
@@ -96,6 +98,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .ToDictionaryAsync(b => b.Id, b => SourceOf(b.IsLfg, b.RecurringGroupId));
             }
 
+            // Tiền thuê ca sân của giải người ngoài tổ chức: ghi nhận lúc chốt (chủ sân nhận OwnerEarning, nền tảng nhận PlatformFee)
+            var rentQuery = ctx.TournamentCourtRentals.AsNoTracking()
+                .Where(r => !r.IsDeleted && r.Status == TournamentRentalStatuses.Settled && r.SettledAt >= fromUtc && r.SettledAt < toUtc
+                    && (r.OwnerEarning > 0 || r.PlatformFee > 0));
+            if (owner) rentQuery = rentQuery.Where(r => r.OwnerId == ownerId);
+            if (ids != null) rentQuery = rentQuery.Where(r => ids.Contains(r.Tournament.FacilityId));
+            foreach (var r in await rentQuery.Select(r => new { r.SettledAt, r.OwnerEarning, r.PlatformFee }).ToListAsync())
+            {
+                decimal revenue = owner ? r.OwnerEarning : r.PlatformFee;
+                events.Add(new Event(r.SettledAt!.Value, SourceTournamentRent, revenue, r.OwnerEarning + r.PlatformFee, revenue, r.PlatformFee, 0));
+            }
+
             var tournamentTx = ctx.Transactions.AsNoTracking()
                 .Where(t => t.Type == TransactionType.DEPOSIT && t.Status == TournamentFeeStatus && t.ReferenceId != null && t.CreatedAt >= fromUtc && t.CreatedAt < toUtc);
 
@@ -141,6 +155,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Select(t => new { t.Status, t.Amount, t.CreatedAt }).ToListAsync();
             foreach (var p in payouts)
                 events.Add(new Event(p.CreatedAt, p.Status == PromotionService.PaymentStatus ? SourcePromotion : SourceOwnerCancelPenalty, p.Amount, p.Amount, p.Amount, 0, 0));
+            // Hoàn tiền gói đẩy tin kết thúc sớm: trừ vào doanh thu gói đẩy tin
+            var promotionRefunds = await ctx.Transactions.AsNoTracking()
+                .Where(t => t.Type == TransactionType.REFUND && t.Status == PromotionService.RefundStatus && t.CreatedAt >= fromUtc && t.CreatedAt < toUtc)
+                .Select(t => new { t.Amount, t.CreatedAt }).ToListAsync();
+            foreach (var r in promotionRefunds)
+                events.Add(new Event(r.CreatedAt, SourcePromotion, -r.Amount, -r.Amount, -r.Amount, 0, 0));
 
             // Phí rút tiền của người chơi: ghi nhận lúc Admin xác nhận đã chuyển khoản
             var withdrawalFees = await ctx.Transactions.AsNoTracking()
@@ -231,7 +251,35 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 ComparisonSeries = comparison.Select(b => Series(b, groupBy, In(b.Start, b.End))).ToList()
             };
             data.GrowthPercent = Growth(data.TotalRevenue, data.ComparisonRevenue);
+            if (ownerId.HasValue)
+            {
+                data.Expenses = await OwnerExpensesAsync(ctx, ownerId.Value, facilityIds, VietnamTime.StartOfDayUtc(from), VietnamTime.StartOfDayUtc(to.AddDays(1)));
+                data.NetProfit = data.TotalRevenue - data.Expenses.Total;
+            }
             return (data, 200, "Success");
+        }
+
+        /// <summary>Chi phí chủ sân trả cho nền tảng trong kỳ: mua gói đẩy tin (trừ phần được hoàn) và phạt chủ sân hủy đơn</summary>
+        private static async Task<OwnerExpensesItem> OwnerExpensesAsync(ApplicationDbContext ctx, Guid ownerId, IReadOnlyCollection<Guid>? facilityIds,
+            DateTimeOffset fromUtc, DateTimeOffset toUtc)
+        {
+            var ids = facilityIds?.ToList();
+            var walletId = await ctx.Wallets.AsNoTracking().Where(w => w.UserId == ownerId).Select(w => (Guid?)w.Id).FirstOrDefaultAsync();
+            if (walletId == null) return new OwnerExpensesItem();
+            var tx = ctx.Transactions.AsNoTracking().Where(t => t.WalletId == walletId && t.CreatedAt >= fromUtc && t.CreatedAt < toUtc);
+            // Gói đẩy tin gắn cơ sở / giải của cơ sở đang lọc
+            var promotionIds = ctx.Promotions.Where(p => p.OwnerId == ownerId && (ids == null
+                || (p.TargetType == PromotionService.Facility && ids.Contains(p.TargetId))
+                || (p.TargetType == PromotionService.Tournament && ctx.Tournaments.Any(t => t.Id == p.TargetId && ids.Contains(t.FacilityId)))))
+                .Select(p => p.Id);
+            decimal bought = await tx.Where(t => t.Type == TransactionType.PAYOUT && t.Status == PromotionService.PaymentStatus && promotionIds.Contains(t.ReferenceId!.Value))
+                .SumAsync(t => (decimal?)t.Amount) ?? 0;
+            decimal refunded = await tx.Where(t => t.Type == TransactionType.REFUND && t.Status == PromotionService.RefundStatus && promotionIds.Contains(t.ReferenceId!.Value))
+                .SumAsync(t => (decimal?)t.Amount) ?? 0;
+            decimal penalty = await tx.Where(t => t.Type == TransactionType.PAYOUT && t.Status == WalletTransactionDisplay.OwnerCancelPenaltyStatus
+                    && (ids == null || ctx.Bookings.Any(b => b.Id == t.ReferenceId && ids.Contains(b.CourtSlot.Court.FacilityId))))
+                .SumAsync(t => (decimal?)t.Amount) ?? 0;
+            return new OwnerExpensesItem { Promotion = bought - refunded, OwnerCancelPenalty = penalty, Total = bought - refunded + penalty };
         }
 
         public static double? Growth(decimal current, decimal previous)

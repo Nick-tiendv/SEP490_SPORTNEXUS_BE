@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -15,6 +15,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     public class FacilityReviewService : IFacilityReviewService
     {
         private const int MaxCommentLength = 1000;
+        /// <summary>Đã xóa từ chừng này đánh giá tại 1 cơ sở thì không được đánh giá lại cơ sở đó</summary>
+        public const int MaxDeletedReviewsPerFacility = 2;
 
         private readonly ApplicationDbContext _context;
         private readonly INotificationService _notificationService;
@@ -107,9 +109,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (review == null) return Fail<MyFacilityReviewResponse?>(404, "Không tìm thấy đánh giá.");
             if (review.UserId != userId) return Fail<MyFacilityReviewResponse?>(403, "Bạn chỉ có thể sửa đánh giá của chính mình.");
 
+            bool changed = (request.Rating.HasValue && request.Rating.Value != review.Rating)
+                || (request.Comment != null && NormalizeComment(request.Comment) != review.Comment);
             if (request.Rating.HasValue) review.Rating = request.Rating.Value;
             if (request.Comment != null) review.Comment = NormalizeComment(request.Comment);
             await _context.SaveChangesAsync();
+
+            // Đánh giá đã được chủ sân phản hồi mà khách sửa: báo chủ sân để xem lại phản hồi
+            if (changed && review.OwnerReply != null)
+            {
+                try
+                {
+                    var facility = await _context.Facilities.AsNoTracking().Where(f => f.Id == review.FacilityId).Select(f => new { f.OwnerId, f.Name }).FirstAsync();
+                    await _notificationService.SendAndLogNotificationAsync(facility.OwnerId, "Khách đã sửa đánh giá bạn đã phản hồi",
+                        $"Một đánh giá tại {facility.Name} (bạn đã phản hồi) vừa được khách sửa thành {review.Rating} sao. Hãy xem lại phản hồi của bạn.",
+                        NotificationTypes.Review, NotificationReferenceTypes.FacilityReview, review.Id);
+                }
+                catch { /* Thông báo là phụ */ }
+            }
 
             var data = await _context.FacilityReviews.AsNoTracking().Where(r => r.Id == reviewId).Select(ToResponse).FirstAsync();
             return new ApiResponse<MyFacilityReviewResponse?> { StatusCode = 200, Message = "Cập nhật đánh giá thành công.", Data = data };
@@ -178,6 +195,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Select(r => (Guid?)r.Id)
                 .FirstOrDefaultAsync();
             if (existingId.HasValue) return (false, "Bạn đã đánh giá sân này rồi. Bạn có thể sửa đánh giá cũ.", existingId, 409);
+            // Chống xóa rồi đánh giá lại liên tục (spam thông báo / thao túng số sao)
+            int deletedCount = await _context.FacilityReviews.CountAsync(r => r.FacilityId == facilityId && r.UserId == userId && r.IsDeleted);
+            if (deletedCount >= MaxDeletedReviewsPerFacility)
+                return (false, $"Bạn đã xóa đánh giá sân này {deletedCount} lần nên không thể đánh giá lại.", null, 400);
 
             bool hasCheckedIn = await _context.CheckInLogs.AnyAsync(c => c.FacilityId == facilityId &&
                     ((c.BookingParticipant != null && c.BookingParticipant.UserId == userId) ||

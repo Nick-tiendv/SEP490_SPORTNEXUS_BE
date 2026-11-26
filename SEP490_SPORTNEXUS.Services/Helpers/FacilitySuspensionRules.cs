@@ -35,3 +35,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         }
     }
 }
+
+namespace SEP490_SPORTNEXUS_BE.Services.Helpers
+{
+    public static class ReportDeadlineExtensions
+    {
+        /// <summary>Gắn hạn phản hồi 48 giờ của chủ sân và cờ đơn vãng lai vào response khiếu nại</summary>
+        public static T WithDeadline<T>(this T res, SystemReport r) where T : ResponseModel.ReportSummaryResponse
+        {
+            bool ownerTarget = r.TargetType is ReportTargetType.BOOKING or ReportTargetType.FACILITY;
+            res.OwnerResponseDeadline = ownerTarget ? r.CreatedAt.AddHours(FacilitySuspensionRules.OwnerResponseHours) : null;
+            res.IsOwnerResponseOverdue = ownerTarget && r.OwnerRespondedAt == null
+                && (r.Status == ReportStatus.PENDING || r.Status == ReportStatus.OWNER_RESPONDED)
+                && res.OwnerResponseDeadline <= DateTimeOffset.UtcNow;
+            res.IsWalkInBooking = r.Booking != null && Implementations.BookingPayoutHelper.IsWalkIn(r.Booking.DynamicQRCode);
+            return res;
+        }
+    }
+}

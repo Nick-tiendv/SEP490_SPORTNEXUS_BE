@@ -209,6 +209,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 return new ApiResponse<object?> { StatusCode = 400, Message = facility.IsLocked ? "Cơ sở đang bị khóa, không thể tạo giải đấu." : "Cơ sở chưa được Quản trị viên duyệt, không thể tạo giải đấu." };
             }
+            if (facility.IsSuspended)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Cơ sở đang tạm ngưng do có khiếu nại quá 48 giờ chưa được chủ sân phản hồi, chưa thể tạo giải đấu." };
 
             // Người ngoài tổ chức giải (nhận lệ phí): phải đã xác minh danh tính (eKYC) và đủ điểm Fair Play tối thiểu
             if (!isFacilityOwner)
@@ -216,7 +218,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var hostError = await OrganizerEligibilityErrorAsync(ownerId);
                 if (hostError != null) return new ApiResponse<object?> { StatusCode = 403, Message = hostError };
                 if (string.IsNullOrWhiteSpace(request.ContractFileUrl))
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng tải lên hợp đồng thuê sân đã ký với chủ sân (contractFileUrl)." };
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng tải lên hợp đồng thuê sân đã ký với chủ sân (contractFileUrl). Hợp đồng là bằng chứng chủ sân đồng ý; tiền thuê sân được tạm giữ và thanh toán trong ứng dụng theo giá các ca đã chọn, không trả thêm ngoài ứng dụng." };
             }
             var contractError = ValidateContractFile(request.ContractFileUrl);
             if (contractError != null) return new ApiResponse<object?> { StatusCode = 400, Message = contractError };
@@ -701,8 +703,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .ToDictionaryAsync(a => a.Id, a => a.FullName);
 
                 var regCounts = await RegisteredCountsAsync(tours);
+                // Tiền thuê sân của giải người ngoài tổ chức tại cơ sở của chủ sân: đang giữ / chủ sân đã nhận (đã trừ phí)
+                var rents = await _context.TournamentCourtRentals.AsNoTracking()
+                    .Where(r => tourIds.Contains(r.TournamentId) && !r.IsDeleted && r.OwnerId == ownerId)
+                    .GroupBy(r => r.TournamentId)
+                    .Select(g => new
+                    {
+                        g.Key,
+                        Held = g.Where(r => r.Status == TournamentRentalStatuses.Held).Sum(r => r.Amount),
+                        Earned = g.Where(r => r.Status == TournamentRentalStatuses.Settled).Sum(r => r.OwnerEarning)
+                    })
+                    .ToDictionaryAsync(x => x.Key);
                 var result = tours.Select(t => new MyTournamentOwnerResponse
                 {
+                    CourtRentHeld = rents.TryGetValue(t.Id, out var rh) ? rh.Held : 0,
+                    CourtRentEarned = rents.TryGetValue(t.Id, out var re) ? re.Earned : 0,
                     Id = t.Id,
                     Name = t.Name,
                     OrganizerId = t.OrganizerId,
@@ -2357,7 +2372,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 // Trả lại các ca sân chưa tới giờ đang giữ cho trận vừa xong (đấu sớm),
                 // hoặc cho mọi trận của giải nếu đây là trận chung kết (giải đã kết thúc)
-                if (tournamentFinished) await ReleaseTournamentCourtTimeAsync(match.TournamentId);
+                // Ca thuê chưa đá khi giải kết thúc sớm được trả lại cho khách đặt: hoàn Ban tổ chức theo mốc hủy, tối thiểu 50%
+                if (tournamentFinished) await ReleaseTournamentCourtTimeAsync(match.TournamentId, null, FinishedEarlyMinRentRefundPercent);
                 else await ReleaseFutureReservedSlotsAsync(_context.BracketMatches.Where(m => m.Id == matchId));
                 await tx.CommitAsync();
 
@@ -2454,8 +2470,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// trả chủ sân phần quỹ thưởng chưa dùng, trả các ca sân chưa tới giờ, thông báo cho người tham gia.
         /// Tiền thưởng đã trả cho các trận đã xong được giữ nguyên
         /// </summary>
-        public Task<ApiResponse<object?>> CancelTournamentAsync(Guid actorId, Guid tournamentId, string? reason, bool isAdmin = false) =>
-            CancelTournamentCoreAsync(actorId, tournamentId, reason, isAdmin, organizerFault: true);
+        public Task<ApiResponse<object?>> CancelTournamentAsync(Guid actorId, Guid tournamentId, string? reason, bool isAdmin = false, decimal? rentRefundPercent = null) =>
+            CancelTournamentCoreAsync(actorId, tournamentId, reason, isAdmin, organizerFault: true, rentRefundPercent);
 
         /// <summary>Ban tổ chức hủy giải đã duyệt, đã có người đăng ký: bị trừ điểm và tính 1 lần vi phạm; từ 2 lần trong khoảng này bị cấm tạo giải</summary>
         internal static readonly TimeSpan OrganizerCancelWindow = TimeSpan.FromDays(60);
@@ -2463,13 +2479,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         internal static readonly TimeSpan OrganizerBanDuration = TimeSpan.FromDays(90);
         /// <summary>Ban tổ chức không phải chủ sân hủy giải khi còn không quá khoảng này tới ngày bắt đầu: báo khẩn chủ sân + Admin</summary>
         internal static readonly TimeSpan UrgentCancelWindow = TimeSpan.FromDays(7);
+        /// <summary>Sàn % hoàn tiền thuê ca chưa đá khi giải kết thúc sớm</summary>
+        internal const decimal FinishedEarlyMinRentRefundPercent = 50m;
 
         /// <summary>
         /// organizerFault = false: hủy do hệ thống / do thiếu người khi hết hạn đăng ký, không tính vi phạm cho Ban tổ chức
         /// </summary>
-        private async Task<ApiResponse<object?>> CancelTournamentCoreAsync(Guid actorId, Guid tournamentId, string? reason, bool isAdmin, bool organizerFault)
+        private async Task<ApiResponse<object?>> CancelTournamentCoreAsync(Guid actorId, Guid tournamentId, string? reason, bool isAdmin, bool organizerFault,
+            decimal? rentRefundPercent = null)
         {
             reason = reason?.Trim();
+            if (rentRefundPercent is < 0 or > 100) return new ApiResponse<object?> { StatusCode = 400, Message = "Phần trăm hoàn tiền thuê sân phải từ 0 đến 100." };
             if (string.IsNullOrEmpty(reason)) return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng nhập lý do hủy giải." };
             if (reason.Length > 500) return new ApiResponse<object?> { StatusCode = 400, Message = "Lý do tối đa 500 ký tự." };
 
@@ -2486,6 +2506,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var userIds = await GetParticipantUserIdsAsync(participantIds);
 
             var now = DateTimeOffset.UtcNow;
+            // Admin hủy hộ (vd lỗi phía cơ sở): tiền thuê ca chưa đá mặc định hoàn 100% cho Ban tổ chức; Ban tổ chức / hệ thống hủy: theo mốc hủy đặt sân
+            bool adminCancel = isAdmin && actorId != tour.OrganizerId;
+            decimal? rentPct = adminCancel ? (rentRefundPercent ?? 100m) : null;
             // Ban tổ chức tự hủy (không phải Admin hủy hộ, không phải hệ thống hủy do thiếu người)
             bool selfCancel = organizerFault && !isAdmin && actorId == tour.OrganizerId;
             bool hasRegistrations = await _context.TournamentParticipants.AnyAsync(p => targetIds.Contains(p.TournamentId) && !p.IsDeleted && p.PaymentStatus != PaymentStatus.REFUNDED);
@@ -2531,10 +2554,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 decimal refunded = 0, prizeReturned = 0;
+                decimal promotionRefunded = 0;
                 foreach (var t in targets)
                 {
                     var (r, p) = await ReturnTournamentMoneyAsync(t);
                     refunded += r; prizeReturned += p;
+                    promotionRefunded += await PromotionService.EndAndRefundAsync(_context, _walletRepo, PromotionService.Tournament, t.Id);
                     t.Status = TournamentStatus.CANCELLED;
                     t.CancelledAt = DateTimeOffset.UtcNow;
                     t.CancelReason = reason;
@@ -2545,7 +2570,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 foreach (var id in targetIds) await CheckInService.CheckOutTournamentAsync(_context, id, null, null, DateTimeOffset.UtcNow);
                 await _context.SaveChangesAsync();
                 int releasedSlots = 0;
-                foreach (var id in targetIds) releasedSlots += await ReleaseTournamentCourtTimeAsync(id);
+                foreach (var id in targetIds) releasedSlots += await ReleaseTournamentCourtTimeAsync(id, rentPct);
                 await tx.CommitAsync();
 
                 var by = isAdmin && tour.OrganizerId != actorId ? "Quản trị viên" : "Ban tổ chức";
@@ -2578,7 +2603,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Data = new
                     {
                         cancelledTournaments = targetIds, refundedEntryFees = refunded, prizeFundReturned = prizeReturned, notifiedUsers = userIds.Count,
-                        releasedCourtSlots = releasedSlots, fairPlayPenalty, organizerCancelCount = penalize ? organizerCancelCount : (int?)null,
+                        releasedCourtSlots = releasedSlots, promotionRefunded, fairPlayPenalty, organizerCancelCount = penalize ? organizerCancelCount : (int?)null,
                         tournamentBannedUntil = bannedUntil, urgentNotified = urgent
                     }
                 };
@@ -2625,6 +2650,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 foreach (var t in all)
                 {
                     prizeReturned += (await ReturnTournamentMoneyAsync(t)).PrizeReturned;
+                    await PromotionService.EndAndRefundAsync(_context, _walletRepo, PromotionService.Tournament, t.Id);
                     t.IsDeleted = true;
                 }
                 await _context.SaveChangesAsync();
@@ -2929,7 +2955,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// Chốt luôn tiền thuê sân còn giữ: ca đã đá về chủ sân, ca chưa đá hoàn Ban tổ chức theo mốc hủy đặt sân
         /// (giải chưa được duyệt thì hoàn 100%). Trả về số ca giữ chỗ đã được mở lại
         /// </summary>
-        private async Task<int> ReleaseTournamentCourtTimeAsync(Guid tournamentId)
+        private async Task<int> ReleaseTournamentCourtTimeAsync(Guid tournamentId, decimal? rentRefundPercent = null, decimal minRentRefundPercent = 0)
         {
             await ReleaseFutureReservedSlotsAsync(_context.BracketMatches.Where(m => m.TournamentId == tournamentId));
 
@@ -2937,9 +2963,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var rentals = await TournamentRentalHelper.HeldAsync(_context, tournamentId);
             if (rentals.Count > 0)
             {
-                var approval = await _context.Tournaments.Where(t => t.Id == tournamentId).Select(t => t.ApprovalStatus).FirstAsync();
-                await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals, now,
-                    approval == TournamentApprovalStatuses.Approved ? null : 100m);
+                var info = await _context.Tournaments.Where(t => t.Id == tournamentId)
+                    .Select(t => new { t.ApprovalStatus, FacilityLocked = t.Facility.IsLocked }).FirstAsync();
+                if (info.ApprovalStatus == TournamentApprovalStatuses.Approved)
+                {
+                    // Ca đã qua giờ: về chủ sân như job chuyển tiền thuê (cơ sở đang bị khóa thì hoàn 100% Ban tổ chức); ca chưa tới giờ: theo tham số
+                    var ended = rentals.Where(r => r.CourtSlot.EndTime <= now).ToList();
+                    await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, ended, now, info.FacilityLocked ? 100m : 0m);
+                    await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals.Except(ended).ToList(), now, rentRefundPercent, minRentRefundPercent);
+                }
+                else await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals, now, 100m);
                 await _context.SaveChangesAsync();
             }
             return await _context.CourtSlots

@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
@@ -60,6 +60,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Select(a => new BankAccountResponse { BankName = a.BankName, BankAccountNumber = a.BankAccountNumber, BankAccountHolder = a.BankAccountHolder })
                 .FirstOrDefaultAsync();
             if (acc == null) return Fail<BankAccountResponse?>(404, "Không tìm thấy tài khoản");
+            if (acc.BankAccountHolder != null) acc.HolderMatchesKyc = await HolderMatchesKycAsync(userId, acc.BankAccountHolder);
             return new ApiResponse<BankAccountResponse?> { StatusCode = 200, Message = acc.BankAccountNumber == null ? "Chưa lưu tài khoản ngân hàng" : "Success", Data = acc };
         }
 
@@ -74,15 +75,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == userId);
             if (account == null) return Fail<BankAccountResponse?>(404, "Không tìm thấy tài khoản");
+            bool changed = account.BankAccountNumber != null && (account.BankAccountNumber != number || account.BankName != bankName);
             account.BankName = bankName;
             account.BankAccountNumber = number;
             account.BankAccountHolder = holder.ToUpperInvariant();
             await _context.SaveChangesAsync();
+            bool? matches = await HolderMatchesKycAsync(userId, account.BankAccountHolder);
+            // Đổi tài khoản nhận tiền: báo chủ tài khoản (phòng tài khoản bị chiếm đổi sang số tài khoản khác)
+            if (changed)
+                await NotifyAsync(userId, "Tài khoản ngân hàng nhận tiền đã thay đổi",
+                    $"Tài khoản nhận tiền vừa đổi sang {account.BankName} - {Mask(account.BankAccountNumber)}. Nếu không phải bạn, hãy đổi mật khẩu và liên hệ Quản trị viên ngay.", userId);
             return new ApiResponse<BankAccountResponse?>
             {
                 StatusCode = 200,
-                Message = "Đã lưu tài khoản ngân hàng",
-                Data = new BankAccountResponse { BankName = account.BankName, BankAccountNumber = account.BankAccountNumber, BankAccountHolder = account.BankAccountHolder }
+                Message = matches == false
+                    ? "Đã lưu tài khoản ngân hàng. Lưu ý: tên chủ tài khoản khác tên đã xác minh danh tính, Quản trị viên có thể từ chối chuyển tiền"
+                    : "Đã lưu tài khoản ngân hàng",
+                Data = new BankAccountResponse { BankName = account.BankName, BankAccountNumber = account.BankAccountNumber, BankAccountHolder = account.BankAccountHolder, HolderMatchesKyc = matches }
             };
         }
 
@@ -110,11 +119,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return Fail<WithdrawalResponse?>(400, "Vui lòng lưu tài khoản ngân hàng trước khi rút tiền");
             if (await _context.Facilities.AnyAsync(f => f.OwnerId == userId && !f.IsDeleted && f.IsSuspended))
                 return Fail<WithdrawalResponse?>(400, FacilitySuspensionRules.WithdrawalBlockedMessage);
-            if (await _context.WithdrawalRequests.AnyAsync(w => w.UserId == userId && w.Status == Pending && !w.IsDeleted))
-                return Fail<WithdrawalResponse?>(400, "Bạn đang có 1 yêu cầu rút tiền chờ xử lý");
 
             using var tx = await _context.Database.BeginTransactionAsync();
             var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(userId);
+            // Kiểm tra sau khi khóa ví: 2 request rút cùng lúc không tạo được 2 yêu cầu chờ xử lý
+            if (await _context.WithdrawalRequests.AnyAsync(w => w.UserId == userId && w.Status == Pending && !w.IsDeleted))
+            {
+                await tx.RollbackAsync();
+                return Fail<WithdrawalResponse?>(400, "Bạn đang có 1 yêu cầu rút tiền chờ xử lý");
+            }
             if (wallet.Balance < 0)
             {
                 await tx.RollbackAsync();
@@ -153,6 +166,60 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (fee > 0) message += $" (phí rút tiền {fee:N0} Điểm, thực nhận {amount - fee:N0} Điểm)";
             return new ApiResponse<WithdrawalResponse?> { StatusCode = 201, Message = message, Data = Map(withdrawal, account.FullName) };
         }
+
+        /// <summary>Cấu hình rút tiền của người đang đăng nhập: số tối thiểu, phí, và lý do hiện chưa rút được (null = rút được)</summary>
+        public async Task<ApiResponse<WithdrawalConfigResponse?>> GetConfigAsync(Guid userId)
+        {
+            var account = await _context.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == userId);
+            if (account == null) return Fail<WithdrawalConfigResponse?>(404, "Không tìm thấy tài khoản");
+            bool isPlayer = account.RoleId == RoleIds.Player;
+            decimal min = isPlayer ? PlayerMinWithdrawal : MinWithdrawal;
+            var wallet = await _context.Wallets.AsNoTracking().FirstOrDefaultAsync(w => w.UserId == userId);
+            decimal balance = wallet?.Balance ?? 0;
+            string? code = null, reason = null;
+            var kyc = await _context.OwnerVerifications.AsNoTracking().Where(v => v.UserId == userId && !v.IsDeleted)
+                .OrderByDescending(v => v.CreatedAt).Select(v => v.Status).FirstOrDefaultAsync();
+            if (isPlayer && kyc != UserProfileService.Approved)
+            { code = "KYC_REQUIRED"; reason = "Bạn cần xác minh danh tính (eKYC) và được Quản trị viên duyệt trước khi rút tiền"; }
+            else if (string.IsNullOrWhiteSpace(account.BankAccountNumber))
+            { code = "NO_BANK_ACCOUNT"; reason = "Vui lòng lưu tài khoản ngân hàng trước khi rút tiền"; }
+            else if (await _context.Facilities.AnyAsync(f => f.OwnerId == userId && !f.IsDeleted && f.IsSuspended))
+            { code = "FACILITY_SUSPENDED"; reason = FacilitySuspensionRules.WithdrawalBlockedMessage; }
+            else if (await _context.WithdrawalRequests.AnyAsync(w => w.UserId == userId && w.Status == Pending && !w.IsDeleted))
+            { code = "PENDING_REQUEST"; reason = "Bạn đang có 1 yêu cầu rút tiền chờ xử lý"; }
+            else if (balance < 0)
+            { code = "NEGATIVE_BALANCE"; reason = "Ví đang âm (còn nợ do hoàn tiền cho khách), chưa thể rút tiền"; }
+            else if (balance < min)
+            { code = "INSUFFICIENT_BALANCE"; reason = $"Số dư chưa đạt mức rút tối thiểu {min:N0} Điểm"; }
+            return new ApiResponse<WithdrawalConfigResponse?>
+            {
+                StatusCode = 200,
+                Message = "Success",
+                Data = new WithdrawalConfigResponse
+                {
+                    MinAmount = min, Fee = isPlayer ? PlayerWithdrawalFee : 0, Balance = balance,
+                    CanWithdraw = code == null, BlockedCode = code, BlockedReason = reason
+                }
+            };
+        }
+
+        /// <summary>So tên chủ tài khoản ngân hàng với tên eKYC đã duyệt (bỏ dấu, viết hoa). null = chưa có eKYC</summary>
+        private async Task<bool?> HolderMatchesKycAsync(Guid userId, string holder)
+        {
+            var kycName = await _context.OwnerVerifications.AsNoTracking().Where(v => v.UserId == userId && !v.IsDeleted && v.Status == UserProfileService.Approved)
+                .OrderByDescending(v => v.CreatedAt).Select(v => v.FullName).FirstOrDefaultAsync();
+            if (string.IsNullOrWhiteSpace(kycName)) return null;
+            return NormalizeName(kycName) == NormalizeName(holder);
+        }
+
+        private static string NormalizeName(string s)
+        {
+            var d = s.Trim().ToUpperInvariant().Replace('Đ', 'D').Normalize(System.Text.NormalizationForm.FormD);
+            var chars = d.Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark).ToArray();
+            return string.Join(" ", new string(chars).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        }
+
+        private static string Mask(string number) => number.Length <= 4 ? number : new string('*', number.Length - 4) + number.Substring(number.Length - 4);
 
         public async Task<ApiResponse<PagedResponse<WithdrawalResponse>?>> GetMineAsync(Guid userId, int page, int pageSize)
         {
