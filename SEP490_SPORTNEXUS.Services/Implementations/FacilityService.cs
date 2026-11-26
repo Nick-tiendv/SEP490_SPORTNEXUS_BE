@@ -578,6 +578,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.Rules != null) facility.Rules = Clean(request.Rules);
             if (request.AutoGenerateSlots.HasValue) facility.AutoGenerateSlots = request.AutoGenerateSlots.Value;
             facility.RecurringDiscountPercent = ResolveRecurringDiscount(request.RecurringDiscountPercent, request.IsBulkDiscountEnabled, facility.RecurringDiscountPercent);
+            bool hoursChanged = request.OpenTime.HasValue && request.CloseTime.HasValue
+                && (request.OpenTime != facility.OpenTime || request.CloseTime != facility.CloseTime);
             if (request.OpenTime.HasValue && request.CloseTime.HasValue)
             {
                 facility.OpenTime = request.OpenTime;
@@ -588,7 +590,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (imageUrls != null)
             {
-                _context.FacilityImages.RemoveRange(facility.Images);
+                // Xóa mềm ảnh cũ (giống xóa 1 ảnh) rồi thêm danh sách mới
+                foreach (var image in facility.Images)
+                {
+                    image.IsDeleted = true;
+                    image.IsThumbnail = false;
+                }
                 AddImages(facility.Id, imageUrls, hasThumbnail: false);
             }
 
@@ -615,6 +622,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var updated = await GetFacilityDetailsAsync(facility.Id, ownerId, isAdmin);
             updated.Message = resubmitted ? "Cập nhật cơ sở thành công, cơ sở đã được gửi lại để Quản trị viên duyệt" : "Cập nhật cơ sở thành công";
+            if (hoursChanged)
+                updated.Message += ". Giờ mở cửa mới áp dụng cho các ca sinh từ bây giờ; ca đã sinh giữ nguyên (dùng \"Áp dụng lại từ ngày\" cho từng sân con để cập nhật các ca còn trống)";
+            if (updated.Data != null) updated.Data.SlotConfigChanged = hoursChanged;
             return updated;
         }
 
@@ -880,6 +890,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (facility == null) return new ApiResponse<object?> { StatusCode = status, Message = error!, Data = null };
 
             var now = DateTimeOffset.UtcNow;
+            // Khóa các ca chưa kết thúc của cơ sở (luồng đặt sân cũng khóa ca) rồi mới đếm đơn: không có đơn mới chen vào giữa lúc kiểm tra và lúc đóng
+            using var transaction = await _context.Database.BeginTransactionAsync();
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"CourtSlots\" WHERE \"CourtId\" IN (SELECT \"Id\" FROM \"Courts\" WHERE \"FacilityId\" = {facilityId}) AND \"IsDeleted\" = false AND \"EndTime\" > {now} ORDER BY \"Id\" FOR UPDATE");
             int upcoming = await _context.Bookings.CountAsync(b => b.CourtSlot.Court.FacilityId == facilityId && !b.IsDeleted
                 && b.Status != BookingStatus.CANCELLED && b.CourtSlot.EndTime > now);
             if (upcoming > 0)
@@ -894,7 +908,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (shopOrders > 0)
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"Cơ sở còn {shopOrders} đơn mua tại sân chưa giao. Vui lòng giao hoặc hủy các đơn này trước khi đóng cơ sở", Data = null };
 
-            using var transaction = await _context.Database.BeginTransactionAsync();
             // Xóa mềm: ca tương lai chưa đặt, sân con, cơ sở. Lịch sử đặt sân / đánh giá giữ nguyên
             int removedSlots = await _context.CourtSlots
                 .Where(s => s.Court.FacilityId == facilityId && !s.IsDeleted && s.StartTime > now && s.Status != CourtSlotStatus.Booked)
@@ -1012,11 +1025,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var (facility, status, ownError) = await GetOwnedFacilityAsync(facilityId, ownerId);
             if (facility == null) return Fail<List<AmenityResponse>?>(status, ownError!);
 
+            // Xóa cũ + thêm mới trong 1 transaction: lưu lỗi thì không mất tiện ích cũ
+            using var transaction = await _context.Database.BeginTransactionAsync();
             await _context.FacilityAmenities.Where(fa => fa.FacilityId == facilityId).ExecuteDeleteAsync();
             foreach (var aid in amenityIds)
                 _context.FacilityAmenities.Add(new FacilityAmenity { FacilityId = facilityId, AmenityId = aid });
             facility.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
 
             var data = await _context.FacilityAmenities.AsNoTracking().Where(fa => fa.FacilityId == facilityId)
                 .Select(fa => new AmenityResponse { Id = fa.AmenityId, Name = fa.Amenity.Name, IconCode = fa.Amenity.IconCode })

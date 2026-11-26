@@ -2,8 +2,8 @@
 
 > Rà soát trên nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` (commit `d55d1c8`), ngày 26/11/2026.
 > **Tài liệu chỉ mô tả hiện trạng + đề xuất, chưa sửa code.**
-> Phạm vi đã rà: Quảng bá (đẩy tin), Shop tại sân, Đánh giá, Khiếu nại, Doanh thu, Rút tiền.
-> **Chưa rà xong: Giải đấu** (xem mục 7). Thông tin giải đấu hiện có ở `TOURNAMENT_API.md`, `FE_GIU_CA_TIEN_THUE_GIAI.md`, `FE_CHANGES_TOURNAMENT_1_TANG.md`, `PHAN_TICH_LFG_TOURNAMENT_AI.md`.
+> Phạm vi: Quảng bá (đẩy tin), Shop tại sân, Đánh giá, Khiếu nại, Doanh thu, Rút tiền, Giải đấu (góc nhìn chủ sân: tổ chức giải tại sân mình và cho người ngoài thuê sân làm giải).
+> Tài liệu giải đấu liên quan: `TOURNAMENT_API.md`, `FE_GIU_CA_TIEN_THUE_GIAI.md`, `FE_CHANGES_TOURNAMENT_1_TANG.md`, `FE_CHON_CA_GIAI_DAU.md`. Lưu ý: mục 2 của `PHAN_TICH_LFG_TOURNAMENT_AI.md` (19/11) đã **cũ** ở các điểm "giải tổng + bảng con", "giải chủ sân được duyệt ngay", "BTC người ngoài tự đặt sân như khách".
 
 Mức độ: 🔴 cao (sai tiền / lạm dụng được), 🟠 trung bình (sai nghiệp vụ / thiếu dữ liệu cho FE), 🟡 thấp.
 
@@ -182,7 +182,7 @@ Ngoài ra dashboard có: số đơn, tỷ lệ hủy, công suất ca, theo gi�
 ### 5.3 Vấn đề & đề xuất
 | # | Mức | Vấn đề | Đề xuất BE | FE cần làm |
 |---|---|---|---|---|
-| D1 | 🔴 | **Thiếu tiền thuê sân giải đấu**: tiền Ban tổ chức thuê sân về ví chủ sân với status `TOURNAMENT_RENT_EARNING` (`TournamentRentalHelper`) nhưng `RevenueStats` không đọc status này → doanh thu thực nhận **thấp hơn** tiền thật trong ví, không khớp đối soát | Thêm `TOURNAMENT_RENT_EARNING` (và trừ phần hoàn `TOURNAMENT_RENT_REFUND` nếu trừ ví chủ sân) vào ledger chủ sân, nguồn mới `TOURNAMENT_RENT` "Thuê sân giải"; thêm vào `OwnerSources` | Thêm nguồn "Thuê sân giải" vào biểu đồ theo nguồn (FE đang render theo danh sách `revenueBySource` BE trả thì không cần sửa, chỉ cần màu/nhãn) |
+| D1 | 🔴 | **Thiếu tiền thuê sân giải đấu**: tiền Ban tổ chức thuê sân về ví chủ sân với status `TOURNAMENT_RENT_EARNING` (`TournamentRentalHelper`) nhưng `RevenueStats` không đọc status này → doanh thu thực nhận **thấp hơn** tiền thật trong ví, không khớp đối soát. Phía Admin cũng thiếu: hoa hồng nền tảng trên tiền thuê (`TournamentCourtRental.PlatformFee`) không được tính vào doanh thu nền tảng | Thêm `TOURNAMENT_RENT_EARNING` vào ledger chủ sân (giao dịch này chỉ cộng, không có clawback), nguồn mới `TOURNAMENT_RENT` "Thuê sân giải" trong `OwnerSources`. Phạm vi Admin: thêm event từ `TournamentCourtRentals` đã `Settled` (theo `SettledAt`, `PlatformFee`) | Thêm nguồn "Thuê sân giải" vào biểu đồ theo nguồn (FE đang render theo danh sách `revenueBySource` BE trả thì không cần sửa, chỉ cần màu/nhãn) |
 | D2 | 🟠 | 2 con số "Doanh thu" lệch nhau trên 2 màn hình (D1 ở trên + phí nền tảng + voucher + walk-in) → chủ sân không hiểu số nào đúng | Giữ cả 2 nhưng **đổi tên rõ**: dashboard thêm `ownerNetRevenue` (từ `RevenueStats`, cùng kỳ) và `platformFee`; giữ `totalRevenue` nhưng ghi chú là "giá trị đơn (gộp)". Cộng tiền bù voucher vào `bookingRevenue` (dùng `OriginalAmount` thay `TotalAmount`) | Dashboard: thẻ "Giá trị đơn" và thẻ "Thực nhận về ví" tách bạch; tooltip giải thích; trang thống kê dùng `revenue-stats` |
 | D3 | 🟠 | Dashboard tính đơn hoàn một phần do khiếu nại là "phí hủy" (do K3) | Sửa cùng K3 | Không thêm |
 | D4 | 🟡 | Chi phí của chủ sân (mua gói đẩy tin, phạt chủ sân hủy đơn) không xuất hiện ở bất kỳ thống kê chủ sân nào | Thêm `expenses { promotion, ownerCancelPenalty }` vào `revenue-stats` (scope OWNER) | Thẻ "Chi phí" + "Lợi nhuận ròng = thực nhận − chi phí" |
@@ -224,22 +224,85 @@ Ngoài ra dashboard có: số đơn, tỷ lệ hủy, công suất ca, theo gi�
 
 ---
 
-## 7. Giải đấu — **chưa rà xong**
+## 7. Giải đấu
 
-Chưa đọc kỹ `TournamentService` (~3.000 dòng + các file partial `Approval`, `Staff`, `Formats`, `TournamentCourtService`, `TournamentRentalHelper`). Đã ghi nhận trong lúc rà các phần khác:
-- Tiền thuê sân giải về ví chủ sân không được tính vào doanh thu (**D1**).
-- Đẩy tin giải không kiểm tra giải đã duyệt (**P2**); giải bị hủy không hoàn tiền đẩy tin (**P1**).
-- Khiếu nại kết quả trận (`TargetType = MATCH`, hạn `MatchComplaintMinutes`, mặc định 15 phút) đi qua Ban tổ chức (`/match-complaints/{id}/decide`) rồi mới chuyển Admin.
+**Code:** `TournamentController` (`/api/v1/tournaments`, `/api/v1/matches`), `AdminTournamentController`, `TournamentService` (+ partial `Approval`, `Jobs`, `Rental`, `Staff`, `Formats`, `Invitations`), `TournamentCourtService`, `TournamentRentalHelper`, `AdminFacilityService.SetFacilityTournamentsLockAsync`.
 
-Cần làm tiếp: luồng tạo giải → duyệt → mở đăng ký → thu lệ phí → giữ ca/thuê sân → xếp lịch → kết quả → trao giải/quyết toán lệ phí → hủy giải/hoàn tiền, đối chiếu với các tài liệu giải đấu đã có.
+Chủ sân có **2 vai trò** trong giải đấu:
+- **(A) Tự làm Ban tổ chức (BTC) tại sân mình**: nhận lệ phí người chơi.
+- **(B) Cho người ngoài thuê sân làm giải**: nhận tiền thuê ca sân.
+
+### 7.1 Luồng
+
+| Bước | Chủ sân tự tổ chức (A) | Người ngoài tổ chức (B) |
+|---|---|---|
+| Gửi form `POST /tournaments` | Kiểm tra: không bị cấm tạo giải, Fair Play ≥ ngưỡng, tối đa **2 giải chờ duyệt**, cơ sở đã duyệt + không khóa, luật môn / số người / Elo / lịch / điều lệ. Ca chọn phải cách **≥ 48h** | Thêm: BTC đã eKYC + Fair Play ≥ ngưỡng, **bắt buộc hợp đồng thuê sân** (`contractFileUrl`) |
+| Giữ ca | Giữ ngay các ca đã chọn (`Reserved`, gắn `TournamentId`) | Như A |
+| Tiền thuê | Không có | **Tạm giữ trong ví BTC** = tổng giá các ca (`TOURNAMENT_RENT`), chủ sân được báo |
+| Duyệt | **Mọi giải chờ Admin** (`PENDING_ADMIN`), hạn **24h**. Quá hạn / bị từ chối / BTC rút form → trả ca, hoàn 100% tiền thuê | Như A |
+| Mở đăng ký | Người chơi trả lệ phí, **giữ trong ví người chơi** | Như A |
+| Hết hạn đăng ký thiếu người | BTC có 24h chọn `CANCEL` / `EXTEND` / `CONTINUE`; quá hạn tự hủy, hoàn lệ phí | Như A |
+| Thi đấu | Sinh sơ đồ, xếp lịch, phân sân, trọng tài, nhập tỉ số, vắng mặt 15 phút xử thua | Như A |
+| Mỗi ca đá xong | — | Job chuyển tiền thuê ca đó cho chủ sân, **trừ % hoa hồng** (`TOURNAMENT_RENT_EARNING`) |
+| Nhập chung kết | Lệ phí về ví BTC (= chủ sân), trừ hoa hồng (`TOURNAMENT_FEE`). Trả ca chưa đá | Lệ phí về BTC. Ca chưa đá: hoàn BTC **theo mốc hủy đặt sân**, phần còn lại về chủ sân (trừ hoa hồng) |
+| BTC hủy giải sau duyệt | Hoàn 100% lệ phí. Có người đăng ký → trừ Fair Play, hủy nhiều lần bị cấm tạo giải | Như A + tiền thuê ca chưa đá hoàn theo mốc hủy; hủy sát ngày (≤ `UrgentCancelWindow`) báo khẩn cho Admin + chủ sân |
+| Quá ngày kết thúc | 24h: nhắc BTC. 48h: trả ca, chốt tiền thuê, chờ Admin `settle-overdue` (`PAY_ORGANIZER` / `REFUND_PLAYERS`) | Như A |
+| Chủ sân tự trả ca `court-blocks/release` | — | Hoàn **100%** tiền thuê các ca đó cho BTC; ca đã xếp trận vẫn giữ |
+| Admin khóa cơ sở | Các giải `OPEN`/`IN_PROGRESS` bị khóa (tạm hoãn), người chơi được báo; mở khóa cơ sở thì mở lại | Như A |
+| Chủ sân đóng cơ sở | Bị chặn khi còn giải chưa kết thúc | Như A |
+
+### 7.2 Happy case
+| # | Case | Kết quả |
+|---|---|---|
+| H1 | Chủ sân tạo giải tại sân mình, Admin duyệt | Giữ ca, không giữ tiền thuê, mở đăng ký |
+| H2 | Người ngoài tạo giải, đủ tiền thuê | 201, `heldSlots`, `courtRentHeld`, `approvalDeadline`; chủ sân được báo |
+| H3 | BTC rút form khi chờ duyệt | Trả ca, hoàn 100% tiền thuê |
+| H4 | Admin từ chối / quá 24h | Trả ca, hoàn 100% |
+| H5 | Đá xong từng ca (B) | Chủ sân nhận tiền thuê (đã trừ hoa hồng) theo từng ca |
+| H6 | Nhập chung kết | Lệ phí về BTC trừ hoa hồng; ca chưa đá được trả |
+| H7 | BTC hủy giải | Hoàn 100% lệ phí người chơi; tiền thuê ca chưa đá theo mốc hủy |
+| H8 | Chủ sân tự trả ca | BTC hoàn 100% tiền các ca đó |
+| H9 | Giải quá hạn 48h | Admin chốt trả BTC hoặc hoàn người chơi |
+| H10 | Đẩy tin giải (xem mục 1) | Giải lên đầu danh sách |
+
+### 7.3 Unhappy case đã chặn
+| # | Case | Kết quả |
+|---|---|---|
+| U1 | Cơ sở chưa duyệt / bị khóa | 400 |
+| U2 | Người ngoài chưa eKYC / Fair Play thấp / thiếu hợp đồng | 403 / 400 |
+| U3 | Bị cấm tạo giải do hủy nhiều lần | 403 + `tournamentBannedUntil` |
+| U4 | Đã có 2 giải chờ duyệt | 400 |
+| U5 | Ca cách lúc gửi < 48h / ca không trống | 400 |
+| U6 | Ca vừa bị người khác đặt | 409 + `data.conflicts` |
+| U7 | Ví BTC không đủ tiền thuê | 400 |
+| U8 | Admin duyệt sau 24h | 400 |
+| U9 | Hủy giải 2 lần cùng lúc / hủy trùng lúc người chơi rút | Khóa dòng giải `FOR UPDATE`, không hoàn 2 lần |
+| U10 | Người không phải chủ cơ sở gọi `court-blocks` | 403 |
+| U11 | Hủy giải đã FINISHED / đã hủy | 400 |
+| U12 | Chủ sân đóng cơ sở khi còn giải | 400 |
+| U13 | Nhập tỉ số khi giải bị khóa (không phải Admin) | Bị chặn |
+
+### 7.4 Vấn đề & đề xuất
+| # | Mức | Vấn đề | Đề xuất BE | FE cần làm |
+|---|---|---|---|---|
+| T1 | 🔴 | **Cơ sở bị Admin khóa nhưng job vẫn chuyển tiền thuê cho chủ sân.** `ProcessRentalPayoutsAsync` chỉ xét `ApprovalStatus == Approved` và ca đã qua giờ, không xét `Tournament.IsLocked` / `Facility.IsLocked`. Giải bị tạm hoãn vì cơ sở vi phạm → trận không đá được (nhập tỉ số bị chặn) → ca vẫn qua giờ → **BTC mất tiền thuê, chủ sân vi phạm vẫn nhận tiền** | Job bỏ qua giải đang khóa. Khi Admin khóa cơ sở: hoàn **100%** tiền thuê các ca chưa đá cho BTC (lỗi phía cơ sở) và trả ca | BTC: hiện "Đã hoàn x Điểm tiền thuê do cơ sở bị khóa" trong thông báo / chi tiết giải |
+| T2 | 🔴 | **Chủ sân tự trả ca của giải đã duyệt bất kỳ lúc nào, không báo BTC, không bị phạt.** `court-blocks/release` cho trả mọi ca `Reserved` chưa tới giờ, kể cả sát giờ khi giải đã có người đăng ký. BTC chỉ được hoàn tiền, giải mất sân | Sau khi giải được duyệt: chủ sân chỉ trả được ca **không** nằm trong lịch BTC đã chọn (`RequestedScheduleJson`), hoặc phải qua Admin; ca BTC đã chọn mà chủ sân trả → coi như chủ sân hủy (phạt giống `OWNER_CANCEL_PENALTY` + báo BTC + Admin). Tối thiểu: **gửi thông báo cho BTC** kèm số ca bị trả và tiền hoàn | Màn chủ sân: cảnh báo "Giải đã duyệt, trả ca sẽ bị phạt"; màn BTC: thông báo ca bị trả, mở lịch sân để phân lại |
+| T3 | 🟠 | **Admin hủy giải → tiền thuê vẫn hoàn theo mốc hủy đặt sân** (`ReleaseTournamentCourtTimeAsync` không biết ai hủy). Admin hủy vì lỗi chủ sân / cơ sở thì BTC vẫn mất tới 100% tiền ca sát giờ | Truyền lý do hủy vào `ReleaseTournamentCourtTimeAsync`: Admin hủy cho chọn `rentRefundPercent` (mặc định 100%), BTC tự hủy / hệ thống hủy do thiếu người giữ mốc hủy | Admin: thêm ô "% hoàn tiền thuê sân cho BTC" trong hộp hủy giải |
+| T4 | 🟠 | Duyệt / từ chối / BTC rút form / job hết hạn **không khóa dòng giải**. Admin bấm duyệt đúng lúc BTC rút form → giải `Approved` nhưng tiền thuê đã hoàn và ca đã trả | `ReviewRequestAsync`, `WithdrawRequestAsync`, `ProcessExpiredApprovalsAsync`: `SELECT ... FOR UPDATE` dòng `Tournaments` rồi reload, kiểm tra lại `ApprovalStatus`; thay đổi rồi → 409 | Admin / BTC: gặp 409 thì tải lại giải |
+| T5 | 🟠 | **Chủ sân không có quyền từ chối** giải người ngoài làm tại sân mình: chỉ được báo, phải tự trả ca (T2). Trong khi BTC phải nộp "hợp đồng thuê sân đã ký với chủ sân" — nhưng tiền thuê lại thu **trong app** theo giá ca → dễ hiểu là trả 2 lần | Chốt nghiệp vụ: (a) hợp đồng chỉ là bằng chứng đồng ý, tiền chỉ thu trong app (ghi rõ trong message/hướng dẫn); (b) thêm bước chủ sân xác nhận (`PENDING_OWNER` đã có sẵn trong enum) trước khi tới Admin | Theo phương án chốt: (a) sửa chữ ở form tạo giải; (b) màn chủ sân "Giải chờ tôi xác nhận" với nút Đồng ý / Từ chối |
+| T6 | 🟠 | Tạo giải không kiểm tra cơ sở **đang tạm ngưng** (`IsSuspended` do khiếu nại quá 48h) — chỉ xét `IsLocked` | Chặn tạo giải (và đẩy tin) khi `IsSuspended`, dùng message `FacilitySuspensionRules` | Hiện message 400 |
+| T7 | 🟠 | Tiền thuê sân giải không có trong thống kê chủ sân lẫn Admin | = **D1** | = D1 |
+| T8 | 🟡 | BTC nhập chung kết sớm → các ca chưa đá **< 48h** không được hoàn (0%), tiền về chủ sân dù sân bỏ trống và được trả lại cho khách đặt → chủ sân có thể thu 2 lần cho cùng 1 ca | Ca đã trả về `Available` và được khách khác đặt thì hoàn BTC phần đó; đơn giản hơn: ca chưa đá khi giải kết thúc luôn hoàn theo mốc nhưng tối thiểu 50% | Ghi chú ở màn nhập chung kết: "Ca chưa đá sẽ được hoàn theo mốc hủy" |
+| T9 | 🟡 | `GET /tournaments/my-tournaments?scope=facility` (giải tại cơ sở của tôi) không trả tiền thuê theo giải | Thêm `courtRentHeld`, `courtRentEarned` cho chủ sân | Cột "Tiền thuê sân" ở danh sách giải tại cơ sở |
+| T10 | 🟡 | Đẩy tin giải chưa duyệt / giải bị hủy không hoàn tiền | = **P1, P2** | = P1, P2 |
 
 ---
 
 ## 8. Thứ tự sửa đề xuất
 
-1. **K1** (hoàn tiền 2 lần), **K2** (khiếu nại đơn hủy vô thời hạn), **D1** (thiếu tiền thuê sân giải trong doanh thu).
-2. Shop **B1–B4** (xem `FE_PRO_SHOP.md`), **W1**.
-3. **K3/D3**, **D2**, **P1**, **P2**, **R1**, **R2**, **K4**.
+1. **K1** (hoàn tiền 2 lần), **K2** (khiếu nại đơn hủy vô thời hạn), **T1** (cơ sở bị khóa vẫn nhận tiền thuê), **T2** (chủ sân tự trả ca giải đã duyệt), **D1** (thiếu tiền thuê sân giải trong doanh thu).
+2. Shop **B1–B4** (xem `FE_PRO_SHOP.md`), **W1**, **T4**.
+3. **K3/D3**, **D2**, **T3**, **T6**, **P1**, **P2**, **R1**, **R2**, **K4**. **T5** cần chốt nghiệp vụ trước.
 4. Còn lại (🟡) sau khi chốt nghiệp vụ.
 
 ## 9. Tổng hợp việc FE sau khi BE sửa
@@ -257,6 +320,12 @@ Cần làm tiếp: luồng tạo giải → duyệt → mở đăng ký → thu 
 | P1 / P2 / P5 | Trạng thái `CANCELLED` + tiền hoàn ở lượt đẩy tin; ẩn nút đẩy tin giải chưa duyệt |
 | R1 / R2 / R3 | Nút "Báo cáo đánh giá"; mở review từ thông báo phản hồi; nhãn "đã chỉnh sửa" |
 | W1 / W4 | Khóa nút rút tiền; đọc `minAmount`, `fee`, `blockedReason` từ API |
+| T1 | BTC: hiện tiền thuê được hoàn do cơ sở bị khóa |
+| T2 | Chủ sân: cảnh báo khi trả ca giải đã duyệt; BTC: thông báo ca bị trả, phân lại sân |
+| T3 | Admin: ô "% hoàn tiền thuê sân" khi hủy giải |
+| T4 | Admin / BTC: gặp 409 thì tải lại giải |
+| T5 | Tùy phương án: sửa chữ ở form tạo giải, hoặc màn "Giải chờ tôi xác nhận" cho chủ sân |
+| T9 | Cột "Tiền thuê sân" ở danh sách giải tại cơ sở |
 | Shop | Xem mục 7 của `FE_PRO_SHOP.md` |
 
 Các sửa còn lại không đổi URL hay các trường response FE đang dùng; chỉ **thêm** trường mới.

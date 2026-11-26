@@ -117,6 +117,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int AffectedSlots { get; set; }
         /// <summary>Ca bị bỏ qua vì đã có người đặt hoặc không đúng trạng thái</summary>
         public int SkippedSlots { get; set; }
+        /// <summary>Chỉ có ở xóa hàng loạt: true = có ngày vừa bị xóa hết ca, job tự sinh ca sẽ sinh lại (muốn nghỉ cả ngày thì dùng LOCK)</summary>
+        public bool WillRegenerate { get; set; }
+        /// <summary>Các ngày (giờ Việt Nam) sẽ được tự sinh lại ca</summary>
+        public List<DateTime> RegenerateDates { get; set; } = new();
     }
 
     public class OwnerDashboardResponse

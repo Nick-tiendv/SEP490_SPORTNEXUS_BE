@@ -1,6 +1,8 @@
 # Luồng Cơ sở – Sân & Giá – Ca sân của chủ sân
 
-> Rà soát code ngày 26/11/2026, nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking`. Tài liệu chỉ mô tả hiện trạng và đề xuất. **Chưa sửa code.**
+> Rà soát code ngày 26/11/2026, nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking`.
+>
+> **Cập nhật 26/11/2026: đã sửa cả 9 vấn đề ở mục 6** (6.2 theo cách a). Test: `SEP490_SPORTNEXUS.Tests/FacilityCourtSlotFixTests.cs`. Việc FE cần làm: `docs/FE_CO_SO_SAN_CA.md`. Mục 3 – 5 mô tả hành vi trước khi sửa; thay đổi so với mô tả đó xem file FE.
 >
 > Code: `FacilityController`, `CourtController`, `CourtSlotController`, `PricePeriodController`; `FacilityService`, `CourtService`, `CourtSlotService`, `PricePeriodService`; `Helpers/FacilityRules`, `SlotPriceRules`, `PricePeriodRules`, `SlotHoldRules`; `BackgroundJobs/SlotAutoGenerateWorker`.
 

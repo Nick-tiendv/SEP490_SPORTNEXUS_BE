@@ -36,6 +36,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? LockedReason { get; set; }
         /// <summary>Tự động tạm ngưng do khiếu nại quá 48 giờ chưa phản hồi: chặn đặt sân mới và rút tiền</summary>
         public bool IsSuspended { get; set; }
+        /// <summary>Chỉ có khi sửa cơ sở: true = đã đổi giờ mở / đóng cửa, ca đã sinh giữ nguyên (gợi ý "Áp dụng lại từ ngày" cho từng sân con)</summary>
+        public bool? SlotConfigChanged { get; set; }
         public DateTimeOffset CreateAt { get; set; }
         public List<string> Images { get; set; } = new List<string>();
         /// <summary>Ảnh kèm Id (dùng để xóa / đặt ảnh đại diện); ảnh đại diện đứng đầu</summary>
