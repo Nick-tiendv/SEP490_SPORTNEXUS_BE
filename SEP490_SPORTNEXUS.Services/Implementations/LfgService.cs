@@ -1392,7 +1392,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Data = new LfgQrTicketResponse
                 {
                     LfgCardId = cardId,
-                    QrCode = participant.QrCode,
+                    // Mã động đổi mỗi 30 giây (chống chụp màn hình gửi người khác): FE gọi lại API để làm mới
+                    QrCode = QrTokens.Dynamic(participant.Id, participant.QrCode, BookingService.QrSigningKey(_configuration), kind: QrTokens.TicketKind.Lfg),
                     FacilityName = card.FacilityName,
                     CourtName = card.CourtName,
                     StartTime = card.StartTime,

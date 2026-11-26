@@ -1030,6 +1030,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ Ban tổ chức, Quản trị viên hoặc trọng tài của giải mới được điểm danh." };
 
             Guid targetParticipantId = Guid.Empty;
+            (long Window, string Signature)? dynamicQr = null;
 
             if (request.ParticipantId.HasValue)
             {
@@ -1038,13 +1039,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             else if (!string.IsNullOrEmpty(request.QrCode))
             {
                 var qr = request.QrCode.Trim();
-                // Mã trên vé (TN-xxxx): tra thẳng theo QrCode của bảng đấu
-                var byCode = await _context.TournamentParticipants.AsNoTracking()
-                    .Where(p => p.TournamentId == tournamentId && p.QrCode == qr && !p.IsDeleted)
-                    .Select(p => (Guid?)p.Id).FirstOrDefaultAsync();
-                if (byCode.HasValue)
+                // Mã động trên vé (TICKETT_..., đổi mỗi 30 giây): kiểm chữ ký sau khi nạp người tham gia
+                if (QrTokens.TryParseDynamic(qr, out var qrKind, out var qrParticipantId, out var qrWindow, out var qrSignature))
                 {
-                    targetParticipantId = byCode.Value;
+                    if (qrKind != QrTokens.TicketKind.Tournament)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = "Đây không phải vé giải đấu." };
+                    targetParticipantId = qrParticipantId;
+                    dynamicQr = (qrWindow, qrSignature);
                 }
                 else if (qr.StartsWith("TOURNAMENT:"))
                 {
@@ -1059,11 +1060,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     targetParticipantId = directGuid;
                 }
+                else
+                {
+                    // Mã tĩnh TN-xxxx không còn dùng để điểm danh
+                    return new ApiResponse<object?> { StatusCode = 400, Message = CheckInService.InvalidQrMessage };
+                }
             }
 
             if (targetParticipantId == Guid.Empty)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng cung cấp mã QR vé hoặc ID người tham gia (participantId) hợp lệ để điểm danh." };
 
+            using var tx = await _context.Database.BeginTransactionAsync();
             var participant = await _context.TournamentParticipants
                 .Include(p => p.User)
                 .Include(p => p.Team)
@@ -1073,25 +1080,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (participant == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy thông tin đăng ký hợp lệ trong bảng đấu này." };
 
-            if (participant.IsCheckedIn || participant.PaymentStatus == PaymentStatus.CHECKED_IN)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Người tham gia này đã được điểm danh trước đó." };
+            if (dynamicQr.HasValue && (string.IsNullOrEmpty(participant.QrCode)
+                || !QrTokens.VerifyDynamic(participant.Id, participant.QrCode, dynamicQr.Value.Window, dynamicQr.Value.Signature, BookingService.QrSigningKey(_configuration))))
+                return new ApiResponse<object?> { StatusCode = 400, Message = CheckInService.ExpiredQrMessage };
 
-            if (participant.PaymentStatus != PaymentStatus.PAID)
-                return new ApiResponse<object?> { StatusCode = 400, Message = $"Trạng thái thanh toán của người tham gia là '{participant.PaymentStatus}', chưa thể điểm danh thi đấu." };
+            // Cùng điều kiện với chủ sân quét QR: chưa điểm danh, đã thanh toán, giải còn diễn ra, từ 45 phút trước trận
+            await CheckInService.LockTournamentParticipantAsync(_context, participant);
+            var checkInError = await CheckInService.TournamentCheckInErrorAsync(_context, participant);
+            if (checkInError != null)
+                return new ApiResponse<object?> { StatusCode = 400, Message = checkInError };
 
-            participant.PaymentStatus = PaymentStatus.CHECKED_IN;
-            participant.IsCheckedIn = true;
-            _context.TournamentParticipants.Update(participant);
-
-            _context.CheckInLogs.Add(new SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.CheckInLog
-            {
-                Id = Guid.NewGuid(),
-                FacilityId = tour.FacilityId,
-                TournamentParticipantId = participant.Id,
-                CheckedInAt = DateTimeOffset.UtcNow
-            });
-
+            CheckInService.MarkTournamentCheckedIn(_context, participant, tour.FacilityId, ownerId);
             await _context.SaveChangesAsync();
+            await tx.CommitAsync();
 
             // Báo người chơi để màn vé QR làm mờ mã ngay (thông báo là phụ, lỗi không ảnh hưởng điểm danh)
             if (participant.UserId.HasValue)
@@ -1670,7 +1671,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     participant.QrCode = QrTokens.New(QrTokens.TournamentPrefix);
                     await _context.SaveChangesAsync();
                 }
-                var qrCode = participant.QrCode;
+                // Mã động đổi mỗi 30 giây (chống chụp màn hình gửi người khác): FE gọi lại API để làm mới
+                var qrCode = QrTokens.Dynamic(participant.Id, participant.QrCode, BookingService.QrSigningKey(_configuration), kind: QrTokens.TicketKind.Tournament);
 
                 var ticket = new TournamentQrTicketResponse
                 {

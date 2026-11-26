@@ -7,6 +7,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -23,14 +24,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly IWalletRepository _walletRepo;
         private readonly ILogger<CheckInService> _logger;
         private readonly IConfiguration _configuration;
+        private readonly INotificationService _notificationService;
 
-        public CheckInService(ApplicationDbContext context, IWalletRepository walletRepo, ILogger<CheckInService> logger, IConfiguration configuration)
+        public CheckInService(ApplicationDbContext context, IWalletRepository walletRepo, ILogger<CheckInService> logger, IConfiguration configuration, INotificationService notificationService)
         {
             _context = context;
             _walletRepo = walletRepo;
             _logger = logger;
             _configuration = configuration;
+            _notificationService = notificationService;
         }
+
+        internal const string InvalidQrMessage = "Mã QR không hợp lệ. Vui lòng mở vé trên ứng dụng SportNexus (mã QR đổi mỗi 30 giây).";
+        internal const string ExpiredQrMessage = "Mã QR không hợp lệ hoặc đã hết hạn, vui lòng mở lại vé trên ứng dụng.";
 
 
         public async Task<ApiResponse<object?>> ScanQrCodeAsync(Guid ownerId, Guid facilityId, string qrCode)
@@ -46,27 +52,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không phải chủ của cơ sở này nên không thể check-in tại đây." };
 
             qrCode = qrCode.Trim();
+            // Chỉ nhận mã động (đổi mỗi 30 giây); mã tĩnh BK- / LFG- / TN- không còn dùng để check-in
+            if (!QrTokens.TryParseDynamic(qrCode, out var kind, out var participantId, out var window, out var signature))
+                return new ApiResponse<object?> { StatusCode = 400, Message = InvalidQrMessage };
+            var signingKey = BookingService.QrSigningKey(_configuration);
+
             using var tx = await _context.Database.BeginTransactionAsync();
             try {
-                // 1. Check BookingParticipants: mã QR tĩnh lưu trong DB, hoặc mã động TICKET_{participantId}_{khung 30s}_{chữ ký}
-                var bookingQuery = _context.BookingParticipants
-                    .Include(x => x.Booking)
-                        .ThenInclude(b => b.CourtSlot)
-                            .ThenInclude(s => s.Court);
-                BookingParticipant? bp;
-                if (QrTokens.TryParseDynamic(qrCode, out var participantId, out var window, out var signature))
-                {
-                    bp = await bookingQuery.FirstOrDefaultAsync(x => x.Id == participantId);
+                // 1. Vé đặt sân: TICKET_{participantId}_{khung 30s}_{chữ ký}
+                if (kind == QrTokens.TicketKind.Booking) {
+                    var bp = await _context.BookingParticipants
+                        .Include(x => x.Booking)
+                            .ThenInclude(b => b.CourtSlot)
+                                .ThenInclude(s => s.Court)
+                        .FirstOrDefaultAsync(x => x.Id == participantId);
                     if (bp == null || string.IsNullOrEmpty(bp.QrCode)
-                        || !QrTokens.VerifyDynamic(bp.Id, bp.QrCode, window, signature, BookingService.QrSigningKey(_configuration)))
-                        return new ApiResponse<object?> { StatusCode = 400, Message = "Mã QR không hợp lệ hoặc đã hết hạn, vui lòng mở lại vé trên ứng dụng." };
-                }
-                else
-                {
-                    bp = await bookingQuery.FirstOrDefaultAsync(x => x.QrCode == qrCode);
-                }
+                        || !QrTokens.VerifyDynamic(bp.Id, bp.QrCode, window, signature, signingKey))
+                        return new ApiResponse<object?> { StatusCode = 400, Message = ExpiredQrMessage };
 
-                if (bp != null) {
+                    // Khóa đơn (cùng thứ tự với điểm danh thủ công / kết thúc ca) rồi đọc lại trạng thái
+                    await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {bp.BookingId} FOR UPDATE");
+                    await _context.Entry(bp).ReloadAsync();
+                    await _context.Entry(bp.Booking).ReloadAsync();
+
                     if (bp.Booking.Status == Repositories.Enums.BookingStatus.CANCELLED || bp.IsDeleted)
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã bị hủy, không thể check-in!" };
                     if (bp.Booking.Status == Repositories.Enums.BookingStatus.PENDING)
@@ -89,27 +97,30 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
 
                     _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, BookingParticipantId = bp.Id, ScannedById = ownerId });
-                    var hostCard = await _context.LfgCards.AsNoTracking().Where(c => c.BookingId == bp.BookingId && c.HostId == bp.UserId && c.Status != Repositories.Enums.LfgCardStatus.CANCELLED && !c.IsDeleted)
-                        .Select(c => new { c.Id, c.SideSize }).FirstOrDefaultAsync();
-                    var hostLateNote = hostCard == null ? "" : await PenalizeLateAsync(bp.UserId, hostCard.Id, hostCard.SideSize, null, bp.Booking.CourtSlot.StartTime);
+                    var hostLateNote = await PenalizeLfgHostLateAsync(_context, bp.BookingId, bp.UserId, bp.Booking.CourtSlot.StartTime);
                     await _context.SaveChangesAsync(); await tx.CommitAsync();
                     return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in Booking thành công!" + hostLateNote, Data = await TicketHolderAsync(bp.UserId, "BOOKING") };
                 }
 
-                // 2. Check LfgParticipants
-                var lp = await _context.LfgParticipants
-                    .Include(x => x.LfgCard)
-                        .ThenInclude(c => c.Booking)
-                            .ThenInclude(b => b.CourtSlot)
-                                .ThenInclude(s => s.Court)
-                    .FirstOrDefaultAsync(x => x.QrCode == qrCode && !x.IsDeleted);
-                if (lp != null) {
-                    // Khóa dòng kèo (cùng thứ tự với rời kèo / hủy kèo / job chuyển tiền) rồi đọc lại trạng thái người chơi
+                // 2. Vé kèo LFG: TICKETL_...
+                if (kind == QrTokens.TicketKind.Lfg) {
+                    var lp = await _context.LfgParticipants
+                        .Include(x => x.LfgCard)
+                            .ThenInclude(c => c.Booking)
+                                .ThenInclude(b => b.CourtSlot)
+                                    .ThenInclude(s => s.Court)
+                        .FirstOrDefaultAsync(x => x.Id == participantId && !x.IsDeleted);
+                    if (lp == null || string.IsNullOrEmpty(lp.QrCode)
+                        || !QrTokens.VerifyDynamic(lp.Id, lp.QrCode, window, signature, signingKey))
+                        return new ApiResponse<object?> { StatusCode = 400, Message = ExpiredQrMessage };
+
+                    // Khóa dòng kèo rồi đơn sân (cùng thứ tự với rời kèo / hủy kèo / job chuyển tiền) rồi đọc lại trạng thái người chơi
                     await _context.LfgCards.FromSqlInterpolated($"SELECT * FROM \"LfgCards\" WHERE \"Id\" = {lp.LfgCardId} FOR UPDATE").FirstAsync();
+                    await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {lp.LfgCard.BookingId} FOR UPDATE");
                     await _context.Entry(lp).ReloadAsync();
                     await _context.Entry(lp.LfgCard).ReloadAsync();
 
-                    if (lp.Status != Repositories.Enums.LfgParticipantStatus.ACCEPTED || lp.LfgCard.Status == Repositories.Enums.LfgCardStatus.CANCELLED)
+                    if (lp.Status != Repositories.Enums.LfgParticipantStatus.ACCEPTED || lp.QrCode == null || lp.LfgCard.Status == Repositories.Enums.LfgCardStatus.CANCELLED)
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Vé LFG không còn hiệu lực (kèo đã hủy hoặc người chơi đã rời kèo)!" };
 
                     if (lp.LfgCard.Booking.CourtSlot.Court.FacilityId != facilityId)
@@ -123,7 +134,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     lp.IsCheckedIn = true;
                     _context.LfgParticipants.Update(lp);
                     _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, LfgParticipantId = lp.Id, ScannedById = ownerId });
-                    var lateNote = await PenalizeLateAsync(lp.UserId!.Value, lp.LfgCardId, lp.LfgCard.SideSize, lp.InvitedById, lp.LfgCard.Booking.CourtSlot.StartTime);
+                    var lateNote = await PenalizeLateAsync(_context, lp.UserId!.Value, lp.LfgCardId, lp.LfgCard.SideSize, lp.InvitedById, lp.LfgCard.Booking.CourtSlot.StartTime);
 
                     // Người chơi đã có mặt -> tiền đang tạm giữ thành phần góp tiền sân của người chơi (chủ kèo được hoàn phần đó)
                     bool released = await LfgEscrowHelper.ReleaseAsync(_context, _walletRepo, _logger, lp, lp.LfgCard);
@@ -138,29 +149,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     };
                 }
 
-                // 3. Check TournamentParticipants
-                var tp = await _context.TournamentParticipants.Include(x => x.Tournament).FirstOrDefaultAsync(x => x.QrCode == qrCode && !x.IsDeleted);
-                if (tp != null) {
-                    if (tp.Tournament.FacilityId != facilityId)
-                        return new ApiResponse<object?> { StatusCode = 400, Message = "Vé giải đấu này không thuộc cụm sân hiện tại!" };
-                    if (tp.IsCheckedIn || tp.PaymentStatus == Repositories.Enums.PaymentStatus.CHECKED_IN) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
-                    // Đã xếp lịch trận: chỉ mở check-in từ 45 phút trước trận sắp tới của đấu thủ / đội
-                    var sideIds = await _context.TournamentParticipants.Where(x => x.TournamentId == tp.TournamentId && !x.IsDeleted
-                        && (x.Id == tp.Id || (tp.TeamId != null && x.TeamId == tp.TeamId))).Select(x => x.Id).ToListAsync();
-                    var nextStart = await _context.BracketMatches.Where(m => m.TournamentId == tp.TournamentId && !m.IsDeleted && m.Status != "FINISHED" && m.CourtSlot != null
-                            && ((m.Participant1Id != null && sideIds.Contains(m.Participant1Id.Value)) || (m.Participant2Id != null && sideIds.Contains(m.Participant2Id.Value))))
-                        .OrderBy(m => m.CourtSlot!.StartTime).Select(m => (DateTimeOffset?)m.CourtSlot!.StartTime).FirstOrDefaultAsync();
-                    if (nextStart.HasValue && DateTimeOffset.UtcNow < nextStart.Value.AddMinutes(-45))
-                        return new ApiResponse<object?> { StatusCode = 400, Message = $"Chưa tới giờ check-in: mở từ 45 phút trước trận ({VietnamTime.Format(nextStart.Value)})." };
-                    tp.IsCheckedIn = true;
-                    tp.PaymentStatus = Repositories.Enums.PaymentStatus.CHECKED_IN;
-                    _context.TournamentParticipants.Update(tp);
-                    _context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, TournamentParticipantId = tp.Id, ScannedById = ownerId });
-                    await _context.SaveChangesAsync(); await tx.CommitAsync();
-                    return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in Giải đấu thành công!", Data = await TicketHolderAsync(tp.UserId, "TOURNAMENT") };
-                }
+                // 3. Vé giải đấu: TICKETT_...
+                var tp = await _context.TournamentParticipants.Include(x => x.Tournament).FirstOrDefaultAsync(x => x.Id == participantId && !x.IsDeleted);
+                if (tp == null || string.IsNullOrEmpty(tp.QrCode)
+                    || !QrTokens.VerifyDynamic(tp.Id, tp.QrCode, window, signature, signingKey))
+                    return new ApiResponse<object?> { StatusCode = 400, Message = ExpiredQrMessage };
+                if (tp.Tournament.FacilityId != facilityId)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vé giải đấu này không thuộc cụm sân hiện tại!" };
 
-                return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy mã QR hợp lệ." };
+                await LockTournamentParticipantAsync(_context, tp);
+                var tourError = await TournamentCheckInErrorAsync(_context, tp);
+                if (tourError != null) return new ApiResponse<object?> { StatusCode = 400, Message = tourError };
+                MarkTournamentCheckedIn(_context, tp, facilityId, ownerId);
+                await _context.SaveChangesAsync(); await tx.CommitAsync();
+                await NotifyTournamentCheckedInAsync(_notificationService, _logger, tp);
+                return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in Giải đấu thành công!", Data = await TicketHolderAsync(tp.UserId, "TOURNAMENT") };
             } catch (Exception ex) {
                 await tx.RollbackAsync();
                 _logger.LogError(ex, "Check-in scan failed at facility {FacilityId}", facilityId);
@@ -188,6 +191,60 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     || (c.LfgParticipantId != null && c.LfgParticipant!.LfgCard.BookingId == bookingId)));
 
         internal const string SessionEndedMessage = "Chủ sân đã kết thúc ca chơi này, không thể check-in thêm.";
+
+        /// <summary>Khóa dòng vé giải (FOR UPDATE) rồi đọc lại trạng thái: hai người quét cùng lúc không tạo 2 lượt check-in</summary>
+        internal static async Task LockTournamentParticipantAsync(ApplicationDbContext context, TournamentParticipant tp)
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"TournamentParticipants\" WHERE \"Id\" = {tp.Id} FOR UPDATE");
+            await context.Entry(tp).ReloadAsync();
+        }
+
+        internal const int TournamentCheckInOpenBeforeMinutes = 45;
+
+        /// <summary>
+        /// Điều kiện check-in vé giải, dùng chung cho chủ sân quét QR và Ban tổ chức / trọng tài điểm danh:
+        /// chưa check-in, đã thanh toán, giải chưa kết thúc / hủy, từ 45 phút trước trận sắp tới (nếu đã xếp lịch). Cần tp.Tournament đã nạp
+        /// </summary>
+        internal static async Task<string?> TournamentCheckInErrorAsync(ApplicationDbContext context, TournamentParticipant tp)
+        {
+            if (tp.IsCheckedIn || tp.PaymentStatus == PaymentStatus.CHECKED_IN) return "Người tham gia này đã được điểm danh trước đó.";
+            if (tp.PaymentStatus != PaymentStatus.PAID) return $"Trạng thái thanh toán của người tham gia là '{tp.PaymentStatus}', chưa thể điểm danh thi đấu.";
+            if (tp.Tournament.Status is TournamentStatus.FINISHED or TournamentStatus.CANCELLED) return "Giải đấu đã kết thúc hoặc đã bị hủy, không thể điểm danh.";
+
+            // Đã xếp lịch trận: chỉ mở check-in từ 45 phút trước trận sắp tới của đấu thủ / đội
+            var sideIds = await context.TournamentParticipants.Where(x => x.TournamentId == tp.TournamentId && !x.IsDeleted
+                && (x.Id == tp.Id || (tp.TeamId != null && x.TeamId == tp.TeamId))).Select(x => x.Id).ToListAsync();
+            var nextStart = await context.BracketMatches.Where(m => m.TournamentId == tp.TournamentId && !m.IsDeleted && m.Status != "FINISHED" && m.CourtSlot != null
+                    && ((m.Participant1Id != null && sideIds.Contains(m.Participant1Id.Value)) || (m.Participant2Id != null && sideIds.Contains(m.Participant2Id.Value))))
+                .OrderBy(m => m.CourtSlot!.StartTime).Select(m => (DateTimeOffset?)m.CourtSlot!.StartTime).FirstOrDefaultAsync();
+            if (nextStart.HasValue && DateTimeOffset.UtcNow < nextStart.Value.AddMinutes(-TournamentCheckInOpenBeforeMinutes))
+                return $"Chưa tới giờ check-in: mở từ {TournamentCheckInOpenBeforeMinutes} phút trước trận ({VietnamTime.Format(nextStart.Value)}).";
+            return null;
+        }
+
+        internal static void MarkTournamentCheckedIn(ApplicationDbContext context, TournamentParticipant tp, Guid facilityId, Guid scannedById)
+        {
+            tp.IsCheckedIn = true;
+            tp.PaymentStatus = PaymentStatus.CHECKED_IN;
+            context.TournamentParticipants.Update(tp);
+            context.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = facilityId, TournamentParticipantId = tp.Id, ScannedById = scannedById });
+        }
+
+        /// <summary>Báo người chơi đã được điểm danh giải (màn vé QR làm mờ mã); lỗi gửi không ảnh hưởng điểm danh</summary>
+        internal static async Task NotifyTournamentCheckedInAsync(INotificationService notificationService, ILogger logger, TournamentParticipant tp)
+        {
+            if (!tp.UserId.HasValue) return;
+            try
+            {
+                await notificationService.SendAndLogNotificationAsync(tp.UserId.Value, "Đã điểm danh giải đấu",
+                    $"Bạn đã được điểm danh tại giải \"{tp.Tournament.Name}\". Mã QR vé không còn dùng được.",
+                    NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tp.TournamentId);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Send tournament check-in notification failed for participant {ParticipantId}", tp.Id);
+            }
+        }
 
         /// <summary>
         /// Hết giờ ca: tự check-out các lượt vé đặt sân / vé kèo LFG còn mở, giờ check-out = giờ kết thúc ca.
@@ -377,12 +434,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<object?> { StatusCode = 201, Message = "Đánh giá thành công! Điểm Fair Play của người chơi sẽ được cập nhật khi hết hạn đánh giá của trận." };
         }
 
+        /// <summary>Người check-in vé đơn là chủ kèo LFG của đơn và trễ quá 15 phút: trừ điểm Fair Play (dùng chung cho quét QR và điểm danh thủ công)</summary>
+        internal static async Task<string> PenalizeLfgHostLateAsync(ApplicationDbContext context, Guid bookingId, Guid userId, DateTimeOffset startTime)
+        {
+            var hostCard = await context.LfgCards.AsNoTracking().Where(c => c.BookingId == bookingId && c.HostId == userId && c.Status != LfgCardStatus.CANCELLED && !c.IsDeleted)
+                .Select(c => new { c.Id, c.SideSize }).FirstOrDefaultAsync();
+            return hostCard == null ? "" : await PenalizeLateAsync(context, userId, hostCard.Id, hostCard.SideSize, null, startTime);
+        }
+
         /// <summary>Check-in kèo LFG sau giờ bắt đầu quá 15 phút: trừ điểm Fair Play (kèo đối kháng thì trừ người đại diện)</summary>
-        private async Task<string> PenalizeLateAsync(Guid userId, Guid cardId, int? sideSize, Guid? invitedById, DateTimeOffset startTime)
+        private static async Task<string> PenalizeLateAsync(ApplicationDbContext context, Guid userId, Guid cardId, int? sideSize, Guid? invitedById, DateTimeOffset startTime)
         {
             if (DateTimeOffset.UtcNow <= startTime + FairPlayRules.LateAfter) return "";
             var target = LfgRules.Representative(sideSize, userId, invitedById);
-            var applied = await FairPlayRules.ApplyAsync(_context, target, FairPlayRules.LatePenalty, FairPlayRules.SourceLate,
+            var applied = await FairPlayRules.ApplyAsync(context, target, FairPlayRules.LatePenalty, FairPlayRules.SourceLate,
                 target == userId ? "Check-in kèo LFG trễ quá 15 phút" : "Người trong nhóm bạn đại diện check-in kèo LFG trễ quá 15 phút", cardId);
             return applied == 0 ? "" : $" Người chơi đến trễ quá {FairPlayRules.LateAfter.TotalMinutes:0} phút nên bị trừ {Math.Abs(applied):0.##} điểm Fair Play.";
         }

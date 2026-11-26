@@ -220,7 +220,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     && p.User.IsEmailVerified && p.Booking.Status == BookingStatus.PAID)
                 .Select(p => new
                 {
-                    p.User.Email, p.User.FullName, p.QrCode,
+                    p.User.Email, p.User.FullName,
                     Facility = p.Booking.CourtSlot.Court.Facility.Name, Court = p.Booking.CourtSlot.Court.Name,
                     p.Booking.CourtSlot.StartTime, p.Booking.CourtSlot.EndTime
                 })
@@ -232,8 +232,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     string body = $"<p>Chào {WebUtility.HtmlEncode(t.FullName)},</p>"
                         + $"<p>Đơn đặt sân của bạn đã được xác nhận:</p><ul>"
                         + $"<li>Sân: {WebUtility.HtmlEncode(t.Facility)} - {WebUtility.HtmlEncode(t.Court)}</li>"
-                        + $"<li>Thời gian: {PlayTime(t.StartTime)} – {VietnamTime.ToVietnam(t.EndTime):HH:mm}</li>"
-                        + $"<li>Mã vé: <b>{WebUtility.HtmlEncode(t.QrCode)}</b></li></ul>"
+                        + $"<li>Thời gian: {PlayTime(t.StartTime)} – {VietnamTime.ToVietnam(t.EndTime):HH:mm}</li></ul>"
+                        // Không gửi mã vé qua email: chỉ mã QR động trên ứng dụng (đổi mỗi 30 giây) mới check-in được
                         + "<p>Khi đến sân, mở ứng dụng SportNexus để hiện mã QR cho chủ sân quét.</p>";
                     await _emailSender.SendAsync(t.Email, "Xác nhận đặt sân SportNexus", body);
                 }
@@ -1591,6 +1591,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (string.IsNullOrWhiteSpace(participant.QrCode))
             {
+                // Dòng góp tiền của người chơi kèo LFG (thêm khi check-in kèo): không cấp vé đơn, tránh check-in 2 lần
+                var lfgCardId = await LfgShareCardIdAsync(booking.Id, booking.HostId, userId);
+                if (lfgCardId.HasValue)
+                    return new ApiResponse<string?> { StatusCode = 400, Message = $"Bạn tham gia kèo LFG của đơn này, hãy dùng vé kèo: GET /api/v1/lfgs/{lfgCardId}/qr-ticket", Data = null };
+
                 participant.QrCode = QrTokens.New(QrTokens.BookingPrefix);
                 _context.BookingParticipants.Update(participant);
                 await _context.SaveChangesAsync();
@@ -1600,6 +1605,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             string dynamicQr = QrTokens.Dynamic(participant.Id, participant.QrCode!, QrSigningKey(_configuration));
             return new ApiResponse<string?> { StatusCode = 200, Message = "Success", Data = dynamicQr };
         }
+
+        /// <summary>
+        /// Kèo LFG mà người này tham gia (không phải chủ kèo) trên đơn sân: dòng góp tiền không vé của họ trong đơn
+        /// do LfgEscrowHelper.ReleaseAsync thêm khi check-in kèo, không phải người tham gia đơn thật
+        /// </summary>
+        private Task<Guid?> LfgShareCardIdAsync(Guid bookingId, Guid hostId, Guid userId) =>
+            userId == hostId ? Task.FromResult<Guid?>(null)
+            : _context.LfgParticipants.AsNoTracking()
+                .Where(p => p.LfgCard.BookingId == bookingId && p.UserId == userId && !p.IsDeleted)
+                .Select(p => (Guid?)p.LfgCardId).FirstOrDefaultAsync();
 
         // =========================================================================
         // PHẦN 2: ROLE COURTOWNER (QUẢN LÝ ĐẶT SÂN, WALK-IN, HỦY SÂN & CHECK-IN)
@@ -2199,10 +2214,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
+                // Khóa đơn (cùng thứ tự với quét QR / kết thúc ca): hai thao tác cùng lúc không tạo 2 lượt check-in
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {bookingId} FOR UPDATE");
                 var booking = await _context.Bookings
                     .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
                     .Include(b => b.Participants)
-                    .FirstOrDefaultAsync(b => b.Id == bookingId);
+                    .FirstOrDefaultAsync(b => b.Id == bookingId && !b.IsDeleted);
 
                 if (booking == null)
                     return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
@@ -2225,8 +2242,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 Guid facilityId = booking.CourtSlot.Court.FacilityId;
                 var targetParticipants = new List<BookingParticipant>();
-                // Người đã bị bỏ khỏi đơn (người tạo đơn trả thay) không được điểm danh
-                var activeParticipants = booking.Participants.Where(x => !x.IsDeleted).ToList();
+                // Người đã bị bỏ khỏi đơn (người tạo đơn trả thay) / đã hoàn tiền không được điểm danh.
+                // Dòng góp tiền không vé của người chơi kèo LFG cũng bỏ qua: họ check-in bằng vé kèo
+                var lfgShareUserIds = (await _context.LfgParticipants.AsNoTracking()
+                    .Where(p => p.LfgCard.BookingId == booking.Id && !p.IsDeleted && p.UserId != null && p.UserId != booking.HostId)
+                    .Select(p => p.UserId!.Value).ToListAsync()).ToHashSet();
+                var activeParticipants = booking.Participants
+                    .Where(x => !x.IsDeleted && x.PaymentStatus != PaymentStatus.REFUNDED
+                        && !(string.IsNullOrEmpty(x.QrCode) && lfgShareUserIds.Contains(x.UserId)))
+                    .ToList();
 
                 if (request?.ParticipantUserId.HasValue == true && request.ParticipantUserId.Value != Guid.Empty)
                 {
@@ -2246,6 +2270,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 int newlyCheckedIn = 0;
+                string lateNote = "";
                 foreach (var part in targetParticipants)
                 {
                     if (!part.IsCheckedIn)
@@ -2256,8 +2281,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         {
                             Id = Guid.NewGuid(),
                             FacilityId = facilityId,
-                            BookingParticipantId = part.Id
+                            BookingParticipantId = part.Id,
+                            ScannedById = ownerId
                         });
+                        // Cùng luật với quét QR: chủ kèo LFG của đơn check-in trễ quá 15 phút bị trừ Fair Play
+                        lateNote += await CheckInService.PenalizeLfgHostLateAsync(_context, booking.Id, part.UserId, booking.CourtSlot.StartTime);
                         newlyCheckedIn++;
                     }
                 }
@@ -2274,9 +2302,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = newlyCheckedIn > 0
+                    Message = (newlyCheckedIn > 0
                         ? $"Điểm danh thủ công thành công cho {newlyCheckedIn} người chơi!"
-                        : "Tất cả người chơi được chọn đã được điểm danh trước đó.",
+                        : "Tất cả người chơi được chọn đã được điểm danh trước đó.") + lateNote,
                     Data = new
                     {
                         bookingId = booking.Id,
@@ -2318,26 +2346,44 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (now >= booking.EndTime)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Ca chơi đã hết giờ, hệ thống sẽ tự check-out", Data = null };
 
-            var openLogs = await _context.CheckInLogs
-                .Where(c => !c.IsDeleted && c.CheckedOutAt == null
-                    && ((c.BookingParticipantId != null && c.BookingParticipant!.BookingId == bookingId)
-                        || (c.LfgParticipantId != null && c.LfgParticipant!.LfgCard.BookingId == bookingId)))
-                .ToListAsync();
-            if (openLogs.Count == 0)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Chưa có người chơi nào đang check-in trong ca này", Data = null };
-
-            foreach (var log in openLogs)
+            List<Guid> playerIds;
+            int checkedOutCount;
+            using (var tx = await _context.Database.BeginTransactionAsync())
             {
-                log.CheckedOutAt = now;
-                log.CheckOutType = CheckOutType.OWNER;
+                // Khóa đơn: không xen giữa lúc đang quét QR / điểm danh thủ công cùng đơn
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {bookingId} FOR UPDATE");
+                var openLogs = await _context.CheckInLogs
+                    .Include(c => c.BookingParticipant)
+                    .Include(c => c.LfgParticipant)
+                    .Where(c => !c.IsDeleted && c.CheckedOutAt == null
+                        && ((c.BookingParticipantId != null && c.BookingParticipant!.BookingId == bookingId)
+                            || (c.LfgParticipantId != null && c.LfgParticipant!.LfgCard.BookingId == bookingId)))
+                    .ToListAsync();
+                if (openLogs.Count == 0)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Chưa có người chơi nào đang check-in trong ca này", Data = null };
+
+                foreach (var log in openLogs)
+                {
+                    log.CheckedOutAt = now;
+                    log.CheckOutType = CheckOutType.OWNER;
+                }
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+
+                checkedOutCount = openLogs.Count;
+                playerIds = openLogs.Select(l => l.BookingParticipant?.UserId ?? l.LfgParticipant?.UserId)
+                    .Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToList();
             }
-            await _context.SaveChangesAsync();
+
+            foreach (var playerId in playerIds)
+                await NotifyBookingAsync(playerId, "Ca chơi đã kết thúc",
+                    $"Chủ sân đã kết thúc ca chơi lúc {VietnamTime.ToVietnam(now):HH:mm}. Bạn đã được check-out.", bookingId);
 
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = $"Đã kết thúc ca chơi, check-out {openLogs.Count} người chơi.",
-                Data = new { bookingId, checkedOutCount = openLogs.Count, checkedOutAt = VietnamTime.ToVietnam(now) }
+                Message = $"Đã kết thúc ca chơi, check-out {checkedOutCount} người chơi.",
+                Data = new { bookingId, checkedOutCount, checkedOutAt = VietnamTime.ToVietnam(now) }
             };
         }
 

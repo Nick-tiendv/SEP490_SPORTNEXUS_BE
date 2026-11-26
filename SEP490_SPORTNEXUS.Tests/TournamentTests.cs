@@ -2042,7 +2042,7 @@ public class TournamentJobTests(DbFixture fx) : TeamBase(fx)
         await using (var db = Db())
         {
             (await db.BracketMatches.FindAsync(m))!.CourtSlotId = sl.Id; await db.SaveChangesAsync();
-            qr = (await db.TournamentParticipants.FirstAsync(x => x.TournamentId == c && x.UserId == p1.Id)).QrCode!;
+            qr = ((SEP490_SPORTNEXUS_BE.Services.ResponseModel.TournamentQrTicketResponse)(await Svc<ITournamentService>().GetQrTicketAsync(p1.Id, c)).Data!).QrCode!;
         }
         Is(await Svc<ICheckInService>().ScanQrCodeAsync(o.Id, f.Id, qr), 400, "Chưa tới giờ check-in");
     }

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -18,13 +19,17 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         private readonly ICheckInService _service;
         public CheckInController(ICheckInService service) { _service = service; }
 
+        /// <summary>
+        /// Chủ sân quét QR vé (đặt sân / kèo LFG / giải đấu). Gửi trong body: { facilityId, qrCode }.
+        /// [Tạm giữ để tương thích] vẫn nhận ?facilityId=&amp;qrCode= trên query, sẽ bỏ khi FE chuyển xong (mã QR trên URL dễ lọt vào log)
+        /// </summary>
         [HttpPost("scan")]
         [Authorize(Roles = "Owner")]
-        public async Task<IActionResult> ScanQr([FromQuery] Guid facilityId, [FromQuery] string qrCode)
+        public async Task<IActionResult> ScanQr([FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ScanQrRequest? body, [FromQuery] Guid? facilityId, [FromQuery] string? qrCode)
         {
             var ownerIdStr = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
             if (!Guid.TryParse(ownerIdStr, out var ownerId)) return Unauthorized();
-            var res = await _service.ScanQrCodeAsync(ownerId, facilityId, qrCode);
+            var res = await _service.ScanQrCodeAsync(ownerId, body?.FacilityId ?? facilityId ?? Guid.Empty, body?.QrCode ?? qrCode ?? "");
             return StatusCode(res.StatusCode, res);
         }
 
@@ -87,5 +92,6 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
     }
 
     public class RateFairPlayDto { public Guid RevieweeId { get; set; } public Guid ContextId { get; set; } public int Score { get; set; } public string? Comment { get; set; } /** Bắt buộc khi Score 1-2: 1 Bỏ về giữa chừng, 2 Chửi thề, 3 Cố ý phạm lỗi, 4 Khác */ public int? ReasonId { get; set; } }
+    public class ScanQrRequest { public Guid FacilityId { get; set; } public string? QrCode { get; set; } }
     public class RateFacilityDto { public Guid FacilityId { get; set; } public int Rating { get; set; } public string? Comment { get; set; } }
 }

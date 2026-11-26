@@ -299,13 +299,13 @@ Chủ sân tạo đơn tại quầy cho khách trả tiền mặt. Tiền **khô
 
 | Tình huống | Hệ thống xử lý |
 |---|---|
-| **Đặt xong, khách tới đúng giờ** | Chủ sân quét QR (hoặc điểm danh thủ công) từ 1 giờ trước giờ chơi tới hết ca → participant `IsCheckedIn`, đơn `CHECKED_IN`, ghi `CheckInLogs`. Hết ca: tự check-out (`AUTO`), tiền chuyển cho chủ sân. Nếu ≥ 2 người cùng check-in: nhắc đánh giá Fair Play nhau trong 24 giờ. |
+| **Đặt xong, khách tới đúng giờ** | Chủ sân quét QR (hoặc điểm danh thủ công) từ 30 phút trước giờ chơi (Admin chỉnh `CheckInOpenBeforeMinutes`) tới hết ca → participant `IsCheckedIn`, đơn `CHECKED_IN`, ghi `CheckInLogs`. Hết ca: tự check-out (`AUTO`), tiền chuyển cho chủ sân. Nếu ≥ 2 người cùng check-in: nhắc đánh giá Fair Play nhau trong 24 giờ. |
 | **Đặt xong, khách KHÔNG tới** | Không hoàn tiền tự động. Đơn vẫn `PAID`. Hết giờ ca, job vẫn chuyển toàn bộ tiền cho chủ sân (chủ sân đã giữ sân cho khách). Đơn thường **không** bị trừ điểm Fair Play (phạt vắng mặt chỉ áp dụng cho kèo LFG). Khách có lý do chính đáng (sân hỏng, đóng cửa...) thì gửi khiếu nại (mục 13). |
-| **Khách tới sớm hơn 1 giờ** | Từ chối check-in: "Chưa tới giờ check-in". |
+| **Khách tới sớm hơn khung mở check-in (mặc định 30 phút)** | Từ chối check-in: "Chưa tới giờ check-in". |
 | **Khách tới sau khi hết ca** | Từ chối check-in: "Ca chơi đã kết thúc". |
 | **Khách tới trễ (> 15 phút)** | Đơn thường: check-in bình thường, không phạt. Đơn của kèo LFG: người check-in trễ bị −10 điểm Fair Play (mục 9). |
 | **Chỉ một vài người trong đơn chia tiền tới** | Mỗi người có vé riêng; chỉ người được quét mới `IsCheckedIn`. Tiền của cả đơn vẫn chuyển cho chủ sân. Chỉ người đã check-in mới được đánh giá Fair Play nhau. |
-| **Khách về sớm** | Chủ sân bấm "kết thúc ca" → check-out mọi lượt còn mở (`OWNER`), không hoàn tiền, không ai check-in thêm vào ca đó được. |
+| **Khách về sớm** | Chủ sân bấm "kết thúc ca" → check-out mọi lượt còn mở (`OWNER`), báo cho người chơi, không hoàn tiền, không ai check-in thêm vào ca đó được. |
 | **Khách hủy trước giờ chơi ≥ 24 giờ** | Hoàn 100% về `Balance` của từng người đã góp. Ca về `Available`. |
 | **Khách hủy trong vòng 24 giờ** | Không hoàn. Toàn bộ tiền thành phí hủy, chuyển cho chủ sân ngay (trừ phí nền tảng). Ca về `Available` (có thể bán lại). |
 | **Khách hủy đơn chia tiền chưa đủ người góp** | Luôn hoàn 100%, bất kể thời gian. |
@@ -325,18 +325,22 @@ Chủ sân tạo đơn tại quầy cho khách trả tiền mặt. Tiền **khô
 Code: `CheckInService.cs`, `BookingService.OwnerManualCheckInAsync / OwnerEndSessionAsync`.
 
 **Mã QR** (`QrTokens`):
-- Mã tĩnh: chuỗi ngẫu nhiên có tiền tố `BK-` (đơn), `LFG-` (kèo), `TN-` (giải), sinh mới mỗi lần đặt / nhận suất / đăng ký.
-- Mã động: `TICKET_{participantId}_{khung 30 giây}_{chữ ký HMAC}` – đổi mỗi 30 giây, chống chụp màn hình gửi người khác. Hợp lệ trong khung hiện tại hoặc khung liền trước (~60 giây). Khóa ký: `Qr:SigningKey` (không có thì dùng `Jwt:Key`).
+- Mã tĩnh: chuỗi ngẫu nhiên có tiền tố `BK-` (đơn), `LFG-` (kèo), `TN-` (giải), sinh mới mỗi lần đặt / nhận suất / đăng ký. Chỉ dùng làm khóa ký, **không check-in được** và không gửi qua email.
+- Mã động (cả 3 loại vé): `{tiền tố}{participantId}_{khung 30 giây}_{chữ ký HMAC}`, tiền tố `TICKET_` (đơn), `TICKETL_` (kèo), `TICKETT_` (giải). Đổi mỗi 30 giây, chống chụp màn hình gửi người khác. Hợp lệ trong khung hiện tại hoặc khung liền trước (~60 giây). Khóa ký: `Qr:SigningKey` (không có thì dùng `Jwt:Key`). Lấy qua `GET bookings/{id}/qr-ticket`, `GET lfg/{cardId}/qr-ticket`, `GET tournaments/{id}/qr-ticket`.
 
-**Quét QR** (chủ sân, tại đúng cơ sở của mình): hệ thống tìm mã lần lượt trong `BookingParticipants` → `LfgParticipants` → `TournamentParticipants`.
+**Quét QR** (`POST /api/v1/checkin/scan`, body `{ facilityId, qrCode }`; chủ sân, tại đúng cơ sở của mình): tiền tố mã động cho biết loại vé. Mỗi lần check-in khóa dòng (đơn / kèo / vé giải) nên hai thiết bị quét cùng lúc chỉ tạo 1 lượt.
 
 | Loại vé | Điều kiện | Hệ quả |
 |---|---|---|
 | Đơn đặt sân | Đơn không hủy, không `PENDING`, đúng cơ sở, chưa check-in, trong khung giờ, ca chưa bị chủ sân kết thúc | `IsCheckedIn`, đơn → `CHECKED_IN`. Nếu người này là chủ kèo LFG của đơn và trễ > 15 phút → −10 Fair Play |
-| Kèo LFG | Người chơi `ACCEPTED`, kèo không hủy, đúng cơ sở, trong khung giờ | `IsCheckedIn`, **tiền đang giữ chuyển ngay cho chủ kèo**; trễ > 15 phút → −10 Fair Play |
-| Giải đấu | Đúng cơ sở của giải, chưa check-in | `IsCheckedIn`, `PaymentStatus = CHECKED_IN`. **Không kiểm tra khung giờ** |
+| Kèo LFG | Người chơi `ACCEPTED`, kèo không hủy, đúng cơ sở, trong khung giờ, ca chưa bị chủ sân kết thúc | `IsCheckedIn`, tiền đang giữ gắn vào đơn sân (chủ kèo được hoàn phần đó); trễ > 15 phút → −10 Fair Play |
+| Giải đấu | Đúng cơ sở của giải, chưa check-in, `PaymentStatus = PAID`, giải chưa kết thúc / hủy, từ 45 phút trước trận sắp tới (nếu đã xếp lịch) | `IsCheckedIn`, `PaymentStatus = CHECKED_IN`, báo người chơi |
 
-Khung giờ check-in: từ **1 giờ trước** giờ bắt đầu tới **hết ca**.
+Khung giờ check-in vé đơn / kèo: từ **30 phút trước** giờ bắt đầu (Admin chỉnh `CheckInOpenBeforeMinutes`, 0–180) tới **hết ca**.
+
+**Điểm danh thủ công** (`POST bookings/owner/{id}/check-in`): cùng khung giờ và điều kiện với quét QR vé đơn; bỏ qua người đã bị bỏ khỏi đơn / đã hoàn tiền và dòng góp tiền không vé của người chơi kèo (họ check-in bằng vé kèo); ghi người điểm danh; chủ kèo trễ > 15 phút cũng bị −10 Fair Play.
+
+**Điểm danh giải** (`POST tournaments/{id}/check-in`, Ban tổ chức / Admin / trọng tài): nhận mã động `TICKETT_` hoặc `participantId`; cùng điều kiện với dòng "Giải đấu" ở bảng trên.
 
 **Check-out** (`CheckInLogs.CheckOutType`):
 - `AUTO`: job tự check-out khi hết ca (giờ check-out = giờ kết thúc ca).
