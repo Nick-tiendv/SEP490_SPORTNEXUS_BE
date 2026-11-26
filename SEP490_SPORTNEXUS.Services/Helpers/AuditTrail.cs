@@ -12,6 +12,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const string UpdateProfile = "UPDATE_PROFILE";
         public const string ChangePhone = "CHANGE_PHONE";
         public const string UpdateTeamLogo = "UPDATE_TEAM_LOGO";
+        public const string TransferTeamCaptain = "TRANSFER_TEAM_CAPTAIN";
         public const string HideCommunityPost = "HIDE_COMMUNITY_POST";
         public const string UnhideCommunityPost = "UNHIDE_COMMUNITY_POST";
         public const string HideCommunityComment = "HIDE_COMMUNITY_COMMENT";

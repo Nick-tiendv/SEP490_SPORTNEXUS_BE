@@ -1,6 +1,6 @@
 # Luồng Đội (Team): mô tả, Happy/Unhappy case, đề xuất sửa và việc FE cần làm
 
-> Phân tích ngày 26/11/2026, nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking`. **Chưa sửa code**, tài liệu này mô tả hiện trạng và đề xuất.
+> Phân tích ngày 26/11/2026, nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking`. Mục 3 mô tả luồng **trước khi sửa**; mục 4 là các đề xuất, **đã sửa P1–P9, P11, P12** (P10 chỉ ghi tài liệu). Thay đổi và việc FE cần làm: `docs/FE_LUONG_TEAM.md`.
 > Code: `TeamService`, `AdminTeamService`, `TeamController` (`/api/v1/teams`), `AdminTeamController` (`/api/v1/admin/teams`).
 > Liên quan: `TournamentService` (đăng ký giải PREMADE_TEAMS, ghép đôi RANDOM_DOUBLES), `LfgService` (kèo Team vs Team), `SportRatingHelper` (Elo đội).
 
@@ -211,7 +211,7 @@ Mức độ: **Cao** = sai dữ liệu / mất tiền; **TB** = trải nghiệm 
 | P10 | Thấp | Giới hạn số người không thống nhất: đội tối đa 20, `SportTeamFormats.MaxTeamSize = 15`, `MinTeamSize/MaxTeamSize` của môn / bảng, kèo đội cần **đúng** `sideSize` | Giữ nguyên, ghi rõ trong tài liệu API | **Có**: hiển thị gợi ý số người khi chọn đội cho giải / kèo |
 | P11 | Thấp | Chuyển quyền đội trưởng không báo các thành viên khác, không ghi audit | Gửi thông báo cho cả đội, ghi `AuditTrail` | Không |
 | P12 | Thấp | Tên trường `createdById / createdByName` thực chất là **đội trưởng hiện tại** | Không đổi tên (tránh vỡ FE), ghi chú trong tài liệu. Có thể thêm `captainId / captainName` song song | Không bắt buộc |
-| P13 | Thấp | Chưa có unit test nào cho `TeamService` / `AdminTeamService` (chỉ có `LfgTeamTests` cho kèo đội) | Viết test cho các case ở mục 3 | Không |
+| P13 | Thấp | Test Team cũ (`TeamServiceTests`, `AdminTeamServiceTests` trong `TournamentTests.cs`) chưa phủ các case mới | Đã thêm 24 test trong `TeamFlowFixTests.cs` | Không |
 
 Những điểm **đã xử lý tốt**, không cần sửa: chặn đổi thành viên khi đội đang thi đấu giải; lời mời hết hạn suy ra `EXPIRED`; giải tán xóa mềm giữ lịch sử; ẩn SĐT với người ngoài; lỗi gửi thông báo không làm hỏng thao tác chính; khóa đội tự hủy lời mời chờ.
 
