@@ -160,6 +160,103 @@ public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
     [Fact, UT("CreateAsync", 'A', "Host ví 0đ", "Kèo hợp lệ (phải trả tiền sân)", "400", "Số dư không đủ ...")]
     public async Task CreateAsync_11() { var (_, _, c, _) = await Venue(); var h = await User(balance: 0); var sl = await Slot(c, Hour(72)); Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2 }), 400, "Số dư"); }
 
+    [Fact, UT("CreateAsync", 'A', "Người tạo là chủ sân (Owner), ví 1.000.000đ", "Kèo hợp lệ", "403; không trừ tiền", "Chỉ tài khoản người chơi mới tạo được kèo.")]
+    public async Task CreateAsync_notPlayer()
+    {
+        var (_, _, c, _) = await Venue(); var o = await User("Owner", balance: 1_000_000); var sl = await Slot(c, Hour(72));
+        Is(await S.CreateAsync(o.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2 }), 403, "người chơi");
+        Assert.Equal(1_000_000m, (await WalletOf(o.Id))[0]);
+    }
+
+    [Fact, UT("CreateAsync", 'A', "Host đã có kèo khác lúc 72 giờ tới (sân khác)", "Ca 72 giờ 30 phút tới (trùng một phần)", "409; không trừ thêm tiền", "Bạn đã có lịch chơi khác (đơn đặt sân hoặc kèo) trùng khung giờ ...")]
+    public async Task CreateAsync_hostTimeConflict()
+    {
+        var (h, _, _) = await Card(); var (_, _, c2, _) = await Venue(); var sl2 = await Slot(c2, Hour(72).AddMinutes(30));
+        var before = (await WalletOf(h.Id))[0];
+        Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl2.Id, SlotsNeeded = 2 }), 409, "trùng khung giờ");
+        Assert.Equal(before, (await WalletOf(h.Id))[0]);
+    }
+
+    [Fact, UT("CreateAsync", 'B', "Host đã có kèo 72h - 73h", "Ca bắt đầu đúng lúc kèo cũ kết thúc (73h)", "201 (nối tiếp, không trùng)", "Tạo kèo thành công")]
+    public async Task CreateAsync_adjacentNoConflict()
+    {
+        var (h, _, _) = await Card(); var (_, _, c2, _) = await Venue(); var sl2 = await Slot(c2, Hour(73));
+        Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl2.Id, SlotsNeeded = 2 }), 201);
+    }
+
+    [Fact, UT("CreateAsync", 'A', "Bạn đi cùng đang trong kèo khác cùng giờ", "FriendIds = [bạn]", "409; không trừ tiền host", "... đã có lịch chơi khác trùng khung giờ ..., không thể đi cùng.")]
+    public async Task CreateAsync_friendTimeConflict()
+    {
+        var (_, other, _) = await Card(); var f = await Joined(other);
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72));
+        Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, FriendIds = new() { f.Id }, FriendPayMode = "PAYER" }), 409, f.FullName);
+        Assert.Equal(1_000_000m, (await WalletOf(h.Id))[0]);
+    }
+
+    [Fact, UT("CreateAsync", 'N', "Bạn đi cùng đã vào rồi rời kèo khác cùng giờ", "FriendIds = [bạn]", "201 (đã rời kèo thì không còn bận)", "Tạo kèo thành công")]
+    public async Task CreateAsync_friendLeftNoConflict()
+    {
+        var (_, other, _) = await Card(); var f = await Joined(other); Is(await S.LeaveAsync(f.Id, other, "Bận việc đột xuất"), 200);
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72));
+        Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, FriendIds = new() { f.Id }, FriendPayMode = "PAYER" }), 201);
+    }
+
+    [Fact, UT("CreateAsync", 'A', "Bạn đi cùng chưa làm khảo sát người chơi", "FriendIds = [bạn]", "400", "... chưa hoàn thành khảo sát người chơi nên chưa thể vào kèo.")]
+    public async Task CreateAsync_friendNotOnboarded()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var f = await User(); var sl = await Slot(c, Hour(72));
+        await using (var db = Db()) { (await db.Accounts.FindAsync(f.Id))!.OnboardingCompletedAt = null; await db.SaveChangesAsync(); }
+        Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, FriendIds = new() { f.Id } }), 400, "khảo sát");
+    }
+
+    [Fact, UT("CreateAsync", 'A', "Bạn đi cùng là tài khoản chủ sân", "FriendIds = [chủ sân]", "400", "... không phải tài khoản người chơi, không thể đi cùng.")]
+    public async Task CreateAsync_friendNotPlayer()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var o = await User("Owner"); var sl = await Slot(c, Hour(72));
+        Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, FriendIds = new() { o.Id } }), 400, "người chơi");
+    }
+
+    [Fact, UT("CreateAsync", 'A', "Đặt sân thành công nhưng lưu kèo lỗi (Description 1001 ký tự, vượt cột DB khi gọi thẳng service)", "Description dài 1001 ký tự", "500; đơn sân bị hủy, host được hoàn 100%, ca trống lại, không có kèo", "Tạo kèo thất bại do lỗi hệ thống. Đơn đặt sân vừa tạo đã được hủy và hoàn 100% tiền sân vào ví...")]
+    public async Task CreateAsync_saveFailRefund()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72), price: 150_000);
+        Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, Description = new string('x', 1001) }), 500, "hoàn 100%");
+        Assert.Equal(new[] { 1_000_000m, 0m }, await WalletOf(h.Id));
+        await using var db = Db();
+        Assert.Equal(CourtSlotStatus.Available, (await db.CourtSlots.FindAsync(sl.Id))!.Status);
+        Assert.Equal(BookingStatus.CANCELLED, await db.Bookings.Where(b => b.CourtSlotId == sl.Id).Select(b => b.Status).SingleAsync());
+        Assert.False(await db.LfgCards.AnyAsync(x => x.HostId == h.Id));
+    }
+
+    [Fact, UT("CreateAsync", 'N', "Host mang 1 bạn, chế độ SELF", "SlotsNeeded = 2, FriendIds = [bạn], FriendPayMode = SELF", "201; bạn INVITED có hạn xác nhận, kèo PENDING, TotalSlots 3 / còn 2 suất", "Đã gửi lời mời cho 1 người đi cùng ...")]
+    public async Task CreateAsync_selfFriend()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var f = await User(); var sl = await Slot(c, Hour(72), price: 200_000);
+        var r = await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, FriendIds = new() { f.Id }, FriendPayMode = "SELF" }); Is(r, 201, "lời mời");
+        Assert.Equal((3, 2, 50_000m), (r.Data!.TotalSlots, r.Data.RemainingSlots, r.Data.PricePerPerson));
+        await using var db = Db();
+        var p = await db.LfgParticipants.SingleAsync(x => x.LfgCardId == r.Data.Id && x.UserId == f.Id);
+        Assert.Equal(LfgParticipantStatus.INVITED, p.Status); Assert.NotNull(p.InviteExpiresAt);
+    }
+
+    [Fact, UT("CreateAsync", 'B', "Host chỉ đi cùng 1 bạn, chế độ PAYER", "SlotsNeeded = 0, FriendIds = [bạn], FriendPayMode = PAYER", "201; kèo FILLED ngay, bạn ACCEPTED", "Tạo kèo thành công")]
+    public async Task CreateAsync_onlyFriends()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var f = await User(); var sl = await Slot(c, Hour(72));
+        var r = await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 0, FriendIds = new() { f.Id }, FriendPayMode = "PAYER" }); Is(r, 201);
+        Assert.Equal(LfgCardStatus.FILLED, await CardStatus(r.Data!.Id));
+        await using var db = Db(); Assert.Equal(LfgParticipantStatus.ACCEPTED, (await db.LfgParticipants.SingleAsync(x => x.LfgCardId == r.Data.Id)).Status);
+    }
+
+    [Fact, UT("CreateAsync", 'N', "Ca trống sau 72 giờ", "SideSize = 2, bỏ trống SlotsNeeded", "201; hệ thống tự tính cần 3 người", "Tạo kèo thành công")]
+    public async Task CreateAsync_autoSlots()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72));
+        var r = await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SideSize = 2 }); Is(r, 201);
+        Assert.Equal((3, 3), (r.Data!.TotalSlots, r.Data.RemainingSlots));
+    }
+
+
     // ---------------- SearchAsync / GetDetailAsync / GetMyCardsAsync / GetJoinedCardsAsync
     [Fact, UT("SearchAsync", 'N', "Có kèo đang mở của người khác", "Không lọc, viewer khác host", "200 + có kèo đó", "Success")]
     public async Task SearchAsync_01() { var (_, card, sl) = await Card(); var v = await User(); var r = await S.SearchAsync(new() { Keyword = sl.Id.ToString("N") }, v.Id); Is(r, 200); Assert.Contains(r.Data!.Items, x => x.Id == card); }
@@ -851,5 +948,18 @@ public class LfgRecommendTests(DbFixture fx) : LfgBase(fx)
     {
         var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72), price: 150_000);
         Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, SkillLevelTag = "Trung bình khá" }), 400, "Trình độ kèo");
+    }
+}
+
+/// <summary>Lỗi validation tự động của API trả cùng dạng ApiResponse (không cần DB)</summary>
+public class ValidationErrorResponseTests
+{
+    [Fact, UT("ValidationErrorResponse.Build", 'A', "", "ModelState lỗi SlotsNeeded", "400; message = lỗi đầu tiên, errors giữ theo field")]
+    public void ValidationErrorResponse_01()
+    {
+        var ms = new Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateDictionary(); ms.AddModelError("SlotsNeeded", "Số người cần tìm phải từ 0 đến 30.");
+        var body = (SEP490_SPORTNEXUS_BE.API.ValidationErrorResponse.Body)SEP490_SPORTNEXUS_BE.API.ValidationErrorResponse.Build(ms);
+        Assert.Equal(400, body.StatusCode); Assert.Equal("Số người cần tìm phải từ 0 đến 30.", body.Message); Assert.Null(body.Data);
+        Assert.Equal(new[] { "Số người cần tìm phải từ 0 đến 30." }, body.Errors["SlotsNeeded"]);
     }
 }

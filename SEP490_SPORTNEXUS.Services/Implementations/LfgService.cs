@@ -5,6 +5,7 @@ using NetTopologySuite.Geometries;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
@@ -354,6 +355,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!string.IsNullOrWhiteSpace(request.SkillLevelTag) && !UserProfileService.SkillLevels.Contains(request.SkillLevelTag.Trim().ToUpperInvariant()))
                 return Fail<LfgCardDetailResponse?>(400, $"Trình độ kèo chỉ nhận: {string.Join(", ", UserProfileService.SkillLevels)}.");
 
+            // Chỉ người chơi mới tạo kèo (chủ sân / admin không tạo kèo, kể cả trên sân của mình)
+            var hostRole = await _context.Accounts.AsNoTracking().Where(a => a.Id == hostId).Select(a => (Guid?)a.RoleId).FirstOrDefaultAsync();
+            if (hostRole != RoleIds.Player) return Fail<LfgCardDetailResponse?>(403, "Chỉ tài khoản người chơi mới tạo được kèo.");
+
             // Điểm Fair Play dưới mức tối thiểu / bị cấm thì không được tạo kèo
             var hostBlock = await FairPlayRules.GetClaimBlockReasonAsync(_context, hostId);
             if (hostBlock != null) return Fail<LfgCardDetailResponse?>(403, hostBlock);
@@ -386,38 +391,41 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (slot.StartTime <= DateTimeOffset.UtcNow + BookingSettlementService.LfgFillDeadline)
                 return Fail<LfgCardDetailResponse?>(400, $"Kèo phải được tạo trước giờ chơi ít nhất {LfgRules.LockLabel} để kịp gom người.");
 
-            // Buổi chơi nhiều ca liên tiếp: gộp thành 1 ca dài để kèo gắn với đúng 1 đơn sân
             int numberOfSlots = request.NumberOfSlots <= 0 ? 1 : request.NumberOfSlots;
             if (numberOfSlots > MaxLfgCourtSlots) return Fail<LfgCardDetailResponse?>(400, $"Số ca liên tiếp phải từ 1 đến {MaxLfgCourtSlots}.");
-            CourtSlotMerger.Undo? mergeUndo = null;
-            if (numberOfSlots > 1)
-            {
-                await using var mergeTx = await _context.Database.BeginTransactionAsync();
-                var (mergedSlot, undo, mergeError) = await CourtSlotMerger.MergeAsync(_context, request.CourtSlotId, numberOfSlots);
-                if (mergeError != null) return Fail<LfgCardDetailResponse?>(400, mergeError);
-                await mergeTx.CommitAsync();
-                _context.ChangeTracker.Clear();
-                mergeUndo = undo;
-                slot = await _context.CourtSlots.AsNoTracking().FirstAsync(s => s.Id == mergedSlot!.Id);
-            }
 
-            // Phần mỗi người = tiền sân chia đều cho tất cả người chơi (chủ kèo + bạn mang theo + người cần tìm), làm tròn xuống.
-            // Chủ kèo không tự đặt giá (vd ghép 4 người: mỗi người 1/4, ghép 2 người: 1/2)
-            int totalPlayers = 1 + friendIds.Count + strangers;
-            decimal price = Math.Floor(slot.Price / totalPlayers);
+            // Chủ kèo / bạn đi cùng đã có lịch chơi khác trùng khung giờ (đơn sân hoặc kèo khác) thì không tạo được
+            var playEnd = numberOfSlots == 1 ? slot.EndTime
+                : await _context.CourtSlots.AsNoTracking()
+                    .Where(s => s.CourtId == slot.CourtId && !s.IsDeleted && s.StartTime >= slot.StartTime)
+                    .OrderBy(s => s.StartTime).Take(numberOfSlots).MaxAsync(s => (DateTimeOffset?)s.EndTime) ?? slot.EndTime;
+            var busy = await BusyUsersAsync(friendIds.Append(hostId).ToList(), slot.StartTime, playEnd);
+            var timeRange = $"{VietnamTime.Format(slot.StartTime, "HH:mm")} - {VietnamTime.Format(playEnd, "HH:mm")} ngày {VietnamTime.Format(slot.StartTime, "dd/MM/yyyy")}";
+            if (busy.Contains(hostId))
+                return Fail<LfgCardDetailResponse?>(409, $"Bạn đã có lịch chơi khác (đơn đặt sân hoặc kèo) trùng khung giờ {timeRange}.");
+            if (busy.Count > 0)
+                return Fail<LfgCardDetailResponse?>(409, $"{string.Join(", ", await NamesAsync(busy))} đã có lịch chơi khác trùng khung giờ {timeRange}, không thể đi cùng.");
 
-            // Đặt sân (trừ 100% tiền sân từ ví chủ kèo) bằng luồng đặt sân chuẩn
-            var bookingRes = await _bookingService.CreateBookingAsync(hostId, new CreateBookingRequest { CourtSlotId = slot.Id, NumberOfSlots = 1 });
+            // Đặt sân (trừ 100% tiền sân từ ví chủ kèo) bằng luồng đặt sân chuẩn. Nhiều ca liên tiếp được gộp thành 1 ca dài, 1 đơn
+            // ngay trong transaction khóa ca của luồng đặt sân (không có khoảng hở để người khác đặt chen ca vừa gộp)
+            var bookingRes = await _bookingService.CreateBookingAsync(hostId, new CreateBookingRequest { CourtSlotId = slot.Id, NumberOfSlots = numberOfSlots });
             if (bookingRes.StatusCode != 201)
             {
-                // Đặt sân thất bại (vd không đủ số dư): tách lại các ca vừa gộp
-                if (mergeUndo != null) { _context.ChangeTracker.Clear(); await CourtSlotMerger.UndoAsync(_context, mergeUndo); }
+                // Luồng đặt sân đã rollback DB; bỏ các thay đổi còn lưu trong bộ nhớ (ca đã gộp tạm)
+                _context.ChangeTracker.Clear();
                 return Fail<LfgCardDetailResponse?>(bookingRes.StatusCode, bookingRes.Message);
             }
 
             var bookingId = (Guid)bookingRes.Data!.GetType().GetProperty("id")!.GetValue(bookingRes.Data)!;
+            decimal courtPrice = await _context.Bookings.AsNoTracking().Where(b => b.Id == bookingId).Select(b => b.TotalAmount).FirstAsync();
+
+            // Phần mỗi người = tiền sân chia đều cho tất cả người chơi (chủ kèo + bạn mang theo + người cần tìm), làm tròn xuống.
+            // Chủ kèo không tự đặt giá (vd ghép 4 người: mỗi người 1/4, ghép 2 người: 1/2)
+            int totalPlayers = 1 + friendIds.Count + strangers;
+            decimal price = Math.Floor(courtPrice / totalPlayers);
             var now = DateTimeOffset.UtcNow;
 
+            // Đơn sân đã commit ở bước trên: lưu kèo lỗi thì hủy đơn và hoàn 100% tiền sân, không để chủ kèo mất tiền mà không có kèo
             var card = new LfgCard
             {
                 Id = Guid.NewGuid(),
@@ -434,20 +442,31 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Status = strangers == 0 ? LfgCardStatus.FILLED : LfgCardStatus.PENDING,
                 CreatedAt = now
             };
-            _context.LfgCards.Add(card);
 
             // Bạn bè của chủ kèo: phe A. PAYER = chủ kèo đã trả cả tiền sân nên không thu thêm; SELF = giữ chỗ chờ tự trả
             var expires = InviteExpiry(now, slot.StartTime);
-            foreach (var fid in friendIds)
+            try
             {
-                var p = NewFriendRow(card.Id, fid, hostId, request.SideSize.HasValue ? "A" : null, now);
-                if (payMode == PayModePayer) MarkPaidBy(p, card, fid, hostId);
-                else { p.Status = LfgParticipantStatus.INVITED; p.InviteExpiresAt = expires; }
-                _context.LfgParticipants.Add(p);
+                _context.LfgCards.Add(card);
+                foreach (var fid in friendIds)
+                {
+                    var p = NewFriendRow(card.Id, fid, hostId, request.SideSize.HasValue ? "A" : null, now);
+                    if (payMode == PayModePayer) MarkPaidBy(p, card, fid, hostId);
+                    else { p.Status = LfgParticipantStatus.INVITED; p.InviteExpiresAt = expires; }
+                    _context.LfgParticipants.Add(p);
+                }
+                var place = await _context.Courts.AsNoTracking().Where(c => c.Id == slot.CourtId).Select(c => new { c.CategoryId, c.FacilityId }).FirstAsync();
+                ActivityLog.Add(_context, hostId, ActivityLog.CreateLfg, place.CategoryId, place.FacilityId, card.Id, slot.StartTime);
+                await _context.SaveChangesAsync();
             }
-            var place = await _context.Courts.AsNoTracking().Where(c => c.Id == slot.CourtId).Select(c => new { c.CategoryId, c.FacilityId }).FirstAsync();
-            ActivityLog.Add(_context, hostId, ActivityLog.CreateLfg, place.CategoryId, place.FacilityId, card.Id, slot.StartTime);
-            await _context.SaveChangesAsync();
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Create LFG card failed after booking {BookingId} was paid, refunding the booking", bookingId);
+                _context.ChangeTracker.Clear();
+                return await RefundFailedCreateAsync(bookingId)
+                    ? Fail<LfgCardDetailResponse?>(500, "Tạo kèo thất bại do lỗi hệ thống. Đơn đặt sân vừa tạo đã được hủy và hoàn 100% tiền sân vào ví, vui lòng thử lại.")
+                    : Fail<LfgCardDetailResponse?>(500, "Tạo kèo thất bại do lỗi hệ thống và chưa hoàn được tiền sân tự động. Vui lòng liên hệ hỗ trợ để được hoàn tiền.");
+            }
 
             var hostName = await _context.Accounts.Where(a => a.Id == hostId).Select(a => a.FullName).FirstOrDefaultAsync();
             await NotifyFriendsAsync(friendIds, payMode, hostName, card, price, expires);
@@ -458,11 +477,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             res.StatusCode = 201;
             if (teamCard)
             {
-                res.Message = $"Tạo kèo đội {request.SideSize}v{request.SideSize} thành công. Đã thanh toán tiền sân {slot.Price:N0} Điểm. Khi có 1 đội {request.SideSize} người nhận kèo, "
+                res.Message = $"Tạo kèo đội {request.SideSize}v{request.SideSize} thành công. Đã thanh toán tiền sân {courtPrice:N0} Điểm. Khi có 1 đội {request.SideSize} người nhận kèo, "
                     + $"đội trưởng đội nhận trả {price * request.SideSize.Value:N0} Điểm cho cả đội ({price:N0} Điểm/người); thành viên đội bạn không phải trả thêm. Kèo cần có đội nhận trước {VietnamTime.Format(slot.StartTime - LfgRules.LockBefore)}, nếu không sẽ tự hủy và hoàn tiền.";
                 return res;
             }
-            res.Message = $"Tạo kèo thành công. Đã thanh toán tiền sân {slot.Price:N0} Điểm; mỗi người tham gia trả {price:N0} Điểm. Kèo cần đủ người trước {VietnamTime.Format(slot.StartTime - LfgRules.LockBefore)}, nếu không sẽ tự hủy và hoàn tiền."
+            res.Message = $"Tạo kèo thành công. Đã thanh toán tiền sân {courtPrice:N0} Điểm; mỗi người tham gia trả {price:N0} Điểm. Kèo cần đủ người trước {VietnamTime.Format(slot.StartTime - LfgRules.LockBefore)}, nếu không sẽ tự hủy và hoàn tiền."
                 + (friendIds.Count == 0 ? "" : payMode == PayModePayer
                     ? $" Bạn trả hộ {friendIds.Count} người đi cùng (tự thanh toán với nhau bên ngoài)."
                     : $" Đã gửi lời mời cho {friendIds.Count} người đi cùng, mỗi người cần xác nhận và trả {price:N0} Điểm trước {VietnamTime.Format(expires)}.");
@@ -652,6 +671,52 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 _logger.LogError(ex, "Confirm absorb LFG {CardId} failed", cardId);
                 return Fail<object?>(500, "Chốt kèo thất bại, vui lòng thử lại sau.");
             }
+        }
+
+        /// <summary>Lưu kèo lỗi sau khi đơn sân đã trả tiền: hủy đơn và hoàn 100% tiền sân cho chủ kèo. false = chưa hoàn được (đã ghi log)</summary>
+        private async Task<bool> RefundFailedCreateAsync(Guid bookingId)
+        {
+            try
+            {
+                await using var tx = await _context.Database.BeginTransactionAsync();
+                var booking = await _context.Bookings.Include(b => b.CourtSlot).FirstAsync(b => b.Id == bookingId);
+                await CancelBookingWithFullRefundAsync(booking, "Tạo kèo LFG thất bại do lỗi hệ thống", "LFG_CREATE_FAILED");
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogCritical(ex, "Refund booking {BookingId} after failed LFG create failed", bookingId);
+                _context.ChangeTracker.Clear();
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Những người đã có lịch chơi trùng khung giờ [start, end): là người đặt / người góp tiền của đơn sân chưa hủy,
+        /// hoặc đang trong kèo chưa hủy (đã vào, đang chờ duyệt, đang được giữ chỗ)
+        /// </summary>
+        private async Task<List<Guid>> BusyUsersAsync(List<Guid> userIds, DateTimeOffset start, DateTimeOffset end)
+        {
+            var hosts = await _context.Bookings.AsNoTracking()
+                .Where(b => userIds.Contains(b.HostId) && !b.IsDeleted && b.Status != BookingStatus.CANCELLED
+                    && b.CourtSlot.StartTime < end && b.CourtSlot.EndTime > start)
+                .Select(b => b.HostId).ToListAsync();
+            var payers = await _context.BookingParticipants.AsNoTracking()
+                .Where(p => userIds.Contains(p.UserId) && !p.IsDeleted && !p.Booking.IsDeleted && p.Booking.Status != BookingStatus.CANCELLED
+                    && p.PaymentStatus != PaymentStatus.REFUNDED
+                    // Đơn sân của kèo: người chơi trong kèo xét theo LfgParticipants (rời kèo thì không còn bận)
+                    && !_context.LfgCards.Any(c => c.BookingId == p.BookingId)
+                    && p.Booking.CourtSlot.StartTime < end && p.Booking.CourtSlot.EndTime > start)
+                .Select(p => p.UserId).ToListAsync();
+            var players = await _context.LfgParticipants.AsNoTracking()
+                .Where(p => p.UserId != null && userIds.Contains(p.UserId.Value) && !p.IsDeleted
+                    && (p.Status == LfgParticipantStatus.ACCEPTED || p.Status == LfgParticipantStatus.PENDING || p.Status == LfgParticipantStatus.INVITED)
+                    && !p.LfgCard.IsDeleted && p.LfgCard.Status != LfgCardStatus.CANCELLED
+                    && p.LfgCard.Booking.CourtSlot.StartTime < end && p.LfgCard.Booking.CourtSlot.EndTime > start)
+                .Select(p => p.UserId!.Value).ToListAsync();
+            return hosts.Concat(payers).Concat(players).Distinct().ToList();
         }
 
         /// <summary>Hủy đơn sân của kèo và hoàn 100% tiền sân (cùng transaction của luồng gọi)</summary>
@@ -1508,10 +1573,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             if (friendIds.Count == 0) return null;
             var found = await _context.Accounts.AsNoTracking().Where(a => friendIds.Contains(a.Id) && !a.IsDeleted)
-                .Select(a => new { a.Id, a.FullName, a.IsActive }).ToListAsync();
+                .Select(a => new { a.Id, a.FullName, a.IsActive, a.RoleId, a.OnboardingCompletedAt }).ToListAsync();
             if (found.Count != friendIds.Count) return "Có tài khoản bạn bè không tồn tại.";
             var locked = found.FirstOrDefault(a => !a.IsActive);
             if (locked != null) return $"Tài khoản {locked.FullName} đang bị khóa, không thể đi cùng.";
+            var notPlayer = found.FirstOrDefault(a => a.RoleId != RoleIds.Player);
+            if (notPlayer != null) return $"{notPlayer.FullName} không phải tài khoản người chơi, không thể đi cùng.";
+            var notOnboarded = found.FirstOrDefault(a => a.OnboardingCompletedAt == null);
+            if (notOnboarded != null) return $"{notOnboarded.FullName} chưa hoàn thành khảo sát người chơi nên chưa thể vào kèo.";
             foreach (var f in found)
             {
                 var block = await FairPlayRules.GetClaimBlockReasonAsync(_context, f.Id);

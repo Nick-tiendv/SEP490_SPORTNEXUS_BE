@@ -21,7 +21,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// Số người lạ cần tìm (không tính chủ kèo và bạn bè chủ kèo mang theo).
         /// Kèo đối kháng (có sideSize) có thể bỏ trống: hệ thống tự tính = 2 x sideSize - 1 - số bạn mang theo
         /// </summary>
-        [Range(0, 30, ErrorMessage = "Số người cần tìm phải từ 1 đến 30.")]
+        [Range(0, 30, ErrorMessage = "Số người cần tìm phải từ 0 đến 30 (0 = kèo đối kháng để hệ thống tự tính, hoặc chỉ đi cùng bạn bè).")]
         public int SlotsNeeded { get; set; }
 
         /// <summary>Kèo đối kháng: số người mỗi bên (1-15), vd 5 = 5v5. Bỏ trống = ghép lẻ không chia phe</summary>
