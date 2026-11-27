@@ -278,8 +278,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }
 
-            // BẢO MẬT: Kiểm tra tài khoản có bị khóa không
-            if (!account.IsActive)
+            // BẢO MẬT: Kiểm tra tài khoản có bị khóa không (chủ sân bị khóa vẫn đăng nhập để vận hành đơn đã có)
+            if (!AccountRules.CanSignIn(account))
             {
                 return new ApiResponse<LoginResponse?>
                 {
@@ -312,7 +312,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     IsEmailVerified = account.IsEmailVerified,
                     NeedsPhone = string.IsNullOrEmpty(account.Phone),
                     NeedsOnboarding = account.RoleId == RoleIds.Player && account.OnboardingCompletedAt == null,
-                    HasPassword = account.HasPassword
+                    HasPassword = account.HasPassword,
+                    IsOwnerLocked = AccountRules.IsLockedOwner(account)
                 }
             };
         }
@@ -708,7 +709,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             var account = storedToken.Account;
-            if (!account.IsActive)
+            if (!AccountRules.CanSignIn(account))
             {
                 return new ApiResponse<LoginResponse?>
                 {
@@ -745,7 +746,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     IsEmailVerified = account.IsEmailVerified,
                     NeedsPhone = string.IsNullOrEmpty(account.Phone),
                     NeedsOnboarding = account.RoleId == RoleIds.Player && account.OnboardingCompletedAt == null,
-                    HasPassword = account.HasPassword
+                    HasPassword = account.HasPassword,
+                    IsOwnerLocked = AccountRules.IsLockedOwner(account)
                 }
             };
         }

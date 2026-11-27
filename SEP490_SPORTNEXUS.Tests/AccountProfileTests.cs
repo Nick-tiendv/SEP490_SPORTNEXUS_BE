@@ -417,8 +417,8 @@ public class AccountServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("CreateAsync", 'A', "", "AvatarUrl = \"abc\"", "400", "Link ảnh đại diện không hợp lệ")]
     public async Task CreateAsync_09() { var r = New(PlayerRole); r.AvatarUrl = "abc"; Is(await S.CreateAsync(r), 400); }
 
-    [Fact, UT("UpdateAsync", 'N', "Tài khoản tồn tại", "FairPlayScore = 80, RoleId = Owner", "200", "Cập nhật tài khoản thành công")]
-    public async Task UpdateAsync_01() { var u = await User(); var r = await S.UpdateAsync(u.Id, new() { FairPlayScore = 80, RoleId = OwnerRole }); Is(r, 200); Assert.Equal(80, r.Data!.FairPlayScore); }
+    [Fact, UT("UpdateAsync", 'N', "Người chơi đang hoạt động", "RoleId = Owner", "200; vai trò mới, người dùng phải đăng nhập lại", "Cập nhật tài khoản thành công. Người dùng cần đăng nhập lại để nhận vai trò mới.")]
+    public async Task UpdateAsync_01() { var u = await User(); var r = await S.UpdateAsync(u.Id, new() { RoleId = OwnerRole }); Is(r, 200, "đăng nhập lại"); Assert.Equal(OwnerRole, r.Data!.RoleId); }
 
     [Fact, UT("UpdateAsync", 'N', "Tài khoản đang hoạt động, đã đăng nhập", "IsActive = false", "200; refresh token bị thu hồi", "Cập nhật tài khoản thành công")]
     public async Task UpdateAsync_02() { var u = await User(); Is(await S.UpdateAsync(u.Id, new() { IsActive = false }), 200); Assert.False((await S.GetByIdAsync(u.Id)).Data!.IsActive); }
@@ -429,7 +429,7 @@ public class AccountServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("UpdateAsync", 'A', "Tài khoản tồn tại", "Đặt mật khẩu mới", "403", "Admin không có quyền thay đổi thông tin cá nhân của người dùng")]
     public async Task UpdateAsync_04() { var u = await User(); Is(await S.UpdateAsync(u.Id, new() { Password = "NewPass1" }), 403); }
 
-    [Fact, UT("UpdateAsync", 'B', "Tài khoản tồn tại", "FairPlayScore = 100.5", "400", "Điểm Fair Play phải từ 0 đến 100")]
+    [Fact, UT("UpdateAsync", 'B', "Tài khoản tồn tại", "FairPlayScore = 100.5", "400", "Không sửa trực tiếp điểm Fair Play. Hãy dùng chức năng Điều chỉnh điểm Fair Play (có lý do và lưu lịch sử).")]
     public async Task UpdateAsync_05() { var u = await User(); Is(await S.UpdateAsync(u.Id, new() { FairPlayScore = 100.5m }), 400); }
 
     [Fact, UT("UpdateAsync", 'A', "Tài khoản tồn tại", "RoleId không tồn tại", "400", "Vai trò không hợp lệ")]

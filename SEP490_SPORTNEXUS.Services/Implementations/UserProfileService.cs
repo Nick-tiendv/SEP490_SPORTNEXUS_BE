@@ -25,6 +25,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const string Pending = "PENDING";
         public const string Approved = "APPROVED";
         public const string Rejected = "REJECTED";
+        /// <summary>Admin thu hồi xác minh đã duyệt</summary>
+        public const string Revoked = "REVOKED";
         private const int MaxSports = 10;
         private const long MaxImageBytes = 5 * 1024 * 1024;
         private const int MaxVerificationFiles = 4;
@@ -318,25 +320,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             page = page < 1 ? 1 : page;
             pageSize = pageSize < 1 ? 20 : Math.Min(pageSize, 100);
-            var query = _context.OwnerVerifications.AsNoTracking().Where(v => !v.IsDeleted);
+            // Hồ sơ của tài khoản đã xóa không còn nằm trong hàng chờ
+            var query = _context.OwnerVerifications.AsNoTracking().Where(v => !v.IsDeleted && !v.User.IsDeleted);
             if (!string.IsNullOrWhiteSpace(status))
             {
                 var s = status.Trim().ToUpperInvariant();
-                if (s is not (Pending or Approved or Rejected)) return Fail<PagedResponse<OwnerVerificationResponse>?>(400, "status chỉ nhận: PENDING, APPROVED, REJECTED");
+                if (s is not (Pending or Approved or Rejected or Revoked)) return Fail<PagedResponse<OwnerVerificationResponse>?>(400, "status chỉ nhận: PENDING, APPROVED, REJECTED, REVOKED");
                 query = query.Where(v => v.Status == s);
             }
             if (!string.IsNullOrWhiteSpace(keyword))
             {
                 var pattern = $"%{keyword.Trim()}%";
+                var phone = AccountRules.NormalizePhone(keyword);
                 query = query.Where(v => EF.Functions.ILike(v.FullName, pattern) || EF.Functions.ILike(v.User.FullName, pattern)
-                    || EF.Functions.ILike(v.User.Email, pattern) || v.User.Phone.Contains(keyword.Trim()));
+                    || EF.Functions.ILike(v.User.Email, pattern) || v.User.Phone.Contains(phone));
             }
             int total = await query.CountAsync();
             var rows = await query.OrderBy(v => v.Status == Pending ? 0 : 1).ThenByDescending(v => v.CreatedAt)
                 .Skip((page - 1) * pageSize).Take(pageSize)
-                .Select(v => new { V = v, v.User.FullName, v.User.Email, v.User.Phone })
+                .Select(v => new { V = v, v.User.FullName, v.User.Email, v.User.Phone, v.User.IsActive })
                 .ToListAsync();
-            var items = rows.Select(r => { var m = Map(r.V, r.FullName, maskId: true); m.AccountEmail = r.Email; m.AccountPhone = r.Phone; return m; }).ToList();
+            var items = rows.Select(r => { var m = Map(r.V, r.FullName, maskId: true); m.AccountEmail = r.Email; m.AccountPhone = r.Phone; m.AccountIsActive = r.IsActive; return m; }).ToList();
             return new()
             {
                 StatusCode = 200, Message = total == 0 ? "Không có hồ sơ nào" : "Success",
@@ -348,9 +352,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<OwnerVerificationResponse?>> GetVerificationDetailAsync(Guid id, Guid? viewerId = null)
         {
             var row = await _context.OwnerVerifications.AsNoTracking().Where(v => v.Id == id && !v.IsDeleted)
-                .Select(v => new { V = v, v.User.FullName, v.User.Email, v.User.Phone }).FirstOrDefaultAsync();
+                .Select(v => new { V = v, v.User.FullName, v.User.Email, v.User.Phone, v.User.IsActive }).FirstOrDefaultAsync();
             if (row == null) return Fail<OwnerVerificationResponse?>(404, "Không tìm thấy hồ sơ xác minh");
             var m = Map(row.V, row.FullName, maskId: false);
+            m.AccountIsActive = row.IsActive;
             if (viewerId.HasValue)
             {
                 _context.AuditLogs.Add(new Repositories.Entities.System.AuditLog
@@ -370,9 +375,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             reason = reason?.Trim();
             if (!approve && (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)) return Fail<OwnerVerificationResponse?>(400, "Vui lòng nhập lý do từ chối (tối đa 500 ký tự)");
 
-            var v = await _context.OwnerVerifications.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+            var v = await _context.OwnerVerifications.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
             if (v == null) return Fail<OwnerVerificationResponse?>(404, "Không tìm thấy hồ sơ xác minh");
-            if (v.Status != Pending) return Fail<OwnerVerificationResponse?>(400, "Hồ sơ đã được xử lý trước đó");
+            if (v.Status != Pending) return Fail<OwnerVerificationResponse?>(400, ReviewedMessage);
+            if (await _context.Accounts.AnyAsync(a => a.Id == v.UserId && a.IsDeleted))
+                return Fail<OwnerVerificationResponse?>(400, "Tài khoản đã bị xóa, không thể duyệt hồ sơ");
             var plainId = PiiProtector.Decrypt(v.IdNumber, _configuration);
             var vHash = v.IdNumberHash ?? PiiProtector.Hash(plainId, _configuration);
             if (approve && await _context.OwnerVerifications.AnyAsync(x => (x.IdNumberHash == vHash || x.IdNumber == plainId) && x.UserId != v.UserId && x.Status == Approved && !x.IsDeleted))
@@ -382,7 +389,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             v.RejectReason = approve ? null : reason;
             v.ReviewedById = adminId;
             v.ReviewedAt = DateTimeOffset.UtcNow;
-            await _context.SaveChangesAsync();
+            // Cập nhật có điều kiện: 2 Admin bấm cùng lúc thì chỉ người đầu tiên thành công
+            if (!await UpdateReviewAsync(v, Pending))
+                return Fail<OwnerVerificationResponse?>(400, ReviewedMessage);
 
             try
             {
@@ -400,6 +409,47 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 _logger.LogWarning(ex, "Notify KYC review failed for user {UserId}", v.UserId);
             }
             return new() { StatusCode = 200, Message = approve ? "Đã duyệt hồ sơ" : "Đã từ chối hồ sơ", Data = Map(v, null, maskId: false) };
+        }
+
+        private const string ReviewedMessage = "Hồ sơ đã được xử lý trước đó";
+
+        /// <summary>Ghi kết quả duyệt / thu hồi nếu hồ sơ vẫn ở trạng thái expectedStatus; false = đã bị người khác xử lý</summary>
+        private async Task<bool> UpdateReviewAsync(OwnerVerification v, string expectedStatus) =>
+            await _context.OwnerVerifications.Where(x => x.Id == v.Id && x.Status == expectedStatus)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, v.Status).SetProperty(x => x.RejectReason, v.RejectReason)
+                    .SetProperty(x => x.ReviewedById, v.ReviewedById).SetProperty(x => x.ReviewedAt, v.ReviewedAt)) == 1;
+
+        /// <summary>
+        /// Thu hồi xác minh đã duyệt (phát hiện gian lận...): hồ sơ chuyển REVOKED kèm lý do. Hết quyền như chưa xác minh
+        /// (chủ sân không tạo cơ sở mới, người chơi không rút tiền / tổ chức giải ngoài); cơ sở đang có Admin khóa riêng nếu cần.
+        /// Người dùng gửi lại hồ sơ mới được
+        /// </summary>
+        public async Task<ApiResponse<OwnerVerificationResponse?>> RevokeVerificationAsync(Guid adminId, Guid id, string? reason)
+        {
+            reason = reason?.Trim();
+            if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500) return Fail<OwnerVerificationResponse?>(400, "Vui lòng nhập lý do thu hồi (tối đa 500 ký tự)");
+
+            var v = await _context.OwnerVerifications.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+            if (v == null) return Fail<OwnerVerificationResponse?>(404, "Không tìm thấy hồ sơ xác minh");
+            if (v.Status != Approved) return Fail<OwnerVerificationResponse?>(400, "Chỉ thu hồi được hồ sơ đã duyệt");
+
+            v.Status = Revoked;
+            v.RejectReason = reason;
+            v.ReviewedById = adminId;
+            v.ReviewedAt = DateTimeOffset.UtcNow;
+            if (!await UpdateReviewAsync(v, Approved)) return Fail<OwnerVerificationResponse?>(400, ReviewedMessage);
+
+            try
+            {
+                await _notificationService.SendAndLogNotificationAsync(v.UserId, "Xác minh danh tính đã bị thu hồi",
+                    $"Quản trị viên đã thu hồi xác minh danh tính (eKYC) của bạn. Lý do: {reason}. Bạn hãy gửi lại hồ sơ.",
+                    NotificationTypes.System);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Notify KYC revoke failed for user {UserId}", v.UserId);
+            }
+            return new() { StatusCode = 200, Message = "Đã thu hồi xác minh", Data = Map(v, null, maskId: false) };
         }
 
         private OwnerVerificationResponse Map(OwnerVerification v, string? accountName, bool maskId)

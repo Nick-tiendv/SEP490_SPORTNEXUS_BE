@@ -93,6 +93,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             account.FacebookId = null;
         }
 
+        /// <summary>
+        /// Được đăng nhập / giữ phiên: tài khoản chưa xóa và đang hoạt động. Riêng chủ sân bị Admin khóa vẫn đăng nhập được
+        /// để vận hành đơn đã có (quét QR, điểm danh, kết thúc ca); cơ sở của họ ngừng nhận đặt sân mới (FacilityRules)
+        /// </summary>
+        public static bool CanSignIn(SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account account) =>
+            !account.IsDeleted && (account.IsActive || account.RoleId == SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.RoleIds.Owner);
+
+        /// <summary>Chủ sân đang bị Admin khóa</summary>
+        public static bool IsLockedOwner(SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account account) =>
+            !account.IsDeleted && !account.IsActive && account.RoleId == SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.RoleIds.Owner;
+
+        public const string OwnerLockedMessage =
+            "Tài khoản chủ sân đang bị Quản trị viên khóa: các cơ sở tạm ngừng nhận đặt sân mới, không tạo được cơ sở / giải đấu mới và không rút tiền được. Bạn vẫn vận hành được các đơn đã có (quét QR, điểm danh, kết thúc ca).";
+
         /// <summary>Link ảnh đại diện: bỏ trống hoặc link http/https tối đa 1000 ký tự</summary>
         public static string? ValidateAvatarUrl(string? url)
         {

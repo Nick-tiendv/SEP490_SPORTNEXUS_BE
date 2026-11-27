@@ -548,7 +548,7 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
             var query = _context.CourtSlots.AsNoTracking()
                 .Where(s => !s.IsDeleted && s.Status == CourtSlotStatus.Available && s.StartTime >= from && s.StartTime < to
                     && !s.Court.IsDeleted && s.Court.Status == CourtStatuses.Active
-                    && !s.Court.Facility.IsDeleted && !s.Court.Facility.IsLocked && !s.Court.Facility.IsSuspended
+                    && !s.Court.Facility.IsDeleted && !s.Court.Facility.IsLocked && !s.Court.Facility.IsSuspended && s.Court.Facility.Owner.IsActive
                     && s.Court.Facility.ApprovalStatus == FacilityApprovalStatuses.Approved
                     && s.Court.Facility.Status == FacilityStatuses.Active);
             if (intent.SportCategoryId.HasValue) query = query.Where(s => s.Court.CategoryId == intent.SportCategoryId.Value);
@@ -851,7 +851,7 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
                 var available = (await _context.CourtSlots.AsNoTracking()
                     .Where(s => ids.Contains(s.Id) && !s.IsDeleted && s.Status == CourtSlotStatus.Available && s.StartTime > now
                         && !s.Court.IsDeleted && s.Court.Status == CourtStatuses.Active
-                        && !s.Court.Facility.IsDeleted && !s.Court.Facility.IsLocked && !s.Court.Facility.IsSuspended
+                        && !s.Court.Facility.IsDeleted && !s.Court.Facility.IsLocked && !s.Court.Facility.IsSuspended && s.Court.Facility.Owner.IsActive
                         && s.Court.Facility.ApprovalStatus == FacilityApprovalStatuses.Approved && s.Court.Facility.Status == FacilityStatuses.Active)
                     .Select(s => s.Id).ToListAsync()).ToHashSet();
                 foreach (var s in slots) s.IsAvailable = available.Contains(s.CourtSlotId);

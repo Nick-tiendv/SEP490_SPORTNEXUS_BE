@@ -50,5 +50,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var res = await _service.ReviewVerificationAsync(adminId, id, false, request?.Reason);
             return StatusCode(res.StatusCode, res);
         }
+
+        /// <summary>Thu hồi xác minh đã duyệt (APPROVED → REVOKED) kèm lý do; người dùng gửi lại hồ sơ mới được</summary>
+        [HttpPatch("{id:guid}/revoke")]
+        public async Task<IActionResult> Revoke(Guid id, [FromBody] RejectOwnerVerificationRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var adminId)) return Unauthorized();
+            var res = await _service.RevokeVerificationAsync(adminId, id, request?.Reason);
+            return StatusCode(res.StatusCode, res);
+        }
     }
 }

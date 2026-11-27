@@ -23,13 +23,19 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Admin: Lấy danh sách toàn bộ tài khoản
+        /// Admin: Danh sách tài khoản (chưa xóa). Lọc tùy chọn: keyword (tên đăng nhập / họ tên / email / SĐT), roleId, isActive.
+        /// Không truyền page: trả mảng như cũ; có page (và pageSize, tối đa 100): trả { page, pageSize, totalItems, totalPages, items }
         /// </summary>
         [HttpGet]
         [Authorize(Roles = "Admin")]
-        public async Task<IActionResult> GetAll()
+        public async Task<IActionResult> GetAll([FromQuery] AccountFilterRequest filter)
         {
-            var res = await _svc.GetAllAsync();
+            if (filter.Page.HasValue)
+            {
+                var paged = await _svc.GetPagedAsync(filter);
+                return StatusCode(paged.StatusCode, paged);
+            }
+            var res = await _svc.GetAllAsync(filter);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -82,13 +88,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Admin: Cập nhật vai trò, điểm Fair Play, trạng thái hoạt động. Không được sửa thông tin cá nhân (403)
+        /// Admin: Cập nhật vai trò, trạng thái hoạt động. Không được sửa thông tin cá nhân (403), không sửa điểm Fair Play
+        /// (dùng /api/v1/admin/fair-play/users/{id}/adjust), không nâng lên Admin. Đổi vai trò: người dùng phải đăng nhập lại
         /// </summary>
         [HttpPut("{id:guid}")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> Update(Guid id, [FromBody] UpdateAccountRequest request)
         {
-            var res = await _svc.UpdateAsync(id, request);
+            var res = await _svc.UpdateAsync(id, request, AdminId());
             return StatusCode(res.StatusCode, res);
         }
 
@@ -104,15 +111,19 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Admin: Khóa hoặc Mở khóa tài khoản (Khi khóa sẽ lập tức thu hồi mọi phiên đăng nhập)
+        /// Admin: Khóa hoặc Mở khóa tài khoản, body tùy chọn { reason } khi khóa.
+        /// Người chơi bị khóa: thu hồi ngay mọi phiên đăng nhập. Chủ sân bị khóa: vẫn đăng nhập để vận hành đơn đã có,
+        /// các cơ sở ngừng nhận đặt sân mới, không tạo cơ sở / giải mới, không rút tiền
         /// </summary>
         [HttpPatch("{id:guid}/toggle-status")]
         [Authorize(Roles = "Admin")]
-        public async Task<IActionResult> ToggleStatus(Guid id)
+        public async Task<IActionResult> ToggleStatus(Guid id, [FromBody] ToggleAccountStatusRequest? request = null)
         {
-            var res = await _svc.ToggleStatusAsync(id);
+            var res = await _svc.ToggleStatusAsync(id, AdminId(), request?.Reason);
             return StatusCode(res.StatusCode, res);
         }
+
+        private Guid? AdminId() => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
     }
 }
 

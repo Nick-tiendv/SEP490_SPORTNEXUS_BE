@@ -31,5 +31,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
             public bool? IsActive { get; set; }
             public Guid? RoleId { get; set; }
         }
+
+        /// <summary>Lọc danh sách tài khoản (Admin). Không truyền page: trả mảng như cũ; có page: trả phân trang</summary>
+        public class AccountFilterRequest
+        {
+            /// <summary>Tìm theo tên đăng nhập, họ tên, email, số điện thoại</summary>
+            public string? Keyword { get; set; }
+            public Guid? RoleId { get; set; }
+            public bool? IsActive { get; set; }
+            public int? Page { get; set; }
+            public int PageSize { get; set; } = 20;
+        }
+
+        /// <summary>Body tùy chọn khi khóa tài khoản</summary>
+        public class ToggleAccountStatusRequest
+        {
+            /// <summary>Lý do khóa (tối đa 500 ký tự), gửi kèm thông báo cho người dùng</summary>
+            public string? Reason { get; set; }
+        }
     }
 }

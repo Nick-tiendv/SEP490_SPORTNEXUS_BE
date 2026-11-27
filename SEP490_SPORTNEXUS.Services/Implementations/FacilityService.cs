@@ -422,6 +422,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<FacilityResponse?> { StatusCode = 404, Message = "Không tìm thấy cơ sở thể thao", Data = null };
 
             var response = MapToResponse(f);
+            response.IsOwnerLocked = !await _context.Accounts.AnyAsync(a => a.Id == f.OwnerId && a.IsActive);
             var ratings = _context.Set<FacilityReview>().Where(r => r.FacilityId == id && !r.IsDeleted && !r.IsHidden);
             response.ReviewCount = await ratings.CountAsync();
             response.AverageRating = Math.Round(await ratings.AverageAsync(r => (double?)r.Rating) ?? 0, 1);
@@ -436,6 +437,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Chỉ tài khoản chủ sân tạo được cơ sở: người chơi đã eKYC (để tổ chức giải) không được mở quyền quản lý cơ sở
             if (!await _context.Accounts.AnyAsync(a => a.Id == ownerId && a.RoleId == SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.RoleIds.Owner && !a.IsDeleted))
                 return new ApiResponse<FacilityResponse?> { StatusCode = 403, Message = "Chỉ tài khoản chủ sân mới được tạo cơ sở thể thao", Data = null };
+            if (!await _context.Accounts.AnyAsync(a => a.Id == ownerId && a.IsActive))
+                return new ApiResponse<FacilityResponse?> { StatusCode = 403, Message = AccountRules.OwnerLockedMessage, Data = null };
 
             // Chủ sân phải được Admin duyệt hồ sơ eKYC mới tạo được cơ sở (tắt bằng Owner:RequireVerification = false)
             if (!string.Equals(_configuration["Owner:RequireVerification"], "false", StringComparison.OrdinalIgnoreCase))

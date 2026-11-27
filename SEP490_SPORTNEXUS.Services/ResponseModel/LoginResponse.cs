@@ -25,6 +25,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Người chơi chưa làm khảo sát (môn, trình độ, lịch rảnh): FE hiện màn khảo sát, gọi PUT /api/auth/me/onboarding</summary>
         public bool NeedsOnboarding { get; set; }
         public bool HasPassword { get; set; } = true;
+        /// <summary>Chủ sân đang bị Admin khóa: vẫn đăng nhập để vận hành đơn đã có; FE hiện banner cảnh báo (message trong OwnerLockedMessage)</summary>
+        public bool IsOwnerLocked { get; set; }
         /// <summary>Đăng nhập mạng xã hội lần đầu, chưa có tài khoản: chưa tạo gì, FE hỏi người dùng rồi gọi lại với confirmCreate = true</summary>
         public bool NeedsConfirmation { get; set; }
         public string? AvatarUrl { get; set; }

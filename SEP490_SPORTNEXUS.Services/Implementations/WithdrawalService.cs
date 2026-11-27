@@ -103,6 +103,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             bool isPlayer = account.RoleId == RoleIds.Player;
             if (!isPlayer && account.RoleId != RoleIds.Owner)
                 return Fail<WithdrawalResponse?>(403, "Chỉ chủ sân và người chơi được rút tiền");
+            if (!account.IsActive) return Fail<WithdrawalResponse?>(403, AccountRules.OwnerLockedMessage);
             // Người chơi rút tiền: phải đã xác minh danh tính (eKYC), tối thiểu 200.000 Điểm và chịu phí cố định mỗi giao dịch
             if (isPlayer)
             {
