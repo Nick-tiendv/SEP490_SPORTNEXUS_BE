@@ -43,6 +43,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         /// <summary>Hợp đồng thuê sân Ban tổ chức đã ký với chủ sân (PDF / ảnh), bắt buộc khi Ban tổ chức không phải chủ sân; Admin xem khi duyệt</summary>
         [MaxLength(1000)]
         public string? ContractFileUrl { get; set; }
+        /// <summary>Hồ sơ theo ô kèm tên file gốc: mảng JSON { type: RULES|STAFF_LIST|PLAN|CONTRACT, url, fileName }; null = giải cũ (dựng từ RulesFileUrls / ContractFileUrl)</summary>
+        [Column(TypeName = "jsonb")]
+        public string? DocumentsJson { get; set; }
         /// <summary>Thể thức chốt lúc tạo giải (cùng giá trị với Format: Knockout | RoundRobin | GroupKnockout); null = chọn khi sinh sơ đồ</summary>
         [MaxLength(20)]
         public string? DefaultBracketFormat { get; set; }

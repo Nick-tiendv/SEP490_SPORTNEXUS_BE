@@ -102,6 +102,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Skip((page - 1) * pageSize).Take(pageSize)
                 .Select(ToItem)
                 .ToListAsync();
+            await FillDocumentsAsync(items);
 
             return Ok(new PagedResponse<AdminTournamentItemResponse> { Page = page, PageSize = pageSize, TotalItems = total, Items = items });
         }
@@ -248,8 +249,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch { /* Thông báo là phụ */ }
 
             var item = await _context.Tournaments.AsNoTracking().Where(t => t.Id == tournamentId).Select(ToItem).FirstOrDefaultAsync();
-            if (item != null) item.CourtReservation = reservation;
+            if (item != null) { item.CourtReservation = reservation; await FillDocumentsAsync(new() { item }); }
             return Ok<AdminTournamentItemResponse?>(item, approve ? "Đã duyệt yêu cầu tổ chức giải." + reservationText : "Đã từ chối yêu cầu tổ chức giải");
+        }
+
+        /// <summary>Hồ sơ Ban tổ chức nộp (kèm tên file gốc) để Admin xem khi duyệt</summary>
+        private async Task FillDocumentsAsync(List<AdminTournamentItemResponse> items)
+        {
+            var ids = items.Select(i => i.Id).ToList();
+            var docs = await _context.Tournaments.AsNoTracking().Where(t => ids.Contains(t.Id))
+                .Select(t => new { t.Id, t.DocumentsJson, t.RulesFileUrls, t.ContractFileUrl }).ToDictionaryAsync(t => t.Id);
+            foreach (var i in items)
+                if (docs.TryGetValue(i.Id, out var d))
+                    i.Documents = TournamentDocuments.ToResponse(TournamentDocuments.Read(d.DocumentsJson, d.RulesFileUrls, d.ContractFileUrl), canSeeRestricted: true);
         }
 
         private static ApiResponse<T> Ok<T>(T data, string message = "Success") => new() { StatusCode = 200, Message = message, Data = data };

@@ -17,7 +17,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     public class WalletService : IWalletService
     {
-        private const decimal MinDeposit = 10_000m;
+        private const decimal MinDeposit = InsufficientBalance.MinDeposit;
         private const decimal MaxDeposit = 50_000_000m;
         private const int MaxRangeDays = 366;
 

@@ -176,6 +176,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Cơ sở thể thao không tồn tại." };
             }
 
+            // Hồ sơ theo ô (FE mới): điền lại trường cũ để dùng chung các bước kiểm tra điều lệ / hợp đồng bên dưới
+            var (documents, documentsError) = TournamentDocuments.Validate(request.Documents);
+            if (documentsError != null) return new ApiResponse<object?> { StatusCode = 400, Message = documentsError };
+            if (documents != null)
+            {
+                request.RulesFileUrl = null;
+                request.RulesFileUrls = documents.Where(d => d.Type == TournamentDocuments.Rules).Select(d => d.Url).ToList();
+                request.ContractFileUrl = documents.FirstOrDefault(d => d.Type == TournamentDocuments.Contract)?.Url;
+            }
+
             // Ban tổ chức hủy giải liên tục bị cấm tạo giải; điểm Fair Play dưới ngưỡng mất quyền tạo giải (Admin không bị giới hạn)
             var organizer = await _context.Accounts.AsNoTracking().Where(a => a.Id == ownerId)
                 .Select(a => new { a.RoleId, a.FairPlayScore, a.TournamentBannedUntil }).FirstOrDefaultAsync();
@@ -311,6 +321,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Rules = rules,
                     RulesFileUrls = rulesFileUrls,
                     ContractFileUrl = contractFileUrl,
+                    DocumentsJson = documents == null ? null : TournamentDocuments.Serialize(documents),
                     DefaultBracketFormat = defaultFormat,
                     Format = defaultFormat ?? FormatKnockout,
                     RequestedScheduleJson = requestedScheduleJson,
@@ -621,6 +632,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour.Status == TournamentStatus.CANCELLED)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy." };
 
+            // Hồ sơ theo ô: ô nào đổi thì điền trường cũ tương ứng để dùng chung luật khóa điều lệ (sau khi sinh sơ đồ) / hợp đồng (chỉ khi chờ duyệt)
+            var (documents, documentsError) = TournamentDocuments.Validate(request.Documents);
+            if (documentsError != null) return new ApiResponse<object?> { StatusCode = 400, Message = documentsError };
+            var currentDocs = TournamentDocuments.Read(tour.DocumentsJson, tour.RulesFileUrls, tour.ContractFileUrl);
+            if (documents != null)
+            {
+                static string Key(IEnumerable<TournamentDocuments.Item> items, bool contract) => string.Join("|", items
+                    .Where(i => (i.Type == TournamentDocuments.Contract) == contract).OrderBy(i => i.Type).Select(i => i.Type + ":" + i.Url + ":" + i.FileName));
+                request.RulesFileUrl = null;
+                request.RulesFileUrls = Key(documents, false) != Key(currentDocs, false)
+                    ? documents.Where(d => d.Type == TournamentDocuments.Rules).Select(d => d.Url).ToList() : null;
+                request.ContractFileUrl = Key(documents, true) != Key(currentDocs, true)
+                    ? documents.FirstOrDefault(d => d.Type == TournamentDocuments.Contract)?.Url ?? "" : null;
+            }
+
             bool datesChanged = request.StartDate.HasValue || request.EndDate.HasValue || request.RegistrationDeadline.HasValue;
             if (datesChanged && tour.Status != TournamentStatus.OPEN)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã chốt danh sách / đang thi đấu, không thể đổi lịch giải." };
@@ -659,6 +685,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (request.Rules != null) tour.Rules = string.IsNullOrWhiteSpace(request.Rules) ? null : request.Rules.Trim();
             if (rulesFileUrls != null) tour.RulesFileUrls = rulesFileUrls;
             if (request.ContractFileUrl != null) tour.ContractFileUrl = string.IsNullOrWhiteSpace(request.ContractFileUrl) ? null : request.ContractFileUrl.Trim();
+            if (documents != null) tour.DocumentsJson = TournamentDocuments.Serialize(documents);
+            else if (tour.DocumentsJson != null && (rulesFileUrls != null || request.ContractFileUrl != null))
+            {
+                // FE cũ sửa file qua trường cũ: cập nhật ô điều lệ / hợp đồng tương ứng, giữ nguyên các ô khác
+                var kept = currentDocs.Where(d => !(rulesFileUrls != null && d.Type == TournamentDocuments.Rules)
+                    && !(request.ContractFileUrl != null && d.Type == TournamentDocuments.Contract)).ToList();
+                if (rulesFileUrls != null) kept.AddRange(rulesFileUrls.Select(u => new TournamentDocuments.Item { Type = TournamentDocuments.Rules, Url = u, FileName = TournamentDocuments.FileNameFromUrl(u) }));
+                if (!string.IsNullOrWhiteSpace(tour.ContractFileUrl) && request.ContractFileUrl != null)
+                    kept.Add(new TournamentDocuments.Item { Type = TournamentDocuments.Contract, Url = tour.ContractFileUrl, FileName = TournamentDocuments.FileNameFromUrl(tour.ContractFileUrl) });
+                tour.DocumentsJson = TournamentDocuments.Serialize(kept);
+            }
             if (!string.IsNullOrEmpty(name)) tour.Name = name;
             await _context.SaveChangesAsync();
 
@@ -1267,6 +1304,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     RulesFileUrls = tour.RulesFileUrls,
                     // Hợp đồng thuê sân: chỉ Admin, Ban tổ chức, chủ sân của cơ sở được xem
                     ContractFileUrl = isAdmin || (viewerId.HasValue && (viewerId == tour.OrganizerId || viewerId == tour.Facility?.OwnerId)) ? tour.ContractFileUrl : null,
+                    Documents = TournamentDocuments.ToResponse(TournamentDocuments.Read(tour.DocumentsJson, tour.RulesFileUrls, tour.ContractFileUrl),
+                        isAdmin || (viewerId.HasValue && (viewerId == tour.OrganizerId || viewerId == tour.Facility?.OwnerId))),
                     DefaultBracketFormat = tour.DefaultBracketFormat,
                     OrganizerId = tour.OrganizerId,
                     OrganizerName = await _context.Accounts.AsNoTracking().Where(a => a.Id == tour.OrganizerId).Select(a => a.FullName).FirstOrDefaultAsync(),
@@ -1939,6 +1978,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     TournamentId = match.TournamentId,
                     TournamentName = match.Tournament.Name,
                     SportName = category?.Name,
+                    Scoring = category == null ? null : SportScoringRules.Limits(SportScoringRules.Resolve(category.ScoringRule, category.Name)),
                     MatchIndex = match.MatchIndex,
                     RoundName = match.RoundName,
                     Status = match.Status,

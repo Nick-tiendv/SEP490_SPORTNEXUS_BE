@@ -39,7 +39,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         internal const string ExpiredQrMessage = "Mã QR không hợp lệ hoặc đã hết hạn, vui lòng mở lại vé trên ứng dụng.";
 
 
-        public async Task<ApiResponse<object?>> ScanQrCodeAsync(Guid ownerId, Guid facilityId, string qrCode)
+        public Task<ApiResponse<object?>> ScanQrCodeAsync(Guid ownerId, Guid facilityId, string qrCode) => ScanAsync(ownerId, facilityId, qrCode, previewOnly: false);
+
+        public Task<ApiResponse<object?>> PreviewQrCodeAsync(Guid ownerId, Guid facilityId, string qrCode) => ScanAsync(ownerId, facilityId, qrCode, previewOnly: true);
+
+        /// <summary>
+        /// Quét / kiểm tra vé. previewOnly = true: chạy đúng các bước kiểm tra như check-in thật nhưng không ghi gì (rollback),
+        /// mã hợp lệ thì trả 200 kèm chủ vé + thông tin vé + canCheckIn / reason (lý do chưa check-in được)
+        /// </summary>
+        private async Task<ApiResponse<object?>> ScanAsync(Guid ownerId, Guid facilityId, string qrCode, bool previewOnly)
         {
             if (string.IsNullOrWhiteSpace(qrCode))
             {
@@ -58,6 +66,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var signingKey = BookingService.QrSigningKey(_configuration);
 
             using var tx = await _context.Database.BeginTransactionAsync();
+            // Đã nhận ra chủ vé mà không check-in được: check-in thật trả 400; kiểm tra trả 200 kèm thông tin để chủ sân đối chiếu
+            async Task<ApiResponse<object?>> Stop(string message, Guid? userId, string ticketType, object ticket)
+            {
+                if (!previewOnly) return new ApiResponse<object?> { StatusCode = 400, Message = message };
+                await tx.RollbackAsync();
+                _context.ChangeTracker.Clear();
+                return await PreviewResultAsync(userId, ticketType, ticket, message);
+            }
+            async Task<ApiResponse<object?>> Preview(Guid? userId, string ticketType, object ticket)
+            {
+                await tx.RollbackAsync();
+                _context.ChangeTracker.Clear();
+                return await PreviewResultAsync(userId, ticketType, ticket, null);
+            }
             try {
                 // 1. Vé đặt sân: TICKET_{participantId}_{khung 30s}_{chữ ký}
                 if (kind == QrTokens.TicketKind.Booking) {
@@ -65,6 +87,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         .Include(x => x.Booking)
                             .ThenInclude(b => b.CourtSlot)
                                 .ThenInclude(s => s.Court)
+                                    .ThenInclude(c => c.Facility)
                         .FirstOrDefaultAsync(x => x.Id == participantId);
                     if (bp == null || string.IsNullOrEmpty(bp.QrCode)
                         || !QrTokens.VerifyDynamic(bp.Id, bp.QrCode, window, signature, signingKey))
@@ -74,19 +97,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {bp.BookingId} FOR UPDATE");
                     await _context.Entry(bp).ReloadAsync();
                     await _context.Entry(bp.Booking).ReloadAsync();
+                    var bSlot = bp.Booking.CourtSlot;
+                    var ticket = new
+                    {
+                        bookingId = bp.BookingId, facilityName = bSlot?.Court?.Facility?.Name, courtName = bSlot?.Court?.Name,
+                        startTime = bSlot == null ? (DateTimeOffset?)null : VietnamTime.ToVietnam(bSlot.StartTime),
+                        endTime = bSlot == null ? (DateTimeOffset?)null : VietnamTime.ToVietnam(bSlot.EndTime),
+                        isHost = bp.UserId == bp.Booking.HostId, isCheckedIn = bp.IsCheckedIn
+                    };
 
                     if (bp.Booking.Status == Repositories.Enums.BookingStatus.CANCELLED || bp.IsDeleted)
-                        return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã bị hủy, không thể check-in!" };
+                        return await Stop("Đơn đặt sân này đã bị hủy, không thể check-in!", bp.UserId, "BOOKING", ticket);
                     if (bp.Booking.Status == Repositories.Enums.BookingStatus.PENDING)
-                        return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn chia tiền chưa góp đủ, chưa thể check-in!" };
+                        return await Stop("Đơn chia tiền chưa góp đủ, chưa thể check-in!", bp.UserId, "BOOKING", ticket);
 
                     if (bp.Booking.CourtSlot?.Court != null && bp.Booking.CourtSlot.Court.FacilityId != facilityId)
-                        return new ApiResponse<object?> { StatusCode = 400, Message = "Vé đặt sân này không thuộc cụm sân hiện tại!" };
+                        return await Stop("Vé đặt sân này không thuộc cụm sân hiện tại!", bp.UserId, "BOOKING", ticket);
 
-                    if (bp.IsCheckedIn) return new ApiResponse<object?> { StatusCode = 400, Message = "Vé cá nhân này đã được điểm danh!" };
+                    if (bp.IsCheckedIn) return await Stop("Vé cá nhân này đã được điểm danh!", bp.UserId, "BOOKING", ticket);
                     var timeError = await CheckTimeWindowAsync(_context, bp.Booking.CourtSlot!.StartTime, bp.Booking.CourtSlot.EndTime);
-                    if (timeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = timeError };
-                    if (await IsSessionEndedAsync(_context, bp.BookingId)) return new ApiResponse<object?> { StatusCode = 400, Message = SessionEndedMessage };
+                    if (timeError != null) return await Stop(timeError, bp.UserId, "BOOKING", ticket);
+                    if (await IsSessionEndedAsync(_context, bp.BookingId)) return await Stop(SessionEndedMessage, bp.UserId, "BOOKING", ticket);
+                    if (previewOnly) return await Preview(bp.UserId, "BOOKING", ticket);
                     bp.IsCheckedIn = true;
                     _context.BookingParticipants.Update(bp);
 
@@ -110,13 +142,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             .ThenInclude(c => c.Booking)
                                 .ThenInclude(b => b.CourtSlot)
                                     .ThenInclude(s => s.Court)
+                                        .ThenInclude(c => c.Facility)
                         .FirstOrDefaultAsync(x => x.Id == participantId && !x.IsDeleted);
                     if (lp == null || string.IsNullOrEmpty(lp.QrCode)
                         || !QrTokens.VerifyDynamic(lp.Id, lp.QrCode, window, signature, signingKey))
                         return new ApiResponse<object?> { StatusCode = 400, Message = ExpiredQrMessage };
 
-                    var (lfgError, lfgMessage) = await CheckInLfgParticipantAsync(_context, _walletRepo, _logger, lp, facilityId, ownerId);
-                    if (lfgError != null) return new ApiResponse<object?> { StatusCode = 400, Message = lfgError };
+                    var lSlot = lp.LfgCard.Booking.CourtSlot;
+                    var ticket = new
+                    {
+                        lfgCardId = lp.LfgCardId, bookingId = lp.LfgCard.BookingId, facilityName = lSlot.Court.Facility?.Name, courtName = lSlot.Court.Name,
+                        startTime = VietnamTime.ToVietnam(lSlot.StartTime), endTime = VietnamTime.ToVietnam(lSlot.EndTime),
+                        side = lp.Side, amountHeld = lp.AmountPaid, isCheckedIn = lp.IsCheckedIn
+                    };
+                    var (lfgError, lfgMessage) = await CheckInLfgParticipantAsync(_context, _walletRepo, _logger, lp, facilityId, ownerId, previewOnly);
+                    if (lfgError != null) return await Stop(lfgError, lp.UserId, "LFG", ticket);
+                    if (previewOnly) return await Preview(lp.UserId, "LFG", ticket);
                     await _context.SaveChangesAsync(); await tx.CommitAsync();
                     await NotifyCheckedInAsync(_notificationService, _logger, lp.UserId, NotificationTypes.Lfg, NotificationReferenceTypes.LfgCard, lp.LfgCardId);
                     return new ApiResponse<object?> { StatusCode = 200, Message = "Check-in LFG thành công!" + lfgMessage, Data = await TicketHolderAsync(lp.UserId, "LFG") };
@@ -127,12 +168,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (tp == null || string.IsNullOrEmpty(tp.QrCode)
                     || !QrTokens.VerifyDynamic(tp.Id, tp.QrCode, window, signature, signingKey))
                     return new ApiResponse<object?> { StatusCode = 400, Message = ExpiredQrMessage };
+                var tourTicket = new
+                {
+                    tournamentId = tp.TournamentId, tournamentName = tp.Tournament.Name, teamId = tp.TeamId,
+                    teamName = tp.TeamId == null ? null : await _context.Teams.AsNoTracking().Where(t => t.Id == tp.TeamId).Select(t => t.Name).FirstOrDefaultAsync(),
+                    isCheckedIn = tp.IsCheckedIn
+                };
                 if (tp.Tournament.FacilityId != facilityId)
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vé giải đấu này không thuộc cụm sân hiện tại!" };
+                    return await Stop("Vé giải đấu này không thuộc cụm sân hiện tại!", tp.UserId, "TOURNAMENT", tourTicket);
 
                 await LockTournamentParticipantAsync(_context, tp);
                 var tourError = await TournamentCheckInErrorAsync(_context, tp);
-                if (tourError != null) return new ApiResponse<object?> { StatusCode = 400, Message = tourError };
+                if (tourError != null) return await Stop(tourError, tp.UserId, "TOURNAMENT", tourTicket);
+                if (previewOnly) return await Preview(tp.UserId, "TOURNAMENT", tourTicket);
                 MarkTournamentCheckedIn(_context, tp, facilityId, ownerId);
                 await _context.SaveChangesAsync(); await tx.CommitAsync();
                 await NotifyTournamentCheckedInAsync(_notificationService, _logger, tp);
@@ -140,8 +188,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             } catch (Exception ex) {
                 await tx.RollbackAsync();
                 _logger.LogError(ex, "Check-in scan failed at facility {FacilityId}", facilityId);
-                return new ApiResponse<object?> { StatusCode = 500, Message = "Check-in thất bại, vui lòng thử lại sau." };
+                return new ApiResponse<object?> { StatusCode = 500, Message = previewOnly ? "Kiểm tra mã QR thất bại, vui lòng thử lại sau." : "Check-in thất bại, vui lòng thử lại sau." };
             }
+        }
+
+        /// <summary>Kết quả kiểm tra vé: chủ vé (họ tên, ảnh để đối chiếu) + thông tin vé + check-in được không</summary>
+        private async Task<ApiResponse<object?>> PreviewResultAsync(Guid? userId, string ticketType, object ticket, string? blockReason)
+        {
+            var u = userId.HasValue
+                ? await _context.Accounts.AsNoTracking().Where(a => a.Id == userId.Value).Select(a => new { a.FullName, a.AvatarUrl }).FirstOrDefaultAsync()
+                : null;
+            return new ApiResponse<object?>
+            {
+                StatusCode = 200,
+                Message = blockReason ?? "Vé hợp lệ, bấm Check-in để xác nhận.",
+                Data = new
+                {
+                    canCheckIn = blockReason == null, reason = blockReason, ticketType,
+                    userId, fullName = u?.FullName, avatarUrl = u?.AvatarUrl,
+                    ticket
+                }
+            };
         }
 
         /// <summary>Được check-in từ trước giờ chơi X phút (cài đặt CheckInOpenBeforeMinutes, mặc định 30) tới khi hết ca</summary>
@@ -171,7 +238,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// Trả Error != null khi không check-in được; Message là phần nối sau "Check-in LFG thành công!"
         /// </summary>
         internal static async Task<(string? Error, string Message)> CheckInLfgParticipantAsync(ApplicationDbContext context, IWalletRepository walletRepo, ILogger logger,
-            LfgParticipant lp, Guid facilityId, Guid scannedById)
+            LfgParticipant lp, Guid facilityId, Guid scannedById, bool previewOnly = false)
         {
             await context.LfgCards.FromSqlInterpolated($"SELECT * FROM \"LfgCards\" WHERE \"Id\" = {lp.LfgCardId} FOR UPDATE").FirstAsync();
             await context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {lp.LfgCard.BookingId} FOR UPDATE");
@@ -187,6 +254,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var timeError = await CheckTimeWindowAsync(context, lp.LfgCard.Booking.CourtSlot.StartTime, lp.LfgCard.Booking.CourtSlot.EndTime);
             if (timeError != null) return (timeError, "");
             if (await IsSessionEndedAsync(context, lp.LfgCard.BookingId)) return (SessionEndedMessage, "");
+            // Kiểm tra mã QR: dừng trước khi ghi check-in / chuyển tiền
+            if (previewOnly) return (null, "");
 
             lp.IsCheckedIn = true;
             context.LfgParticipants.Update(lp);

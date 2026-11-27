@@ -199,5 +199,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset StartTime { get; set; }
         public DateTimeOffset EndTime { get; set; }
         public bool IsCheckedIn { get; set; }
+        /// <summary>Số phút trước giờ chơi bắt đầu nhận check-in (cài đặt hệ thống, mặc định 30)</summary>
+        public int CheckInOpenBeforeMinutes { get; set; }
+        /// <summary>Giờ mở check-in (giờ VN) = StartTime - CheckInOpenBeforeMinutes; nhận check-in tới EndTime</summary>
+        public DateTimeOffset CheckInOpensAt { get; set; }
     }
 }

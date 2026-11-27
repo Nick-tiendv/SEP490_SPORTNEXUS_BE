@@ -8,6 +8,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     public interface ICheckInService
     {
         Task<ApiResponse<object?>> ScanQrCodeAsync(Guid ownerId, Guid facilityId, string qrCode);
+        /// <summary>Kiểm tra mã QR (không check-in): trả chủ vé, thông tin vé và có check-in được không (canCheckIn, reason)</summary>
+        Task<ApiResponse<object?>> PreviewQrCodeAsync(Guid ownerId, Guid facilityId, string qrCode);
         Task<ApiResponse<object?>> RateFairPlayAsync(Guid reviewerId, Guid revieweeId, Guid contextId, int score, string comment, int? reasonId = null);
         Task<ApiResponse<PagedResponse<CheckInHistoryItemResponse>?>> GetMyHistoryAsync(Guid userId, string? type, int page, int pageSize);
         Task<int> AutoCheckOutAsync(DateTimeOffset now, CancellationToken cancellationToken = default);

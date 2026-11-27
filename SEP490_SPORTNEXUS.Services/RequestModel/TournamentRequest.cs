@@ -25,6 +25,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public List<string>? RulesFileUrls { get; set; }
         /// <summary>Hợp đồng thuê sân đã ký với chủ sân (PDF / ảnh, link từ POST /api/v1/uploads/documents). Bắt buộc khi người tạo không phải chủ sân của cơ sở</summary>
         public string? ContractFileUrl { get; set; }
+        /// <summary>
+        /// Hồ sơ theo từng ô (mỗi ô 1 file PDF, điền theo mẫu GET /api/v1/tournaments/document-templates): RULES (bắt buộc), STAFF_LIST, PLAN, CONTRACT.
+        /// Gửi trường này thì BE bỏ qua rulesFileUrl / rulesFileUrls / contractFileUrl (tự điền lại từ RULES / CONTRACT)
+        /// </summary>
+        public List<TournamentDocumentRequest>? Documents { get; set; }
         /// <summary>Thể thức cố định của giải: KNOCKOUT | ROUND_ROBIN | GROUP_KNOCKOUT. Bỏ trống = chọn khi sinh sơ đồ</summary>
         public string? DefaultBracketFormat { get; set; }
         /// <summary>Lịch sân yêu cầu cho từng ngày thi đấu (trong khoảng startDate - endDate)</summary>
@@ -70,6 +75,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? ContractFileUrl { get; set; }
         /// <summary>Lệ phí: không được đổi sau khi tạo giải (gửi đúng lệ phí hiện tại thì bỏ qua, khác thì 400)</summary>
         public decimal? EntryFee { get; set; }
+        /// <summary>
+        /// Thay toàn bộ hồ sơ theo ô (null = giữ nguyên). Phải có RULES. Đổi điều lệ / kế hoạch / nhân sự khóa sau khi giải đã sinh sơ đồ;
+        /// đổi hợp đồng thuê sân chỉ khi giải đang chờ Admin duyệt. Gửi trường này thì BE bỏ qua rulesFileUrl / rulesFileUrls / contractFileUrl
+        /// </summary>
+        public List<TournamentDocumentRequest>? Documents { get; set; }
+    }
+
+    /// <summary>Một ô hồ sơ giải: type = RULES | STAFF_LIST | PLAN | CONTRACT; url + fileName lấy từ POST /api/v1/uploads/documents</summary>
+    public class TournamentDocumentRequest
+    {
+        public string Type { get; set; } = null!;
+        public string Url { get; set; } = null!;
+        /// <summary>Tên file gốc người dùng chọn (vd "Dieu_le_giai_cau_long.pdf"), phải là .pdf. Bỏ trống = lấy theo link</summary>
+        public string? FileName { get; set; }
     }
 
     public class TournamentSearchRequest

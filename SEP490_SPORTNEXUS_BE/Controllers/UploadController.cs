@@ -105,14 +105,17 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             {
                 var folder = $"sportnexus/tournament-docs/{userId}";
                 var urls = new List<string>();
+                var uploaded = new List<UploadedFileResponse>();
                 foreach (var f in all)
                 {
                     await using var stream = f.OpenReadStream();
-                    urls.Add(System.IO.Path.GetExtension(f.FileName!).ToLowerInvariant() == ".pdf"
+                    var url = System.IO.Path.GetExtension(f.FileName!).ToLowerInvariant() == ".pdf"
                         ? await _storage.UploadDocumentAsync(stream, f.FileName!, folder)
-                        : await _storage.UploadImageAsync(stream, f.FileName!, folder, squareCrop: false));
+                        : await _storage.UploadImageAsync(stream, f.FileName!, folder, squareCrop: false);
+                    urls.Add(url);
+                    uploaded.Add(new UploadedFileResponse { Url = url, FileName = System.IO.Path.GetFileName(f.FileName!), Size = f.Length, ContentType = UploadFiles.ContentType(f) });
                 }
-                return Uploaded("Tải file lên thành công.", urls);
+                return Uploaded("Tải file lên thành công.", urls, uploaded);
             }
             catch (Exception ex)
             {
@@ -121,8 +124,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             }
         }
 
-        private ObjectResult Uploaded(string message, List<string> urls) =>
-            StatusCode(201, new ApiResponse<UploadImageResponse?> { StatusCode = 201, Message = message, Data = new UploadImageResponse { Url = urls[0], Urls = urls } });
+        private ObjectResult Uploaded(string message, List<string> urls, List<UploadedFileResponse>? files = null) =>
+            StatusCode(201, new ApiResponse<UploadImageResponse?> { StatusCode = 201, Message = message, Data = new UploadImageResponse { Url = urls[0], Urls = urls, Files = files } });
 
         private BadRequestObjectResult Bad(string message) =>
             BadRequest(new ApiResponse<UploadImageResponse?> { StatusCode = 400, Message = message, Data = null });

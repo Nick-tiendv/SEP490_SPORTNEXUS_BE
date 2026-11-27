@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using System;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 
@@ -18,6 +19,35 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         {
             _service = service;
             _courtService = courtService;
+        }
+
+        /// <summary>
+        /// Các ô nộp hồ sơ khi tạo giải (điều lệ, nhân sự, kế hoạch, hợp đồng thuê sân) kèm link tải file mẫu .docx.
+        /// Người dùng tải mẫu, điền, xuất PDF rồi nộp vào đúng ô (POST /api/v1/uploads/documents → documents[] khi tạo / sửa giải)
+        /// </summary>
+        [HttpGet("document-templates")]
+        [AllowAnonymous]
+        public IActionResult GetDocumentTemplates() => Ok(new SEP490_SPORTNEXUS_BE.Services.ResponseModel.ApiResponse<object>
+        {
+            StatusCode = 200, Message = "Success",
+            Data = SEP490_SPORTNEXUS_BE.Services.Helpers.TournamentDocuments.Definitions.Select(d => new SEP490_SPORTNEXUS_BE.Services.ResponseModel.TournamentDocumentTemplateResponse
+            {
+                Type = d.Type, Label = d.Label, Description = d.Description, Required = d.Required, RequiredNote = d.RequiredNote,
+                TemplateUrl = $"/api/v1/tournaments/document-templates/{d.Type}/download", TemplateFileName = d.TemplateDownloadName,
+                Accept = ".pdf", MaxSizeMb = SEP490_SPORTNEXUS_BE.Services.Helpers.TournamentDocuments.MaxSizeMb
+            }).ToList()
+        });
+
+        /// <summary>Tải file mẫu .docx của 1 ô hồ sơ (type = RULES | STAFF_LIST | PLAN | CONTRACT)</summary>
+        [HttpGet("document-templates/{type}/download")]
+        [AllowAnonymous]
+        public IActionResult DownloadDocumentTemplate(string type)
+        {
+            var def = SEP490_SPORTNEXUS_BE.Services.Helpers.TournamentDocuments.Find(type);
+            var path = def == null ? null : System.IO.Path.Combine(AppContext.BaseDirectory, "Templates", "Tournament", def.TemplateFileName);
+            if (path == null || !System.IO.File.Exists(path))
+                return NotFound(new SEP490_SPORTNEXUS_BE.Services.ResponseModel.ApiResponse<object> { StatusCode = 404, Message = "Không tìm thấy file mẫu." });
+            return PhysicalFile(path, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", def!.TemplateDownloadName);
         }
 
         #region CourtOwner Endpoints

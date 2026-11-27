@@ -257,6 +257,58 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        public async Task<ApiResponse<ScheduleConflictResponse?>> CheckScheduleConflictsAsync(Guid userId, CreateBookingRequest request)
+        {
+            if (request == null) return new() { StatusCode = 400, Message = "Dữ liệu đặt sân không hợp lệ" };
+            var (slotIds, error) = await ResolveTargetSlotIdsAsync(request.CourtSlotId, request.CourtSlotIds, request.NumberOfSlots);
+            if (error != null) return new() { StatusCode = error.StatusCode, Message = error.Message };
+
+            var ranges = await _context.CourtSlots.AsNoTracking().Where(s => slotIds!.Contains(s.Id))
+                .Select(s => new { s.StartTime, s.EndTime }).ToListAsync();
+            var conflicts = new List<ScheduleConflictItem>();
+            foreach (var r in ranges)
+            {
+                var start = r.StartTime; var end = r.EndTime;
+                // Cùng điều kiện "đang bận" với tạo kèo LFG: đơn mình đặt / góp tiền chưa hủy, kèo mình đang tham gia / chờ duyệt / được mời
+                conflicts.AddRange(await _context.Bookings.AsNoTracking()
+                    .Where(b => !b.IsDeleted && b.Status != BookingStatus.CANCELLED && b.CourtSlot.StartTime < end && b.CourtSlot.EndTime > start
+                        && (b.HostId == userId || b.Participants.Any(p => p.UserId == userId && !p.IsDeleted && p.PaymentStatus != PaymentStatus.REFUNDED
+                            && !_context.LfgCards.Any(c => c.BookingId == b.Id))))
+                    .Select(b => new ScheduleConflictItem
+                    {
+                        Type = "BOOKING", BookingId = b.Id,
+                        LfgCardId = _context.LfgCards.Where(c => c.BookingId == b.Id && !c.IsDeleted).Select(c => (Guid?)c.Id).FirstOrDefault(),
+                        FacilityName = b.CourtSlot.Court.Facility.Name, CourtName = b.CourtSlot.Court.Name,
+                        StartTime = b.CourtSlot.StartTime, EndTime = b.CourtSlot.EndTime, Status = b.Status.ToString()
+                    }).ToListAsync());
+                conflicts.AddRange(await _context.LfgParticipants.AsNoTracking()
+                    .Where(p => p.UserId == userId && !p.IsDeleted && p.LfgCard.HostId != userId
+                        && (p.Status == LfgParticipantStatus.ACCEPTED || p.Status == LfgParticipantStatus.PENDING || p.Status == LfgParticipantStatus.INVITED)
+                        && !p.LfgCard.IsDeleted && p.LfgCard.Status != LfgCardStatus.CANCELLED
+                        && p.LfgCard.Booking.CourtSlot.StartTime < end && p.LfgCard.Booking.CourtSlot.EndTime > start)
+                    .Select(p => new ScheduleConflictItem
+                    {
+                        Type = "LFG", BookingId = p.LfgCard.BookingId, LfgCardId = p.LfgCardId,
+                        FacilityName = p.LfgCard.Booking.CourtSlot.Court.Facility.Name, CourtName = p.LfgCard.Booking.CourtSlot.Court.Name,
+                        StartTime = p.LfgCard.Booking.CourtSlot.StartTime, EndTime = p.LfgCard.Booking.CourtSlot.EndTime, Status = p.Status.ToString()
+                    }).ToListAsync());
+            }
+            conflicts = conflicts.GroupBy(c => (c.Type, c.BookingId, c.LfgCardId)).Select(g => g.First()).OrderBy(c => c.StartTime).ToList();
+
+            string? message = null;
+            if (conflicts.Count > 0)
+            {
+                var first = conflicts[0];
+                message = $"Bạn đã có suất đặt khung giờ này ({VietnamTime.Format(first.StartTime, "HH:mm")} - {VietnamTime.Format(first.EndTime, "HH:mm")} ngày {VietnamTime.Format(first.StartTime, "dd/MM/yyyy")} tại {first.FacilityName}"
+                    + (conflicts.Count > 1 ? $" và {conflicts.Count - 1} lịch khác" : "") + "). Bạn có muốn tiếp tục đặt không?";
+            }
+            return new()
+            {
+                StatusCode = 200, Message = "Success",
+                Data = new ScheduleConflictResponse { HasConflict = conflicts.Count > 0, Message = message, Conflicts = conflicts }
+            };
+        }
+
         public async Task<ApiResponse<object?>> CreateBookingAsync(Guid hostId, CreateBookingRequest request)
         {
             if (request == null)
@@ -486,14 +538,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (wallet.Balance < hostTotal)
                 {
                     await transaction.RollbackAsync();
-                    return new ApiResponse<object?>
-                    {
-                        StatusCode = 400,
-                        Message = isSplit
-                            ? $"Số dư không đủ để trả phần của bạn ({hostTotal:N0} Điểm, số dư hiện tại {wallet.Balance:N0} Điểm)"
-                            : $"Số dư không đủ để thanh toán {lockedSlots.Count} ca sân (Cần {grandTotalAmount:N0} Điểm, số dư hiện tại {wallet.Balance:N0} Điểm)",
-                        Data = null
-                    };
+                    return new InsufficientBalance(hostTotal, wallet.Balance).ToResponse<object?>(isSplit
+                        ? $"Số dư không đủ để trả phần của bạn ({hostTotal:N0} Điểm, số dư hiện tại {wallet.Balance:N0} Điểm)"
+                        : $"Số dư không đủ để thanh toán {lockedSlots.Count} ca sân (Cần {grandTotalAmount:N0} Điểm, số dư hiện tại {wallet.Balance:N0} Điểm)");
                 }
 
                 var createdBookings = new List<Booking>();
@@ -536,7 +583,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     if (holdError != null)
                     {
                         await transaction.RollbackAsync();
-                        return new ApiResponse<object?> { StatusCode = 400, Message = holdError, Data = null };
+                        return holdError.ToResponse<object?>();
                     }
 
                     foreach (var friendId in friendIds)
@@ -701,7 +748,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (holdError != null)
                 {
                     await transaction.RollbackAsync();
-                    return new ApiResponse<object?> { StatusCode = 400, Message = holdError, Data = null };
+                    return holdError.ToResponse<object?>();
                 }
                 participant.QrCode ??= QrTokens.New(QrTokens.BookingPrefix);
                 bool confirmed = ConfirmIfFullyPaid(booking);
@@ -754,7 +801,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (holdError != null)
                 {
                     await transaction.RollbackAsync();
-                    return new ApiResponse<object?> { StatusCode = 400, Message = holdError, Data = null };
+                    return holdError.ToResponse<object?>();
                 }
                 hostPart.AmountContributed += amount;
                 foreach (var p in unpaid) p.IsDeleted = true;
@@ -954,7 +1001,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        private static readonly Dictionary<int, string> PresetCancellationReasons = new()
+        internal static readonly Dictionary<int, string> PresetCancellationReasons = new()
         {
             { 1, "Thay đổi lịch trình / Bận việc đột xuất" },
             { 2, "Không đủ người chơi / Đồng đội hủy kèo" },
@@ -964,7 +1011,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         };
 
         /// <summary>Lý do chủ sân hủy đơn (CancelReasonId). Lý do không chính đáng bị trừ Fair Play nặng hơn</summary>
-        private static readonly Dictionary<int, (string Label, bool Justified)> OwnerCancellationReasons = new()
+        internal static readonly Dictionary<int, (string Label, bool Justified)> OwnerCancellationReasons = new()
         {
             { 1, ("Sự cố kỹ thuật sân bãi (Mất điện, hỏng đèn, ngập sân)", true) },
             { 2, ("Thời tiết xấu / Mưa bão không thể thi đấu", true) },
@@ -975,7 +1022,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             { 7, ("Sân có người khác đá", false) },
             { OwnerCustomCancelReasonId, ("Khác (Tự nhập lý do)", false) }
         };
-        private const int OwnerCustomCancelReasonId = 8;
+        internal const int OwnerCustomCancelReasonId = 8;
 
         public ApiResponse<object> GetOwnerCancellationReasons() => new()
         {

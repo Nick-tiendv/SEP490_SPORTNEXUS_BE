@@ -106,6 +106,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? OwnerNote { get; set; }
         /// <summary>Hợp đồng thuê sân Ban tổ chức nộp (null khi chủ sân tự tổ chức)</summary>
         public string? ContractFileUrl { get; set; }
+        /// <summary>Hồ sơ Ban tổ chức nộp theo ô (điều lệ, nhân sự, kế hoạch, hợp đồng) kèm tên file gốc</summary>
+        public List<TournamentDocumentResponse> Documents { get; set; } = new();
         public DateTimeOffset? StartDate { get; set; }
         public DateTimeOffset? EndDate { get; set; }
         public Guid CategoryId { get; set; }

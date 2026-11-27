@@ -30,6 +30,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             public bool AllowsPenaltyShootout { get; init; }
             /// <summary>Kiểm tra điểm một hiệp: (số thứ tự hiệp, điểm bên 1, điểm bên 2) → lỗi hoặc null</summary>
             public Func<int, int, int, string?> ValidatePeriod { get; init; } = (_, _, _) => null;
+            /// <summary>Điểm (game với tennis, bàn với bóng đá) tối đa của một bên trong một hiệp: FE đặt max cho ô nhập điểm</summary>
+            public int MaxPointsPerPeriod { get; init; }
+            /// <summary>Môn tính theo ván: điểm bên thắng phải đạt (null = không có mốc)</summary>
+            public int? TargetPoints { get; init; }
+            /// <summary>Mốc điểm của ván / set quyết định (bóng chuyền set 5 tới 15), null = như các ván khác</summary>
+            public int? DecidingPeriodTargetPoints { get; init; }
         }
 
         public sealed class Result
@@ -71,13 +77,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
                 return new Profile
                 {
                     Key = key, SportLabel = string.IsNullOrWhiteSpace(sportName) ? "Môn này" : sportName!, Mode = ScoringMode.TotalScore,
-                    PeriodLabel = "Hiệp", MaxPeriods = 9, ValidatePeriod = (n, a, b) => Cap(n, a, b, "này", "Hiệp", 999, "điểm")
+                    PeriodLabel = "Hiệp", MaxPeriods = 9, MaxPointsPerPeriod = 999, ValidatePeriod = (n, a, b) => Cap(n, a, b, "này", "Hiệp", 999, "điểm")
                 };
             if (key == "GENERIC_SETS") return Generic(sportName);
             return ResolveByName(SampleName[key]);
         }
 
         public static string ModeName(Profile p) => p.Mode == ScoringMode.Sets ? "SETS" : "TOTAL_SCORE";
+
+        /// <summary>Giới hạn nhập điểm của môn (cùng giá trị BE dùng để kiểm tra khi lưu tỉ số)</summary>
+        public static ResponseModel.SportScoringLimits Limits(Profile p) => new()
+        {
+            ScoringRule = p.Key, ScoringMode = ModeName(p), PeriodLabel = p.PeriodLabel, MaxPeriods = p.MaxPeriods,
+            MaxPointsPerPeriod = p.MaxPointsPerPeriod, TargetPoints = p.TargetPoints, DecidingPeriodTargetPoints = p.DecidingPeriodTargetPoints,
+            WinByTwo = p.Mode == ScoringMode.Sets && p.Key != "TENNIS" && p.TargetPoints.HasValue,
+            AllowsPenaltyShootout = p.AllowsPenaltyShootout, MaxPenaltyShootoutGoals = p.AllowsPenaltyShootout ? 30 : null
+        };
 
         private static Profile ResolveByName(string? sportName)
         {
@@ -87,45 +102,45 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             if (Has("cầu lông", "badminton"))
                 return new Profile
                 {
-                    Key = "BADMINTON", SportLabel = "Cầu lông", Mode = ScoringMode.Sets, PeriodLabel = "Ván", MaxPeriods = 3,
+                    Key = "BADMINTON", SportLabel = "Cầu lông", Mode = ScoringMode.Sets, PeriodLabel = "Ván", MaxPeriods = 3, MaxPointsPerPeriod = 30, TargetPoints = 21,
                     ValidatePeriod = (n, a, b) => RallyGame(n, a, b, "Cầu lông", "Ván", target: 21, cap: 30)
                 };
             if (Has("pickleball"))
                 return new Profile
                 {
-                    Key = "PICKLEBALL", SportLabel = "Pickleball", Mode = ScoringMode.Sets, PeriodLabel = "Ván", MaxPeriods = 3,
+                    Key = "PICKLEBALL", SportLabel = "Pickleball", Mode = ScoringMode.Sets, PeriodLabel = "Ván", MaxPeriods = 3, MaxPointsPerPeriod = 30, TargetPoints = 11,
                     ValidatePeriod = (n, a, b) => RallyGame(n, a, b, "Pickleball", "Ván", target: 11, cap: 30)
                 };
             if (Has("bóng bàn", "table tennis", "ping pong"))
                 return new Profile
                 {
-                    Key = "TABLE_TENNIS", SportLabel = "Bóng bàn", Mode = ScoringMode.Sets, PeriodLabel = "Ván", MaxPeriods = 7,
+                    Key = "TABLE_TENNIS", SportLabel = "Bóng bàn", Mode = ScoringMode.Sets, PeriodLabel = "Ván", MaxPeriods = 7, MaxPointsPerPeriod = 30, TargetPoints = 11,
                     ValidatePeriod = (n, a, b) => RallyGame(n, a, b, "Bóng bàn", "Ván", target: 11, cap: 30)
                 };
             if (Has("tennis", "quần vợt"))
                 return new Profile
                 {
-                    Key = "TENNIS", SportLabel = "Tennis", Mode = ScoringMode.Sets, PeriodLabel = "Set", MaxPeriods = 5,
+                    Key = "TENNIS", SportLabel = "Tennis", Mode = ScoringMode.Sets, PeriodLabel = "Set", MaxPeriods = 5, MaxPointsPerPeriod = 7, TargetPoints = 6,
                     ValidatePeriod = TennisSet
                 };
             if (Has("bóng chuyền", "volleyball"))
                 return new Profile
                 {
-                    Key = "VOLLEYBALL", SportLabel = "Bóng chuyền", Mode = ScoringMode.Sets, PeriodLabel = "Set", MaxPeriods = 5,
+                    Key = "VOLLEYBALL", SportLabel = "Bóng chuyền", Mode = ScoringMode.Sets, PeriodLabel = "Set", MaxPeriods = 5, MaxPointsPerPeriod = 60, TargetPoints = 25, DecidingPeriodTargetPoints = 15,
                     // Set 1-4 tới 25 điểm, set 5 (quyết thắng) tới 15 điểm, cách biệt 2
                     ValidatePeriod = (n, a, b) => RallyGame(n, a, b, "Bóng chuyền", "Set", target: n == 5 ? 15 : 25, cap: 60)
                 };
             if (Has("bóng đá", "football", "futsal", "soccer"))
                 return new Profile
                 {
-                    Key = "FOOTBALL", SportLabel = "Bóng đá", Mode = ScoringMode.TotalScore, PeriodLabel = "Hiệp", MaxPeriods = 4,
+                    Key = "FOOTBALL", SportLabel = "Bóng đá", Mode = ScoringMode.TotalScore, PeriodLabel = "Hiệp", MaxPeriods = 4, MaxPointsPerPeriod = 30,
                     AllowsPenaltyShootout = true,
                     ValidatePeriod = (n, a, b) => Cap(n, a, b, "Bóng đá", "Hiệp", 30, "số bàn thắng")
                 };
             if (Has("bóng rổ", "basketball"))
                 return new Profile
                 {
-                    Key = "BASKETBALL", SportLabel = "Bóng rổ", Mode = ScoringMode.TotalScore, PeriodLabel = "Hiệp", MaxPeriods = 8,
+                    Key = "BASKETBALL", SportLabel = "Bóng rổ", Mode = ScoringMode.TotalScore, PeriodLabel = "Hiệp", MaxPeriods = 8, MaxPointsPerPeriod = 100,
                     ValidatePeriod = (n, a, b) => Cap(n, a, b, "Bóng rổ", "Hiệp", 100, "điểm")
                 };
             return Generic(sportName);
@@ -135,7 +150,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         {
             return new Profile
             {
-                Key = "GENERIC_SETS", SportLabel = string.IsNullOrWhiteSpace(sportName) ? "Môn này" : sportName!, Mode = ScoringMode.Sets, PeriodLabel = "Hiệp", MaxPeriods = 9,
+                Key = "GENERIC_SETS", SportLabel = string.IsNullOrWhiteSpace(sportName) ? "Môn này" : sportName!, Mode = ScoringMode.Sets, PeriodLabel = "Hiệp", MaxPeriods = 9, MaxPointsPerPeriod = 99,
                 ValidatePeriod = (n, a, b) =>
                 {
                     if (a == b) return $"Hiệp {n}: điểm hai bên không thể bằng nhau ({a} - {b}), mỗi hiệp phải có bên thắng.";

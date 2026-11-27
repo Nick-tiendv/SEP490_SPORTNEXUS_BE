@@ -263,9 +263,13 @@ builder.Services.AddSwaggerGen(c =>
 
 // Đọc chuỗi kết nối và khai báo dùng PostgreSQL
 builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.AuditInterceptor>();
+// Ca sân đổi (đặt / trả / bảo trì...) → SignalR "courtSlotsChanged" cho người đang xem lịch sân của cơ sở
+builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.ICourtSlotChangeSink, SEP490_SPORTNEXUS_BE.API.Hubs.SignalRCourtSlotNotifier>();
+builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.CourtSlotChangeTracker>();
 builder.Services.AddDbContext<ApplicationDbContext>((sp, options) => {
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"), x => x.UseNetTopologySuite());
-    options.AddInterceptors(sp.GetRequiredService<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.AuditInterceptor>());
+    var slotTracker = sp.GetRequiredService<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.CourtSlotChangeTracker>();
+    options.AddInterceptors(sp.GetRequiredService<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.AuditInterceptor>(), slotTracker.Save, slotTracker.Transaction);
 });
 
 // (Tùy chọn) Cấu hình CORS để frontend có thể gọi API

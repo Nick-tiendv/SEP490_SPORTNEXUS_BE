@@ -13,6 +13,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
     /// - "notificationReceived" (NotificationResponse): có thông báo mới
     /// - "unreadCountChanged" (int): số thông báo chưa đọc thay đổi
     /// - "notificationRemoved" (NotificationRemovedResponse { id, broadcastId, unreadCount }): Admin thu hồi thông báo, xóa khỏi danh sách
+    /// - "courtSlotsChanged" ({ facilityId, courtIds, dates }): ca sân của cơ sở đang theo dõi vừa được đặt / trả lại / bảo trì / thêm / xóa.
+    ///   Client gọi WatchFacility(facilityId) khi mở lịch sân của 1 cơ sở (vd màn tạo kèo LFG sau khi bấm Áp dụng bộ lọc), UnwatchFacility khi rời
     /// Người dùng được xác định bằng claim NameIdentifier, nên server gửi theo userId (mọi thiết bị đang mở đều nhận).
     /// </summary>
     [Authorize]
@@ -21,6 +23,9 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
         public const string NotificationReceived = "notificationReceived";
         public const string UnreadCountChanged = "unreadCountChanged";
         public const string NotificationRemoved = "notificationRemoved";
+        public const string CourtSlotsChanged = "courtSlotsChanged";
+
+        public static string FacilityGroup(Guid facilityId) => $"facility-slots:{facilityId:N}";
 
         private readonly INotificationService _notificationService;
 
@@ -40,5 +45,11 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
             }
             await base.OnConnectedAsync();
         }
+
+        /// <summary>Theo dõi lịch sân của 1 cơ sở: nhận "courtSlotsChanged" khi ca của cơ sở thay đổi (tối đa vài cơ sở cùng lúc tùy FE)</summary>
+        public Task WatchFacility(Guid facilityId) => Groups.AddToGroupAsync(Context.ConnectionId, FacilityGroup(facilityId));
+
+        /// <summary>Thôi theo dõi lịch sân của cơ sở (đổi bộ lọc / rời màn)</summary>
+        public Task UnwatchFacility(Guid facilityId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, FacilityGroup(facilityId));
     }
 }

@@ -89,6 +89,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<string> RulesFileUrls { get; set; } = new();
         /// <summary>Hợp đồng thuê sân (chỉ trả cho Admin, Ban tổ chức, chủ sân của cơ sở; người khác null)</summary>
         public string? ContractFileUrl { get; set; }
+        /// <summary>Hồ sơ theo ô kèm tên file gốc. Người ngoài chỉ thấy RULES; Admin / Ban tổ chức / chủ sân thấy đủ</summary>
+        public List<TournamentDocumentResponse> Documents { get; set; } = new();
         /// <summary>Thể thức chốt lúc tạo (null = BTC chọn khi sinh sơ đồ)</summary>
         public string? DefaultBracketFormat { get; set; }
         public Guid OrganizerId { get; set; }
@@ -344,6 +346,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<MatchOfficialResponse> Officials { get; set; } = new();
         /// <summary>Người đang xem được ghi điểm trận này (Ban tổ chức / Admin / trọng tài được phân công)</summary>
         public bool CanScore { get; set; }
+        /// <summary>Giới hạn nhập tỉ số theo môn của giải (số hiệp tối đa, điểm tối đa mỗi hiệp...)</summary>
+        public SportScoringLimits? Scoring { get; set; }
     }
 
     /// <summary>Một trận trong lịch thi đấu của tôi</summary>
@@ -374,5 +378,32 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>true = dòng kết quả loạt sút luân lưu (SetNumber = 99), không phải một hiệp</summary>
         public bool IsTiebreak { get; set; }
     }
-}
 
+    /// <summary>Một ô hồ sơ giải đã nộp</summary>
+    public class TournamentDocumentResponse
+    {
+        /// <summary>RULES | STAFF_LIST | PLAN | CONTRACT</summary>
+        public string Type { get; set; } = null!;
+        public string Label { get; set; } = null!;
+        public string Url { get; set; } = null!;
+        /// <summary>Tên file gốc người dùng nộp</summary>
+        public string FileName { get; set; } = null!;
+    }
+
+    /// <summary>Một ô nộp file khi tạo giải, kèm link tải file mẫu (GET /api/v1/tournaments/document-templates)</summary>
+    public class TournamentDocumentTemplateResponse
+    {
+        public string Type { get; set; } = null!;
+        public string Label { get; set; } = null!;
+        public string Description { get; set; } = null!;
+        public bool Required { get; set; }
+        /// <summary>Điều kiện bắt buộc thêm (vd hợp đồng: bắt buộc khi Ban tổ chức không phải chủ sân)</summary>
+        public string? RequiredNote { get; set; }
+        /// <summary>Đường dẫn tải file mẫu .docx (tương đối, FE ghép với địa chỉ API)</summary>
+        public string TemplateUrl { get; set; } = null!;
+        public string TemplateFileName { get; set; } = null!;
+        /// <summary>Định dạng nhận: .pdf</summary>
+        public string Accept { get; set; } = ".pdf";
+        public int MaxSizeMb { get; set; }
+    }
+}

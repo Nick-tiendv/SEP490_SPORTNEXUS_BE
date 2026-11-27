@@ -33,6 +33,20 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Chủ sân bấm "Kiểm tra" mã QR (quét hoặc nhập tay): KHÔNG check-in, chỉ trả chủ vé (họ tên, ảnh), thông tin vé và
+        /// canCheckIn / reason. Body giống /scan: { facilityId, qrCode }. Đối chiếu xong bấm "Check-in" thì gọi POST /scan với cùng mã
+        /// (mã động đổi mỗi 30 giây, hợp lệ khoảng 60 giây: quá hạn thì người chơi mở lại vé)
+        /// </summary>
+        [HttpPost("preview")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> PreviewQr([FromBody] ScanQrRequest body)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var ownerId)) return Unauthorized();
+            var res = await _service.PreviewQrCodeAsync(ownerId, body?.FacilityId ?? Guid.Empty, body?.QrCode ?? "");
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Lịch sử check-in của tôi (vé đặt sân, kèo LFG, giải đấu), mới nhất trước. type: BOOKING | LFG | TOURNAMENT (bỏ trống = tất cả)</summary>
         [HttpGet("history")]
         [Authorize]

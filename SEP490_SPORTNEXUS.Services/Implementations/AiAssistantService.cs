@@ -798,7 +798,7 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
             {
                 CourtSlotId = request.CourtSlotId, SlotsNeeded = slots.Value, SkillLevelTag = request.SkillLevelTag, Description = request.Description
             });
-            return new ApiResponse<object?> { StatusCode = res.StatusCode, Message = res.Message, Data = res.Data };
+            return new ApiResponse<object?> { StatusCode = res.StatusCode, Message = res.Message, Data = res.Data, ErrorCode = res.ErrorCode, ErrorDetail = res.ErrorDetail };
         }
 
         /// <summary>Gợi ý của AI thuộc cuộc trò chuyện của người dùng và có ca courtSlotId; trả về lỗi nếu không</summary>
