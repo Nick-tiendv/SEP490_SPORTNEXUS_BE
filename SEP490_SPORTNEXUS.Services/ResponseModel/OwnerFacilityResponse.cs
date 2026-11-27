@@ -185,6 +185,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<DashboardHourItem> BookingsByHour { get; set; } = new();
         /// <summary>Số đơn theo thứ (0 = Chủ nhật ... 6 = Thứ 7)</summary>
         public List<DashboardWeekdayItem> BookingsByWeekday { get; set; } = new();
+        /// <summary>Thống kê lý do hủy của các đơn bị hủy trong kỳ, nhiều nhất trước</summary>
+        public List<DashboardCancelReasonItem> CancellationReasons { get; set; } = new();
+    }
+
+    public class DashboardCancelReasonItem
+    {
+        /// <summary>Lý do đã gom nhóm: lý do chọn sẵn (bỏ phần ghi chú thêm); lý do tự nhập gom vào "Khác (tự nhập lý do)"</summary>
+        public string Reason { get; set; } = null!;
+        /// <summary>Ai hủy: CUSTOMER (người đặt / hệ thống hủy thay người đặt) | OWNER (chủ sân) | ADMIN</summary>
+        public string CancelledBy { get; set; } = null!;
+        /// <summary>true = lý do chọn trong danh sách có sẵn, false = lý do tự nhập / hệ thống ghi</summary>
+        public bool IsPreset { get; set; }
+        public int Count { get; set; }
+        /// <summary>% trên tổng số đơn bị hủy trong kỳ</summary>
+        public double Percent { get; set; }
+        /// <summary>Tiền đã hoàn cho khách</summary>
+        public decimal RefundedAmount { get; set; }
+        /// <summary>Phí hủy giữ lại</summary>
+        public decimal PenaltyAmount { get; set; }
     }
 
     public class DashboardDayItem

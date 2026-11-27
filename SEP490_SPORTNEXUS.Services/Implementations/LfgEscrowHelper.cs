@@ -9,6 +9,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
@@ -37,17 +38,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         internal record RefundResult(decimal Amount, decimal ChargedFromHost);
 
         /// <summary>Tạm giữ PricePerPerson trong ví người chơi; trả về thông báo lỗi nếu không đủ số dư</summary>
-        internal static Task<string?> HoldAsync(ApplicationDbContext context, IWalletRepository walletRepo, LfgCard card, LfgParticipant participant, Guid userId)
+        internal static Task<InsufficientBalance?> HoldAsync(ApplicationDbContext context, IWalletRepository walletRepo, LfgCard card, LfgParticipant participant, Guid userId)
             => HoldAmountAsync(context, walletRepo, card, participant, userId, card.PricePerPerson);
 
         /// <summary>Tạm giữ một số tiền bất kỳ (vd phần của mình + phần trả hộ bạn bè) trong ví người chơi</summary>
-        internal static async Task<string?> HoldAmountAsync(ApplicationDbContext context, IWalletRepository walletRepo, LfgCard card, LfgParticipant participant, Guid userId, decimal price)
+        internal static async Task<InsufficientBalance?> HoldAmountAsync(ApplicationDbContext context, IWalletRepository walletRepo, LfgCard card, LfgParticipant participant, Guid userId, decimal price)
         {
             if (price > 0)
             {
                 var wallet = await walletRepo.GetOrCreateWalletForUpdateAsync(userId);
                 if (wallet.Balance < price)
-                    return $"Số dư ví không đủ (cần {price:N0} Điểm, hiện có {wallet.Balance:N0} Điểm).";
+                    return new InsufficientBalance(price, wallet.Balance);
 
                 wallet.Balance -= price;
                 wallet.FrozenBalance += price;

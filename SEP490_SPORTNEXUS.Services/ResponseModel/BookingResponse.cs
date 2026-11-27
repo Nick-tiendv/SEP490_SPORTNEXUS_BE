@@ -303,5 +303,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<AdminFacilityBookingRankDto> TopFacilities { get; set; } = new();
         public List<AdminCancellationReasonBreakdownDto> CancellationBreakdown { get; set; } = new();
     }
+
+    /// <summary>Kết quả POST /api/v1/bookings/schedule-conflicts</summary>
+    public class ScheduleConflictResponse
+    {
+        public bool HasConflict { get; set; }
+        /// <summary>Câu cảnh báo FE hiện trong popup (null khi không trùng)</summary>
+        public string? Message { get; set; }
+        public List<ScheduleConflictItem> Conflicts { get; set; } = new();
+    }
+
+    public class ScheduleConflictItem
+    {
+        /// <summary>BOOKING (đơn đặt sân mình đặt / góp tiền) | LFG (kèo mình đang tham gia / chờ duyệt / được mời)</summary>
+        public string Type { get; set; } = null!;
+        public Guid? BookingId { get; set; }
+        public Guid? LfgCardId { get; set; }
+        public string FacilityName { get; set; } = null!;
+        public string CourtName { get; set; } = null!;
+        public DateTimeOffset StartTime { get; set; }
+        public DateTimeOffset EndTime { get; set; }
+        /// <summary>Trạng thái đơn (PENDING / PAID / CHECKED_IN) hoặc trạng thái của mình trong kèo (ACCEPTED / PENDING / INVITED)</summary>
+        public string Status { get; set; } = null!;
+    }
 }
 

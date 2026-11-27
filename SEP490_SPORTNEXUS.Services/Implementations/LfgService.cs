@@ -413,7 +413,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 // Luồng đặt sân đã rollback DB; bỏ các thay đổi còn lưu trong bộ nhớ (ca đã gộp tạm)
                 _context.ChangeTracker.Clear();
-                return Fail<LfgCardDetailResponse?>(bookingRes.StatusCode, bookingRes.Message);
+                return Fail<LfgCardDetailResponse?>(bookingRes.StatusCode, bookingRes.Message).WithError(bookingRes.ErrorCode!, bookingRes.ErrorDetail);
             }
 
             var bookingId = (Guid)bookingRes.Data!.GetType().GetProperty("id")!.GetValue(bookingRes.Data)!;
@@ -844,7 +844,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     if (payError != null)
                     {
                         await tx.RollbackAsync();
-                        return Fail<object?>(400, payError);
+                        return payError.ToResponse<object?>();
                     }
                     message = BuildJoinMessage(card, friendRows.Count, payMode, expires);
                     ActivityLog.Add(_context, userId, ActivityLog.ClaimLfg, booking.CourtSlot.Court.CategoryId, booking.CourtSlot.Court.FacilityId, card.Id, booking.CourtSlot.StartTime);
@@ -971,7 +971,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (captainWallet.Balance < Due(userId))
                 {
                     await tx.RollbackAsync();
-                    return Fail<object?>(400, $"Chưa giữ tiền vì đội trưởng {names[userId]} không đủ số dư trong ví (cần {Due(userId):N0} Điểm cho cả đội {sideSize} người). Cần đủ số dư rồi nhận lại kèo.");
+                    return new InsufficientBalance(Due(userId), captainWallet.Balance).ToResponse<object?>(
+                        $"Chưa giữ tiền vì đội trưởng {names[userId]} không đủ số dư trong ví (cần {Due(userId):N0} Điểm cho cả đội {sideSize} người). Cần đủ số dư rồi nhận lại kèo.");
                 }
 
                 var existing = await _context.LfgParticipants.Where(p => p.LfgCardId == cardId && p.UserId != null && payers.Contains(p.UserId.Value) && !p.IsDeleted).ToListAsync();
@@ -986,7 +987,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     p.InviteExpiresAt = null;
                     if (id != userId) { MarkPaidBy(p, card, id, hostSide ? card.HostId : userId); continue; }
                     var holdError = await LfgEscrowHelper.HoldAmountAsync(_context, _walletRepo, card, p, id, Due(id));
-                    if (holdError != null) { await tx.RollbackAsync(); return Fail<object?>(400, $"{names[id]}: {holdError}"); }
+                    if (holdError != null) { await tx.RollbackAsync(); return holdError.ToResponse<object?>($"{names[id]}: {holdError}"); }
                     p.Status = LfgParticipantStatus.ACCEPTED;
                     p.RespondedAt = now;
                     p.QrCode = QrTokens.New(QrTokens.LfgPrefix);
@@ -1135,7 +1136,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (holdError != null)
                 {
                     await tx.RollbackAsync();
-                    return Fail<object?>(400, holdError);
+                    return holdError.ToResponse<object?>();
                 }
                 participant.Status = LfgParticipantStatus.ACCEPTED;
                 participant.RespondedAt = DateTimeOffset.UtcNow;
@@ -1451,6 +1452,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (participant == null || participant.Status != LfgParticipantStatus.ACCEPTED || participant.QrCode == null)
                 return Fail<LfgQrTicketResponse?>(403, "Bạn chưa được vào kèo này nên chưa có vé.");
 
+            int openBefore = await PlatformSettings.GetCheckInOpenBeforeMinutesAsync(_context);
             return new ApiResponse<LfgQrTicketResponse?>
             {
                 StatusCode = 200,
@@ -1464,7 +1466,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CourtName = card.CourtName,
                     StartTime = card.StartTime,
                     EndTime = card.EndTime,
-                    IsCheckedIn = participant.IsCheckedIn
+                    IsCheckedIn = participant.IsCheckedIn,
+                    CheckInOpenBeforeMinutes = openBefore,
+                    CheckInOpensAt = VietnamTime.ToVietnam(card.StartTime.AddMinutes(-openBefore))
                 }
             };
         }
@@ -1477,7 +1481,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// Cho người nhận suất và nhóm đi cùng vào kèo: giữ tiền người nhận (phần mình + phần trả hộ nếu PAYER),
         /// bạn trả hộ vào luôn, bạn tự trả được giữ chỗ (INVITED) chờ xác nhận. Trừ số suất còn lại theo cả nhóm
         /// </summary>
-        private async Task<string?> AdmitGroupAsync(LfgCard card, LfgParticipant leader, List<LfgParticipant> friends, string payMode, DateTimeOffset expires)
+        private async Task<InsufficientBalance?> AdmitGroupAsync(LfgCard card, LfgParticipant leader, List<LfgParticipant> friends, string payMode, DateTimeOffset expires)
         {
             int paidFor = payMode == PayModePayer ? friends.Count : 0;
             var leaderId = leader.UserId!.Value;

@@ -26,6 +26,11 @@
     <Folder Include="Models\" />
   </ItemGroup>
 
+  <!-- File mẫu hồ sơ giải (GET /api/v1/tournaments/document-templates/{type}/download) -->
+  <ItemGroup>
+    <None Update="Templates\**\*.docx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\SEP490_SPORTNEXUS.Services\SEP490_SPORTNEXUS_BE.Services.csproj" />
   </ItemGroup>

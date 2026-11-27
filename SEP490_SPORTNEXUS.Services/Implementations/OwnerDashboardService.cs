@@ -203,6 +203,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .ToList()
             };
 
+            // Lý do hủy: cùng tập đơn bị hủy ở trên (theo ngày chơi trong kỳ), mỗi đơn lấy lần hủy đầu tiên
+            var cancelledIds = cancelled.Select(b => b.Id).ToList();
+            var cancelRows = await _context.BookingCancellations.AsNoTracking()
+                .Where(c => !c.IsDeleted && cancelledIds.Contains(c.BookingId))
+                .Select(c => new { c.BookingId, c.CancelledBy, c.Booking.HostId, c.Reason, c.RefundAmount, c.PenaltyAmount, c.CreatedAt })
+                .ToListAsync();
+            var grouped = cancelRows.GroupBy(c => c.BookingId).Select(g => g.OrderBy(c => c.CreatedAt).First())
+                .Select(c => (Group: ClassifyCancelReason(c.Reason, c.CancelledBy == ownerId ? "OWNER" : c.CancelledBy == c.HostId ? "CUSTOMER" : "ADMIN"), c.RefundAmount, c.PenaltyAmount))
+                .GroupBy(x => x.Group)
+                .ToList();
+            data.CancellationReasons = grouped.Select(g => new DashboardCancelReasonItem
+            {
+                Reason = g.Key.Reason, CancelledBy = g.Key.Actor, IsPreset = g.Key.IsPreset,
+                Count = g.Count(),
+                Percent = cancelled.Count == 0 ? 0 : Math.Round(g.Count() * 100.0 / cancelled.Count, 1),
+                RefundedAmount = g.Sum(x => x.RefundAmount),
+                PenaltyAmount = g.Sum(x => x.PenaltyAmount)
+            }).OrderByDescending(x => x.Count).ThenBy(x => x.Reason).ToList();
+
             return new ApiResponse<OwnerDashboardResponse?>
             {
                 StatusCode = 200,
@@ -237,6 +256,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Message = res.Message,
                 Data = res.Data?.RevenueByCourt.Select(c => new CourtRevenueItem { CourtName = c.CourtName, Revenue = c.Revenue }).ToList()
             };
+        }
+
+        public const string OtherCancelReason = "Khác (tự nhập lý do)";
+
+        /// <summary>
+        /// Gom lý do hủy về nhóm để thống kê: lý do chọn sẵn của người đặt / chủ sân (bỏ phần ghi chú), lý do hệ thống ghi
+        /// (kèo LFG, hết hạn góp tiền, Admin xử lý khiếu nại), còn lại (tự nhập) gom vào "Khác"
+        /// </summary>
+        public static (string Reason, string Actor, bool IsPreset) ClassifyCancelReason(string? reason, string actor)
+        {
+            var r = (reason ?? "").Trim();
+            if (actor == "ADMIN")
+                return (r.StartsWith("[Admin xử lý khiếu nại]") ? "Admin hủy khi xử lý khiếu nại" : "Admin hủy đơn", actor, false);
+            if (actor == "OWNER")
+            {
+                if (r.StartsWith("[Chủ sân hủy]")) r = r["[Chủ sân hủy]".Length..].Trim();
+                var preset = BookingService.OwnerCancellationReasons
+                    .Where(kv => kv.Key != BookingService.OwnerCustomCancelReasonId).Select(kv => kv.Value.Label)
+                    .FirstOrDefault(l => r.StartsWith(l, StringComparison.Ordinal));
+                return preset != null ? (preset, actor, true) : (OtherCancelReason, actor, false);
+            }
+
+            if (r.StartsWith("Hủy gói định kỳ:")) r = r["Hủy gói định kỳ:".Length..].Trim();
+            var customer = BookingService.PresetCancellationReasons.Values.FirstOrDefault(l => r.StartsWith(l, StringComparison.Ordinal));
+            if (customer != null) return (customer, actor, true);
+            if (r.StartsWith("Hủy kèo LFG:")) return ("Chủ kèo hủy kèo LFG", actor, false);
+            if (r.StartsWith("Kèo chưa đủ người")) return ("Kèo LFG không đủ người, hệ thống tự hủy", actor, false);
+            if (r.StartsWith("Hết hạn góp tiền")) return ("Đơn chia tiền hết hạn góp tiền, hệ thống tự hủy", actor, false);
+            if (r.StartsWith("Tạo kèo LFG thất bại")) return ("Lỗi hệ thống khi tạo kèo LFG", actor, false);
+            return (OtherCancelReason, actor, false);
         }
 
         private static ApiResponse<OwnerDashboardResponse?> Fail(int statusCode, string message) =>

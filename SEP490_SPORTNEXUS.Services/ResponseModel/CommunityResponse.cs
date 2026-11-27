@@ -103,5 +103,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Link tất cả file theo đúng thứ tự gửi lên (chỉ có ở API nhận nhiều file)</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public List<string>? Urls { get; set; }
+        /// <summary>Tài liệu: từng file kèm tên file gốc người dùng chọn (gửi lại vào documents[].fileName khi tạo / sửa giải)</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public List<UploadedFileResponse>? Files { get; set; }
+    }
+
+    public class UploadedFileResponse
+    {
+        public string Url { get; set; } = null!;
+        /// <summary>Tên file gốc (vd "Dieu_le_giai.pdf")</summary>
+        public string FileName { get; set; } = null!;
+        public long Size { get; set; }
+        public string ContentType { get; set; } = null!;
     }
 }

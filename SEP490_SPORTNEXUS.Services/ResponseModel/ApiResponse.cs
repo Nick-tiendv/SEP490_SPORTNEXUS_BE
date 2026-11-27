@@ -32,6 +32,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Đội chưa khai môn → ErrorDetail { teamId }, đội trưởng cập nhật môn của đội</summary>
         public const string TeamSportRequired = "TEAM_SPORT_REQUIRED";
 
+        // ----- Ví / thanh toán -----
+        /// <summary>Ví không đủ Điểm → ErrorDetail { required, balance, shortfall, minDeposit, topUpShortfall, topUpFull }: FE mở popup nạp tiền PayOS</summary>
+        public const string InsufficientBalance = "INSUFFICIENT_BALANCE";
+
         // ----- Trợ lý AI -----
         /// <summary>Câu hỏi rỗng hoặc quá 1000 ký tự</summary>
         public const string AiMessageInvalid = "AI_MESSAGE_INVALID";

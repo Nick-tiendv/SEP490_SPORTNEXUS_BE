@@ -26,7 +26,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     Id = x.Id, Name = x.Name, RulesDescription = x.RulesDescription,
                     ScoringRule = rule, ScoringMode = SportScoringRules.ModeName(SportScoringRules.Resolve(rule, x.Name)),
-                    DefaultSlotMinutes = x.DefaultSlotMinutes, MinTeamSize = x.MinTeamSize, MaxTeamSize = x.MaxTeamSize
+                    DefaultSlotMinutes = x.DefaultSlotMinutes, MinTeamSize = x.MinTeamSize, MaxTeamSize = x.MaxTeamSize,
+                    Scoring = SportScoringRules.Limits(SportScoringRules.Resolve(rule, x.Name))
                 };
             });
             return new ApiResponse<IEnumerable<SportCategoryResponse>> { StatusCode = 200, Message = "Success", Data = mapped };

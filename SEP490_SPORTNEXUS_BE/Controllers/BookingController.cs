@@ -30,6 +30,20 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Kiểm tra trước khi đặt: người dùng đã có lịch chơi (đơn đặt sân / kèo LFG) trùng giờ với các ca sắp đặt chưa.
+        /// Body giống POST /api/v1/bookings (courtSlotId, numberOfSlots, courtSlotIds). Không đặt sân, không giữ ca.
+        /// hasConflict = true thì FE hỏi "Bạn đã có suất đặt khung giờ này, bạn có muốn tiếp tục đặt không?" rồi mới gọi đặt sân
+        /// </summary>
+        [HttpPost("schedule-conflicts")]
+        [Authorize]
+        public async Task<IActionResult> CheckScheduleConflicts([FromBody] CreateBookingRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId)) return Unauthorized();
+            var res = await _service.CheckScheduleConflictsAsync(userId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
         /// Người tạo đơn chia tiền trả nốt phần của những người chưa góp để xác nhận đơn ngay
         /// (những người chưa góp được bỏ khỏi đơn)
         /// </summary>

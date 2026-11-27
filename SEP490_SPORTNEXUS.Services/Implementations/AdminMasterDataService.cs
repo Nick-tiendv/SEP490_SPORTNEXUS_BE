@@ -176,6 +176,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var rule = SportScoringRules.EffectiveRule(c.ScoringRule, c.Name);
             c.ScoringRule = rule;
             c.ScoringMode = SportScoringRules.ModeName(SportScoringRules.Resolve(rule, c.Name));
+            c.Scoring = SportScoringRules.Limits(SportScoringRules.Resolve(rule, c.Name));
         }
 
         private static T WithScoring<T>(T c) where T : SportCategoryResponse { FillScoring(c); return c; }
