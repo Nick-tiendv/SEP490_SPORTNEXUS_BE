@@ -342,16 +342,31 @@ public class SignalRNotificationPusherTests
     [Fact, UT("NotificationCreatedAsync", 'A', "Hub SignalR lỗi", "userId", "Không ném lỗi (chỉ ghi log)")]
     public async Task NotificationCreatedAsync_02() => await new SignalRNotificationPusher(new FakeHub { Throw = true }, NullLogger<SignalRNotificationPusher>.Instance).NotificationCreatedAsync(Guid.NewGuid(), N(), 1);
 
-    [Fact, UT("NotificationsBroadcastAsync", 'N', "1.001 người nhận", "userIds, notification", "Gửi theo 3 lô (500, 500, 1)")]
+    [Fact, UT("NotificationsBroadcastAsync", 'N', "3 người nhận, mỗi người 1 id thông báo riêng", "notificationIds, notification (BroadcastId = B)",
+        "Gửi riêng từng người, bản của mỗi người có Id = id của người đó, BroadcastId = B")]
     public async Task NotificationsBroadcastAsync_01()
     {
-        var hub = new FakeHub(); var ids = Enumerable.Range(0, 1001).Select(_ => Guid.NewGuid()).ToList();
-        await new SignalRNotificationPusher(hub, NullLogger<SignalRNotificationPusher>.Instance).NotificationsBroadcastAsync(ids, N());
+        var hub = new FakeHub(); var ids = Enumerable.Range(0, 3).ToDictionary(_ => Guid.NewGuid(), _ => Guid.NewGuid());
+        var n = N(); n.BroadcastId = Guid.NewGuid();
+        await new SignalRNotificationPusher(hub, NullLogger<SignalRNotificationPusher>.Instance).NotificationsBroadcastAsync(ids, n);
         Assert.Equal(3, hub.Calls.Count);
+        foreach (var (user, id) in ids)
+        {
+            var sent = (NotificationResponse)hub.Calls.Single(c => c.Target == user.ToString()).Args[0]!;
+            Assert.Equal(id, sent.Id); Assert.Equal(n.BroadcastId, sent.BroadcastId);
+        }
+    }
+
+    [Fact, UT("NotificationRemovedAsync", 'N', "Người dùng U đang mở app", "userId = U, removed { id, broadcastId, unreadCount = 2 }", "Gửi notificationRemoved và unreadCountChanged(2) tới U")]
+    public async Task NotificationRemovedAsync_01()
+    {
+        var hub = new FakeHub(); var u = Guid.NewGuid();
+        await new SignalRNotificationPusher(hub, NullLogger<SignalRNotificationPusher>.Instance).NotificationRemovedAsync(u, new NotificationRemovedResponse { Id = Guid.NewGuid(), UnreadCount = 2 });
+        Assert.Equal(2, hub.Calls.Count); Assert.Equal("notificationRemoved", hub.Calls[0].Method); Assert.Equal(2, hub.Calls[1].Args[0]);
     }
 
     [Fact, UT("NotificationsBroadcastAsync", 'A', "Hub SignalR lỗi", "2 người nhận", "Không ném lỗi")]
-    public async Task NotificationsBroadcastAsync_02() => await new SignalRNotificationPusher(new FakeHub { Throw = true }, NullLogger<SignalRNotificationPusher>.Instance).NotificationsBroadcastAsync(new[] { Guid.NewGuid(), Guid.NewGuid() }, N());
+    public async Task NotificationsBroadcastAsync_02() => await new SignalRNotificationPusher(new FakeHub { Throw = true }, NullLogger<SignalRNotificationPusher>.Instance).NotificationsBroadcastAsync(new Dictionary<Guid, Guid> { [Guid.NewGuid()] = Guid.NewGuid(), [Guid.NewGuid()] = Guid.NewGuid() }, N());
 
     [Fact, UT("UnreadCountChangedAsync", 'N', "", "userId, unreadCount = 0", "Gửi UnreadCountChanged(0) tới người dùng")]
     public async Task UnreadCountChangedAsync_01() { var hub = new FakeHub(); await new SignalRNotificationPusher(hub, NullLogger<SignalRNotificationPusher>.Instance).UnreadCountChangedAsync(Guid.NewGuid(), 0); Assert.Equal(0, Assert.Single(hub.Calls).Args[0]); }
@@ -391,19 +406,19 @@ public class PushNotificationPusherTests(DbFixture fx) : TestBase(fx)
         Assert.Equal(0, left);
     }
 
-    [Fact, UT("NotificationsBroadcastAsync", 'N', "2 người nhận, mỗi người 1 thiết bị", "userIds, notification", "SignalR gửi 1 lô; FCM gửi tới 2 token")]
+    [Fact, UT("NotificationsBroadcastAsync", 'N', "2 người nhận, mỗi người 1 thiết bị", "notificationIds, notification", "SignalR gửi riêng 2 người; FCM gửi tới 2 token")]
     public async Task NotificationsBroadcastAsync_01()
     {
         var a = await User(); var b = await User(); var ta = await Token(a.Id); var tb = await Token(b.Id); var (p, hub) = Pusher();
-        await p.NotificationsBroadcastAsync(new[] { a.Id, b.Id }, N()); await Until(() => Fakes.Fcm.Sent.Contains(ta) && Fakes.Fcm.Sent.Contains(tb));
-        Assert.Contains(ta, Fakes.Fcm.Sent); Assert.Contains(tb, Fakes.Fcm.Sent); Assert.Single(hub.Calls);
+        await p.NotificationsBroadcastAsync(new Dictionary<Guid, Guid> { [a.Id] = Guid.NewGuid(), [b.Id] = Guid.NewGuid() }, N()); await Until(() => Fakes.Fcm.Sent.Contains(ta) && Fakes.Fcm.Sent.Contains(tb));
+        Assert.Contains(ta, Fakes.Fcm.Sent); Assert.Contains(tb, Fakes.Fcm.Sent); Assert.Equal(2, hub.Calls.Count);
     }
 
     [Fact, UT("NotificationsBroadcastAsync", 'B', "FCM chưa cấu hình", "1 người nhận có token", "Chỉ gửi SignalR, không push FCM")]
     public async Task NotificationsBroadcastAsync_02()
     {
         var a = await User(); var t = await Token(a.Id); var (p, hub) = Pusher(); Fakes.Fcm.IsConfigured = false;
-        try { await p.NotificationsBroadcastAsync(new[] { a.Id }, N()); await Task.Delay(500); Assert.DoesNotContain(t, Fakes.Fcm.Sent); Assert.Single(hub.Calls); }
+        try { await p.NotificationsBroadcastAsync(new Dictionary<Guid, Guid> { [a.Id] = Guid.NewGuid() }, N()); await Task.Delay(500); Assert.DoesNotContain(t, Fakes.Fcm.Sent); Assert.Single(hub.Calls); }
         finally { Fakes.Fcm.IsConfigured = true; }
     }
 

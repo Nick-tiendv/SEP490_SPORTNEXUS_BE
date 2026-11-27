@@ -38,7 +38,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Lịch sử các đợt thông báo: số người nhận, số đã đọc, tỷ lệ đọc. Lọc status: SCHEDULED | SENT | CANCELLED | RECALLED
+        /// Lịch sử các đợt thông báo: số người nhận, số đã đọc, tỷ lệ đọc. Lọc status (SCHEDULED | SENT | CANCELLED | RECALLED),
+        /// keyword (tiêu đề / nội dung), target (ALL | PLAYER | OWNER | USERS), fromDate / toDate (ngày tạo, giờ VN)
         /// </summary>
         [HttpGet("broadcasts")]
         public async Task<IActionResult> GetBroadcasts([FromQuery] BroadcastFilterRequest filter)
@@ -58,12 +59,27 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Hủy đợt hẹn giờ chưa gửi, hoặc thu hồi đợt đã gửi (ẩn khỏi hộp thư của người nhận)
+        /// Sửa đợt đang hẹn giờ (SCHEDULED). Body giống POST broadcast; scheduledAt bỏ trống = gửi ngay sau khi sửa.
+        /// Đợt đã gửi / hủy / thu hồi → 400
+        /// </summary>
+        [HttpPut("broadcasts/{id:guid}")]
+        public async Task<IActionResult> Update(Guid id, [FromBody] CreateBroadcastRequest request)
+        {
+            var idClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(idClaim, out var adminId)) return Unauthorized();
+
+            var res = await _service.UpdateBroadcastAsync(adminId, id, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Hủy đợt hẹn giờ chưa gửi, hoặc thu hồi đợt đã gửi (ẩn khỏi hộp thư của người nhận, app đang mở nhận sự kiện notificationRemoved)
         /// </summary>
         [HttpDelete("broadcasts/{id:guid}")]
         public async Task<IActionResult> CancelOrRecall(Guid id)
         {
-            var res = await _service.CancelOrRecallAsync(id);
+            var idClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            var res = await _service.CancelOrRecallAsync(id, Guid.TryParse(idClaim, out var adminId) ? adminId : null);
             return StatusCode(res.StatusCode, res);
         }
 

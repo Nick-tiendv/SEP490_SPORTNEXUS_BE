@@ -44,5 +44,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? BankTransactionRef { get; set; }
         public DateTimeOffset? ProcessedAt { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
+
+        // Chỉ có ở danh sách của Admin: cảnh báo trước khi chuyển khoản
+        /// <summary>Player | Owner</summary>
+        public string? RoleName { get; set; }
+        /// <summary>false = tài khoản đang bị khóa (không xác nhận chuyển tiền được)</summary>
+        public bool? UserIsActive { get; set; }
+        /// <summary>true = người rút có cơ sở đang tạm ngưng do khiếu nại (không xác nhận chuyển tiền được)</summary>
+        public bool? FacilitySuspended { get; set; }
+        /// <summary>Tên chủ tài khoản ngân hàng khớp tên eKYC đã duyệt (null = chưa có eKYC)</summary>
+        public bool? HolderMatchesKyc { get; set; }
+        /// <summary>Tên Admin đã xử lý</summary>
+        public string? ProcessedByName { get; set; }
     }
 }

@@ -12,6 +12,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
     /// Sự kiện server gửi xuống client:
     /// - "notificationReceived" (NotificationResponse): có thông báo mới
     /// - "unreadCountChanged" (int): số thông báo chưa đọc thay đổi
+    /// - "notificationRemoved" (NotificationRemovedResponse { id, broadcastId, unreadCount }): Admin thu hồi thông báo, xóa khỏi danh sách
     /// Người dùng được xác định bằng claim NameIdentifier, nên server gửi theo userId (mọi thiết bị đang mở đều nhận).
     /// </summary>
     [Authorize]
@@ -19,6 +20,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
     {
         public const string NotificationReceived = "notificationReceived";
         public const string UnreadCountChanged = "unreadCountChanged";
+        public const string NotificationRemoved = "notificationRemoved";
 
         private readonly INotificationService _notificationService;
 

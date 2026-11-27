@@ -36,6 +36,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string TargetStatus { get; set; } = "ACTIVE";
     }
 
+    /// <summary>Danh sách lượt đẩy tin + tổng hợp (không phụ thuộc trang, theo bộ lọc trừ status / activeOnly)</summary>
+    public class PromotionPageResponse : PagedResponse<PromotionResponse>
+    {
+        public PromotionSummary Summary { get; set; } = new();
+    }
+
+    public class PromotionSummary
+    {
+        public int Active { get; set; }
+        public int Scheduled { get; set; }
+        public int Expired { get; set; }
+        public int Cancelled { get; set; }
+        /// <summary>Tổng tiền bán gói trừ tiền đã hoàn</summary>
+        public decimal NetRevenue { get; set; }
+        public decimal RefundedAmount { get; set; }
+    }
+
     public class CommissionSettingResponse
     {
         public decimal BookingFeePercent { get; set; }

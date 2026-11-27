@@ -156,6 +156,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public DateTimeOffset? FromDate { get; set; }
         public DateTimeOffset? ToDate { get; set; }
         public string? SearchKeyword { get; set; }
+        /// <summary>true = chỉ ticket nghi dìm điểm Fair Play (có điểm đang treo, PendingFairPlayDelta != null); false = loại các ticket đó</summary>
+        public bool? FairPlayHold { get; set; }
         public int PageIndex { get; set; } = 1;
         public int PageSize { get; set; } = 20;
     }

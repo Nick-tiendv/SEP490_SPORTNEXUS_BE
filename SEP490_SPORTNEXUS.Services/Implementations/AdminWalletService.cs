@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
@@ -61,8 +62,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Balance = w.Balance,
                 FrozenBalance = w.FrozenBalance,
                 TransactionCount = _context.Transactions.Count(t => t.WalletId == w.Id),
-                LastTransactionAt = _context.Transactions.Where(t => t.WalletId == w.Id).Max(t => (DateTimeOffset?)t.CreatedAt)
+                LastTransactionAt = _context.Transactions.Where(t => t.WalletId == w.Id).Max(t => (DateTimeOffset?)t.CreatedAt),
+                IsSystem = w.UserId == SystemAccount.Id
             });
+
+        /// <summary>
+        /// Trạng thái REFUND không phải hoàn tiền đặt sân: trả lại rút tiền, hoàn gói đẩy tin, hoàn thuê sân giải,
+        /// lệ phí giải (SUCCESS), quỹ thưởng trả lại, hoàn suất kèo LFG (đã tính trong luồng kèo)
+        /// </summary>
+        private static readonly string[] NonBookingRefundStatuses =
+        {
+            "SUCCESS", "PRIZE_FUND_RETURN", LfgEscrowHelper.RefundStatus, WithdrawalReturnRejected, WithdrawalReturnCancelled,
+            PromotionService.RefundStatus, TournamentRentalHelper.RefundStatus
+        };
+        private const string WithdrawalReturnRejected = "WITHDRAW_REJECTED";
+        private const string WithdrawalReturnCancelled = "WITHDRAW_CANCELLED";
 
         public async Task<ApiResponse<PagedResponse<AdminWalletListItemResponse>?>> GetWalletsAsync(AdminWalletFilterRequest filter)
         {
@@ -83,7 +97,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var role = filter.Role.Trim().ToLower();
                 query = query.Where(w => w.RoleName.ToLower() == role);
             }
-            if (filter.Negative == true) query = query.Where(w => w.Balance < 0);
+            if (filter.Negative == true) query = query.Where(w => w.Balance < 0 && !w.IsSystem);
 
             var sortBy = (filter.SortBy ?? "balance_desc").Trim().ToLowerInvariant();
             if (sortBy is not ("balance_desc" or "balance_asc" or "frozen_desc" or "recent"))
@@ -113,8 +127,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _walletRepo.GetOrCreateWalletAsync(userId);
 
             var basic = await WalletQuery().FirstAsync(w => w.UserId == userId);
-            var txs = await _context.Transactions.AsNoTracking().Where(t => t.WalletId == basic.WalletId).ToListAsync();
-            var changes = txs.Select(t => WalletTransactionDisplay.BalanceChange(t.Type, t.Status, t.Amount)).ToList();
+            // Gom theo (loại, trạng thái) trên DB thay vì tải mọi giao dịch: BalanceChange tuyến tính theo số tiền
+            var groups = await _context.Transactions.AsNoTracking().Where(t => t.WalletId == basic.WalletId)
+                .GroupBy(t => new { t.Type, t.Status, IsTopUp = t.ReferenceId == null })
+                .Select(g => new { g.Key.Type, g.Key.Status, g.Key.IsTopUp, Amount = g.Sum(t => t.Amount) })
+                .ToListAsync();
+            var changes = groups.Select(g => WalletTransactionDisplay.BalanceChange(g.Type, g.Status, g.Amount)).ToList();
+            var recent = await _context.Transactions.AsNoTracking().Where(t => t.WalletId == basic.WalletId)
+                .OrderByDescending(t => t.CreatedAt).Take(20).ToListAsync();
 
             var data = new AdminWalletDetailResponse
             {
@@ -129,10 +149,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 FrozenBalance = basic.FrozenBalance,
                 TransactionCount = basic.TransactionCount,
                 LastTransactionAt = basic.LastTransactionAt,
-                TotalDeposited = txs.Where(t => t.Type == TransactionType.DEPOSIT && t.Status == "SUCCESS" && t.ReferenceId == null).Sum(t => t.Amount),
+                IsSystem = basic.IsSystem,
+                TotalDeposited = groups.Where(g => g.Type == TransactionType.DEPOSIT && g.Status == "SUCCESS" && g.IsTopUp).Sum(g => g.Amount),
                 TotalIn = changes.Where(c => c > 0).Sum(),
                 TotalOut = -changes.Where(c => c < 0).Sum(),
-                RecentTransactions = txs.OrderByDescending(t => t.CreatedAt).Take(20)
+                RecentTransactions = recent
                     .Select(t => ToAdminTx(t, basic.UserId, basic.FullName, basic.RoleName)).ToList()
             };
             return new ApiResponse<AdminWalletDetailResponse?> { StatusCode = 200, Message = "Success", Data = data };
@@ -233,18 +254,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var pct = request?.BookingFeePercent ?? -1;
             if (pct < 0 || pct > 50) return Fail<CommissionSettingResponse?>(400, "% hoa hồng phải từ 0 đến 50");
+            var old = await PlatformSettings.GetBookingFeePercentAsync(_context, _configuration);
+            _context.AuditLogs.Add(new Repositories.Entities.System.AuditLog
+            {
+                Id = Guid.NewGuid(), UserId = adminId, Action = "UPDATE_BOOKING_FEE_PERCENT", TableName = "SystemSettings",
+                OldValues = System.Text.Json.JsonSerializer.Serialize(new { BookingFeePercent = old }),
+                NewValues = System.Text.Json.JsonSerializer.Serialize(new { BookingFeePercent = pct })
+            });
+            // SetAsync lưu luôn AuditLog vừa thêm
             await PlatformSettings.SetAsync(_context, PlatformSettings.BookingFeePercentKey, pct.ToString(System.Globalization.CultureInfo.InvariantCulture), adminId);
             var res = await GetCommissionAsync();
-            res.Message = $"Đã đặt hoa hồng {pct}% (áp dụng cho các đơn chuyển tiền cho chủ sân từ bây giờ)";
+            res.Message = $"Đã đặt hoa hồng {pct}% (áp dụng cho các đơn chuyển tiền cho chủ sân từ bây giờ; đơn đã chuyển tiền giữ % cũ)";
             return res;
         }
 
-        public async Task<ApiResponse<object?>> RunSettlementAsync()
+        public async Task<ApiResponse<object?>> RunSettlementAsync(Guid? adminId = null)
         {
             var now = DateTimeOffset.UtcNow;
             int expiredSplit = await _bookingService.ExpireUnpaidSplitBookingsAsync(now);
             int expiredLfg = await _settlementService.ExpireUnfilledLfgAsync(now);
             int settled = await _settlementService.SettleDueAsync(now);
+            Helpers.AuditTrail.Add(_context, adminId, Helpers.AuditTrail.RunSettlement, "Bookings", null,
+                new { SettledBookings = settled, ExpiredSplitBookings = expiredSplit, ExpiredLfgCards = expiredLfg });
+            await _context.SaveChangesAsync();
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
@@ -262,7 +294,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var fromUtc = VietnamTime.StartOfDayUtc(from);
             var toUtc = VietnamTime.StartOfDayUtc(to.AddDays(1));
 
-            var wallets = _context.Wallets.AsNoTracking();
+            // Ví Nền Tảng trả tiền bù voucher nên luôn âm: không tính vào số dư / ví âm của người dùng
+            var wallets = _context.Wallets.AsNoTracking().Where(w => w.UserId != SystemAccount.Id);
             var onlineBookings = _context.Bookings.AsNoTracking()
                 .Where(b => !b.IsDeleted && (b.DynamicQRCode == null || !b.DynamicQRCode.StartsWith("WALKIN|")));
 
@@ -279,7 +312,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var dayTx = await _context.Transactions.AsNoTracking()
                 .Where(t => t.CreatedAt >= fromUtc && t.CreatedAt < toUtc
                     && ((t.Type == TransactionType.DEPOSIT && t.Status == "SUCCESS" && t.ReferenceId == null)
-                        || (t.Type == TransactionType.REFUND && t.Status != "SUCCESS" && t.Status != "PRIZE_FUND_RETURN" && t.Status != LfgEscrowHelper.RefundStatus)
+                        || (t.Type == TransactionType.REFUND && !NonBookingRefundStatuses.Contains(t.Status))
                         || (t.Type == TransactionType.DEPOSIT && t.Status == BookingPayoutHelper.EarningStatus)
                         || (t.Type == TransactionType.PAYOUT && t.Status == BookingPayoutHelper.ClawbackStatus)
                         || (t.Type == TransactionType.SYSTEM_SUBSIDY && (t.Status == BookingPayoutHelper.SubsidyInStatus || t.Status == BookingPayoutHelper.SubsidyClawbackStatus))))
@@ -311,8 +344,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 TotalDeposits = grouped.Where(g => g.Type == TransactionType.DEPOSIT && g.Status == "SUCCESS" && g.IsTopUp).Sum(g => g.Amount),
                 BookingGrossValue = dayBookings.Sum(b => b.TotalAmount),
-                BookingRefunds = grouped.Where(g => g.Type == TransactionType.REFUND && g.Status != "PRIZE_FUND_RETURN"
-                    && g.Status != LfgEscrowHelper.RefundStatus && !(g.Status == "SUCCESS")).Sum(g => g.Amount),
+                BookingRefunds = grouped.Where(g => g.Type == TransactionType.REFUND && !NonBookingRefundStatuses.Contains(g.Status)).Sum(g => g.Amount),
+                WithdrawalReturns = grouped.Where(g => g.Type == TransactionType.REFUND && g.Status is WithdrawalReturnRejected or WithdrawalReturnCancelled).Sum(g => g.Amount),
+                PromotionRefunds = Sum(TransactionType.REFUND, PromotionService.RefundStatus),
+                TournamentRentalRefunds = Sum(TransactionType.REFUND, TournamentRentalHelper.RefundStatus),
+                AllowAdminCredit = AllowAdminCredit,
                 OwnerBookingEarnings = Sum(TransactionType.DEPOSIT, BookingPayoutHelper.EarningStatus) - Sum(TransactionType.PAYOUT, BookingPayoutHelper.ClawbackStatus),
                 PlatformRevenue = revenueEvents.Sum(e => e.Revenue),
                 BookingCommissionRevenue = platformRevenue,

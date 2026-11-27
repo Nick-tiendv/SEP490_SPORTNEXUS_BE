@@ -18,6 +18,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const string HideCommunityComment = "HIDE_COMMUNITY_COMMENT";
         public const string UnhideCommunityComment = "UNHIDE_COMMUNITY_COMMENT";
 
+        // Danh mục dùng chung
+        public const string CreateSport = "CREATE_SPORT";
+        public const string UpdateSport = "UPDATE_SPORT";
+        public const string DeleteSport = "DELETE_SPORT";
+        public const string RestoreSport = "RESTORE_SPORT";
+        public const string CreateAmenity = "CREATE_AMENITY";
+        public const string UpdateAmenity = "UPDATE_AMENITY";
+        public const string DeleteAmenity = "DELETE_AMENITY";
+        public const string RestoreAmenity = "RESTORE_AMENITY";
+        public const string MergeCourtSlots = "MERGE_COURT_SLOTS";
+
+        // Thông báo hệ thống
+        public const string SendBroadcast = "SEND_BROADCAST";
+        public const string UpdateBroadcast = "UPDATE_BROADCAST";
+        public const string CancelBroadcast = "CANCEL_BROADCAST";
+        public const string RecallBroadcast = "RECALL_BROADCAST";
+
+        // Cài đặt hệ thống
+        public const string UpdateFairPlaySettings = "UPDATE_FAIR_PLAY_SETTINGS";
+        public const string RunSettlement = "RUN_SETTLEMENT";
+
         public static void Add(ApplicationDbContext context, Guid? userId, string action, string table, object? oldValues, object? newValues) =>
             context.AuditLogs.Add(new AuditLog
             {

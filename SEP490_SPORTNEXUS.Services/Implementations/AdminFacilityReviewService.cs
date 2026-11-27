@@ -206,7 +206,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             review.HiddenReason = request.Reason.Trim();
             review.HiddenAt = DateTimeOffset.UtcNow;
             review.HiddenById = adminId;
+
+            // Đóng các báo cáo của chủ sân về đánh giá này (đã xử lý bằng việc ẩn), báo chủ sân
+            var openReports = await _context.SystemReports
+                .Where(r => r.TargetType == ReportTargetType.FACILITY_REVIEW && r.TargetObjectId == reviewId
+                    && (r.Status == ReportStatus.PENDING || r.Status == ReportStatus.OWNER_RESPONDED))
+                .ToListAsync();
+            foreach (var r in openReports)
+            {
+                r.Status = ReportStatus.RESOLVED_NO_REFUND;
+                r.AppliedRefundPercentage = 0;
+                r.RefundedAmount = 0m;
+                r.AdminNote = $"Đã ẩn đánh giá. Lý do: {review.HiddenReason}";
+                r.ResolvedByAdminId = adminId;
+                r.ResolvedAt = DateTimeOffset.UtcNow;
+                r.UpdatedAt = DateTimeOffset.UtcNow;
+            }
             await _context.SaveChangesAsync();
+            foreach (var r in openReports)
+                await NotifySafelyAsync(r.ReporterId, "Báo cáo đánh giá của bạn đã được xử lý",
+                    $"Quản trị viên đã ẩn đánh giá tại \"{review.Facility.Name}\" mà bạn báo cáo. Lý do: {review.HiddenReason}", NotificationReferenceTypes.Report, r.Id);
 
             await NotifySafelyAsync(review.UserId, "Đánh giá của bạn đã bị ẩn",
                 $"Đánh giá của bạn tại \"{review.Facility.Name}\" đã bị Quản trị viên ẩn. Lý do: {review.HiddenReason}", NotificationReferenceTypes.FacilityReview, review.Id);

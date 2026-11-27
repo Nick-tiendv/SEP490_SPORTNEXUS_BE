@@ -34,6 +34,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances
         /// <summary>Đơn dẫn tới việc cấp mã: đơn bị chủ sân hủy / đơn bị khiếu nại (null nếu Admin tạo tay)</summary>
         public Guid? SourceBookingId { get; set; }
 
+        /// <summary>Admin tạo mã (chỉ có với Source = ADMIN)</summary>
+        public Guid? CreatedById { get; set; }
+
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     }
 }

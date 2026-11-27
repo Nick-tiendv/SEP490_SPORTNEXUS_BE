@@ -53,5 +53,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public const string AiSlotNotSuggested = "AI_SLOT_NOT_SUGGESTED";
         /// <summary>Mở kèo nhưng chưa chọn số người cần tìm thêm</summary>
         public const string AiSlotsNeededRequired = "AI_SLOTS_NEEDED_REQUIRED";
+
+        // ----- Thông báo hệ thống (Admin) -----
+        /// <summary>Có người nhận không tồn tại / đã bị khóa → ErrorDetail { invalidUserIds }</summary>
+        public const string BroadcastInvalidUsers = "BROADCAST_INVALID_USERS";
     }
 }

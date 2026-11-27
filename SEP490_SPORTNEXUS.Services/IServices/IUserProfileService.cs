@@ -27,5 +27,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<PagedResponse<OwnerVerificationResponse>?>> GetVerificationsAsync(string? status, string? keyword, int page, int pageSize);
         Task<ApiResponse<OwnerVerificationResponse?>> GetVerificationDetailAsync(Guid id, Guid? viewerId = null);
         Task<ApiResponse<OwnerVerificationResponse?>> ReviewVerificationAsync(Guid adminId, Guid id, bool approve, string? reason);
+        Task<ApiResponse<OwnerVerificationResponse?>> RevokeVerificationAsync(Guid adminId, Guid id, string? reason);
     }
 }

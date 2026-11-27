@@ -67,6 +67,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         public bool HasPassword { get; set; } = true;
         public DateTimeOffset? TokenRevokedAt { get; set; }
 
+        /// <summary>Lý do / thời điểm Admin khóa tài khoản (null khi đang hoạt động)</summary>
+        [MaxLength(500)]
+        public string? LockReason { get; set; }
+        public DateTimeOffset? LockedAt { get; set; }
+
         /// <summary>Các nhóm thông báo người dùng đã tắt (xem NotificationTypes, trừ nhóm bắt buộc)</summary>
         [Column(TypeName = "jsonb")]
         public List<string> DisabledNotificationTypes { get; set; } = new List<string>();

@@ -18,6 +18,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? AccountName { get; set; }
         public string? AccountEmail { get; set; }
         public string? AccountPhone { get; set; }
+        /// <summary>Tài khoản đang hoạt động (false = đang bị Admin khóa)</summary>
+        public bool? AccountIsActive { get; set; }
         /// <summary>Họ tên trên CCCD</summary>
         public string FullName { get; set; } = null!;
         /// <summary>Danh sách chỉ hiện 4 số cuối; xem chi tiết mới hiện đủ</summary>
@@ -28,8 +30,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? IdBackImageUrl { get; set; }
         public string? SelfieImageUrl { get; set; }
         public string? BusinessLicenseUrl { get; set; }
-        /// <summary>PENDING | APPROVED | REJECTED</summary>
+        /// <summary>PENDING | APPROVED | REJECTED | REVOKED (Admin thu hồi xác minh đã duyệt)</summary>
         public string Status { get; set; } = null!;
+        /// <summary>Lý do từ chối (REJECTED) hoặc lý do thu hồi (REVOKED)</summary>
         public string? RejectReason { get; set; }
         public DateTimeOffset? ReviewedAt { get; set; }
         public DateTimeOffset CreatedAt { get; set; }

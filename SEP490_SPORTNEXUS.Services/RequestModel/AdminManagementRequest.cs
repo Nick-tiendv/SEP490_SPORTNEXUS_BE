@@ -29,7 +29,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
     public class FairPlaySettingsRequest
     {
-        public decimal MinClaimScore { get; set; }
+        /// <summary>Điểm Fair Play tối thiểu để tạo kèo / nhận suất LFG (0 - 100, 0 = không chặn, mặc định 30). Bỏ trống khi cập nhật = giữ nguyên</summary>
+        public decimal? MinClaimScore { get; set; }
         /// <summary>Mở check-in trước giờ chơi bao nhiêu phút (0 - 180). Bỏ trống khi cập nhật = giữ nguyên</summary>
         public int? CheckInOpenBeforeMinutes { get; set; }
     }

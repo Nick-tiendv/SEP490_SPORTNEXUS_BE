@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 {
@@ -22,6 +22,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// <summary>Tên / email người rút, số tài khoản</summary>
         public string? Keyword { get; set; }
         public Guid? UserId { get; set; }
+        /// <summary>Lọc theo ngày gửi yêu cầu (giờ Việt Nam, gồm cả ngày cuối)</summary>
+        public DateTime? FromDate { get; set; }
+        public DateTime? ToDate { get; set; }
         public int Page { get; set; } = 1;
         public int PageSize { get; set; } = 20;
     }

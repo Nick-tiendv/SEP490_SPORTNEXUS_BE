@@ -292,7 +292,18 @@ public sealed class FakePusher : INotificationPusher
     /// <summary>Người nhận của từng thông báo đã đẩy (kiểm tra theo người dùng, an toàn khi test chạy song song)</summary>
     public System.Collections.Concurrent.ConcurrentBag<Guid> Users { get; } = new();
     public Task NotificationCreatedAsync(Guid userId, NotificationResponse notification, int unreadCount) { Interlocked.Increment(ref Pushed); Users.Add(userId); return Task.CompletedTask; }
-    public Task NotificationsBroadcastAsync(IReadOnlyCollection<Guid> userIds, NotificationResponse notification) { Interlocked.Add(ref Pushed, userIds.Count); return Task.CompletedTask; }
+    /// <summary>Bản thông báo đợt Admin mà từng người nhận được (kiểm tra id riêng của mỗi người)</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<Guid, NotificationResponse> BroadcastReceived { get; } = new();
+    /// <summary>Thông báo bị thu hồi đã báo về app của từng người</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<Guid, NotificationRemovedResponse> Removed { get; } = new();
+    public Task NotificationsBroadcastAsync(IReadOnlyDictionary<Guid, Guid> notificationIds, NotificationResponse notification)
+    {
+        Interlocked.Add(ref Pushed, notificationIds.Count);
+        foreach (var (u, id) in notificationIds)
+            BroadcastReceived[u] = new NotificationResponse { Id = id, BroadcastId = notification.BroadcastId, Title = notification.Title, Body = notification.Body, Type = notification.Type };
+        return Task.CompletedTask;
+    }
+    public Task NotificationRemovedAsync(Guid userId, NotificationRemovedResponse removed) { Removed[userId] = removed; return Task.CompletedTask; }
     public Task UnreadCountChangedAsync(Guid userId, int unreadCount) => Task.CompletedTask;
 }
 

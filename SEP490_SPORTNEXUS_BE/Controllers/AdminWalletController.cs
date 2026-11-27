@@ -85,7 +85,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpPost("settlements/run")]
         public async Task<IActionResult> RunSettlement()
         {
-            var res = await _service.RunSettlementAsync();
+            var res = await _service.RunSettlementAsync(Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var adminId) ? adminId : null);
             return StatusCode(res.StatusCode, res);
         }
 

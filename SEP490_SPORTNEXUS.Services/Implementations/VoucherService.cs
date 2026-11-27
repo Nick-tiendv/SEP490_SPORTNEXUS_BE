@@ -1,7 +1,9 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -16,10 +18,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     public class VoucherService : IVoucherService
     {
         private readonly ApplicationDbContext _context;
+        private readonly INotificationService _notificationService;
+        private readonly ILogger<VoucherService> _logger;
 
-        public VoucherService(ApplicationDbContext context)
+        public VoucherService(ApplicationDbContext context, INotificationService notificationService, ILogger<VoucherService> logger)
         {
             _context = context;
+            _notificationService = notificationService;
+            _logger = logger;
         }
 
         // Quy tắc voucher đền bù khi chủ sân hủy booking
@@ -212,7 +218,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         // =========================================================
 
         public async Task<ApiResponse<AdminVoucherPageResponse?>> GetAllAsync(
-            string? status, int page, int pageSize)
+            string? status, int page, int pageSize, string? keyword = null, Guid? userId = null, string? source = null)
         {
             var (filter, error) = ParseStatusFilter(status);
             if (error != null)
@@ -222,9 +228,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             pageSize = pageSize < 1 ? 20 : Math.Min(pageSize, 100);
             var now = DateTimeOffset.UtcNow;
 
-            var query = FilterByStatus(_context.Vouchers
-                .AsNoTracking()
-                .Where(v => !v.IsDeleted), filter, now);
+            var baseQuery = _context.Vouchers.AsNoTracking().Where(v => !v.IsDeleted);
+            if (userId.HasValue) baseQuery = baseQuery.Where(v => v.UserId == userId.Value);
+            if (!string.IsNullOrWhiteSpace(source))
+            {
+                var src = source.Trim().ToUpperInvariant();
+                if (src is not (VoucherSources.OwnerCancel or VoucherSources.ForceMajeure or VoucherSources.Admin))
+                    return new ApiResponse<AdminVoucherPageResponse?> { StatusCode = 400, Message = $"source chỉ nhận: {VoucherSources.OwnerCancel}, {VoucherSources.ForceMajeure}, {VoucherSources.Admin}", Data = null };
+                baseQuery = baseQuery.Where(v => v.Source == src);
+            }
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                var kw = keyword.Trim();
+                var pattern = $"%{kw}%";
+                baseQuery = baseQuery.Where(v => EF.Functions.ILike(v.User.FullName, pattern)
+                    || (v.User.Email != null && EF.Functions.ILike(v.User.Email, pattern))
+                    || (v.User.Phone != null && v.User.Phone.Contains(kw)));
+            }
+
+            var counts = await baseQuery
+                .GroupBy(v => v.Status == VoucherStatuses.Active && v.ExpiredDate <= now ? VoucherStatuses.Expired : v.Status)
+                .Select(g => new { Status = g.Key, Count = g.Count() })
+                .ToListAsync();
+            var summary = new AdminVoucherSummary
+            {
+                Active = counts.Where(c => c.Status == VoucherStatuses.Active).Sum(c => c.Count),
+                Used = counts.Where(c => c.Status == VoucherStatuses.Used).Sum(c => c.Count),
+                Expired = counts.Where(c => c.Status == VoucherStatuses.Expired).Sum(c => c.Count)
+            };
+
+            var query = FilterByStatus(baseQuery, filter, now);
 
             int total = await query.CountAsync();
             var items = await ProjectAdmin(query
@@ -237,7 +270,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 StatusCode = 200,
                 Message = "Success",
-                Data = new AdminVoucherPageResponse { Page = page, PageSize = pageSize, TotalItems = total, Items = items }
+                Data = new AdminVoucherPageResponse { Page = page, PageSize = pageSize, TotalItems = total, Items = items, Summary = summary }
             };
         }
 
@@ -266,7 +299,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         // =========================================================
 
         public async Task<ApiResponse<AdminVoucherResponse?>> CreateAsync(
-            AdminCreateVoucherRequest request)
+            AdminCreateVoucherRequest request, Guid? adminId = null)
         {
             if (request == null)
                 return Fail(400, "Dữ liệu voucher không hợp lệ");
@@ -278,11 +311,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (error != null)
                 return Fail(400, error);
 
-            var userExists = await _context.Accounts
-                .AnyAsync(a => a.Id == request.UserId && !a.IsDeleted);
+            var user = await _context.Accounts.AsNoTracking()
+                .Where(a => a.Id == request.UserId && !a.IsDeleted)
+                .Select(a => new { a.RoleId, a.IsActive })
+                .FirstOrDefaultAsync();
 
-            if (!userExists)
+            if (user == null)
                 return Fail(404, "Không tìm thấy User");
+            // Chỉ người chơi đặt sân được nên chỉ tặng mã cho tài khoản người chơi đang hoạt động
+            if (user.RoleId != RoleIds.Player)
+                return Fail(400, "Chỉ tặng voucher cho tài khoản người chơi");
+            if (!user.IsActive)
+                return Fail(400, "Tài khoản người nhận đang bị khóa, không thể tặng voucher");
 
             var voucher = new Voucher
             {
@@ -293,11 +333,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Source = VoucherSources.Admin,
                 ExpiredDate = request.ExpiredDate,
                 SourceBookingId = null,
+                CreatedById = adminId,
                 CreatedAt = DateTimeOffset.UtcNow
             };
 
             _context.Vouchers.Add(voucher);
             await _context.SaveChangesAsync();
+
+            // Báo người nhận (chỉ mã còn dùng được); lỗi gửi thông báo không làm hỏng thao tác
+            if (voucher.Status == VoucherStatuses.Active)
+            {
+                try
+                {
+                    await _notificationService.SendAndLogNotificationAsync(voucher.UserId, "Bạn được tặng mã giảm giá",
+                        $"Quản trị viên tặng bạn mã giảm {voucher.DiscountPercent}% khi đặt sân, hạn dùng tới {Helpers.VietnamTime.Format(voucher.ExpiredDate)}. Mã đã có trong ví voucher của bạn.",
+                        NotificationTypes.Wallet, NotificationReferenceTypes.Voucher, voucher.Id);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Notify voucher {Id} failed", voucher.Id);
+                }
+            }
 
             return new ApiResponse<AdminVoucherResponse?>
             {
@@ -432,7 +488,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .Where(b => b.VoucherId == v.Id)
                     .Select(b => (Guid?)b.Id)
                     .FirstOrDefault(),
-                CreatedAt = v.CreatedAt
+                CreatedAt = v.CreatedAt,
+                CreatedById = v.CreatedById,
+                CreatedByName = _context.Accounts.Where(a => a.Id == v.CreatedById).Select(a => a.FullName).FirstOrDefault()
             });
     }
 }

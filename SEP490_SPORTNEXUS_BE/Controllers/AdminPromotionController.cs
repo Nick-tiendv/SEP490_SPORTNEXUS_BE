@@ -45,11 +45,24 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Các lượt đẩy tin đã bán (lọc targetType, activeOnly)</summary>
+        /// <summary>
+        /// Các lượt đẩy tin đã bán. Lọc: targetType, activeOnly, status (ACTIVE | SCHEDULED | EXPIRED | CANCELLED), keyword (chủ sân / gói / cơ sở / giải).
+        /// data.summary: số lượt theo trạng thái + doanh thu ròng theo bộ lọc (không phụ thuộc trang, không tính status / activeOnly)
+        /// </summary>
         [HttpGet]
-        public async Task<IActionResult> GetAll([FromQuery] string? targetType, [FromQuery] bool activeOnly = false, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+        public async Task<IActionResult> GetAll([FromQuery] AdminPromotionFilterRequest filter)
         {
-            var res = await _service.GetPromotionsAsync(null, targetType, activeOnly, page, pageSize);
+            filter ??= new AdminPromotionFilterRequest();
+            var res = await _service.GetPromotionsAsync(null, filter.TargetType, filter.ActiveOnly, filter.Page, filter.PageSize, filter.Status, filter.Keyword);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Gỡ 1 lượt đẩy tin (vi phạm...): kết thúc ngay, hoàn phần ngày chưa dùng về ví chủ sân, báo chủ sân. Bắt buộc lý do</summary>
+        [HttpPatch("{id:guid}/end")]
+        public async Task<IActionResult> End(Guid id, [FromBody] EndPromotionRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var adminId)) return Unauthorized();
+            var res = await _service.EndPromotionAsync(adminId, id, request);
             return StatusCode(res.StatusCode, res);
         }
     }

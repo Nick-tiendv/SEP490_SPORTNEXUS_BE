@@ -165,6 +165,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         #region CourtOwner Flow
 
+        public const string OwnerLockedTournamentMessage = "Chủ cơ sở đang bị Quản trị viên khóa, cơ sở tạm ngừng nhận giải đấu mới.";
+
         public async Task<ApiResponse<object?>> CreateTournamentAsync(Guid ownerId, CreateTournamentRequest request)
         {
             // Validate facility existence and ownership
@@ -211,6 +213,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             if (facility.IsSuspended)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Cơ sở đang tạm ngưng do có khiếu nại quá 48 giờ chưa được chủ sân phản hồi, chưa thể tạo giải đấu." };
+            // Chủ sân bị Admin khóa: cơ sở không nhận giải đấu mới
+            if (!await _context.Accounts.AnyAsync(a => a.Id == facility.OwnerId && a.IsActive))
+                return new ApiResponse<object?> { StatusCode = 400, Message = OwnerLockedTournamentMessage };
 
             // Người ngoài tổ chức giải (nhận lệ phí): phải đã xác minh danh tính (eKYC) và đủ điểm Fair Play tối thiểu
             if (!isFacilityOwner)

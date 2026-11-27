@@ -74,6 +74,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? EscalatedReason { get; set; }
         public DateTimeOffset? EscalatedAt { get; set; }
         public DateTimeOffset? EscalationClosedAt { get; set; }
+        /// <summary>Ticket nghi dìm điểm Fair Play (hệ thống tạo): điểm đang treo chờ Admin quyết (RESOLVE_NO_REFUND = áp, REJECT = bỏ). null = không phải ticket Fair Play</summary>
+        public decimal? PendingFairPlayDelta { get; set; }
     }
 
     public class OwnerReportListResponse
@@ -98,6 +100,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int ResolvedNoRefundCount { get; set; }
         public int RejectedCount { get; set; }
         public int WithdrawnCount { get; set; }
+        /// <summary>Đang chờ Admin = PENDING + OWNER_RESPONDED (cùng số với badge menu pending.openReports)</summary>
+        public int OpenCount { get; set; }
         public decimal TotalRefundedAmount { get; set; }
         public int PageIndex { get; set; }
         public int PageSize { get; set; }
@@ -113,6 +117,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int ResolvedNoRefundReports { get; set; }
         public int RejectedReports { get; set; }
         public int WithdrawnReports { get; set; }
+        /// <summary>Đang chờ Admin = PENDING + OWNER_RESPONDED (cùng số với badge menu pending.openReports)</summary>
+        public int OpenReports { get; set; }
         public decimal ResolutionRatePercent { get; set; }
         public decimal TotalDisputeRefundAmount { get; set; }
         public List<ReportTargetTypeCountDto> ByTargetType { get; set; } = new();

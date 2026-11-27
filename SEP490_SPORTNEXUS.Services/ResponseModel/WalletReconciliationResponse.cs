@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
@@ -21,6 +21,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 
     public class WalletReconciliationItem
     {
+        /// <summary>Ví Nền Tảng (Hệ thống SportNexus)</summary>
+        public bool IsSystem { get; set; }
         public Guid WalletId { get; set; }
         public Guid UserId { get; set; }
         public string? FullName { get; set; }

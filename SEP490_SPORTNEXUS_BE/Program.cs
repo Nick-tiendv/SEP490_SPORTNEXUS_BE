@@ -106,7 +106,8 @@ builder.Services.AddAuthentication(options =>
             if (Guid.TryParse(userIdStr, out var userId))
             {
                 var account = await dbContext.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == userId);
-                if (account == null || !account.IsActive)
+                // Chủ sân bị Admin khóa vẫn giữ phiên để vận hành đơn đã có (xem AccountRules.CanSignIn)
+                if (account == null || !SEP490_SPORTNEXUS_BE.Services.Helpers.AccountRules.CanSignIn(account))
                 {
                     context.Fail("Tài khoản của bạn đã bị vô hiệu hóa hoặc không tồn tại.");
                     return;

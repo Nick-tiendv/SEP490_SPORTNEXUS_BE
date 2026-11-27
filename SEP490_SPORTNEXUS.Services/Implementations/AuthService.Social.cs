@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
@@ -121,7 +122,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             if (account != null && account.IsDeleted) return SocialFail(403, "Tài khoản liên kết đã bị xóa.");
-            if (account != null && !account.IsActive)
+            if (account != null && !AccountRules.CanSignIn(account))
                 return SocialFail(403, "Tài khoản của bạn đã bị vô hiệu hóa hoặc tạm khóa. Vui lòng liên hệ Quản trị viên để được hỗ trợ.");
 
             if (account == null && !confirmCreate)
@@ -205,7 +206,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     IsEmailVerified = account.IsEmailVerified,
                     NeedsPhone = string.IsNullOrEmpty(account.Phone),
                     NeedsOnboarding = account.RoleId == RoleIds.Player && account.OnboardingCompletedAt == null,
-                    HasPassword = account.HasPassword
+                    HasPassword = account.HasPassword,
+                    IsOwnerLocked = AccountRules.IsLockedOwner(account)
                 }
             };
         }

@@ -20,6 +20,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Đơn đặt sân đang dùng mã (null = chưa dùng hoặc đã được trả lại). Có giá trị thì không sửa / xóa được</summary>
         public Guid? UsedBookingId { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
+        /// <summary>Admin tạo mã (Source = ADMIN, mã tạo trước đợt sửa này là null)</summary>
+        public Guid? CreatedById { get; set; }
+        public string? CreatedByName { get; set; }
     }
 
     public class AdminVoucherPageResponse
@@ -28,5 +31,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int PageSize { get; set; }
         public int TotalItems { get; set; }
         public List<AdminVoucherResponse> Items { get; set; } = new();
+        /// <summary>Số mã theo trạng thái hiển thị, theo bộ lọc keyword / userId / source (không tính status, không phụ thuộc trang)</summary>
+        public AdminVoucherSummary Summary { get; set; } = new();
+    }
+
+    public class AdminVoucherSummary
+    {
+        public int Active { get; set; }
+        public int Used { get; set; }
+        public int Expired { get; set; }
     }
 }

@@ -98,7 +98,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Ngưỡng điểm tối thiểu để nhận suất Flash Claim (mặc định 50)</summary>
+        /// <summary>Ngưỡng điểm Fair Play tối thiểu để tạo kèo / nhận suất LFG (mặc định 30) và số phút mở check-in trước giờ chơi (mặc định 30)</summary>
         [HttpGet("settings")]
         public async Task<IActionResult> GetSettings()
         {
@@ -106,6 +106,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Body { minClaimScore?, checkInOpenBeforeMinutes? }: trường bỏ trống = giữ nguyên (gửi ít nhất 1 trường)</summary>
         [HttpPut("settings")]
         public async Task<IActionResult> UpdateSettings([FromBody] FairPlaySettingsRequest request)
         {

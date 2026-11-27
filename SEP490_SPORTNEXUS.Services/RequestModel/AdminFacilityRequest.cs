@@ -48,15 +48,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? RulesDescription { get; set; }
 
         /// <summary>
-        /// Luật tính điểm: BADMINTON | PICKLEBALL | TABLE_TENNIS | TENNIS | VOLLEYBALL | FOOTBALL | BASKETBALL | GENERIC_SETS | GENERIC_TOTAL.
-        /// Bỏ trống = tự nhận theo tên môn
+        /// Luật tính điểm: BADMINTON | PICKLEBALL | TABLE_TENNIS | TENNIS | VOLLEYBALL | FOOTBALL | BASKETBALL | GENERIC_SETS | GENERIC_TOTAL,
+        /// hoặc AUTO (= tự nhận theo tên môn). Thêm mới: bỏ trống = AUTO. Sửa: bỏ trống (null) = giữ nguyên
         /// </summary>
         public string? ScoringRule { get; set; }
 
-        /// <summary>Thời lượng ca mặc định (15-480 phút). Bỏ trống = 60</summary>
+        /// <summary>Thời lượng ca mặc định (15-480 phút). Thêm mới: bỏ trống = 120. Sửa: bỏ trống = giữ nguyên</summary>
         public int? DefaultSlotMinutes { get; set; }
 
-        /// <summary>Số người tối thiểu / tối đa một đội (1-50, bỏ trống = không giới hạn)</summary>
+        /// <summary>
+        /// Số người tối thiểu / tối đa một đội (1-50). Hiện CHƯA dùng ở nghiệp vụ nào (giải dùng số người của chính giải), chỉ lưu.
+        /// Sửa: bỏ trống = giữ nguyên
+        /// </summary>
         public int? MinTeamSize { get; set; }
         public int? MaxTeamSize { get; set; }
     }
