@@ -137,6 +137,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<decimal>("PlatformFee")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<decimal?>("PlatformFeePercent")
+                        .HasColumnType("decimal(5,2)");
+
                     b.Property<Guid?>("RecurringGroupId")
                         .HasColumnType("uuid");
 
@@ -1025,6 +1028,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedById")
+                        .HasColumnType("uuid");
 
                     b.Property<int>("DiscountPercent")
                         .HasColumnType("integer");
@@ -2064,6 +2070,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("HiddenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("HiddenById")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("HiddenReason")
                         .HasMaxLength(500)

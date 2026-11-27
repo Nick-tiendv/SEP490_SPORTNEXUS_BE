@@ -102,7 +102,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public static IQueryable<Guid> ActiveTargetIds(ApplicationDbContext context, string targetType)
         {
             var now = DateTimeOffset.UtcNow;
-            return context.Promotions.Where(p => !p.IsDeleted && p.TargetType == targetType && p.StartAt <= now && p.EndAt > now).Select(p => p.TargetId);
+            var query = context.Promotions.Where(p => !p.IsDeleted && p.TargetType == targetType && p.StartAt <= now && p.EndAt > now);
+            // Cơ sở đang tạm ngưng (khiếu nại quá hạn) không đặt được sân nên không đẩy lên đầu; thời gian tạm ngưng vẫn tính vào hạn gói
+            if (targetType == Facility)
+                query = query.Where(p => !context.Facilities.Any(f => f.Id == p.TargetId && f.IsSuspended));
+            return query.Select(p => p.TargetId);
         }
 
         private static PromotionPackageResponse Map(PromotionPackage p) => new()
@@ -145,6 +149,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (error != null) return Fail<PromotionPackageResponse?>(400, error);
             var package = await _context.PromotionPackages.FirstOrDefaultAsync(p => p.Id == id && !p.IsDeleted);
             if (package == null) return Fail<PromotionPackageResponse?>(404, "Không tìm thấy gói đẩy tin");
+            var newType = request.TargetType.Trim().ToUpperInvariant();
+            if (newType != package.TargetType
+                && (await _context.Promotions.AnyAsync(p => p.PackageId == id) || await _context.PromotionRecommendations.AnyAsync(r => r.PackageId == id)))
+                return Fail<PromotionPackageResponse?>(400, "Gói đã có lượt bán hoặc đã được gợi ý cho chủ sân, không thể đổi loại áp dụng. Hãy tạo gói mới");
             package.Name = request.Name.Trim();
             package.Description = Clean(request.Description);
             package.TargetType = request.TargetType.Trim().ToUpperInvariant();
@@ -174,6 +182,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (package == null) return Fail<PromotionResponse?>(404, "Gói đẩy tin không tồn tại hoặc đã ngừng bán");
 
             string targetName;
+            DateTimeOffset? tournamentEnd = null;
             if (package.TargetType == Facility)
             {
                 var f = await _context.Facilities.AsNoTracking().FirstOrDefaultAsync(x => x.Id == request.TargetId && !x.IsDeleted);
@@ -196,6 +205,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return Fail<PromotionResponse?>(400, "Giải đấu chưa được Quản trị viên duyệt hoặc đang bị khóa, không thể đẩy tin");
                 if (t.Facility.ApprovalStatus != FacilityApprovalStatuses.Approved || t.Facility.IsLocked || t.Facility.IsSuspended)
                     return Fail<PromotionResponse?>(400, "Cơ sở của giải đang bị khóa / tạm ngưng, không thể đẩy tin");
+                tournamentEnd = t.EndDate;
                 targetName = t.Name;
             }
 
@@ -213,6 +223,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Where(p => !p.IsDeleted && p.TargetType == package.TargetType && p.TargetId == request.TargetId && p.EndAt > now)
                 .MaxAsync(p => (DateTimeOffset?)p.EndAt);
             var start = currentEnd ?? now;
+            // Gói giải đấu không được chạy quá ngày kết thúc giải (cho dư 1 ngày): tránh chủ sân trả tiền cho những ngày giải đã xong
+            if (tournamentEnd.HasValue && start.AddDays(package.DurationDays) > tournamentEnd.Value.AddDays(1))
+            {
+                await tx.RollbackAsync();
+                return Fail<PromotionResponse?>(400, $"Gói {package.DurationDays} ngày kéo dài quá ngày kết thúc giải ({Helpers.VietnamTime.Format(tournamentEnd.Value)}). Vui lòng chọn gói ngắn hơn");
+            }
 
             var promotion = new Promotion
             {
@@ -237,7 +253,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        public async Task<ApiResponse<PagedResponse<PromotionResponse>?>> GetPromotionsAsync(Guid? ownerId, string? targetType, bool activeOnly, int page, int pageSize)
+        public async Task<ApiResponse<PromotionPageResponse?>> GetPromotionsAsync(Guid? ownerId, string? targetType, bool activeOnly, int page, int pageSize,
+            string? status = null, string? keyword = null)
         {
             page = page < 1 ? 1 : page;
             pageSize = pageSize < 1 ? 20 : Math.Min(pageSize, 100);
@@ -247,10 +264,55 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!string.IsNullOrWhiteSpace(targetType))
             {
                 var type = targetType.Trim().ToUpperInvariant();
-                if (type is not (Facility or Tournament)) return Fail<PagedResponse<PromotionResponse>?>(400, "targetType chỉ nhận: FACILITY, TOURNAMENT");
+                if (type is not (Facility or Tournament)) return Fail<PromotionPageResponse?>(400, "targetType chỉ nhận: FACILITY, TOURNAMENT");
                 query = query.Where(p => p.TargetType == type);
             }
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                var pattern = $"%{keyword.Trim()}%";
+                query = query.Where(p => EF.Functions.ILike(p.Owner.FullName, pattern) || EF.Functions.ILike(p.Package.Name, pattern)
+                    || _context.Facilities.Any(f => f.Id == p.TargetId && EF.Functions.ILike(f.Name, pattern))
+                    || _context.Tournaments.Any(t => t.Id == p.TargetId && EF.Functions.ILike(t.Name, pattern)));
+            }
+            string? statusFilter = string.IsNullOrWhiteSpace(status) ? null : status.Trim().ToUpperInvariant();
+            if (statusFilter is not (null or "ACTIVE" or "SCHEDULED" or "EXPIRED" or "CANCELLED"))
+                return Fail<PromotionPageResponse?>(400, "status chỉ nhận: ACTIVE, SCHEDULED, EXPIRED, CANCELLED");
+
+            // Lượt "CANCELLED" = đã được hoàn (kết thúc sớm); các trạng thái khác tính theo thời gian
+            var refundedIds = _context.Transactions.Where(t => t.Type == TransactionType.REFUND && t.Status == RefundStatus && t.ReferenceId != null)
+                .Select(t => t.ReferenceId!.Value);
+            var summaryRows = await query
+                .Select(p => new
+                {
+                    p.Price,
+                    Cancelled = refundedIds.Contains(p.Id),
+                    State = p.StartAt > now ? 0 : p.EndAt > now ? 1 : 2,
+                    Refunded = _context.Transactions.Where(t => t.ReferenceId == p.Id && t.Type == TransactionType.REFUND && t.Status == RefundStatus)
+                        .Sum(t => (decimal?)t.Amount) ?? 0
+                })
+                .GroupBy(x => new { x.Cancelled, x.State })
+                .Select(g => new { g.Key.Cancelled, g.Key.State, Count = g.Count(), Price = g.Sum(x => x.Price), Refunded = g.Sum(x => x.Refunded) })
+                .ToListAsync();
+            decimal refundedTotal = summaryRows.Sum(r => r.Refunded);
+            var summary = new PromotionSummary
+            {
+                Cancelled = summaryRows.Where(r => r.Cancelled).Sum(r => r.Count),
+                Scheduled = summaryRows.Where(r => !r.Cancelled && r.State == 0).Sum(r => r.Count),
+                Active = summaryRows.Where(r => !r.Cancelled && r.State == 1).Sum(r => r.Count),
+                Expired = summaryRows.Where(r => !r.Cancelled && r.State == 2).Sum(r => r.Count),
+                RefundedAmount = refundedTotal,
+                NetRevenue = summaryRows.Sum(r => r.Price) - refundedTotal
+            };
+
             if (activeOnly) query = query.Where(p => p.EndAt > now);
+            query = statusFilter switch
+            {
+                "ACTIVE" => query.Where(p => p.StartAt <= now && p.EndAt > now && !refundedIds.Contains(p.Id)),
+                "SCHEDULED" => query.Where(p => p.StartAt > now && !refundedIds.Contains(p.Id)),
+                "EXPIRED" => query.Where(p => p.EndAt <= now && !refundedIds.Contains(p.Id)),
+                "CANCELLED" => query.Where(p => refundedIds.Contains(p.Id)),
+                _ => query
+            };
 
             int total = await query.CountAsync();
             var rows = await query.OrderByDescending(p => p.CreatedAt).Skip((page - 1) * pageSize).Take(pageSize)
@@ -276,9 +338,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 StatusCode = 200,
                 Message = total == 0 ? "Chưa có lượt đẩy tin nào" : "Success",
-                Data = new PagedResponse<PromotionResponse>
+                Data = new PromotionPageResponse
                 {
-                    Page = page, PageSize = pageSize, TotalItems = total,
+                    Page = page, PageSize = pageSize, TotalItems = total, Summary = summary,
                     Items = rows.Select(r =>
                     {
                         var item = ToResponse(r.P, r.PackageName, r.TargetName ?? "", r.OwnerName);
@@ -303,6 +365,48 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
+        public async Task<ApiResponse<PromotionResponse?>> EndPromotionAsync(Guid adminId, Guid promotionId, EndPromotionRequest request)
+        {
+            var reason = request?.Reason?.Trim();
+            if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500) return Fail<PromotionResponse?>(400, "Vui lòng nhập lý do gỡ đẩy tin (tối đa 500 ký tự)");
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Promotions\" WHERE \"Id\" = {promotionId} FOR UPDATE");
+            var p = await _context.Promotions.Include(x => x.Package).FirstOrDefaultAsync(x => x.Id == promotionId && !x.IsDeleted);
+            if (p == null) { await tx.RollbackAsync(); return Fail<PromotionResponse?>(404, "Không tìm thấy lượt đẩy tin"); }
+            await _context.Entry(p).ReloadAsync();
+            if (p.EndAt <= DateTimeOffset.UtcNow) { await tx.RollbackAsync(); return Fail<PromotionResponse?>(400, "Lượt đẩy tin đã hết hạn hoặc đã bị gỡ trước đó"); }
+
+            decimal refund = await EndAndRefundManyAsync(_context, _walletRepo, new List<Promotion> { p });
+            _context.AuditLogs.Add(new Repositories.Entities.System.AuditLog
+            {
+                Id = Guid.NewGuid(), UserId = adminId, Action = "ADMIN_END_PROMOTION", TableName = "Promotions",
+                NewValues = System.Text.Json.JsonSerializer.Serialize(new { PromotionId = p.Id, Refunded = refund, Reason = reason })
+            });
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            string targetName = p.TargetType == Facility
+                ? await _context.Facilities.Where(f => f.Id == p.TargetId).Select(f => f.Name).FirstOrDefaultAsync() ?? ""
+                : await _context.Tournaments.Where(t => t.Id == p.TargetId).Select(t => t.Name).FirstOrDefaultAsync() ?? "";
+            try
+            {
+                await _notificationService.SendAndLogNotificationAsync(p.OwnerId, "Lượt đẩy tin đã bị gỡ",
+                    $"Quản trị viên đã gỡ gói \"{p.Package.Name}\" của \"{targetName}\". Lý do: {reason}."
+                    + (refund > 0 ? $" Đã hoàn {refund:N0} Điểm (phần ngày chưa dùng) vào ví của bạn." : ""),
+                    NotificationTypes.Wallet, NotificationReferenceTypes.Promotion, p.Id);
+            }
+            catch
+            {
+                // Lỗi gửi thông báo không làm hỏng thao tác
+            }
+
+            var data = ToResponse(p, p.Package.Name, targetName, null);
+            data.RefundedAmount = refund;
+            if (refund > 0) data.Status = "CANCELLED";
+            return new() { StatusCode = 200, Message = refund > 0 ? $"Đã gỡ lượt đẩy tin, hoàn {refund:N0} Điểm cho chủ sân" : "Đã gỡ lượt đẩy tin", Data = data };
+        }
+
         /// <summary>
         /// Kết thúc sớm các lượt đẩy tin còn hạn của 1 cơ sở / giải (giải bị hủy, cơ sở bị khóa / đóng) và hoàn phần ngày chưa dùng
         /// về ví chủ sân. Không tự mở transaction / SaveChanges: gọi trong transaction của luồng gọi. Trả về tổng tiền đã hoàn
@@ -311,6 +415,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var now = DateTimeOffset.UtcNow;
             var running = await context.Promotions.Where(p => !p.IsDeleted && p.TargetType == targetType && p.TargetId == targetId && p.EndAt > now).ToListAsync();
+            return await EndAndRefundManyAsync(context, walletRepo, running);
+        }
+
+        private static async Task<decimal> EndAndRefundManyAsync(ApplicationDbContext context, IWalletRepository walletRepo, List<Promotion> running)
+        {
+            var now = DateTimeOffset.UtcNow;
             decimal total = 0;
             foreach (var p in running)
             {

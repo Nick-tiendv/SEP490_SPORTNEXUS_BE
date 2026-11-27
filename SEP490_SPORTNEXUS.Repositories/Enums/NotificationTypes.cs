@@ -47,5 +47,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Enums
         public const string Wallet = "WALLET";
         /// <summary>Admin gợi ý mua gói đẩy tin: ReferenceId = PromotionRecommendation.Id (GET /api/v1/promotions/recommendations/{id} lấy gói + cơ sở để mở màn mua gói)</summary>
         public const string PromotionRecommendation = "PROMOTION_RECOMMENDATION";
+        /// <summary>Voucher được tặng: ReferenceId = Voucher.Id (FE mở ví voucher)</summary>
+        public const string Voucher = "VOUCHER";
+        /// <summary>Lượt đẩy tin bị Admin gỡ: ReferenceId = Promotion.Id (FE mở lịch sử gói đẩy tin)</summary>
+        public const string Promotion = "PROMOTION";
     }
 }

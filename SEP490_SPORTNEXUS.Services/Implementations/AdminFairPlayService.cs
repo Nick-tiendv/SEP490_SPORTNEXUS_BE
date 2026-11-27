@@ -172,10 +172,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Đánh giá bị ẩn không được tính khi chốt điểm của trận (hết hạn đánh giá). Trận đã chốt điểm thì dùng chức năng điều chỉnh điểm nếu cần
             rating.IsHidden = hidden;
             rating.HiddenReason = hidden ? reason : null;
+            rating.HiddenAt = hidden ? DateTimeOffset.UtcNow : null;
+            rating.HiddenById = hidden ? adminId : null;
             await _context.SaveChangesAsync();
 
             bool settled = await _context.FairPlayContextSettlements.AnyAsync(s => s.ContextId == rating.ContextId && s.RatingsSettledAt != null);
             var item = await RatingQuery().FirstAsync(r => r.Id == ratingId);
+            item.ContextSettled = settled;
+            try
+            {
+                await _notificationService.SendAndLogNotificationAsync(rating.ReviewerId,
+                    hidden ? "Đánh giá Fair Play của bạn đã bị ẩn" : "Đánh giá Fair Play của bạn đã được hiển thị lại",
+                    hidden ? $"Quản trị viên đã ẩn đánh giá Fair Play bạn gửi cho {item.RevieweeName}. Lý do: {reason}"
+                           : $"Quản trị viên đã hiển thị lại đánh giá Fair Play bạn gửi cho {item.RevieweeName}.",
+                    NotificationTypes.Review, null, null);
+            }
+            catch
+            {
+                // Lỗi gửi thông báo không làm hỏng thao tác
+            }
             return Ok(item, (hidden ? "Đã ẩn đánh giá." : "Đã hiện lại đánh giá.")
                 + (settled ? " Trận này đã chốt điểm Fair Play, hãy điều chỉnh điểm thủ công nếu cần." : " Thay đổi sẽ được tính khi chốt điểm của trận."));
         }
@@ -272,6 +287,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 ReasonId = r.ReasonId,
                 IsHidden = r.IsHidden,
                 HiddenReason = r.HiddenReason,
+                HiddenAt = r.HiddenAt,
+                HiddenByName = _context.Accounts.Where(a => a.Id == r.HiddenById).Select(a => a.FullName).FirstOrDefault(),
                 CreatedAt = r.CreatedAt
             });
 

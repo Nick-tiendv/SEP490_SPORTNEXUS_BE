@@ -91,6 +91,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
         [Column(TypeName = "decimal(18,2)")]
         public decimal PlatformFee { get; set; }
 
+        /// <summary>
+        /// % hoa hồng nền tảng chốt lần đầu chuyển tiền cho chủ sân. Các lần tính lại sau đó (hoàn tiền) dùng % này,
+        /// không dùng % hiện tại, để Admin đổi hoa hồng không làm thay đổi đơn đã chuyển tiền. null = chưa chuyển tiền
+        /// </summary>
+        [Column(TypeName = "decimal(5,2)")]
+        public decimal? PlatformFeePercent { get; set; }
+
         public ICollection<BookingParticipant> Participants { get; set; } = new List<BookingParticipant>();
     }
 }

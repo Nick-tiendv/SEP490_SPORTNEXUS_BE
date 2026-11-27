@@ -35,7 +35,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int? ReasonId { get; set; }
         public bool IsHidden { get; set; }
         public string? HiddenReason { get; set; }
+        public DateTimeOffset? HiddenAt { get; set; }
+        public string? HiddenByName { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
+        /// <summary>
+        /// Chỉ có ở kết quả ẩn / hiện: trận (ContextId) đã chốt điểm Fair Play nên ẩn / hiện không tự đổi điểm.
+        /// FE mở hộp điều chỉnh điểm (POST /admin/fair-play/users/{RevieweeId}/adjust) cho người bị đánh giá
+        /// </summary>
+        public bool? ContextSettled { get; set; }
     }
 
     public class FairPlayAdjustmentItemResponse

@@ -269,7 +269,7 @@ public class WithdrawalServiceTests(DbFixture fx) : TestBase(fx)
     public async Task CancelAsync_02() { var u = await Ready(); var id = await Requested(u); var x = await User(); Is(await S.CancelAsync(x.Id, id), 404); }
 
     [Fact, UT("CancelAsync", 'A', "Yêu cầu đã được Admin xử lý", "withdrawalId", "400", "Chỉ hủy được yêu cầu đang chờ xử lý")]
-    public async Task CancelAsync_03() { var u = await Ready(); var id = await Requested(u); var a = await User("Admin"); await S.CompleteAsync(a.Id, id, new() { BankTransactionRef = "FT123" }); Is(await S.CancelAsync(u.Id, id), 400, "đang chờ xử lý"); }
+    public async Task CancelAsync_03() { var u = await Ready(); var id = await Requested(u); var a = await User("Admin"); await S.CompleteAsync(a.Id, id, new() { BankTransactionRef = Uniq("FT") }); Is(await S.CancelAsync(u.Id, id), 400, "đang chờ xử lý"); }
 
     [Fact, UT("GetAllAsync", 'N', "Có yêu cầu PENDING", "Status = PENDING", "200 + danh sách yêu cầu chờ")]
     public async Task GetAllAsync_01() { var u = await Ready(); await Requested(u); var r = await S.GetAllAsync(new() { Status = "PENDING", UserId = u.Id }); Is(r, 200); Assert.Equal(1, r.Data!.TotalItems); }
@@ -284,7 +284,7 @@ public class WithdrawalServiceTests(DbFixture fx) : TestBase(fx)
     public async Task CompleteAsync_02() { var u = await Ready(); var id = await Requested(u); var a = await User("Admin"); Is(await S.CompleteAsync(a.Id, id, new() { BankTransactionRef = "" }), 400); }
 
     [Fact, UT("CompleteAsync", 'A', "Yêu cầu đã hoàn tất", "Hoàn tất lần 2", "400", "Yêu cầu đã được xử lý trước đó")]
-    public async Task CompleteAsync_03() { var u = await Ready(); var id = await Requested(u); var a = await User("Admin"); await S.CompleteAsync(a.Id, id, new() { BankTransactionRef = "FT1" }); Is(await S.CompleteAsync(a.Id, id, new() { BankTransactionRef = "FT2" }), 400, "đã được xử lý"); }
+    public async Task CompleteAsync_03() { var u = await Ready(); var id = await Requested(u); var a = await User("Admin"); await S.CompleteAsync(a.Id, id, new() { BankTransactionRef = Uniq("FT") }); Is(await S.CompleteAsync(a.Id, id, new() { BankTransactionRef = Uniq("FT") }), 400, "đã được xử lý"); }
 
     [Fact, UT("CompleteAsync", 'A', "", "withdrawalId không tồn tại", "404", "Không tìm thấy yêu cầu rút tiền")]
     public async Task CompleteAsync_04() { var a = await User("Admin"); Is(await S.CompleteAsync(a.Id, Guid.NewGuid(), new() { BankTransactionRef = "FT1" }), 404); }

@@ -34,4 +34,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// <summary>Lời nhắn của Admin (tối đa 500 ký tự); bỏ trống thì dùng nội dung mặc định</summary>
         public string? Message { get; set; }
     }
+
+    /// <summary>Admin gỡ 1 lượt đẩy tin: kết thúc ngay và hoàn phần ngày chưa dùng về ví chủ sân</summary>
+    public class EndPromotionRequest
+    {
+        /// <summary>Lý do gỡ (bắt buộc, tối đa 500 ký tự), gửi cho chủ sân</summary>
+        public string Reason { get; set; } = null!;
+    }
+
+    /// <summary>Lọc lượt đẩy tin đã bán (Admin)</summary>
+    public class AdminPromotionFilterRequest
+    {
+        /// <summary>FACILITY | TOURNAMENT</summary>
+        public string? TargetType { get; set; }
+        /// <summary>Cũ: chỉ lượt còn hạn (ACTIVE + SCHEDULED)</summary>
+        public bool ActiveOnly { get; set; }
+        /// <summary>ACTIVE | SCHEDULED | EXPIRED | CANCELLED</summary>
+        public string? Status { get; set; }
+        /// <summary>Tên chủ sân, tên gói, tên cơ sở / giải</summary>
+        public string? Keyword { get; set; }
+        public int Page { get; set; } = 1;
+        public int PageSize { get; set; } = 20;
+    }
 }

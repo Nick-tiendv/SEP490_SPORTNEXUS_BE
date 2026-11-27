@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
@@ -60,6 +60,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal FrozenBalance { get; set; }
         public int TransactionCount { get; set; }
         public DateTimeOffset? LastTransactionAt { get; set; }
+        /// <summary>Ví Nền Tảng (Hệ thống SportNexus): trả tiền bù voucher nên số dư âm là bình thường, không điều chỉnh tay</summary>
+        public bool IsSystem { get; set; }
     }
 
     public class AdminWalletDetailResponse : AdminWalletListItemResponse
@@ -101,7 +103,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal TotalDeposits { get; set; }
         /// <summary>Tổng giá trị đơn đặt sân qua ví (GMV, không tính đơn tại quầy)</summary>
         public decimal BookingGrossValue { get; set; }
+        /// <summary>Hoàn tiền đơn đặt sân (hủy đơn, khiếu nại, kèo LFG), không gồm các loại trả lại bên dưới</summary>
         public decimal BookingRefunds { get; set; }
+        /// <summary>Tiền trả lại ví khi yêu cầu rút bị từ chối / người rút tự hủy</summary>
+        public decimal WithdrawalReturns { get; set; }
+        /// <summary>Hoàn phần ngày chưa dùng của gói đẩy tin</summary>
+        public decimal PromotionRefunds { get; set; }
+        /// <summary>Hoàn tiền thuê sân cho giải đấu (giải hủy / trả ca)</summary>
+        public decimal TournamentRentalRefunds { get; set; }
+        /// <summary>Wallet:AllowAdminCredit: Admin có được CỘNG tiền tay vào ví không (false trên hệ thống thật)</summary>
+        public bool AllowAdminCredit { get; set; }
         public decimal OwnerBookingEarnings { get; set; }
         /// <summary>Doanh thu nền tảng = hoa hồng đơn đặt sân + hoa hồng lệ phí giải + tiền bán gói đẩy tin + tiền phạt chủ sân hủy đơn + phí rút tiền (định nghĩa chung RevenueStats)</summary>
         public decimal PlatformRevenue { get; set; }
@@ -133,6 +144,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTime Date { get; set; }
         public decimal Deposits { get; set; }
         public decimal BookingGrossValue { get; set; }
+        /// <summary>Hoàn tiền đơn đặt sân trong ngày (cùng định nghĩa BookingRefunds)</summary>
         public decimal Refunds { get; set; }
         public decimal OwnerEarnings { get; set; }
     }

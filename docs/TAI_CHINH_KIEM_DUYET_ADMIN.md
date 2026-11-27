@@ -1,6 +1,8 @@
 # Luồng Tài chính & Kiểm duyệt của Admin
 
-> Rà soát code nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` ngày 27/11/2026. **Chưa sửa code**: tài liệu mô tả hiện trạng, vấn đề và đề xuất.
+> Rà soát code nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` ngày 27/11/2026. Các mục 2–5 mô tả hiện trạng **trước khi sửa**.
+> **Trạng thái (27/11/2026): đã sửa BE** TT-1 → TT-3, TT-5, TT-7 → TT-9, PR-1 → PR-3, PR-5, PR-6, VC-1, VC-2, VC-4, RP-1 → RP-3, RP-5 → RP-8, RV-1 → RV-3, và thêm RP-9 (BE không trả `pendingFairPlayDelta`, phát hiện khi viết test). Không làm: TT-4 (cấu hình lúc lên hệ thống thật, BE chỉ trả cờ `allowAdminCredit`), VC-3 (đã chốt không làm), TT-6 + lỗi FE ở 7.3 (việc của FE). Quyết định đã chốt: mục 6.1.
+> Migration `20261127040917_AdminFinanceModeration`. Test: `SEP490_SPORTNEXUS.Tests/AdminFinanceFixTests.cs` (22 test); toàn bộ 2362 test pass. **Bàn giao FE: `docs/FE_TAI_CHINH_KIEM_DUYET_ADMIN.md` / `.docx`.**
 > Phạm vi: 4 mục trong nhóm **TÀI CHÍNH & KIỂM DUYỆT** của menu Admin: Quản lý thanh toán, Gói quảng bá, Mã giảm giá, Đánh giá & Báo cáo.
 > FE đối chiếu: repo `SEP490_SPORTNEXUS_FE` nhánh `origin/main` (`src/Admin/Payments/*`, `Promotions/*`, `Vouchers/*`, `Reviews/*`, `src/api/admin/*`). Nhánh FE đang checkout ở máy (`fix/facility-address-fields`) **chưa có** menu "Mã giảm giá".
 > Tất cả API Admin ở đây yêu cầu `[Authorize(Roles = "Admin")]`: thiếu token → 401, sai role → 403.
@@ -315,7 +317,19 @@ Sau phân xử: báo người khiếu nại (ticket Fair Play thì báo người
 
 Thứ tự đề xuất làm BE: TT-1 → TT-2 → TT-3 → TT-4 (cấu hình) → TT-5 → RP-2 → RP-3 → VC-1 → RP-1 → PR-1 → phần còn lại. Mỗi mục kèm test trong `SEP490_SPORTNEXUS.Tests` (gợi ý `AdminFinanceFixTests.cs`; test liên quan đang có: `WalletTests.cs`, `VoucherBookingTests.cs`, `ReviewReportTests.cs`, `Review3AdminTests.cs`, `LowRevenuePromotionTests.cs`). Chỉ TT-1 (phương án cột mới), VC-3, VC-4 (`createdById`), RV-3 cần migration.
 
-**Cần chốt nghiệp vụ trước khi làm**: PR-2 (tạm ngưng có nối hạn đẩy tin không), VC-3 (trần giảm), RV-2 (tự áp lại điểm Fair Play), TT-1 (chọn có migration hay suy % từ dữ liệu cũ).
+**RP-9 (Trung bình, phát hiện khi viết test)**: `ReportDetailResponse` không có `pendingFairPlayDelta` nên khối "Cảnh báo Fair Play" trên FE luôn rỗng. Đã thêm trường.
+
+### 6.1 Quyết định đã chốt và cách đã làm
+
+| Mục | Quyết định | Đã làm |
+|---|---|---|
+| PR-2 | Ngừng đẩy cơ sở tạm ngưng, **không bù ngày** (tạm ngưng là lỗi chủ sân không phản hồi khiếu nại) | `ActiveTargetIds` bỏ cơ sở `IsSuspended` |
+| VC-3 | **Không làm** trần số tiền giảm (rủi ro thấp, chi phí cao) | FE nên hỏi xác nhận khi Admin tạo mã ≥ 50% |
+| RV-2 | **Không tự tính lại** điểm; giữ điều chỉnh thủ công | Ẩn / hiện trả `contextSettled`; FE mở sẵn hộp điều chỉnh điểm |
+| TT-1 | **Thêm cột** `Booking.PlatformFeePercent`, chốt lần đầu chuyển tiền | Migration điền giá trị cho đơn cũ bằng `PlatformFee / gross` (đơn không suy được để null, dùng % hiện tại ở lần tính sau) |
+| PR-1 | Gỡ lượt đẩy tin **luôn hoàn** phần ngày chưa dùng | `PATCH /admin/promotions/{id}/end` |
+| PR-3 | Chặn mua gói giải kéo dài quá ngày kết thúc giải hơn 1 ngày | 400 khi mua |
+| RP-2 | Admin phân xử khiếu nại trận khi đã được chuyển lên **hoặc** Ban tổ chức quá 24 giờ chưa xử lý | 400 trong 24 giờ đầu nếu chưa chuyển |
 
 ---
 

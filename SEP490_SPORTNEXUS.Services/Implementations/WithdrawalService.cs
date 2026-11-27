@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
@@ -254,6 +254,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var w = await LockAsync(withdrawalId);
             if (w == null) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(404, "Không tìm thấy yêu cầu rút tiền"); }
             if (w.Status != Pending) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(400, "Yêu cầu đã được xử lý trước đó"); }
+            // Tài khoản bị khóa / có cơ sở tạm ngưng do khiếu nại: không chuyển tiền, Admin từ chối để trả tiền lại ví
+            if (await _context.Accounts.AnyAsync(a => a.Id == w.UserId && !a.IsActive))
+            {
+                await tx.RollbackAsync();
+                return Fail<WithdrawalResponse?>(400, "Tài khoản người rút đang bị khóa, không thể xác nhận chuyển tiền. Vui lòng từ chối yêu cầu");
+            }
+            if (await _context.Facilities.AnyAsync(f => f.OwnerId == w.UserId && !f.IsDeleted && f.IsSuspended))
+            {
+                await tx.RollbackAsync();
+                return Fail<WithdrawalResponse?>(400, "Người rút có cơ sở đang tạm ngưng do khiếu nại chưa xử lý, không thể xác nhận chuyển tiền. Vui lòng từ chối yêu cầu hoặc xử lý khiếu nại trước");
+            }
+            // Mã giao dịch ngân hàng đã dùng cho yêu cầu khác: dễ là nhập nhầm, tránh xác nhận 1 lần chuyển khoản cho 2 yêu cầu
+            if (await _context.WithdrawalRequests.AnyAsync(x => x.Id != w.Id && x.Status == Completed && x.BankTransactionRef == reference))
+            {
+                await tx.RollbackAsync();
+                return Fail<WithdrawalResponse?>(400, $"Mã giao dịch ngân hàng {reference} đã được dùng cho một yêu cầu rút tiền khác");
+            }
 
             var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(w.UserId);
             wallet.FrozenBalance = Math.Max(0, wallet.FrozenBalance - w.Amount);
@@ -342,15 +359,41 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var pattern = $"%{filter.Keyword.Trim()}%";
                 query = query.Where(w => EF.Functions.ILike(w.User.FullName, pattern) || EF.Functions.ILike(w.BankAccountNumber, pattern) || EF.Functions.ILike(w.User.Email, pattern));
             }
+            if (filter.FromDate.HasValue && filter.ToDate.HasValue && filter.FromDate.Value.Date > filter.ToDate.Value.Date)
+                return Fail<PagedResponse<WithdrawalResponse>?>(400, "Ngày bắt đầu không được sau ngày kết thúc");
+            if (filter.FromDate.HasValue)
+            {
+                var fromUtc = VietnamTime.StartOfDayUtc(filter.FromDate.Value.Date);
+                query = query.Where(w => w.CreatedAt >= fromUtc);
+            }
+            if (filter.ToDate.HasValue)
+            {
+                var toUtc = VietnamTime.StartOfDayUtc(filter.ToDate.Value.Date.AddDays(1));
+                query = query.Where(w => w.CreatedAt < toUtc);
+            }
 
             int total = await query.CountAsync();
             // Yêu cầu đang chờ xử lý lên trước
             var rows = await query
                 .OrderBy(w => w.Status == Pending ? 0 : 1).ThenByDescending(w => w.CreatedAt)
                 .Skip((page - 1) * pageSize).Take(pageSize)
-                .Select(w => new { W = w, w.User.FullName, w.User.Email, w.User.Phone })
+                .Select(w => new
+                {
+                    W = w, w.User.FullName, w.User.Email, w.User.Phone, RoleName = w.User.Role.Name, w.User.IsActive,
+                    FacilitySuspended = _context.Facilities.Any(f => f.OwnerId == w.UserId && !f.IsDeleted && f.IsSuspended),
+                    KycName = _context.OwnerVerifications.Where(v => v.UserId == w.UserId && !v.IsDeleted && v.Status == UserProfileService.Approved)
+                        .OrderByDescending(v => v.CreatedAt).Select(v => v.FullName).FirstOrDefault(),
+                    ProcessedByName = _context.Accounts.Where(a => a.Id == w.ProcessedById).Select(a => a.FullName).FirstOrDefault()
+                })
                 .ToListAsync();
-            var items = rows.Select(r => { var m = Map(r.W, r.FullName); m.Email = r.Email; m.Phone = r.Phone; return m; }).ToList();
+            var items = rows.Select(r =>
+            {
+                var m = Map(r.W, r.FullName);
+                m.Email = r.Email; m.Phone = r.Phone; m.RoleName = r.RoleName; m.UserIsActive = r.IsActive;
+                m.FacilitySuspended = r.FacilitySuspended; m.ProcessedByName = r.ProcessedByName;
+                m.HolderMatchesKyc = string.IsNullOrWhiteSpace(r.KycName) ? null : NormalizeName(r.KycName) == NormalizeName(r.W.BankAccountHolder);
+                return m;
+            }).ToList();
             return new ApiResponse<PagedResponse<WithdrawalResponse>?>
             {
                 StatusCode = 200,

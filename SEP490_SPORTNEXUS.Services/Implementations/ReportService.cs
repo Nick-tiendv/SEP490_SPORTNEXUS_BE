@@ -1209,6 +1209,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             query = ApplyDateRange(query, filter.FromDate, filter.ToDate);
 
+            if (filter.FairPlayHold.HasValue)
+                query = filter.FairPlayHold.Value ? query.Where(r => r.PendingFairPlayDelta != null) : query.Where(r => r.PendingFairPlayDelta == null);
+
             if (!string.IsNullOrWhiteSpace(filter.SearchKeyword))
             {
                 var kw = filter.SearchKeyword.Trim().ToLower();
@@ -1231,26 +1234,33 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 );
             }
 
-            var allMatching = await query
-                .OrderByDescending(r => r.CreatedAt)
+            // Đếm / cộng tiền trên DB, chỉ tải đúng trang cần hiển thị
+            var byStatus = await query
+                .GroupBy(r => r.Status)
+                .Select(g => new { Status = g.Key, Count = g.Count(), Refunded = g.Sum(r => r.RefundedAmount ?? 0m) })
                 .ToListAsync();
+            int CountOf(ReportStatus s) => byStatus.Where(x => x.Status == s).Sum(x => x.Count);
 
-            var pagedItems = allMatching
+            var pagedItems = (await query
+                .OrderByDescending(r => r.CreatedAt)
                 .Skip((pageIndex - 1) * pageSize)
                 .Take(pageSize)
+                .AsSplitQuery()
+                .ToListAsync())
                 .Select(MapToDetailResponse)
                 .ToList();
 
             var responseData = new AdminReportListResponse
             {
-                TotalCount = allMatching.Count,
-                PendingCount = allMatching.Count(r => r.Status == ReportStatus.PENDING),
-                OwnerRespondedCount = allMatching.Count(r => r.Status == ReportStatus.OWNER_RESPONDED),
-                ResolvedRefundedCount = allMatching.Count(r => r.Status == ReportStatus.RESOLVED_REFUNDED),
-                ResolvedNoRefundCount = allMatching.Count(r => r.Status == ReportStatus.RESOLVED_NO_REFUND),
-                RejectedCount = allMatching.Count(r => r.Status == ReportStatus.REJECTED),
-                WithdrawnCount = allMatching.Count(r => r.Status == ReportStatus.WITHDRAWN),
-                TotalRefundedAmount = allMatching.Sum(r => r.RefundedAmount ?? 0m),
+                TotalCount = byStatus.Sum(x => x.Count),
+                PendingCount = CountOf(ReportStatus.PENDING),
+                OwnerRespondedCount = CountOf(ReportStatus.OWNER_RESPONDED),
+                ResolvedRefundedCount = CountOf(ReportStatus.RESOLVED_REFUNDED),
+                ResolvedNoRefundCount = CountOf(ReportStatus.RESOLVED_NO_REFUND),
+                RejectedCount = CountOf(ReportStatus.REJECTED),
+                WithdrawnCount = CountOf(ReportStatus.WITHDRAWN),
+                OpenCount = CountOf(ReportStatus.PENDING) + CountOf(ReportStatus.OWNER_RESPONDED),
+                TotalRefundedAmount = byStatus.Sum(x => x.Refunded),
                 PageIndex = pageIndex,
                 PageSize = pageSize,
                 Items = pagedItems
@@ -1266,14 +1276,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<AdminReportStatisticsResponse>> GetAdminReportStatisticsAsync(AdminReportStatisticsFilterRequest filter)
         {
-            var query = _context.SystemReports
-                .AsNoTracking()
-                .Include(r => r.Facility)
-                .Include(r => r.Booking)
-                    .ThenInclude(b => b!.CourtSlot)
-                        .ThenInclude(cs => cs.Court)
-                            .ThenInclude(c => c.Facility)
-                .AsQueryable();
+            var query = _context.SystemReports.AsNoTracking().AsQueryable();
 
             if (filter.FacilityId.HasValue)
             {
@@ -1284,7 +1287,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             query = ApplyDateRange(query, filter.FromDate, filter.ToDate);
 
-            var reports = await query.ToListAsync();
+            // Chỉ tải các cột cần thống kê (không Include cả cây đơn / cơ sở)
+            var reports = await query
+                .Select(r => new
+                {
+                    r.Status, r.TargetType, r.Reason, r.RefundedAmount,
+                    FacilityId = r.FacilityId ?? (r.Booking != null ? (Guid?)r.Booking.CourtSlot.Court.FacilityId : null)
+                })
+                .ToListAsync();
+            var facilityIds = reports.Where(r => r.FacilityId.HasValue).Select(r => r.FacilityId!.Value).Distinct().ToList();
+            var facilityInfo = await _context.Facilities.AsNoTracking().Where(f => facilityIds.Contains(f.Id))
+                .Select(f => new { f.Id, f.Name, f.OwnerId }).ToDictionaryAsync(f => f.Id);
 
             int total = reports.Count;
             int pending = reports.Count(r => r.Status == ReportStatus.PENDING);
@@ -1319,25 +1332,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .ToList();
 
             var topFacilities = reports
-                .Select(r => new
-                {
-                    Report = r,
-                    Facility = r.Facility ?? r.Booking?.CourtSlot?.Court?.Facility
-                })
-                .Where(x => x.Facility != null)
-                .GroupBy(x => x.Facility!.Id)
+                .Where(r => r.FacilityId.HasValue && facilityInfo.ContainsKey(r.FacilityId.Value))
+                .GroupBy(r => r.FacilityId!.Value)
                 .Select(g =>
                 {
-                    var fac = g.First().Facility!;
+                    var fac = facilityInfo[g.Key];
                     return new TopReportedFacilityDto
                     {
                         FacilityId = fac.Id,
                         FacilityName = fac.Name,
                         OwnerId = fac.OwnerId,
                         TotalReportCount = g.Count(),
-                        PendingOrRespondedCount = g.Count(x => x.Report.Status == ReportStatus.PENDING || x.Report.Status == ReportStatus.OWNER_RESPONDED),
-                        ResolvedRefundedCount = g.Count(x => x.Report.Status == ReportStatus.RESOLVED_REFUNDED),
-                        TotalRefundedAmount = g.Sum(x => x.Report.RefundedAmount ?? 0m)
+                        PendingOrRespondedCount = g.Count(x => x.Status == ReportStatus.PENDING || x.Status == ReportStatus.OWNER_RESPONDED),
+                        ResolvedRefundedCount = g.Count(x => x.Status == ReportStatus.RESOLVED_REFUNDED),
+                        TotalRefundedAmount = g.Sum(x => x.RefundedAmount ?? 0m)
                     };
                 })
                 .OrderByDescending(x => x.TotalReportCount)
@@ -1353,6 +1361,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 ResolvedNoRefundReports = resolvedNoRefund,
                 RejectedReports = rejected,
                 WithdrawnReports = withdrawn,
+                OpenReports = pending + ownerResponded,
                 ResolutionRatePercent = resolutionRate,
                 TotalDisputeRefundAmount = reports.Sum(r => r.RefundedAmount ?? 0m),
                 ByTargetType = byTargetType,
@@ -1453,6 +1462,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     };
                 }
 
+                // Khiếu nại trận: Ban tổ chức xử lý trước trong 24 giờ; Admin chỉ phân xử khi đã được chuyển lên hoặc Ban tổ chức quá hạn
+                if (report.TargetType == ReportTargetType.MATCH && !report.IsEscalatedToAdmin && DateTimeOffset.UtcNow < report.CreatedAt + MatchEscalationWindow)
+                {
+                    return new ApiResponse<object?>
+                    {
+                        StatusCode = 400,
+                        Message = $"Khiếu nại trận đang chờ Ban tổ chức xử lý (hạn tới {VietnamTime.Format(report.CreatedAt + MatchEscalationWindow)}) và chưa được chuyển Admin."
+                    };
+                }
+
+                // Khóa ca bảo trì khi đơn vẫn còn hiệu lực (chưa hủy, chưa tới giờ chơi) mà không hoàn / hủy đơn: khách vẫn tới sân bị khóa
+                if (request.LockSlotForMaintenance && decision != "REFUND" && report.Booking?.CourtSlot != null
+                    && report.Booking.Status != BookingStatus.CANCELLED && report.Booking.CourtSlot.StartTime > DateTimeOffset.UtcNow)
+                {
+                    return new ApiResponse<object?>
+                    {
+                        StatusCode = 400,
+                        Message = "Đơn đặt sân vẫn còn hiệu lực, không thể khóa ca bảo trì. Hãy chọn hoàn tiền (REFUND) để hủy đơn trước khi khóa ca."
+                    };
+                }
+
                 string oldStatus = report.Status.ToString();
                 decimal refundedAmount = 0m;
                 int appliedRefundPct = 0;
@@ -1509,6 +1539,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         {
                             StatusCode = 400,
                             Message = "RefundPercentage phải nằm trong khoảng từ 1 đến 100 khi chọn Decision = REFUND."
+                        };
+                    }
+
+                    // Đơn đã được hoàn bằng hoặc hơn mức này: không có gì để hoàn thêm
+                    decimal targetRefund = Math.Round(report.Booking.TotalAmount * appliedRefundPct / 100m, 0);
+                    if (report.Booking.TotalAmount > 0 && targetRefund - report.Booking.RefundedAmount <= 0)
+                    {
+                        return new ApiResponse<object?>
+                        {
+                            StatusCode = 400,
+                            Message = $"Đơn đã được hoàn {report.Booking.RefundedAmount:N0} Điểm, mức {appliedRefundPct}% không hoàn thêm được. Hãy chọn mức cao hơn hoặc xử lý không hoàn tiền (RESOLVE_NO_REFUND)."
                         };
                     }
 
@@ -1673,8 +1714,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     {
                         Id = Guid.NewGuid(),
                         UserId = facilityOwnerId.Value,
-                        Title = $"Kết quả phân xử khiếu nại từ Admin ({report.Status})",
-                        Body = $"Đơn khiếu nại #{report.Id} tại cụm sân của bạn đã được Admin xử lý với trạng thái {report.Status}. Kết luận: {report.AdminNote}",
+                        Title = $"Kết quả phân xử khiếu nại từ Admin: {StatusLabel(report.Status)}",
+                        Body = $"Đơn khiếu nại #{report.Id} tại cụm sân của bạn đã được Admin xử lý: {StatusLabel(report.Status)}"
+                            + (report.RefundedAmount > 0 ? $" (hoàn {report.RefundedAmount:N0} Điểm cho khách)" : "") + $". Kết luận: {report.AdminNote}",
                         Type = "REPORT",
                         ReferenceType = "REPORT",
                         ReferenceId = report.Id,
@@ -1879,6 +1921,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await _context.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = (SELECT \"BookingId\" FROM \"SystemReports\" WHERE \"Id\" = {reportId}) FOR UPDATE");
         }
+
+        /// <summary>Nhãn tiếng Việt của trạng thái khiếu nại (dùng trong thông báo)</summary>
+        private static string StatusLabel(ReportStatus s) => s switch
+        {
+            ReportStatus.PENDING => "Chờ xử lý",
+            ReportStatus.OWNER_RESPONDED => "Chủ sân đã giải trình",
+            ReportStatus.RESOLVED_REFUNDED => "Chấp thuận, hoàn tiền cho khách",
+            ReportStatus.RESOLVED_NO_REFUND => "Chấp thuận, không hoàn tiền",
+            ReportStatus.REJECTED => "Bác bỏ khiếu nại",
+            ReportStatus.WITHDRAWN => "Người khiếu nại đã rút",
+            _ => s.ToString()
+        };
 
         private static bool IsOpen(SystemReport r) => r.Status is ReportStatus.PENDING or ReportStatus.OWNER_RESPONDED;
 
@@ -2119,7 +2173,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 IsEscalatedToAdmin = r.IsEscalatedToAdmin,
                 EscalatedReason = r.EscalatedReason,
                 EscalatedAt = r.EscalatedAt,
-                EscalationClosedAt = r.EscalationClosedAt
+                EscalationClosedAt = r.EscalationClosedAt,
+                PendingFairPlayDelta = r.PendingFairPlayDelta
             }.WithDeadline(r);
         }
     }

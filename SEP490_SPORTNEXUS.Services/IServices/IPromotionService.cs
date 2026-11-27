@@ -14,7 +14,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<PromotionPackageResponse?>> UpdatePackageAsync(Guid id, PromotionPackageRequest request);
         Task<ApiResponse<object?>> DeletePackageAsync(Guid id);
         Task<ApiResponse<PromotionResponse?>> PurchaseAsync(Guid ownerId, PurchasePromotionRequest request);
-        Task<ApiResponse<PagedResponse<PromotionResponse>?>> GetPromotionsAsync(Guid? ownerId, string? targetType, bool activeOnly, int page, int pageSize);
+        Task<ApiResponse<PromotionPageResponse?>> GetPromotionsAsync(Guid? ownerId, string? targetType, bool activeOnly, int page, int pageSize, string? status = null, string? keyword = null);
+        /// <summary>Admin gỡ 1 lượt đẩy tin: kết thúc ngay, hoàn phần ngày chưa dùng, báo chủ sân</summary>
+        Task<ApiResponse<PromotionResponse?>> EndPromotionAsync(Guid adminId, Guid promotionId, EndPromotionRequest request);
         /// <summary>Admin gợi ý chủ sân mua gói đẩy tin cho cơ sở (gửi thông báo có deep-link)</summary>
         Task<ApiResponse<PromotionRecommendationResponse?>> RecommendAsync(Guid adminId, Guid facilityId, RecommendPromotionRequest request);
         /// <summary>Chủ sân xem gợi ý (mở từ thông báo)</summary>

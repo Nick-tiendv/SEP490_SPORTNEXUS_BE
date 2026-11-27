@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using System;
+using System.Security.Claims;
 using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.API.Controllers
@@ -19,11 +20,13 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             _voucherService = voucherService;
         }
 
-        // GET: api/v1/admin/vouchers?status=ACTIVE&page=1&pageSize=20
+        // GET: api/v1/admin/vouchers?status=ACTIVE&keyword=&userId=&source=ADMIN&page=1&pageSize=20
+        // data.summary: số mã ACTIVE / USED / EXPIRED theo keyword / userId / source (không phụ thuộc status và trang)
         [HttpGet]
-        public async Task<IActionResult> GetAll([FromQuery] string? status, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+        public async Task<IActionResult> GetAll([FromQuery] string? status, [FromQuery] string? keyword, [FromQuery] Guid? userId, [FromQuery] string? source,
+            [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
         {
-            var result = await _voucherService.GetAllAsync(status, page, pageSize);
+            var result = await _voucherService.GetAllAsync(status, page, pageSize, keyword, userId, source);
             return StatusCode(result.StatusCode, result);
         }
 
@@ -40,7 +43,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         public async Task<IActionResult> Create(
             [FromBody] AdminCreateVoucherRequest request)
         {
-            var result = await _voucherService.CreateAsync(request);
+            Guid? adminId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
+            var result = await _voucherService.CreateAsync(request, adminId);
             return StatusCode(result.StatusCode, result);
         }
 

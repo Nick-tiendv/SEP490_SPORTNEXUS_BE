@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
@@ -122,6 +123,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 var item = new WalletReconciliationItem
                 {
+                    IsSystem = w.UserId == SystemAccount.Id,
                     WalletId = w.Id, UserId = w.UserId, FullName = w.FullName, Email = w.Email, RoleName = w.RoleName,
                     Balance = w.Balance, LedgerBalance = ledgerBalance, BalanceDifference = w.Balance - ledgerBalance,
                     FrozenBalance = w.FrozenBalance, ExpectedFrozenBalance = expectedFrozen, FrozenDifference = w.FrozenBalance - expectedFrozen,
@@ -145,7 +147,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (w.FrozenBalance < 0)
                     item.Issues.Add(Error("NEGATIVE_FROZEN", "FrozenBalance âm", 0, w.FrozenBalance));
 
-                if (w.Balance < 0)
+                if (w.Balance < 0 && w.UserId == SystemAccount.Id)
+                {
+                    // Ví Nền Tảng trả tiền bù voucher cho chủ sân nên âm dần là đúng thiết kế
+                    item.IsSystem = true;
+                    item.Issues.Add(Warning("SYSTEM_WALLET_SUBSIDY", "Ví Nền Tảng âm do đã trả tiền bù voucher cho chủ sân (đúng thiết kế, không cần xử lý)", 0, w.Balance));
+                }
+                else if (w.Balance < 0)
                 {
                     bool clawedBack = txs.Any(t => t.Type == TransactionType.PAYOUT
                         && (t.Status == BookingPayoutHelper.ClawbackStatus || t.Status == LfgEscrowHelper.RefundStatus));

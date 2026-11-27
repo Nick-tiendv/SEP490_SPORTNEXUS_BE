@@ -199,6 +199,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static async Task SyncOwnerAsync(ApplicationDbContext context, decimal feePercent, Booking booking, Dictionary<Guid, Wallet> wallets, Guid ownerId)
         {
             var ownerWallet = wallets[ownerId];
+            // % hoa hồng chốt lần đầu chuyển tiền cho chủ sân; hoàn tiền về sau tính lại theo đúng % đó
+            booking.PlatformFeePercent ??= feePercent;
+            feePercent = booking.PlatformFeePercent.Value;
             decimal subsidy = booking.VoucherId != null ? booking.DiscountAmount : 0m;
             decimal gross = Math.Max(0, booking.PaidAmount + subsidy - booking.RefundedAmount);
             decimal fee = Math.Round(gross * feePercent / 100m, 0);
