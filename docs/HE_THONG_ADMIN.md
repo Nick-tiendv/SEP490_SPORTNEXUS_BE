@@ -1,6 +1,7 @@
 # Luồng Hệ thống của Admin
 
-> Rà soát code BE nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` và FE `SEP490_SPORTNEXUS_FE` (`src/Admin/MasterData`, `src/Admin/Notifications`, `src/Admin/Settings`) ngày 27/11/2026. **Chưa sửa gì**, tài liệu này chỉ mô tả hiện trạng và đề xuất.
+> Rà soát code BE nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` và FE `SEP490_SPORTNEXUS_FE` (`src/Admin/MasterData`, `src/Admin/Notifications`, `src/Admin/Settings`) ngày 27/11/2026.
+> **Cập nhật 27/11/2026: BE đã sửa** — xem bảng "Trạng thái" ở mục 6. Hướng dẫn FE: `docs/FE_HE_THONG_ADMIN.md`. Test: `SEP490_SPORTNEXUS.Tests/AdminSystemFixTests.cs` (25 case). Các bảng ở mục 2–5 giữ nguyên mô tả **trước khi sửa**.
 > Phạm vi: 4 mục trong nhóm **HỆ THỐNG** của menu Admin: Danh mục dùng chung, Quản lý thông báo, Quản lý AI (Sắp ra mắt), Cài đặt hệ thống.
 > Tất cả API Admin ở đây yêu cầu `[Authorize(Roles = "Admin")]`. Không phải Admin → 403; chưa đăng nhập → 401.
 > Tài liệu liên quan: `docs/VAN_HANH_ADMIN.md`, `docs/QUAN_LY_NGUOI_DUNG_ADMIN.md`, `docs/TONG_QUAN_ADMIN.md`.
@@ -91,8 +92,8 @@ Tỉnh / phường xã chỉ đọc, Admin không quản lý.
 | M16 | **Sửa môn trên FE** (chỉ đổi tên hoặc mô tả) | **Lỗi** | FE chỉ gửi `{ name, rulesDescription }`. BE `ApplySportConfig` ghi đè toàn bộ: `scoringRule = null`, `defaultSlotMinutes = 120`, `minTeamSize = maxTeamSize = null`. VD "Bóng chuyền" (seed 90 phút, luật `VOLLEYBALL`) sửa mô tả → ca sinh sau đó thành 120 phút, luật quay về "tự nhận theo tên" (đổi tên sang tên lạ → luật chung, ảnh hưởng chấm điểm giải đang đá) |
 | M17 | Đổi `scoringRule` khi môn đang có giải `IN_PROGRESS` | **Chưa** | Cho phép. Trận nhập tỷ số sau đó bị kiểm theo luật mới, có thể lệch với các trận đã nhập trước |
 | M18 | Giảm `defaultSlotMinutes` (VD 120 → 60) | **Lưu ý** | Ca trống đã sinh vẫn 120 phút, "Gộp ca" chỉ gộp ca ngắn → dài, không tách ca dài. Chỉ các ngày sinh ca mới mới đúng 60 phút |
-| M19 | Nhập `minTeamSize / maxTeamSize` cho môn | **Lưu ý** | Lưu được nhưng không chỗ nào dùng; FE cũng không có ô nhập |
-| M20 | Xóa môn còn đội / hồ sơ Elo / môn yêu thích của người chơi | **Lưu ý** | Cho phép, các bản ghi đó vẫn trỏ tới môn đã xóa. Chỉ chặn tạo mới. Có thể chấp nhận, cần nhóm chốt |
+| M19 | Nhập `minTeamSize / maxTeamSize` cho môn | **Đã chốt** | Lưu được nhưng không chỗ nào dùng. Chốt: giữ cột, không dùng, FE không thêm ô nhập (giải dùng số người của chính giải) |
+| M20 | Xóa môn còn đội / hồ sơ Elo / môn yêu thích của người chơi | **Đã chốt** | Vẫn cho xóa (xóa mềm, giữ lịch sử). Đã sửa: môn bị xóa ẩn khỏi môn yêu thích của người chơi và không bị xóa khi người chơi cập nhật danh sách; khôi phục môn là hiện lại |
 | M21 | 2 Admin cùng thêm môn trùng tên / chủ sân tạo sân con đúng lúc Admin xóa môn | **Lưu ý** | Kiểm tra rồi mới lưu, không có unique index / khóa dòng → hiếm nhưng có thể lọt. Thấp |
 | M22 | Xóa tiện ích: gỡ khỏi cơ sở thành công nhưng lưu `IsDeleted` lỗi | **Lưu ý** | `ExecuteDeleteAsync` chạy ngoài transaction → cơ sở mất tiện ích mà tiện ích vẫn còn. Thấp |
 | M23 | Ai đã thêm / sửa / xóa danh mục | **Chưa** | Không ghi `AuditLog`, không có `UpdatedBy` |
@@ -105,7 +106,7 @@ Tỉnh / phường xã chỉ đọc, Admin không quản lý.
 - **DM-3 (nhỏ)**: Sửa XML "Bỏ trống = 60" → 120. Khi đổi `defaultSlotMinutes`, message trả về nhắc "Ca đã sinh giữ nguyên, bấm Gộp ca để gộp ca ngắn".
 - **DM-4 (nhỏ)**: Xóa tiện ích bọc trong transaction. Thêm unique index có điều kiện (`lower(name)` where `!IsDeleted`) cho môn và tiện ích (cần migration, có thể để sau).
 - **DM-5 (nhỏ)**: Ghi `AuditLog` (`CREATE/UPDATE/DELETE/RESTORE_SPORT`, `..._AMENITY`, `MERGE_COURT_SLOTS`).
-- **M19, M20**: chờ nhóm chốt. M19: hoặc bỏ 2 trường ở môn, hoặc dùng làm mặc định / giới hạn khi tạo giải đội.
+- **M19, M20**: đã chốt (xem bảng trên).
 
 ---
 
@@ -283,9 +284,33 @@ Các cấu hình **không** chỉnh được trên giao diện (nằm trong apps
 | TB-4, TB-6 | Thông báo | Không nói người nhận nào lỗi, không sửa đợt hẹn giờ, thiếu bộ lọc | Thấp | Thêm trường / API | Tùy chọn |
 | CD-5, CD-6 | Cài đặt | Báo chủ sân khi đổi phí, gom API cài đặt | Tùy chọn | Thêm API | Tùy chọn |
 | AI-1 → AI-3 | AI | Chưa có chức năng Admin | Tùy chọn | API mới | Có nếu làm |
-| M19, M20 | Danh mục | Team size ở môn không dùng; xóa môn khi còn đội / Elo | Cần chốt nghiệp vụ | – | – |
+| M19, M20 | Danh mục | Team size ở môn không dùng; xóa môn khi còn đội / Elo | Đã chốt | – | Không |
 
 Không phát hiện lỗi phân quyền (mọi API Admin đều `Roles = "Admin"`; API AI là của người dùng). Gửi thông báo và hủy / thu hồi có điều kiện trạng thái nên không gửi trùng.
+
+### Trạng thái sau khi sửa (27/11/2026)
+
+| Mã | Trạng thái | Ghi chú |
+|---|---|---|
+| DM-1 | **Đã sửa** | `PUT sports/{id}`: `scoringRule / defaultSlotMinutes / minTeamSize / maxTeamSize` không gửi = giữ nguyên; `scoringRule = "AUTO"` hoặc `""` = tự nhận theo tên. Thêm trường `scoringRuleAuto` |
+| DM-2 | **Đã sửa** | Luật **đang áp dụng** đổi (do đổi luật hoặc đổi tên khi đang tự nhận) mà môn còn giải `IN_PROGRESS` → 400 |
+| DM-3 | **Đã sửa** | Sửa XML (bỏ trống = 120); đổi thời lượng ca → message nhắc ca cũ giữ nguyên |
+| DM-4 | **Đã sửa một phần** | Xóa tiện ích chạy trong transaction. Unique index tên **chưa làm** (cần migration, rủi ro thấp) |
+| DM-5 | **Đã sửa** | AuditLog `CREATE/UPDATE/DELETE/RESTORE_SPORT`, `..._AMENITY`, `MERGE_COURT_SLOTS` |
+| M20 | **Đã sửa** | Ẩn môn đã xóa khỏi môn yêu thích (`UserProfileService`) |
+| CD-1 | **Đã sửa ở đợt Tài chính** (commit `dff4e09`) | `Booking.PlatformFeePercent` chốt % lúc chuyển tiền; đổi phí có AuditLog |
+| CD-2 | **Đã sửa** | `minClaimScore` không gửi = giữ nguyên; body rỗng → 400 |
+| CD-3 | **Đã sửa** | Ngưỡng > 40 → 200 kèm cảnh báo; sửa XML mặc định 30 |
+| CD-4 | **Đã sửa** | AuditLog `UPDATE_FAIR_PLAY_SETTINGS` (cũ / mới), `RUN_SETTLEMENT`. API xem lịch sử **chưa làm** (tùy chọn) |
+| CD-5, CD-6 | Chưa làm | Tùy chọn (báo chủ sân khi đổi phí, gom API cài đặt) |
+| TB-1 | **Đã sửa** | Kiểm tra đối tượng liên kết tồn tại cho cả 10 loại |
+| TB-2 | **Đã sửa** | SignalR / FCM gửi id thông báo của từng người + `broadcastId`; `GET /notifications` có `broadcastId` |
+| TB-3 | **Đã sửa** | Thu hồi → sự kiện `notificationRemoved { id, broadcastId, unreadCount }` + `unreadCountChanged` |
+| TB-4 | **Đã sửa** | `errorCode = BROADCAST_INVALID_USERS`, `errorDetail.invalidUserIds` |
+| TB-5 | **Đã sửa** | Thống kê theo ngày đếm trên DB; AuditLog `SEND / UPDATE / CANCEL / RECALL_BROADCAST` (thay cho cột `RecalledById`, không cần migration) |
+| TB-6 | **Đã sửa** | `PUT /admin/notifications/broadcasts/{id}` (khóa dòng `FOR UPDATE`); lọc `keyword`, `target`, `fromDate`, `toDate` |
+| AI-1 → AI-3 | Chưa làm | Tùy chọn, giữ menu "Sắp ra mắt" |
+| S8, S12 | Việc của FE | Xem `docs/FE_HE_THONG_ADMIN.md` mục 2.1 |
 
 Thứ tự đề xuất làm BE: DM-1 → CD-1 → CD-2 → TB-1 → TB-2 + TB-3 → DM-2 → phần còn lại. Mỗi mục kèm test trong `SEP490_SPORTNEXUS.Tests` (đặt tên `AdminSystemFixTests.cs`). Không cần migration (trừ phần tùy chọn của DM-4, TB-5).
 

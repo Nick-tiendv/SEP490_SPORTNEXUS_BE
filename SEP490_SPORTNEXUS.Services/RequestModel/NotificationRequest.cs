@@ -48,6 +48,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     {
         /// <summary>SCHEDULED | SENT | CANCELLED | RECALLED</summary>
         public string? Status { get; set; }
+        /// <summary>Tìm trong tiêu đề / nội dung</summary>
+        public string? Keyword { get; set; }
+        /// <summary>ALL | PLAYER | OWNER | USERS</summary>
+        public string? Target { get; set; }
+        /// <summary>Lọc theo ngày tạo (ngày Việt Nam, gồm cả 2 đầu)</summary>
+        public DateTime? FromDate { get; set; }
+        public DateTime? ToDate { get; set; }
         public int Page { get; set; } = 1;
         public int PageSize { get; set; } = 20;
     }

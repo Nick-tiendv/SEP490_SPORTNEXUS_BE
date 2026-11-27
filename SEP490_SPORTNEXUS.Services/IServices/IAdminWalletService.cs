@@ -14,7 +14,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<WalletResponse?>> AdjustBalanceAsync(Guid adminId, Guid userId, AdjustWalletRequest request);
         Task<ApiResponse<AdminCashFlowStatisticsResponse?>> GetStatisticsAsync(DateTime? from, DateTime? to);
         /// <summary>Chạy ngay việc chuyển tiền đặt sân đến hạn cho chủ sân (bình thường worker chạy định kỳ)</summary>
-        Task<ApiResponse<object?>> RunSettlementAsync();
+        /// <summary>adminId: Admin bấm chạy tay, ghi AuditLogs RUN_SETTLEMENT</summary>
+        Task<ApiResponse<object?>> RunSettlementAsync(Guid? adminId = null);
         Task<ApiResponse<CommissionSettingResponse?>> GetCommissionAsync();
         Task<ApiResponse<CommissionSettingResponse?>> UpdateCommissionAsync(Guid adminId, CommissionSettingRequest request);
     }

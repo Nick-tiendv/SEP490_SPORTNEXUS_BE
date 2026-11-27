@@ -14,8 +14,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         /// <summary>Có thông báo mới cho 1 người (kèm số chưa đọc mới)</summary>
         Task NotificationCreatedAsync(Guid userId, NotificationResponse notification, int unreadCount);
 
-        /// <summary>Thông báo hệ thống gửi cho nhiều người (client tự gọi lại unread-count)</summary>
-        Task NotificationsBroadcastAsync(IReadOnlyCollection<Guid> userIds, NotificationResponse notification);
+        /// <summary>
+        /// Thông báo hệ thống gửi cho nhiều người (client tự gọi lại unread-count). notificationIds: userId → id thông báo của chính người đó;
+        /// mỗi người nhận bản có Id = id của mình (đánh dấu đã đọc được), BroadcastId = id đợt
+        /// </summary>
+        Task NotificationsBroadcastAsync(IReadOnlyDictionary<Guid, Guid> notificationIds, NotificationResponse notification);
+
+        /// <summary>Thông báo của 1 người bị thu hồi (sự kiện notificationRemoved + unreadCountChanged)</summary>
+        Task NotificationRemovedAsync(Guid userId, NotificationRemovedResponse removed);
 
         /// <summary>Số chưa đọc thay đổi (đọc / đọc tất cả / xóa / thu hồi)</summary>
         Task UnreadCountChangedAsync(Guid userId, int unreadCount);

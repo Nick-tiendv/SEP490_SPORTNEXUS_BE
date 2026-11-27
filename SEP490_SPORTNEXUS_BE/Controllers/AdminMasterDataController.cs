@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using System;
+using System.Security.Claims;
 using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.API.Controllers
@@ -22,6 +23,9 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             _service = service;
         }
 
+        /// <summary>Admin đang thao tác (ghi vào AuditLogs)</summary>
+        private Guid? AdminId() => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
+
         /// <summary>
         /// Chạy 1 lần sau khi đổi thời lượng ca (1 ca = 120 phút): gộp các ca trống sắp tới ngắn hơn thời lượng của môn thành ca đúng
         /// thời lượng (giá = tổng giá các ca gộp). Ca đã có người đặt / đang khóa / giữ cho giải giữ nguyên. Chạy lại không đổi gì thêm.
@@ -29,7 +33,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpPost("court-slots/merge-to-sport-length")]
         public async Task<IActionResult> MergeCourtSlots()
         {
-            var res = await _service.MergeCourtSlotsToSportLengthAsync();
+            var res = await _service.MergeCourtSlotsToSportLengthAsync(AdminId());
             return StatusCode(res.StatusCode, res);
         }
 
@@ -41,18 +45,22 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Thêm môn thể thao (tên không trùng)</summary>
+        /// <summary>Thêm môn thể thao (tên không trùng). scoringRule bỏ trống / AUTO = tự nhận theo tên môn, defaultSlotMinutes bỏ trống = 120</summary>
         [HttpPost("sports")]
         public async Task<IActionResult> CreateSport([FromBody] SportCategoryRequest request)
         {
-            var res = await _service.CreateSportAsync(request);
+            var res = await _service.CreateSportAsync(request, AdminId());
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Sửa môn: name, rulesDescription thay theo body; scoringRule / defaultSlotMinutes / minTeamSize / maxTeamSize bỏ trống (null) = giữ nguyên,
+        /// scoringRule = "AUTO" (hoặc "") = về tự nhận theo tên. Đổi luật đang áp dụng khi môn còn giải IN_PROGRESS → 400
+        /// </summary>
         [HttpPut("sports/{id:guid}")]
         public async Task<IActionResult> UpdateSport(Guid id, [FromBody] SportCategoryRequest request)
         {
-            var res = await _service.UpdateSportAsync(id, request);
+            var res = await _service.UpdateSportAsync(id, request, AdminId());
             return StatusCode(res.StatusCode, res);
         }
 
@@ -60,14 +68,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpDelete("sports/{id:guid}")]
         public async Task<IActionResult> DeleteSport(Guid id)
         {
-            var res = await _service.DeleteSportAsync(id);
+            var res = await _service.DeleteSportAsync(id, AdminId());
             return StatusCode(res.StatusCode, res);
         }
 
         [HttpPatch("sports/{id:guid}/restore")]
         public async Task<IActionResult> RestoreSport(Guid id)
         {
-            var res = await _service.RestoreSportAsync(id);
+            var res = await _service.RestoreSportAsync(id, AdminId());
             return StatusCode(res.StatusCode, res);
         }
 
@@ -82,14 +90,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpPost("amenities")]
         public async Task<IActionResult> CreateAmenity([FromBody] AmenityRequest request)
         {
-            var res = await _service.CreateAmenityAsync(request);
+            var res = await _service.CreateAmenityAsync(request, AdminId());
             return StatusCode(res.StatusCode, res);
         }
 
         [HttpPut("amenities/{id:guid}")]
         public async Task<IActionResult> UpdateAmenity(Guid id, [FromBody] AmenityRequest request)
         {
-            var res = await _service.UpdateAmenityAsync(id, request);
+            var res = await _service.UpdateAmenityAsync(id, request, AdminId());
             return StatusCode(res.StatusCode, res);
         }
 
@@ -97,14 +105,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpDelete("amenities/{id:guid}")]
         public async Task<IActionResult> DeleteAmenity(Guid id)
         {
-            var res = await _service.DeleteAmenityAsync(id);
+            var res = await _service.DeleteAmenityAsync(id, AdminId());
             return StatusCode(res.StatusCode, res);
         }
 
         [HttpPatch("amenities/{id:guid}/restore")]
         public async Task<IActionResult> RestoreAmenity(Guid id)
         {
-            var res = await _service.RestoreAmenityAsync(id);
+            var res = await _service.RestoreAmenityAsync(id, AdminId());
             return StatusCode(res.StatusCode, res);
         }
     }

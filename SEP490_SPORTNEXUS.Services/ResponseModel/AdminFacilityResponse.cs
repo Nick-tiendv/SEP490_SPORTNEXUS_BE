@@ -124,6 +124,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     public class AdminSportCategoryResponse : SportCategoryResponse
     {
         public bool IsDeleted { get; set; }
+        /// <summary>true = Admin chưa chọn luật, scoringRule là luật tự nhận theo tên môn (form hiện "Tự nhận theo tên")</summary>
+        public bool ScoringRuleAuto { get; set; }
         /// <summary>Số sân con đang dùng môn này</summary>
         public int CourtCount { get; set; }
         public int TournamentCount { get; set; }

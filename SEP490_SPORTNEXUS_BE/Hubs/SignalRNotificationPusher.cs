@@ -34,19 +34,39 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
             }
         }
 
-        public async Task NotificationsBroadcastAsync(IReadOnlyCollection<Guid> userIds, NotificationResponse notification)
+        public async Task NotificationsBroadcastAsync(IReadOnlyDictionary<Guid, Guid> notificationIds, NotificationResponse notification)
         {
             try
             {
-                // Gửi theo lô để không tạo 1 message quá lớn khi số người nhận nhiều
-                foreach (var chunk in userIds.Select(id => id.ToString()).Chunk(500))
-                    await _hub.Clients.Users(chunk).SendAsync(NotificationHub.NotificationReceived, notification);
+                // Mỗi người có id thông báo riêng (để đánh dấu đã đọc), nên gửi theo từng người
+                foreach (var (userId, notificationId) in notificationIds)
+                    await _hub.Clients.User(userId.ToString()).SendAsync(NotificationHub.NotificationReceived, WithId(notification, notificationId));
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Push broadcast notification to {Count} users failed", userIds.Count);
+                _logger.LogWarning(ex, "Push broadcast notification to {Count} users failed", notificationIds.Count);
             }
         }
+
+        public async Task NotificationRemovedAsync(Guid userId, NotificationRemovedResponse removed)
+        {
+            try
+            {
+                var client = _hub.Clients.User(userId.ToString());
+                await client.SendAsync(NotificationHub.NotificationRemoved, removed);
+                await client.SendAsync(NotificationHub.UnreadCountChanged, removed.UnreadCount);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Push notification removed to user {UserId} failed", userId);
+            }
+        }
+
+        private static NotificationResponse WithId(NotificationResponse n, Guid id) => new()
+        {
+            Id = id, Title = n.Title, Body = n.Body, Type = n.Type, ReferenceType = n.ReferenceType, ReferenceId = n.ReferenceId,
+            IsRead = n.IsRead, ReadAt = n.ReadAt, CreatedAt = n.CreatedAt, BroadcastId = n.BroadcastId
+        };
 
         public async Task UnreadCountChangedAsync(Guid userId, int unreadCount)
         {

@@ -257,20 +257,40 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 CheckInOpenBeforeMinutes = await PlatformSettings.GetCheckInOpenBeforeMinutesAsync(_context)
             });
 
+        /// <summary>
+        /// Cập nhật ngưỡng Fair Play và / hoặc giờ mở check-in. Trường bỏ trống (null) = giữ nguyên, nên FE đổi 1 ô không làm đổi ô kia.
+        /// Mỗi lần đổi ghi AuditLogs (giá trị cũ / mới)
+        /// </summary>
         public async Task<ApiResponse<FairPlaySettingsRequest?>> UpdateSettingsAsync(Guid adminId, FairPlaySettingsRequest request)
         {
-            if (request == null || request.MinClaimScore < 0 || request.MinClaimScore > FairPlayRules.MaxScore)
+            if (request == null || (request.MinClaimScore == null && request.CheckInOpenBeforeMinutes == null))
+                return Fail<FairPlaySettingsRequest?>(400, "Vui lòng nhập minClaimScore hoặc checkInOpenBeforeMinutes");
+            if (request.MinClaimScore is decimal s && (s < 0 || s > FairPlayRules.MaxScore))
                 return Fail<FairPlaySettingsRequest?>(400, "Điểm tối thiểu phải từ 0 đến 100 (0 = không chặn)");
             if (request.CheckInOpenBeforeMinutes is int m && (m < 0 || m > PlatformSettings.MaxCheckInOpenBeforeMinutes))
                 return Fail<FairPlaySettingsRequest?>(400, $"Thời gian mở check-in trước giờ chơi phải từ 0 đến {PlatformSettings.MaxCheckInOpenBeforeMinutes} phút");
-            await PlatformSettings.SetAsync(_context, FairPlayRules.MinClaimScoreKey, request.MinClaimScore.ToString(CultureInfo.InvariantCulture), adminId);
+
+            var before = new FairPlaySettingsRequest
+            {
+                MinClaimScore = await FairPlayRules.GetMinClaimScoreAsync(_context),
+                CheckInOpenBeforeMinutes = await PlatformSettings.GetCheckInOpenBeforeMinutesAsync(_context)
+            };
+            var after = new FairPlaySettingsRequest
+            {
+                MinClaimScore = request.MinClaimScore ?? before.MinClaimScore,
+                CheckInOpenBeforeMinutes = request.CheckInOpenBeforeMinutes ?? before.CheckInOpenBeforeMinutes
+            };
+            // SetAsync lưu luôn AuditLog vừa thêm
+            AuditTrail.Add(_context, adminId, AuditTrail.UpdateFairPlaySettings, "SystemSettings", before, after);
+            if (request.MinClaimScore is decimal score)
+                await PlatformSettings.SetAsync(_context, FairPlayRules.MinClaimScoreKey, score.ToString(CultureInfo.InvariantCulture), adminId);
             if (request.CheckInOpenBeforeMinutes is int minutes)
                 await PlatformSettings.SetAsync(_context, PlatformSettings.CheckInOpenBeforeKey, minutes.ToString(CultureInfo.InvariantCulture), adminId);
-            return Ok<FairPlaySettingsRequest?>(new FairPlaySettingsRequest
-            {
-                MinClaimScore = request.MinClaimScore,
-                CheckInOpenBeforeMinutes = await PlatformSettings.GetCheckInOpenBeforeMinutesAsync(_context)
-            }, "Đã cập nhật cài đặt Fair Play / check-in");
+
+            var message = "Đã cập nhật cài đặt Fair Play / check-in";
+            if (after.MinClaimScore > FairPlayRules.RecoveryCap)
+                message += $". Lưu ý: ngưỡng {after.MinClaimScore:0.##} cao hơn mức điểm tự hồi tối đa ({FairPlayRules.RecoveryCap:0}), người bị phạt xuống dưới ngưỡng sẽ không tự được mở chặn mà phải lên điểm qua đánh giá tốt";
+            return Ok<FairPlaySettingsRequest?>(after, message);
         }
 
         private IQueryable<FairPlayRatingItemResponse> RatingQuery() =>

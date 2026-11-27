@@ -268,12 +268,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return res;
         }
 
-        public async Task<ApiResponse<object?>> RunSettlementAsync()
+        public async Task<ApiResponse<object?>> RunSettlementAsync(Guid? adminId = null)
         {
             var now = DateTimeOffset.UtcNow;
             int expiredSplit = await _bookingService.ExpireUnpaidSplitBookingsAsync(now);
             int expiredLfg = await _settlementService.ExpireUnfilledLfgAsync(now);
             int settled = await _settlementService.SettleDueAsync(now);
+            Helpers.AuditTrail.Add(_context, adminId, Helpers.AuditTrail.RunSettlement, "Bookings", null,
+                new { SettledBookings = settled, ExpiredSplitBookings = expiredSplit, ExpiredLfgCards = expiredLfg });
+            await _context.SaveChangesAsync();
             return new ApiResponse<object?>
             {
                 StatusCode = 200,

@@ -99,7 +99,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     ReferenceId = n.ReferenceId,
                     IsRead = n.IsRead,
                     ReadAt = n.ReadAt,
-                    CreatedAt = n.CreatedAt
+                    CreatedAt = n.CreatedAt,
+                    BroadcastId = n.BroadcastId
                 })
                 .ToListAsync();
 

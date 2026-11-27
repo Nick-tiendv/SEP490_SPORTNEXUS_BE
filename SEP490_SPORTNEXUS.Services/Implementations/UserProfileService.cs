@@ -66,10 +66,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return found == ids.Count ? null : "Có môn thể thao không tồn tại hoặc đã ngừng sử dụng";
         }
 
-        /// <summary>Thay toàn bộ danh sách môn của người dùng (không SaveChanges)</summary>
+        /// <summary>
+        /// Thay toàn bộ danh sách môn của người dùng (không SaveChanges). Môn bị Admin xóa (xóa mềm) được ẩn khỏi danh sách
+        /// và không bị đụng tới khi thay; khôi phục môn là hiện lại
+        /// </summary>
         public async Task ReplaceSportsAsync(Guid userId, List<SportProfileItem> sports)
         {
-            var existing = await _context.UserSportProfiles.Where(p => p.UserId == userId && !p.IsDeleted).ToListAsync();
+            var existing = await _context.UserSportProfiles.Where(p => p.UserId == userId && !p.IsDeleted && !p.SportCategory.IsDeleted).ToListAsync();
             foreach (var old in existing.Where(e => sports.All(s => s.SportCategoryId != e.SportCategoryId)))
                 _context.UserSportProfiles.Remove(old);
             foreach (var item in sports)
@@ -88,7 +91,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<List<UserSportResponse>> GetSportsListAsync(Guid userId) =>
             await _context.UserSportProfiles.AsNoTracking()
-                .Where(p => p.UserId == userId && !p.IsDeleted)
+                .Where(p => p.UserId == userId && !p.IsDeleted && !p.SportCategory.IsDeleted)
                 .OrderBy(p => p.SportCategory.Name)
                 .Select(p => new UserSportResponse { SportCategoryId = p.SportCategoryId, SportName = p.SportCategory.Name, SkillLevel = p.SkillLevel })
                 .ToListAsync();
@@ -128,7 +131,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (account == null) return Fail<OnboardingResponse?>(404, "Không tìm thấy tài khoản");
 
             var sports = await _context.UserSportProfiles.AsNoTracking()
-                .Where(p => p.UserId == userId && !p.IsDeleted)
+                .Where(p => p.UserId == userId && !p.IsDeleted && !p.SportCategory.IsDeleted)
                 .OrderBy(p => p.SportCategory.Name)
                 .Select(p => new { p.SportCategoryId, SportName = p.SportCategory.Name, p.SkillLevel, p.PreferredFormats })
                 .ToListAsync();

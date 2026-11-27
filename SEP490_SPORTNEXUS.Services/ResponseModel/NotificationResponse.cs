@@ -16,6 +16,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public bool IsRead { get; set; }
         public DateTimeOffset? ReadAt { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
+        /// <summary>Thông báo thuộc đợt Admin gửi (Type = SYSTEM) thì có id đợt; Admin thu hồi đợt → sự kiện notificationRemoved</summary>
+        public Guid? BroadcastId { get; set; }
+    }
+
+    /// <summary>Sự kiện SignalR notificationRemoved: thông báo bị Admin thu hồi, client xóa khỏi danh sách đang hiện</summary>
+    public class NotificationRemovedResponse
+    {
+        public Guid Id { get; set; }
+        public Guid? BroadcastId { get; set; }
+        public int UnreadCount { get; set; }
     }
 
     public class UnreadCountResponse

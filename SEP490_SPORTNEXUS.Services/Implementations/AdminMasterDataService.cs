@@ -18,6 +18,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// </summary>
     public class AdminMasterDataService : IAdminMasterDataService
     {
+        private const string AutoRule = "AUTO";
         private readonly ApplicationDbContext _context;
 
         public AdminMasterDataService(ApplicationDbContext context)
@@ -34,6 +35,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Name = c.Name,
                 RulesDescription = c.RulesDescription,
                 ScoringRule = c.ScoringRule,
+                ScoringRuleAuto = c.ScoringRule == null,
                 DefaultSlotMinutes = c.DefaultSlotMinutes,
                 MinTeamSize = c.MinTeamSize,
                 MaxTeamSize = c.MaxTeamSize,
@@ -49,22 +51,32 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<IEnumerable<AdminSportCategoryResponse>> { StatusCode = 200, Message = data.Count == 0 ? "Chưa có môn thể thao nào" : "Success", Data = data };
         }
 
-        public async Task<ApiResponse<AdminSportCategoryResponse?>> CreateSportAsync(SportCategoryRequest request)
+        public async Task<ApiResponse<AdminSportCategoryResponse?>> CreateSportAsync(SportCategoryRequest request, Guid? adminId = null)
         {
             var name = request?.Name?.Trim();
             if (string.IsNullOrWhiteSpace(name)) return Fail<AdminSportCategoryResponse?>(400, "Vui lòng nhập tên môn thể thao");
             if (await SportNameTakenAsync(name, null)) return Fail<AdminSportCategoryResponse?>(409, $"Môn \"{name}\" đã tồn tại");
 
-            var configError = ValidateSportConfig(request!);
+            var rule = ResolveRule(request!.ScoringRule, null, out var ruleError);
+            int slotMinutes = request.DefaultSlotMinutes ?? Helpers.CourtSlotMerger.DefaultSlotMinutes;
+            var configError = ruleError ?? ValidateSportConfig(slotMinutes, request.MinTeamSize, request.MaxTeamSize);
             if (configError != null) return Fail<AdminSportCategoryResponse?>(400, configError);
-            var sport = new SportCategory { Id = Guid.NewGuid(), Name = name, RulesDescription = Clean(request!.RulesDescription) };
-            ApplySportConfig(sport, request);
+            var sport = new SportCategory
+            {
+                Id = Guid.NewGuid(), Name = name, RulesDescription = Clean(request.RulesDescription), ScoringRule = rule,
+                DefaultSlotMinutes = slotMinutes, MinTeamSize = request.MinTeamSize, MaxTeamSize = request.MaxTeamSize
+            };
             _context.SportCategories.Add(sport);
+            AuditTrail.Add(_context, adminId, AuditTrail.CreateSport, "SportCategories", null, SportAudit(sport));
             await _context.SaveChangesAsync();
             return new ApiResponse<AdminSportCategoryResponse?> { StatusCode = 201, Message = "Đã thêm môn thể thao", Data = WithScoring(await SportQuery().FirstAsync(c => c.Id == sport.Id)) };
         }
 
-        public async Task<ApiResponse<AdminSportCategoryResponse?>> UpdateSportAsync(Guid id, SportCategoryRequest request)
+        /// <summary>
+        /// Sửa môn. Tên và mô tả luật luôn thay theo request; luật tính điểm, thời lượng ca, số người mỗi đội bỏ trống (null) = giữ nguyên
+        /// (FE chỉ gửi tên + mô tả thì không làm mất cấu hình). Không cho đổi luật tính điểm đang áp dụng khi môn còn giải đang diễn ra.
+        /// </summary>
+        public async Task<ApiResponse<AdminSportCategoryResponse?>> UpdateSportAsync(Guid id, SportCategoryRequest request, Guid? adminId = null)
         {
             var name = request?.Name?.Trim();
             if (string.IsNullOrWhiteSpace(name)) return Fail<AdminSportCategoryResponse?>(400, "Vui lòng nhập tên môn thể thao");
@@ -73,16 +85,39 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (sport == null) return Fail<AdminSportCategoryResponse?>(404, "Không tìm thấy môn thể thao");
             if (await SportNameTakenAsync(name, id)) return Fail<AdminSportCategoryResponse?>(409, $"Môn \"{name}\" đã tồn tại");
 
-            var configError = ValidateSportConfig(request!);
+            var rule = ResolveRule(request!.ScoringRule, sport.ScoringRule, out var ruleError);
+            int slotMinutes = request.DefaultSlotMinutes ?? sport.DefaultSlotMinutes;
+            int? minTeam = request.MinTeamSize ?? sport.MinTeamSize, maxTeam = request.MaxTeamSize ?? sport.MaxTeamSize;
+            var configError = ruleError ?? ValidateSportConfig(slotMinutes, minTeam, maxTeam);
             if (configError != null) return Fail<AdminSportCategoryResponse?>(400, configError);
+
+            // Môn đang "tự nhận theo tên" thì đổi tên cũng có thể đổi luật, nên so luật đang áp dụng trước / sau
+            var oldRule = SportScoringRules.EffectiveRule(sport.ScoringRule, sport.Name);
+            var newRule = SportScoringRules.EffectiveRule(rule, name);
+            if (oldRule != newRule)
+            {
+                int running = await _context.Tournaments.CountAsync(t => t.CategoryId == id && !t.IsDeleted && t.Status == TournamentStatus.IN_PROGRESS);
+                if (running > 0)
+                    return Fail<AdminSportCategoryResponse?>(400, $"Môn đang có {running} giải đấu đang diễn ra, không thể đổi luật tính điểm ({oldRule} → {newRule}). Hãy giữ luật / tên cũ tới khi các giải kết thúc");
+            }
+
+            var before = SportAudit(sport);
+            bool slotChanged = slotMinutes != sport.DefaultSlotMinutes;
             sport.Name = name;
-            sport.RulesDescription = Clean(request!.RulesDescription);
-            ApplySportConfig(sport, request);
+            sport.RulesDescription = Clean(request.RulesDescription);
+            sport.ScoringRule = rule;
+            sport.DefaultSlotMinutes = slotMinutes;
+            sport.MinTeamSize = minTeam;
+            sport.MaxTeamSize = maxTeam;
+            AuditTrail.Add(_context, adminId, AuditTrail.UpdateSport, "SportCategories", before, SportAudit(sport));
             await _context.SaveChangesAsync();
-            return new ApiResponse<AdminSportCategoryResponse?> { StatusCode = 200, Message = "Đã cập nhật môn thể thao", Data = WithScoring(await SportQuery().FirstAsync(c => c.Id == id)) };
+            var message = slotChanged
+                ? $"Đã cập nhật môn thể thao. Thời lượng ca {slotMinutes} phút áp dụng cho các ca sinh từ bây giờ; ca đã sinh giữ nguyên (bấm \"Gộp ca theo môn\" để gộp các ca trống ngắn hơn)"
+                : "Đã cập nhật môn thể thao";
+            return new ApiResponse<AdminSportCategoryResponse?> { StatusCode = 200, Message = message, Data = WithScoring(await SportQuery().FirstAsync(c => c.Id == id)) };
         }
 
-        public async Task<ApiResponse<object?>> DeleteSportAsync(Guid id)
+        public async Task<ApiResponse<object?>> DeleteSportAsync(Guid id, Guid? adminId = null)
         {
             var sport = await _context.SportCategories.FirstOrDefaultAsync(c => c.Id == id && !c.IsDeleted);
             if (sport == null) return Fail<object?>(404, "Không tìm thấy môn thể thao");
@@ -92,42 +127,48 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             int tournaments = await _context.Tournaments.CountAsync(t => t.CategoryId == id && !t.IsDeleted && t.Status != TournamentStatus.FINISHED && t.Status != TournamentStatus.CANCELLED);
             if (tournaments > 0) return Fail<object?>(400, $"Đang có {tournaments} giải đấu chưa kết thúc dùng môn này, không thể xóa");
 
+            // Đội, Elo, giải cũ, môn yêu thích của người chơi được giữ (xóa mềm, khôi phục là dùng lại được)
             sport.IsDeleted = true;
+            AuditTrail.Add(_context, adminId, AuditTrail.DeleteSport, "SportCategories", new { sport.Id, sport.Name }, null);
             await _context.SaveChangesAsync();
             return new ApiResponse<object?> { StatusCode = 200, Message = "Đã xóa môn thể thao", Data = null };
         }
 
-        public async Task<ApiResponse<AdminSportCategoryResponse?>> RestoreSportAsync(Guid id)
+        public async Task<ApiResponse<AdminSportCategoryResponse?>> RestoreSportAsync(Guid id, Guid? adminId = null)
         {
             var sport = await _context.SportCategories.FirstOrDefaultAsync(c => c.Id == id && c.IsDeleted);
             if (sport == null) return Fail<AdminSportCategoryResponse?>(404, "Không tìm thấy môn thể thao đã xóa");
             if (await SportNameTakenAsync(sport.Name, id)) return Fail<AdminSportCategoryResponse?>(409, $"Đã có môn khác tên \"{sport.Name}\", hãy đổi tên môn đó trước");
 
             sport.IsDeleted = false;
+            AuditTrail.Add(_context, adminId, AuditTrail.RestoreSport, "SportCategories", null, new { sport.Id, sport.Name });
             await _context.SaveChangesAsync();
             return new ApiResponse<AdminSportCategoryResponse?> { StatusCode = 200, Message = "Đã khôi phục môn thể thao", Data = WithScoring(await SportQuery().FirstAsync(c => c.Id == id)) };
         }
 
-        private static string? ValidateSportConfig(SportCategoryRequest r)
+        /// <summary>null = giữ luật hiện tại; "" hoặc AUTO = tự nhận theo tên môn (lưu null); còn lại phải là luật hợp lệ</summary>
+        private static string? ResolveRule(string? raw, string? current, out string? error)
         {
-            if (!string.IsNullOrWhiteSpace(r.ScoringRule) && SportScoringRules.NormalizeRule(r.ScoringRule) == null)
-                return $"Luật tính điểm chỉ nhận: {string.Join(", ", SportScoringRules.RuleKeys)}";
-            if (r.DefaultSlotMinutes.HasValue && (r.DefaultSlotMinutes < 15 || r.DefaultSlotMinutes > 480))
-                return "Thời lượng ca mặc định phải từ 15 đến 480 phút";
-            if (r.MinTeamSize.HasValue && (r.MinTeamSize < 1 || r.MinTeamSize > 50)) return "Số người tối thiểu mỗi đội phải từ 1 đến 50";
-            if (r.MaxTeamSize.HasValue && (r.MaxTeamSize < 1 || r.MaxTeamSize > 50)) return "Số người tối đa mỗi đội phải từ 1 đến 50";
-            if (r.MinTeamSize.HasValue && r.MaxTeamSize.HasValue && r.MinTeamSize > r.MaxTeamSize)
-                return "Số người tối thiểu không được lớn hơn số người tối đa mỗi đội";
+            error = null;
+            if (raw == null) return current;
+            var value = raw.Trim();
+            if (value.Length == 0 || value.Equals(AutoRule, StringComparison.OrdinalIgnoreCase)) return null;
+            var rule = SportScoringRules.NormalizeRule(value);
+            if (rule == null) error = $"Luật tính điểm chỉ nhận: {AutoRule}, {string.Join(", ", SportScoringRules.RuleKeys)}";
+            return rule;
+        }
+
+        private static string? ValidateSportConfig(int slotMinutes, int? minTeam, int? maxTeam)
+        {
+            if (slotMinutes < 15 || slotMinutes > 480) return "Thời lượng ca mặc định phải từ 15 đến 480 phút";
+            if (minTeam.HasValue && (minTeam < 1 || minTeam > 50)) return "Số người tối thiểu mỗi đội phải từ 1 đến 50";
+            if (maxTeam.HasValue && (maxTeam < 1 || maxTeam > 50)) return "Số người tối đa mỗi đội phải từ 1 đến 50";
+            if (minTeam.HasValue && maxTeam.HasValue && minTeam > maxTeam) return "Số người tối thiểu không được lớn hơn số người tối đa mỗi đội";
             return null;
         }
 
-        private static void ApplySportConfig(SportCategory sport, SportCategoryRequest r)
-        {
-            sport.ScoringRule = SportScoringRules.NormalizeRule(r.ScoringRule);
-            sport.DefaultSlotMinutes = r.DefaultSlotMinutes ?? Helpers.CourtSlotMerger.DefaultSlotMinutes;
-            sport.MinTeamSize = r.MinTeamSize;
-            sport.MaxTeamSize = r.MaxTeamSize;
-        }
+        private static object SportAudit(SportCategory s) =>
+            new { s.Id, s.Name, s.RulesDescription, s.ScoringRule, s.DefaultSlotMinutes, s.MinTeamSize, s.MaxTeamSize };
 
         /// <summary>Luật đang áp dụng: Admin chưa chọn thì tự nhận theo tên môn</summary>
         private static void FillScoring(SportCategoryResponse c)
@@ -165,7 +206,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<IEnumerable<AdminAmenityResponse>> { StatusCode = 200, Message = data.Count == 0 ? "Chưa có tiện ích nào" : "Success", Data = data };
         }
 
-        public async Task<ApiResponse<AdminAmenityResponse?>> CreateAmenityAsync(AmenityRequest request)
+        public async Task<ApiResponse<AdminAmenityResponse?>> CreateAmenityAsync(AmenityRequest request, Guid? adminId = null)
         {
             var name = request?.Name?.Trim();
             if (string.IsNullOrWhiteSpace(name)) return Fail<AdminAmenityResponse?>(400, "Vui lòng nhập tên tiện ích");
@@ -173,11 +214,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var amenity = new Amenity { Id = Guid.NewGuid(), Name = name, IconCode = Clean(request!.IconCode) };
             _context.Amenities.Add(amenity);
+            AuditTrail.Add(_context, adminId, AuditTrail.CreateAmenity, "Amenities", null, new { amenity.Id, amenity.Name, amenity.IconCode });
             await _context.SaveChangesAsync();
             return new ApiResponse<AdminAmenityResponse?> { StatusCode = 201, Message = "Đã thêm tiện ích", Data = await AmenityQuery().FirstAsync(a => a.Id == amenity.Id) };
         }
 
-        public async Task<ApiResponse<AdminAmenityResponse?>> UpdateAmenityAsync(Guid id, AmenityRequest request)
+        public async Task<ApiResponse<AdminAmenityResponse?>> UpdateAmenityAsync(Guid id, AmenityRequest request, Guid? adminId = null)
         {
             var name = request?.Name?.Trim();
             if (string.IsNullOrWhiteSpace(name)) return Fail<AdminAmenityResponse?>(400, "Vui lòng nhập tên tiện ích");
@@ -186,31 +228,39 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (amenity == null) return Fail<AdminAmenityResponse?>(404, "Không tìm thấy tiện ích");
             if (await AmenityNameTakenAsync(name, id)) return Fail<AdminAmenityResponse?>(409, $"Tiện ích \"{name}\" đã tồn tại");
 
+            var before = new { amenity.Id, amenity.Name, amenity.IconCode };
             amenity.Name = name;
             amenity.IconCode = Clean(request!.IconCode);
+            AuditTrail.Add(_context, adminId, AuditTrail.UpdateAmenity, "Amenities", before, new { amenity.Id, amenity.Name, amenity.IconCode });
             await _context.SaveChangesAsync();
             return new ApiResponse<AdminAmenityResponse?> { StatusCode = 200, Message = "Đã cập nhật tiện ích", Data = await AmenityQuery().FirstAsync(a => a.Id == id) };
         }
 
         /// <summary>Tiện ích chỉ là nhãn: xóa thì gỡ luôn khỏi các cơ sở đang gắn</summary>
-        public async Task<ApiResponse<object?>> DeleteAmenityAsync(Guid id)
+        public async Task<ApiResponse<object?>> DeleteAmenityAsync(Guid id, Guid? adminId = null)
         {
             var amenity = await _context.Amenities.FirstOrDefaultAsync(a => a.Id == id && !a.IsDeleted);
             if (amenity == null) return Fail<object?>(404, "Không tìm thấy tiện ích");
 
+            // Gỡ khỏi cơ sở và đánh dấu xóa cùng 1 transaction: lỗi giữa chừng thì không cơ sở nào mất tiện ích
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            var facilityIds = await _context.FacilityAmenities.Where(fa => fa.AmenityId == id).Select(fa => fa.FacilityId).ToListAsync();
             int removed = await _context.FacilityAmenities.Where(fa => fa.AmenityId == id).ExecuteDeleteAsync();
             amenity.IsDeleted = true;
+            AuditTrail.Add(_context, adminId, AuditTrail.DeleteAmenity, "Amenities", new { amenity.Id, amenity.Name, FacilityIds = facilityIds }, null);
             await _context.SaveChangesAsync();
+            await tx.CommitAsync();
             return new ApiResponse<object?> { StatusCode = 200, Message = removed > 0 ? $"Đã xóa tiện ích và gỡ khỏi {removed} cơ sở" : "Đã xóa tiện ích", Data = new { RemovedFromFacilities = removed } };
         }
 
-        public async Task<ApiResponse<AdminAmenityResponse?>> RestoreAmenityAsync(Guid id)
+        public async Task<ApiResponse<AdminAmenityResponse?>> RestoreAmenityAsync(Guid id, Guid? adminId = null)
         {
             var amenity = await _context.Amenities.FirstOrDefaultAsync(a => a.Id == id && a.IsDeleted);
             if (amenity == null) return Fail<AdminAmenityResponse?>(404, "Không tìm thấy tiện ích đã xóa");
             if (await AmenityNameTakenAsync(amenity.Name, id)) return Fail<AdminAmenityResponse?>(409, $"Đã có tiện ích khác tên \"{amenity.Name}\", hãy đổi tên tiện ích đó trước");
 
             amenity.IsDeleted = false;
+            AuditTrail.Add(_context, adminId, AuditTrail.RestoreAmenity, "Amenities", null, new { amenity.Id, amenity.Name });
             await _context.SaveChangesAsync();
             return new ApiResponse<AdminAmenityResponse?> { StatusCode = 200, Message = "Đã khôi phục tiện ích", Data = await AmenityQuery().FirstAsync(a => a.Id == id) };
         }
@@ -227,9 +277,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private static ApiResponse<T> Fail<T>(int statusCode, string message) => new() { StatusCode = statusCode, Message = message, Data = default };
 
-        public async Task<ApiResponse<object?>> MergeCourtSlotsToSportLengthAsync()
+        public async Task<ApiResponse<object?>> MergeCourtSlotsToSportLengthAsync(Guid? adminId = null)
         {
             int merged = await Helpers.CourtSlotMerger.MergeUpcomingToSportLengthAsync(_context, DateTimeOffset.UtcNow);
+            AuditTrail.Add(_context, adminId, AuditTrail.MergeCourtSlots, "CourtSlots", null, new { merged });
+            await _context.SaveChangesAsync();
             return new ApiResponse<object?> { StatusCode = 200, Message = $"Đã gộp thành {merged} ca đúng thời lượng của môn. Ca đã có người đặt giữ nguyên.", Data = new { merged } };
         }
     }
