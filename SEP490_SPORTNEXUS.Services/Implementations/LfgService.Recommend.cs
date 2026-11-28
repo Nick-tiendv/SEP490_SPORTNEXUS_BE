@@ -54,6 +54,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var open = _context.LfgCards.AsNoTracking().Where(c => !c.IsDeleted && c.Status == LfgCardStatus.PENDING && c.SlotsNeeded > 0
                 && c.HostId != userId && c.Booking.CourtSlot.StartTime > now && c.Booking.CourtSlot.StartTime <= now + RecommendHorizon
                 && sportIds.Contains(c.Booking.CourtSlot.Court.CategoryId)
+                && !c.Booking.CourtSlot.Court.Facility.IsLocked && !c.Booking.CourtSlot.Court.Facility.IsSuspended
+                && c.Booking.CourtSlot.Court.Facility.Owner.IsActive
                 && !c.Participants.Any(p => p.UserId == userId && !p.IsDeleted));
             // Khoảng cách tính trong PostGIS (ST_Distance trên geography, mét) từ vị trí khảo sát của người chơi tới cơ sở của kèo
             var playerPoint = player.Latitude.HasValue && player.Longitude.HasValue

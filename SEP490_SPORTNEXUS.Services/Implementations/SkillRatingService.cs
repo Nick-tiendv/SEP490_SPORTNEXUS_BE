@@ -40,7 +40,32 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public static readonly TimeSpan FeedbackWindow = TimeSpan.FromHours(72);
 
         private readonly ApplicationDbContext _context;
-        public SkillRatingService(ApplicationDbContext context) { _context = context; }
+        private readonly INotificationService? _notificationService;
+        public SkillRatingService(ApplicationDbContext context, INotificationService? notificationService = null)
+        {
+            _context = context;
+            _notificationService = notificationService;
+        }
+
+        public const string PenalizeAction = "PENALIZE_SKILL";
+        public const string RevokePenaltyAction = "REVOKE_SKILL_PENALTY";
+        public const string ReviewEvidenceAction = "REVIEW_SKILL_EVIDENCE";
+        private static readonly string[] EvidenceStatuses = { EvidenceNone, EvidencePending, EvidenceApproved, EvidenceRejected, "ALL" };
+
+        /// <summary>Báo người chơi về Elo / khảo sát của 1 môn; lỗi gửi không làm hỏng thao tác</summary>
+        private async Task NotifyRatingAsync(Guid userId, Guid sportCategoryId, string title, string body)
+        {
+            if (_notificationService == null) return;
+            try
+            {
+                await _notificationService.SendAndLogNotificationAsync(userId, title, body,
+                    Repositories.Enums.NotificationTypes.System, Repositories.Enums.NotificationReferenceTypes.SportRating, sportCategoryId);
+            }
+            catch { /* Thông báo là phụ */ }
+        }
+
+        private Task<string> SportNameAsync(Guid sportCategoryId) =>
+            _context.SportCategories.AsNoTracking().Where(c => c.Id == sportCategoryId).Select(c => c.Name).FirstOrDefaultAsync()!;
 
         private static ApiResponse<T> Res<T>(int status, string message, T data = default!) => new() { StatusCode = status, Message = message, Data = data };
 
@@ -320,6 +345,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var now = DateTimeOffset.UtcNow;
             foreach (var f in pending) f.AppliedAt = now;
             await _context.SaveChangesAsync();
+            await NotifyRatingAsync(rating.OwnerId, rating.SportCategoryId, "Elo của bạn đã được điều chỉnh",
+                $"Elo môn {await SportNameAsync(rating.SportCategoryId)} {(delta > 0 ? "tăng" : "giảm")} {Math.Abs(delta)} vì {reason.ToLowerInvariant()}. Elo hiện tại: {rating.Rating}.");
         }
 
         // =========================================================================
@@ -327,47 +354,74 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         // =========================================================================
 
         /// <param name="evidenceStatus">NONE | PENDING (mặc định) | APPROVED | REJECTED | ALL (mọi khảo sát)</param>
-        public async Task<ApiResponse<List<SkillAssessmentResponse>>> GetAssessmentsAsync(string? evidenceStatus, Guid? userId = null, Guid? sportCategoryId = null)
+        public async Task<ApiResponse<List<SkillAssessmentResponse>>> GetAssessmentsAsync(string? evidenceStatus, Guid? userId = null, Guid? sportCategoryId = null, int page = 1, int pageSize = 200)
         {
             var status = string.IsNullOrWhiteSpace(evidenceStatus) ? EvidencePending : evidenceStatus.Trim().ToUpperInvariant();
+            if (!EvidenceStatuses.Contains(status)) return Res(400, $"evidenceStatus chỉ nhận: {string.Join(", ", EvidenceStatuses)}", new List<SkillAssessmentResponse>());
+            page = Math.Max(1, page);
+            pageSize = pageSize < 1 ? 200 : Math.Min(pageSize, 200);
             bool all = status == "ALL";
             var query = _context.SkillAssessments.AsNoTracking().Include(a => a.SportCategory).Include(a => a.User)
                 .Where(a => !a.IsDeleted && (all || a.EvidenceStatus == status)
                     && (userId == null || a.UserId == userId) && (sportCategoryId == null || a.SportCategoryId == sportCategoryId));
             // Chờ duyệt: cũ nhất trước; các trạng thái khác: mới nhất trước
             var rows = await (status == EvidencePending ? query.OrderBy(a => a.CreatedAt) : query.OrderByDescending(a => a.CreatedAt))
-                .Take(200).ToListAsync();
+                .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
             return Res(200, "Success", rows.Select(a => ToResponse(a, a.SportCategory.Name, a.User.FullName)).ToList());
         }
 
         public async Task<ApiResponse<SkillAssessmentResponse?>> ReviewAssessmentAsync(Guid adminId, Guid assessmentId, ReviewSkillAssessmentRequest request)
         {
-            var a = await _context.SkillAssessments.Include(x => x.SportCategory).FirstOrDefaultAsync(x => x.Id == assessmentId && !x.IsDeleted);
-            if (a == null) return Res<SkillAssessmentResponse?>(404, "Không tìm thấy khảo sát.", null);
-            if (a.EvidenceStatus != EvidencePending) return Res<SkillAssessmentResponse?>(400, "Khảo sát này không có bằng chứng chờ duyệt.", null);
             if (request?.Note?.Length > 500) return Res<SkillAssessmentResponse?>(400, "Ghi chú tối đa 500 ký tự.", null);
 
-            a.EvidenceStatus = request!.Approve ? EvidenceApproved : EvidenceRejected;
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            // Khóa dòng khảo sát: 2 Admin duyệt cùng lúc không cộng Elo 2 lần
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"SkillAssessments\" WHERE \"Id\" = {assessmentId} FOR UPDATE");
+            var a = await _context.SkillAssessments.Include(x => x.SportCategory).FirstOrDefaultAsync(x => x.Id == assessmentId && !x.IsDeleted);
+            if (a == null) return Res<SkillAssessmentResponse?>(404, "Không tìm thấy khảo sát.", null);
+            await _context.Entry(a).ReloadAsync();
+            if (a.EvidenceStatus != EvidencePending) return Res<SkillAssessmentResponse?>(400, "Khảo sát này không có bằng chứng chờ duyệt.", null);
+
+            var rating = await SportRatingHelper.FindAsync(_context, EloRules.OwnerUser, a.UserId, a.SportCategoryId, EloRules.Personal);
+            if (request!.Approve && rating?.IsAssessmentLocked == true)
+                return Res<SkillAssessmentResponse?>(400, "Người chơi đã bị phạt khai gian ở môn này, không thể duyệt bằng chứng để nâng Elo.", null);
+
+            a.EvidenceStatus = request.Approve ? EvidenceApproved : EvidenceRejected;
             a.ReviewedById = adminId; a.ReviewedAt = DateTimeOffset.UtcNow; a.ReviewNote = request.Note?.Trim();
-            if (request.Approve)
+            int? before = rating?.Rating;
+            if (request.Approve && rating != null)
             {
-                var rating = await SportRatingHelper.FindAsync(_context, EloRules.OwnerUser, a.UserId, a.SportCategoryId, EloRules.Personal);
-                if (rating != null && !rating.IsAssessmentLocked)
-                {
-                    // Đã đánh trận sau khi nộp: cộng phần chênh lệch thay vì ghi đè kết quả thi đấu
-                    int target = rating.RatedMatches == 0 ? a.ComputedRating : rating.Rating + (a.ComputedRating - a.AssignedRating);
-                    SportRatingHelper.Adjust(_context, rating, target, EloRules.SourceAdmin, "Admin duyệt bằng chứng thành tích");
-                    a.AssignedRating = a.ComputedRating;
-                    await SyncSkillLevelAsync(a.UserId, a.SportCategoryId, rating.Rating);
-                }
+                // Đã đánh trận sau khi nộp: cộng phần chênh lệch thay vì ghi đè kết quả thi đấu
+                int target = rating.RatedMatches == 0 ? a.ComputedRating : rating.Rating + (a.ComputedRating - a.AssignedRating);
+                SportRatingHelper.Adjust(_context, rating, target, EloRules.SourceAdmin, "Admin duyệt bằng chứng thành tích");
+                a.AssignedRating = a.ComputedRating;
+                await SyncSkillLevelAsync(a.UserId, a.SportCategoryId, rating.Rating);
             }
+            AuditTrail.Add(_context, adminId, ReviewEvidenceAction, "SkillAssessments", null,
+                new { AssessmentId = a.Id, a.UserId, request.Approve, Note = a.ReviewNote, Before = before, After = rating?.Rating });
             await _context.SaveChangesAsync();
-            return Res<SkillAssessmentResponse?>(200, request.Approve ? "Đã duyệt bằng chứng, Elo khởi đầu được cập nhật." : "Đã từ chối bằng chứng, giữ Elo khởi đầu hiện tại.", ToResponse(a, a.SportCategory.Name, null));
+            await tx.CommitAsync();
+
+            string sport = a.SportCategory.Name;
+            string note = string.IsNullOrEmpty(a.ReviewNote) ? "" : $" Ghi chú: {a.ReviewNote}";
+            await NotifyRatingAsync(a.UserId, a.SportCategoryId,
+                request.Approve ? "Bằng chứng thành tích đã được duyệt" : "Bằng chứng thành tích chưa được duyệt",
+                request.Approve
+                    ? $"Quản trị viên đã duyệt bằng chứng khảo sát môn {sport}." + (rating != null ? $" Elo khởi đầu: {rating.Rating}." : "") + note
+                    : $"Quản trị viên chưa duyệt bằng chứng khảo sát môn {sport}, Elo khởi đầu giữ nguyên.{note}");
+
+            string message = !request.Approve ? "Đã từ chối bằng chứng, giữ Elo khởi đầu hiện tại."
+                : rating == null ? "Đã duyệt bằng chứng. Người chơi chưa có hồ sơ Elo môn này nên chưa có Elo để cập nhật."
+                : "Đã duyệt bằng chứng, Elo khởi đầu được cập nhật.";
+            return Res<SkillAssessmentResponse?>(200, message, ToResponse(a, sport, null));
         }
 
-        public async Task<ApiResponse<List<FlaggedRatingResponse>>> GetFlaggedAsync()
+        public async Task<ApiResponse<List<FlaggedRatingResponse>>> GetFlaggedAsync(Guid? sportCategoryId = null, int page = 1, int pageSize = 200)
         {
-            var data = await _context.SportRatings.AsNoTracking().Where(r => r.IsFlagged).OrderByDescending(r => r.FlaggedAt).Take(200)
+            page = Math.Max(1, page);
+            pageSize = pageSize < 1 ? 200 : Math.Min(pageSize, 200);
+            var data = await _context.SportRatings.AsNoTracking().Where(r => r.IsFlagged && (sportCategoryId == null || r.SportCategoryId == sportCategoryId))
+                .OrderByDescending(r => r.FlaggedAt).ThenBy(r => r.Id).Skip((page - 1) * pageSize).Take(pageSize)
                 .Select(r => new FlaggedRatingResponse
                 {
                     RatingId = r.Id, OwnerType = r.OwnerType, OwnerId = r.OwnerId, SportCategoryId = r.SportCategoryId, SportName = r.SportCategory.Name,
@@ -406,9 +460,53 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             r.IsFlagged = false; r.FlagReason = null; r.FlaggedAt = null;
             var applied = await FairPlayRules.ApplyAsync(_context, r.OwnerId, MisrepresentationPenalty, FairPlayRules.SourceAdmin, reason, request.ReportId ?? r.Id, adminId);
             await SyncSkillLevelAsync(r.OwnerId, r.SportCategoryId, r.Rating);
-            Audit(adminId, "PENALIZE_SKILL", new { RatingId = r.Id, UserId = r.OwnerId, Before = before, After = r.Rating, request.ReportId, Reason = reason });
+            Audit(adminId, PenalizeAction, new { RatingId = r.Id, UserId = r.OwnerId, Before = before, After = r.Rating, request.ReportId, Reason = reason, FairPlayApplied = applied });
             await _context.SaveChangesAsync();
+            await NotifyRatingAsync(r.OwnerId, r.SportCategoryId, "Bạn bị phạt khai sai trình độ",
+                $"Quản trị viên xác nhận bạn khai sai trình độ môn {await SportNameAsync(r.SportCategoryId)}. Lý do: {request.Reason.Trim()}. "
+                + (before != r.Rating ? $"Elo {before} → {r.Rating}, " : "") + $"trừ {Math.Abs(applied):0.##} điểm Fair Play, khảo sát môn này bị khóa.");
             return Res<object?>(200, $"Đã phạt khai gian: Elo {before} → {r.Rating}, trừ {Math.Abs(applied):0.##} điểm Fair Play, khóa khảo sát môn này.", null);
+        }
+
+        /// <summary>
+        /// Gỡ phạt khai gian (phạt nhầm): mở lại khảo sát môn đó, cộng lại điểm Fair Play đã trừ,
+        /// restoreRating = true thì trả Elo về mức trước khi phạt (lấy từ nhật ký lần phạt gần nhất)
+        /// </summary>
+        public async Task<ApiResponse<object?>> RevokePenaltyAsync(Guid adminId, Guid ratingId, RevokeSkillPenaltyRequest request)
+        {
+            if (string.IsNullOrWhiteSpace(request?.Reason) || request.Reason.Trim().Length > 500) return Res<object?>(400, "Vui lòng nhập lý do (tối đa 500 ký tự).", null);
+            var r = await _context.SportRatings.FirstOrDefaultAsync(x => x.Id == ratingId);
+            if (r == null) return Res<object?>(404, "Không tìm thấy hồ sơ Elo.", null);
+            if (!r.IsAssessmentLocked) return Res<object?>(400, "Hồ sơ Elo này không bị phạt khai gian.", null);
+
+            // Lần phạt gần nhất của hồ sơ này: Elo trước khi phạt và số điểm Fair Play đã trừ
+            var key = JsonSerializer.Serialize(new { RatingId = r.Id });
+            var log = await _context.AuditLogs.AsNoTracking()
+                .Where(l => l.Action == PenalizeAction && l.NewValues != null && EF.Functions.JsonContains(l.NewValues, key))
+                .OrderByDescending(l => l.CreatedAt).Select(l => l.NewValues).FirstOrDefaultAsync();
+            int? before = null; decimal fairPlayBack = -MisrepresentationPenalty;
+            if (log != null)
+            {
+                using var doc = JsonDocument.Parse(log);
+                if (doc.RootElement.TryGetProperty("Before", out var b) && b.TryGetInt32(out var bv)) before = bv;
+                if (doc.RootElement.TryGetProperty("FairPlayApplied", out var fp) && fp.TryGetDecimal(out var fpv)) fairPlayBack = Math.Abs(fpv);
+            }
+
+            var reason = "Gỡ phạt khai gian: " + request.Reason.Trim();
+            int current = r.Rating;
+            if (request.RestoreRating && before.HasValue && before.Value != r.Rating)
+                SportRatingHelper.Adjust(_context, r, before.Value, EloRules.SourceAdmin, reason);
+            r.IsAssessmentLocked = false;
+            var applied = await FairPlayRules.ApplyAsync(_context, r.OwnerId, fairPlayBack, FairPlayRules.SourceAdmin, reason, r.Id, adminId);
+            await SyncSkillLevelAsync(r.OwnerId, r.SportCategoryId, r.Rating);
+            Audit(adminId, RevokePenaltyAction, new { RatingId = r.Id, UserId = r.OwnerId, Before = current, After = r.Rating, FairPlayRestored = applied, Reason = reason });
+            await _context.SaveChangesAsync();
+
+            await NotifyRatingAsync(r.OwnerId, r.SportCategoryId, "Đã gỡ phạt khai sai trình độ",
+                $"Quản trị viên đã gỡ phạt khai sai trình độ môn {await SportNameAsync(r.SportCategoryId)}: mở lại khảo sát"
+                + (r.Rating != current ? $", Elo {current} → {r.Rating}" : "") + (applied > 0 ? $", cộng lại {applied:0.##} điểm Fair Play" : "") + ".");
+            return Res<object?>(200, $"Đã gỡ phạt: mở lại khảo sát" + (r.Rating != current ? $", Elo {current} → {r.Rating}" : "")
+                + (applied > 0 ? $", cộng lại {applied:0.##} điểm Fair Play" : "") + ".", null);
         }
 
         private void Audit(Guid adminId, string action, object values) => _context.AuditLogs.Add(new AuditLog

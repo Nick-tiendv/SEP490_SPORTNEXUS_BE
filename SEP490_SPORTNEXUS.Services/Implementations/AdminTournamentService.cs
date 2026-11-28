@@ -64,7 +64,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 AwaitingAdminSettlementAt = t.AwaitingAdminSettlementAt
             };
 
-        public async Task<ApiResponse<PagedResponse<AdminTournamentItemResponse>?>> GetTournamentsAsync(string? keyword, string? status, Guid? facilityId, Guid? ownerId, bool? isLocked, int page, int pageSize, string? approvalStatus = null)
+        public async Task<ApiResponse<PagedResponse<AdminTournamentItemResponse>?>> GetTournamentsAsync(string? keyword, string? status, Guid? facilityId, Guid? ownerId, bool? isLocked, int page, int pageSize, string? approvalStatus = null, bool? awaitingSettlement = null)
         {
             page = Math.Max(1, page);
             pageSize = pageSize < 1 ? 20 : Math.Min(pageSize, 100);
@@ -73,7 +73,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!string.IsNullOrWhiteSpace(keyword))
             {
                 var k = keyword.Trim().ToLower();
-                query = query.Where(t => t.Name.ToLower().Contains(k) || t.Facility.Name.ToLower().Contains(k));
+                query = query.Where(t => t.Name.ToLower().Contains(k) || t.Facility.Name.ToLower().Contains(k) || t.Organizer.FullName.ToLower().Contains(k));
             }
             if (!string.IsNullOrWhiteSpace(status))
             {
@@ -84,6 +84,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (facilityId.HasValue) query = query.Where(t => t.FacilityId == facilityId.Value);
             if (ownerId.HasValue) query = query.Where(t => t.Facility.OwnerId == ownerId.Value);
             if (isLocked.HasValue) query = query.Where(t => t.IsLocked == isLocked.Value);
+            // Giải quá hạn chờ Admin chốt (PAY_ORGANIZER / REFUND_PLAYERS)
+            if (awaitingSettlement.HasValue)
+                query = awaitingSettlement.Value
+                    ? query.Where(t => t.AwaitingAdminSettlementAt != null && t.SettledAt == null)
+                    : query.Where(t => t.AwaitingAdminSettlementAt == null);
             if (!string.IsNullOrWhiteSpace(approvalStatus))
             {
                 var ap = approvalStatus.Trim().ToUpperInvariant();
@@ -98,7 +103,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var total = await query.CountAsync();
             var items = await query
-                .OrderByDescending(t => t.IsLocked).ThenByDescending(t => t.Id)
+                .OrderByDescending(t => t.IsLocked).ThenByDescending(t => t.CreatedAt).ThenBy(t => t.Id)
                 .Skip((page - 1) * pageSize).Take(pageSize)
                 .Select(ToItem)
                 .ToListAsync();
@@ -121,11 +126,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return Ok(new AdminTournamentStatisticsResponse
             {
                 TotalTournaments = await all.CountAsync(),
-                Open = byStatus.GetValueOrDefault(TournamentStatus.OPEN),
+                Open = await all.CountAsync(t => t.Status == TournamentStatus.OPEN && t.ApprovalStatus == TournamentApprovalStatuses.Approved),
                 InProgress = byStatus.GetValueOrDefault(TournamentStatus.IN_PROGRESS),
                 Finished = byStatus.GetValueOrDefault(TournamentStatus.FINISHED),
                 Cancelled = byStatus.GetValueOrDefault(TournamentStatus.CANCELLED),
                 Locked = await all.CountAsync(t => t.IsLocked),
+                PendingAdminApproval = await all.CountAsync(t => t.ApprovalStatus == TournamentApprovalStatuses.PendingAdmin),
+                PendingOwnerApproval = await all.CountAsync(t => t.ApprovalStatus == TournamentApprovalStatuses.PendingOwner),
+                Rejected = await all.CountAsync(t => t.ApprovalStatus == TournamentApprovalStatuses.Rejected),
+                AwaitingSettlement = await all.CountAsync(t => t.AwaitingAdminSettlementAt != null && t.SettledAt == null),
                 TotalParticipants = await _context.TournamentParticipants.CountAsync(p => !p.IsDeleted && !p.Tournament.IsDeleted),
                 EntryFeesToOwners = await tx.Where(t => t.Type == TransactionType.DEPOSIT && t.Status == "TOURNAMENT_FEE").SumAsync(t => (decimal?)t.Amount) ?? 0,
                 EntryFeesRefunded = await tx.Where(t => t.Type == TransactionType.REFUND && t.Status == "SUCCESS").SumAsync(t => (decimal?)t.Amount) ?? 0,
@@ -143,10 +152,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (locked)
             {
                 if (tour.IsLocked) return Fail<AdminTournamentItemResponse?>(400, "Giải đã bị khóa");
+                if (tour.Status is not (TournamentStatus.OPEN or TournamentStatus.IN_PROGRESS))
+                    return Fail<AdminTournamentItemResponse?>(400, "Chỉ khóa được giải đang mở đăng ký hoặc đang diễn ra");
                 if (string.IsNullOrEmpty(reason)) return Fail<AdminTournamentItemResponse?>(400, "Vui lòng nhập lý do khóa giải");
                 if (reason.Length > 500) return Fail<AdminTournamentItemResponse?>(400, "Lý do tối đa 500 ký tự");
             }
             else if (!tour.IsLocked) return Fail<AdminTournamentItemResponse?>(400, "Giải không bị khóa");
+            // Giải tạm hoãn vì cơ sở bị khóa: chỉ mở lại khi mở khóa cơ sở
+            else if (tour.Facility.IsLocked && tour.LockReason != null && tour.LockReason.StartsWith(AdminFacilityService.FacilityLockPrefix))
+                return Fail<AdminTournamentItemResponse?>(400, "Giải đang tạm hoãn vì cơ sở bị khóa, hãy mở khóa cơ sở để giải tiếp tục");
 
             tour.IsLocked = locked;
             tour.LockReason = locked ? reason : null;
@@ -161,6 +175,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tour.Id);
             }
             catch { /* Thông báo là phụ */ }
+
+            // Người đã đăng ký giải cũng được báo (trừ Ban tổ chức đã báo ở trên)
+            var userIds = await _context.TournamentParticipants.AsNoTracking()
+                .Where(p => !p.IsDeleted && p.UserId != null && p.TournamentId == tour.Id && p.UserId != tour.OrganizerId)
+                .Select(p => p.UserId!.Value).Distinct().ToListAsync();
+            foreach (var userId in userIds)
+            {
+                try
+                {
+                    await _notificationService.SendAndLogNotificationAsync(userId,
+                        locked ? "Giải đấu tạm khóa" : "Giải đấu tiếp tục",
+                        locked ? $"Giải \"{tour.Name}\" bạn đăng ký đang bị Quản trị viên tạm khóa. Lý do: {reason}. Giải tạm ẩn cho tới khi được mở khóa."
+                               : $"Giải \"{tour.Name}\" bạn đăng ký đã được mở khóa và tiếp tục.",
+                        NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tour.Id);
+                }
+                catch { /* Thông báo là phụ */ }
+            }
 
             var item = await _context.Tournaments.AsNoTracking().Where(t => t.Id == tournamentId)
                 .Select(t => new AdminTournamentItemResponse

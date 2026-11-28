@@ -14,11 +14,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<SkillAssessmentResponse?>> SubmitAsync(Guid userId, Guid sportCategoryId, SubmitSkillAssessmentRequest request);
         Task<ApiResponse<object?>> SubmitFeedbackAsync(Guid reviewerId, SkillFeedbackRequest request);
 
-        Task<ApiResponse<List<SkillAssessmentResponse>>> GetAssessmentsAsync(string? evidenceStatus, Guid? userId = null, Guid? sportCategoryId = null);
+        Task<ApiResponse<List<SkillAssessmentResponse>>> GetAssessmentsAsync(string? evidenceStatus, Guid? userId = null, Guid? sportCategoryId = null, int page = 1, int pageSize = 200);
         Task<ApiResponse<SkillAssessmentResponse?>> ReviewAssessmentAsync(Guid adminId, Guid assessmentId, ReviewSkillAssessmentRequest request);
-        Task<ApiResponse<List<FlaggedRatingResponse>>> GetFlaggedAsync();
+        Task<ApiResponse<List<FlaggedRatingResponse>>> GetFlaggedAsync(Guid? sportCategoryId = null, int page = 1, int pageSize = 200);
         Task<ApiResponse<object?>> ClearFlagAsync(Guid adminId, Guid ratingId, ClearRatingFlagRequest? request);
         Task<ApiResponse<object?>> PenalizeAsync(Guid adminId, Guid ratingId, PenalizeSkillRequest request);
+        Task<ApiResponse<object?>> RevokePenaltyAsync(Guid adminId, Guid ratingId, RevokeSkillPenaltyRequest request);
 
         Task<ApiResponse<SkillQuestionListResponse?>> GetQuestionsAsync(string? scoringRule);
         Task<ApiResponse<SkillQuestionResponse?>> CreateQuestionAsync(Guid adminId, SkillQuestionRequest request);

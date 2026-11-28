@@ -76,11 +76,15 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
         private Guid AdminId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
-        /// <summary>Khảo sát toàn diện theo trạng thái bằng chứng: NONE | PENDING (mặc định) | APPROVED | REJECTED | ALL; lọc theo người / môn</summary>
+        /// <summary>
+        /// Khảo sát toàn diện theo trạng thái bằng chứng: NONE | PENDING (mặc định) | APPROVED | REJECTED | ALL; lọc theo người / môn.
+        /// Phân trang page / pageSize (tối đa 200, mặc định 200); data vẫn là mảng, ít hơn pageSize dòng nghĩa là trang cuối
+        /// </summary>
         [HttpGet("assessments")]
-        public async Task<IActionResult> Assessments([FromQuery] string? evidenceStatus, [FromQuery] Guid? userId, [FromQuery] Guid? sportCategoryId)
+        public async Task<IActionResult> Assessments([FromQuery] string? evidenceStatus, [FromQuery] Guid? userId, [FromQuery] Guid? sportCategoryId,
+            [FromQuery] int page = 1, [FromQuery] int pageSize = 200)
         {
-            var res = await _service.GetAssessmentsAsync(evidenceStatus, userId, sportCategoryId);
+            var res = await _service.GetAssessmentsAsync(evidenceStatus, userId, sportCategoryId, page, pageSize);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -121,6 +125,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         public async Task<IActionResult> UserProfile(Guid userId)
         {
             var onboarding = await _profiles.GetOnboardingAsync(userId);
+            if (onboarding.StatusCode == 404) return StatusCode(404, onboarding);
             var ratings = await _ratings.GetMyRatingsAsync(userId);
             var assessments = await _service.GetAssessmentsAsync("ALL", userId);
             return Ok(new SEP490_SPORTNEXUS_BE.Services.ResponseModel.ApiResponse<object>
@@ -138,11 +143,11 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Hồ sơ Elo bị gắn cờ nghi khai sai trình độ</summary>
+        /// <summary>Hồ sơ Elo bị gắn cờ nghi khai sai trình độ; lọc theo môn, phân trang page / pageSize (tối đa 200)</summary>
         [HttpGet("flagged")]
-        public async Task<IActionResult> Flagged()
+        public async Task<IActionResult> Flagged([FromQuery] Guid? sportCategoryId, [FromQuery] int page = 1, [FromQuery] int pageSize = 200)
         {
-            var res = await _service.GetFlaggedAsync();
+            var res = await _service.GetFlaggedAsync(sportCategoryId, page, pageSize);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -159,6 +164,14 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         public async Task<IActionResult> Penalize(Guid ratingId, [FromBody] PenalizeSkillRequest request)
         {
             var res = await _service.PenalizeAsync(AdminId, ratingId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Gỡ phạt khai gian (phạt nhầm): mở lại khảo sát, cộng lại Fair Play đã trừ, restoreRating = true trả Elo về trước khi phạt</summary>
+        [HttpPost("{ratingId:guid}/revoke-penalty")]
+        public async Task<IActionResult> RevokePenalty(Guid ratingId, [FromBody] RevokeSkillPenaltyRequest request)
+        {
+            var res = await _service.RevokePenaltyAsync(AdminId, ratingId, request);
             return StatusCode(res.StatusCode, res);
         }
     }

@@ -13,6 +13,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// <summary>PENDING | APPROVED | REJECTED</summary>
         public string? ApprovalStatus { get; set; }
         public bool? IsLocked { get; set; }
+        /// <summary>true: chỉ cơ sở đang tạm ngưng (chủ sân không phản hồi khiếu nại 48 giờ); false: chỉ cơ sở không tạm ngưng</summary>
+        public bool? IsSuspended { get; set; }
         /// <summary>true: chỉ cơ sở đã bị chủ sân xóa / đóng; false (mặc định): chỉ cơ sở chưa xóa</summary>
         public bool IsDeleted { get; set; } = false;
         /// <summary>newest (mặc định) | oldest | name | rating | bookings</summary>

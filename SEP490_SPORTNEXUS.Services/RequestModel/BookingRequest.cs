@@ -154,5 +154,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
         /// <summary>Nếu = true, ca sân sẽ chuyển sang trạng thái Maintenance (Bảo trì) sau khi hủy.</summary>
         public bool LockSlotAfterCancel { get; set; } = false;
+
+        /// <summary>Nhãn đầu lý do hủy (chỉ dùng nội bộ, không nhận từ request): khóa cơ sở / kèo LFG vi phạm ghi nhãn riêng</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string ReasonTag { get; set; } = "Admin xử lý khiếu nại";
     }
 }

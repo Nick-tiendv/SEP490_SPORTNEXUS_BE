@@ -211,8 +211,8 @@ public class AdminFacilityServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("ApproveAsync", 'A', "", "facilityId không tồn tại", "404", "Không tìm thấy cơ sở thể thao")]
     public async Task ApproveAsync_03() { var a = await User("Admin"); Is(await S.ApproveAsync(a.Id, Guid.NewGuid()), 404); }
 
-    [Fact, UT("ApproveAsync", 'N', "Cơ sở đã bị từ chối trước đó", "facilityId", "200 (Admin duyệt lại)", "Đã duyệt cơ sở")]
-    public async Task ApproveAsync_04() { var a = await User("Admin"); var o = await Owner(); var f = await Facility(o, approved: false); Is(await S.RejectAsync(a.Id, f.Id, new() { Reason = "Thiếu ảnh" }), 200); Is(await S.ApproveAsync(a.Id, f.Id), 200); }
+    [Fact, UT("ApproveAsync", 'A', "Cơ sở đã bị từ chối, chủ sân chưa sửa", "facilityId", "400 (chờ chủ sân sửa, cơ sở tự về PENDING)", "Cơ sở đã bị từ chối, chờ chủ sân chỉnh sửa và gửi duyệt lại")]
+    public async Task ApproveAsync_04() { var a = await User("Admin"); var o = await Owner(); var f = await Facility(o, approved: false); Is(await S.RejectAsync(a.Id, f.Id, new() { Reason = "Thiếu ảnh" }), 200); Is(await S.ApproveAsync(a.Id, f.Id), 400, "đã bị từ chối"); }
 
     [Fact, UT("RejectAsync", 'N', "Cơ sở PENDING", "Reason = \"Thiếu giấy phép\"", "200; cơ sở thành REJECTED", "Đã từ chối cơ sở")]
     public async Task RejectAsync_01() { var a = await User("Admin"); var o = await Owner(); var f = await Facility(o, approved: false); Is(await S.RejectAsync(a.Id, f.Id, new() { Reason = "Thiếu giấy phép" }), 200); }

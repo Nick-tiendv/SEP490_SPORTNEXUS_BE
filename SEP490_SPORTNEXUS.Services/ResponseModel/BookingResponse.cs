@@ -239,8 +239,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? CustomerPhone { get; set; }
         public string? CustomerNote { get; set; }
 
+        /// <summary>Số người có vé đơn (không gồm người chơi kèo LFG, họ đếm ở LfgAcceptedCount)</summary>
         public int ParticipantCount { get; set; }
         public int CheckedInCount { get; set; }
+        /// <summary>Kèo LFG gắn với đơn (nếu có) và số người chơi kèo đã vào / đã check-in bằng vé kèo</summary>
+        public Guid? LfgCardId { get; set; }
+        public int LfgAcceptedCount { get; set; }
+        public int LfgCheckedInCount { get; set; }
 
         public string? CancellationReason { get; set; }
         public decimal? RefundAmount { get; set; }
@@ -255,6 +260,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int PageSize { get; set; }
         public int TotalPages { get; set; }
         public decimal TotalActiveRevenue { get; set; }
+        /// <summary>Ô đếm theo trạng thái + doanh thu: theo mọi bộ lọc trừ status (dùng làm số trên tab)</summary>
+        public int PendingCount { get; set; }
         public int PaidCount { get; set; }
         public int CheckedInCount { get; set; }
         public int CancelledCount { get; set; }
@@ -283,6 +290,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 
     public class AdminBookingStatisticsResponse
     {
+        /// <summary>Khoảng ngày (giờ chơi, giờ Việt Nam) đã thống kê; không truyền thì mặc định 30 ngày gần nhất</summary>
+        public DateTime DateFrom { get; set; }
+        public DateTime DateTo { get; set; }
         public int TotalBookings { get; set; }
         public int OnlineBookingsCount { get; set; }
         public int WalkInBookingsCount { get; set; }

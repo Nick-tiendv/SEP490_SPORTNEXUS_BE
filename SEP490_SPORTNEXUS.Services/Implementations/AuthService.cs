@@ -36,7 +36,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private const long MaxAvatarBytes = 5 * 1024 * 1024;
 
-        private const string ForgotPasswordSentMessage = "Nếu thông tin khớp với một tài khoản, mã OTP đặt lại mật khẩu đã được gửi về số điện thoại của tài khoản đó. Mã có hiệu lực trong 5 phút.";
+        private const string ForgotPasswordSentMessage = "Nếu thông tin khớp với một tài khoản, mã OTP đặt lại mật khẩu đã được gửi về email (hoặc số điện thoại) của tài khoản đó. Mã có hiệu lực trong 5 phút.";
+        private const int MaxOtpFailedAttempts = 5;
 
         /// <summary>
         /// Trả mã OTP trong response (devOtp) để test khi chưa có cổng SMS / email. Chỉ bật khi Auth:ExposeDevOtp = true
@@ -452,9 +453,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!AllowedPhoneOtpTypes.Contains(type))
                 return new ApiResponse<VerifyOtpResponse?> { StatusCode = 400, Message = "type chỉ nhận: REGISTER, FORGOT_PASSWORD.", Data = null };
             // Quên mật khẩu: trường phone nhận số điện thoại hoặc email đã nhập ở bước quên mật khẩu
-            var cleanPhone = type == "FORGOT_PASSWORD"
-                ? (await FindByPhoneOrEmailAsync(request.Phone))?.Phone ?? StandardizePhone(request.Phone)
-                : StandardizePhone(request.Phone);
+            var forgotTarget = type == "FORGOT_PASSWORD" ? await FindByPhoneOrEmailAsync(request.Phone) : null;
+            var cleanPhone = forgotTarget?.Phone ?? StandardizePhone(request.Phone);
+            var phoneVerified = true; // false khi mã quên mật khẩu được gửi qua email: không chứng minh được SĐT
 
             if (!string.IsNullOrWhiteSpace(request.FirebaseIdToken))
             {
@@ -463,13 +464,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             else
             {
-                if (!AllowLegacyOtp) return new ApiResponse<VerifyOtpResponse?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
-                var otp = await _context.OtpVerifications
-                    .Where(o => o.PhoneNumber == cleanPhone && o.Type == type && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
-                    .OrderByDescending(o => o.CreatedAt)
-                    .FirstOrDefaultAsync();
+                OtpVerification? otp;
+                if (type == "FORGOT_PASSWORD")
+                    otp = await FindForgotPasswordOtpAsync(forgotTarget, cleanPhone);
+                else
+                {
+                    if (!AllowLegacyOtp) return new ApiResponse<VerifyOtpResponse?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
+                    otp = await _context.OtpVerifications
+                        .Where(o => o.PhoneNumber == cleanPhone && o.Type == type && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
+                        .OrderByDescending(o => o.CreatedAt)
+                        .FirstOrDefaultAsync();
+                }
 
-                if (otp == null || string.IsNullOrWhiteSpace(request.OtpCode) || otp.OtpCode != request.OtpCode.Trim())
+                if (!await CheckOtpCodeAsync(otp, request.OtpCode))
                 {
                     return new ApiResponse<VerifyOtpResponse?>
                     {
@@ -480,11 +487,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
 
                 // Mã quên mật khẩu chỉ được kiểm tra ở đây, còn dùng tiếp ở bước reset-password
-                if (type != "FORGOT_PASSWORD") otp.IsUsed = true;
+                if (type != "FORGOT_PASSWORD") otp!.IsUsed = true;
+                phoneVerified = otp!.Email == null;
             }
 
             // Nếu tài khoản đã tồn tại, đánh dấu đã xác thực SĐT
-            var existingAccount = await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == cleanPhone && !a.IsDeleted);
+            var existingAccount = phoneVerified && !string.IsNullOrEmpty(cleanPhone)
+                ? await _context.Accounts.FirstOrDefaultAsync(a => a.Phone == cleanPhone && !a.IsDeleted)
+                : null;
             if (existingAccount != null)
             {
                 existingAccount.IsPhoneVerified = true;
@@ -512,13 +522,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> ForgotPasswordAsync(ForgotPasswordRequest request)
         {
-            if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
             var identifier = request.Identifier.Trim();
-            var cleanPhone = StandardizePhone(identifier);
 
             var account = await FindByPhoneOrEmailAsync(identifier);
             // Không cho biết số điện thoại / email có tài khoản hay không (chống dò tài khoản)
-            if (account == null || string.IsNullOrEmpty(account.Phone)) return ForgotPasswordSent(null);
+            if (account == null) return ForgotPasswordSent(null);
+
+            // Ưu tiên gửi mã qua email khi tài khoản có email thật
+            if (HasRealEmail(account) && (_emailSender.IsConfigured || ExposeDevOtp))
+                return await SendForgotPasswordEmailOtpAsync(account);
+
+            // Không gửi được email: dùng luồng OTP theo SĐT cũ (chưa có cổng SMS)
+            if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
+            if (string.IsNullOrEmpty(account.Phone)) return ForgotPasswordSent(null);
 
             return await SendOtpAsync(new SendOtpRequest
             {
@@ -560,14 +576,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             else
             {
-                if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
-                otp = await _context.OtpVerifications
-                    .Where(o => o.PhoneNumber == cleanPhone && o.Type == "FORGOT_PASSWORD" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
-                    .OrderByDescending(o => o.CreatedAt)
-                    .FirstOrDefaultAsync();
+                otp = await FindForgotPasswordOtpAsync(target, cleanPhone);
             }
 
-            if (string.IsNullOrWhiteSpace(request.FirebaseIdToken) && (otp == null || string.IsNullOrWhiteSpace(request.OtpCode) || otp.OtpCode != request.OtpCode.Trim()))
+            if (string.IsNullOrWhiteSpace(request.FirebaseIdToken) && !await CheckOtpCodeAsync(otp, request.OtpCode))
             {
                 return new ApiResponse<object?>
                 {
@@ -1235,6 +1247,75 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             account.ModifiedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
             return new ApiResponse<object?> { StatusCode = 200, Message = "Xác thực email thành công.", Data = new { email = account.Email, isEmailVerified = true } };
+        }
+
+        private static bool HasRealEmail(Account account) =>
+            AccountRules.IsValidEmail(account.Email) && !account.Email.EndsWith("@social.sportnexus.local");
+
+        /// <summary>Gửi mã quên mật khẩu qua email. Lỗi gửi / gửi quá nhanh vẫn trả câu chung để không lộ tài khoản</summary>
+        private async Task<ApiResponse<object?>> SendForgotPasswordEmailOtpAsync(Account account)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (await _context.OtpVerifications.AnyAsync(o => o.Email == account.Email && o.Type == "FORGOT_PASSWORD" && o.CreatedAt >= now.AddSeconds(-60)))
+                return ForgotPasswordSent(null);
+
+            foreach (var old in await _context.OtpVerifications.Where(o => o.Type == "FORGOT_PASSWORD" && !o.IsUsed
+                         && (o.Email == account.Email || (account.Phone != null && o.PhoneNumber == account.Phone))).ToListAsync())
+                old.IsUsed = true;
+
+            var otpCode = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+            _context.OtpVerifications.Add(new OtpVerification
+            {
+                Id = Guid.NewGuid(),
+                PhoneNumber = account.Phone ?? string.Empty,
+                Email = account.Email,
+                OtpCode = otpCode,
+                Type = "FORGOT_PASSWORD",
+                ExpiredAt = now.AddMinutes(5),
+                IsUsed = false,
+                CreatedAt = now
+            });
+
+            if (_emailSender.IsConfigured)
+            {
+                try
+                {
+                    await _emailSender.SendAsync(account.Email, "Mã đặt lại mật khẩu Sport Nexus",
+                        $"<p>Xin chào {System.Net.WebUtility.HtmlEncode(account.FullName)},</p><p>Mã đặt lại mật khẩu của bạn là <b style=\"font-size:20px\">{otpCode}</b>.</p><p>Mã có hiệu lực trong 5 phút. Không chia sẻ mã này cho bất kỳ ai. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>");
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Send forgot-password email failed for {UserId}", account.Id);
+                    return ForgotPasswordSent(null);
+                }
+            }
+
+            await _context.SaveChangesAsync();
+            return ForgotPasswordSent(otpCode);
+        }
+
+        /// <summary>Mã quên mật khẩu còn hiệu lực mới nhất của tài khoản, gửi qua email hoặc SĐT</summary>
+        private async Task<OtpVerification?> FindForgotPasswordOtpAsync(Account? target, string? cleanPhone)
+        {
+            var phone = string.IsNullOrEmpty(cleanPhone) ? null : cleanPhone;
+            var email = target?.Email;
+            if (phone == null && email == null) return null;
+            return await _context.OtpVerifications
+                .Where(o => o.Type == "FORGOT_PASSWORD" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow
+                            && ((phone != null && o.PhoneNumber == phone) || (email != null && o.Email == email)))
+                .OrderByDescending(o => o.CreatedAt)
+                .FirstOrDefaultAsync();
+        }
+
+        /// <summary>So mã; sai thì tăng bộ đếm, sai đủ MaxOtpFailedAttempts lần thì hủy mã</summary>
+        private async Task<bool> CheckOtpCodeAsync(OtpVerification? otp, string? code)
+        {
+            if (otp == null) return false;
+            if (!string.IsNullOrWhiteSpace(code) && otp.OtpCode == code.Trim()) return true;
+            otp.FailedAttempts++;
+            if (otp.FailedAttempts >= MaxOtpFailedAttempts) otp.IsUsed = true;
+            await _context.SaveChangesAsync();
+            return false;
         }
 
         private static string MaskEmail(string email)

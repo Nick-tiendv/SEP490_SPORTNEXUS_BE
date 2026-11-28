@@ -120,6 +120,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Pending = new DashboardPending
                 {
                     FacilityApprovals = await facilities.CountAsync(f => f.ApprovalStatus == FacilityApprovalStatuses.Pending),
+                    TournamentApprovals = await _context.Tournaments.AsNoTracking().CountAsync(t => !t.IsDeleted && t.ApprovalStatus == SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentApprovalStatuses.PendingAdmin),
+                    TournamentSettlements = await _context.Tournaments.AsNoTracking().CountAsync(t => !t.IsDeleted && t.AwaitingAdminSettlementAt != null && t.SettledAt == null),
+                    SkillEvidence = await _context.SkillAssessments.AsNoTracking().CountAsync(a => !a.IsDeleted && a.EvidenceStatus == SkillRatingService.EvidencePending),
+                    FlaggedRatings = await _context.SportRatings.AsNoTracking().CountAsync(r => r.IsFlagged),
                     OwnerVerifications = await _context.OwnerVerifications.AsNoTracking().CountAsync(v => !v.IsDeleted && v.Status == UserProfileService.Pending),
                     Withdrawals = await _context.WithdrawalRequests.AsNoTracking().CountAsync(w => !w.IsDeleted && w.Status == WithdrawalService.Pending),
                     WithdrawalAmount = m.WithdrawalsPending,

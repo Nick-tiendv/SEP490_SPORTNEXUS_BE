@@ -74,18 +74,20 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         [HttpPatch("{teamId:guid}/unlock")]
         public async Task<IActionResult> UnlockTeam(Guid teamId)
         {
-            var res = await _service.UnlockTeamAsync(teamId);
+            Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var adminId);
+            var res = await _service.UnlockTeamAsync(teamId, adminId);
             return StatusCode(res.StatusCode, res);
         }
 
         /// <summary>
-        /// Giải tán đội (xóa mềm, giữ lịch sử giải). Bị chặn nếu đội đang tham gia giải chưa kết thúc;
-        /// toàn bộ thành viên nhận thông báo
+        /// Giải tán đội (xóa mềm, giữ lịch sử giải). Bị chặn nếu đội đang tham gia giải chưa kết thúc,
+        /// có kèo đội đang chờ đội nhận hoặc kèo đội sắp đá; toàn bộ thành viên nhận thông báo
         /// </summary>
         [HttpDelete("{teamId:guid}")]
         public async Task<IActionResult> DisbandTeam(Guid teamId, [FromBody] AdminDisbandTeamRequest? request)
         {
-            var res = await _service.DisbandTeamAsync(teamId, request);
+            Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var adminId);
+            var res = await _service.DisbandTeamAsync(teamId, request, adminId);
             return StatusCode(res.StatusCode, res);
         }
     }

@@ -51,5 +51,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Enums
         public const string Voucher = "VOUCHER";
         /// <summary>Lượt đẩy tin bị Admin gỡ: ReferenceId = Promotion.Id (FE mở lịch sử gói đẩy tin)</summary>
         public const string Promotion = "PROMOTION";
+        /// <summary>Elo / khảo sát trình độ: ReferenceId = SportCategoryId (FE mở màn trình độ / khảo sát của môn đó)</summary>
+        public const string SportRating = "SPORT_RATING";
     }
 }

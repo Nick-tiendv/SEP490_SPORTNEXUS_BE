@@ -131,11 +131,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     public class AdminTournamentStatisticsResponse
     {
         public int TotalTournaments { get; set; }
+        /// <summary>Giải OPEN đã được duyệt công khai (không gồm giải chờ duyệt / bị từ chối)</summary>
         public int Open { get; set; }
         public int InProgress { get; set; }
         public int Finished { get; set; }
         public int Cancelled { get; set; }
         public int Locked { get; set; }
+        /// <summary>Yêu cầu tổ chức giải đang chờ Admin duyệt (PENDING_ADMIN)</summary>
+        public int PendingAdminApproval { get; set; }
+        /// <summary>Yêu cầu đang chờ chủ sân đồng ý (PENDING_OWNER)</summary>
+        public int PendingOwnerApproval { get; set; }
+        public int Rejected { get; set; }
+        /// <summary>Giải quá hạn chưa có kết quả, chờ Admin chốt (awaitingAdminSettlementAt != null)</summary>
+        public int AwaitingSettlement { get; set; }
         public int TotalParticipants { get; set; }
         public decimal EntryFeesToOwners { get; set; }
         public decimal EntryFeesRefunded { get; set; }
@@ -233,6 +241,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     public class DashboardPending
     {
         public int FacilityApprovals { get; set; }
+        /// <summary>Yêu cầu tổ chức giải chờ Admin duyệt (PENDING_ADMIN)</summary>
+        public int TournamentApprovals { get; set; }
+        /// <summary>Giải quá hạn chờ Admin chốt</summary>
+        public int TournamentSettlements { get; set; }
+        /// <summary>Bằng chứng thành tích khảo sát Elo chờ duyệt</summary>
+        public int SkillEvidence { get; set; }
+        /// <summary>Hồ sơ Elo bị gắn cờ nghi khai sai trình độ</summary>
+        public int FlaggedRatings { get; set; }
         public int OwnerVerifications { get; set; }
         public int Withdrawals { get; set; }
         public decimal WithdrawalAmount { get; set; }

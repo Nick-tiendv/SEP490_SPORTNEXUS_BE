@@ -70,4 +70,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     {
         public string? Note { get; set; }
     }
+
+    /// <summary>Admin gỡ phạt khai gian khi phạt nhầm</summary>
+    public class RevokeSkillPenaltyRequest
+    {
+        public string Reason { get; set; } = null!;
+        /// <summary>true (mặc định): trả Elo về mức trước khi phạt</summary>
+        public bool RestoreRating { get; set; } = true;
+    }
 }
