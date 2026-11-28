@@ -1353,6 +1353,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<DateTimeOffset>("ExpiredAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("FailedAttempts")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 

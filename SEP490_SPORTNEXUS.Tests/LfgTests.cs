@@ -648,12 +648,12 @@ public class LfgSettlementServiceTests(DbFixture fx) : LfgBase(fx)
         }
     }
 
-    [Fact, UT("ReleaseDueAsync", 'A', "Đã giải ngân vào đơn sân, sau đó Admin hủy kèo (giữ đơn sân)", "CancelCardAsync", "Người chơi được hoàn 50.000đ từ phần góp tiền sân; host giữ lại 50.000đ như lúc trả trước")]
+    [Fact, UT("ReleaseDueAsync", 'A', "Đã giải ngân vào đơn sân, sau đó Admin hủy kèo (giữ đơn sân, force = true vì đã qua giờ chơi)", "CancelCardAsync", "Người chơi được hoàn 50.000đ từ phần góp tiền sân; host giữ lại 50.000đ như lúc trả trước")]
     public async Task ReleaseDueAsync_04()
     {
         var (h, card, sl) = await Card(); var p = await Joined(card); await Move(sl.Id, -3, -2);
         await Svc<ILfgSettlementService>().ReleaseDueAsync(Now);
-        Is(await Svc<IAdminLfgService>().CancelCardAsync((await User("Admin")).Id, card, new() { Reason = "Vi phạm" }), 200);
+        Is(await Svc<IAdminLfgService>().CancelCardAsync((await User("Admin")).Id, card, new() { Reason = "Vi phạm", Force = true }), 200);
         Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id));
         Assert.Equal(new[] { 850_000m, 150_000m }, await WalletOf(h.Id));
         Assert.Equal(0m, await BookingShare(card, p.Id));

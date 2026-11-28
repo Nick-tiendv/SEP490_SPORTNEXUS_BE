@@ -1481,7 +1481,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }).ToList();
         }
 
-        public async Task<ApiResponse<BookingDetailResponse?>> GetBookingDetailAsync(Guid userId, Guid bookingId, bool asOwner = false)
+        public Task<ApiResponse<BookingDetailResponse?>> GetBookingDetailAsync(Guid userId, Guid bookingId, bool asOwner = false) =>
+            BuildBookingDetailAsync(userId, bookingId, asOwner, asAdmin: false);
+
+        /// <summary>Chi tiết đơn dùng chung cho người chơi, chủ sân (asOwner) và Admin (asAdmin: bỏ kiểm tra quyền, myRole = Admin, có SĐT người chơi kèo)</summary>
+        private async Task<ApiResponse<BookingDetailResponse?>> BuildBookingDetailAsync(Guid userId, Guid bookingId, bool asOwner, bool asAdmin)
         {
             var booking = await _context.Bookings
                 .AsNoTracking()
@@ -1499,7 +1503,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             bool isParticipant = booking.Participants.Any(p => p.UserId == userId);
             bool isFacilityOwner = court.Facility.OwnerId == userId;
 
-            if (!isHost && !isParticipant && !isFacilityOwner)
+            if (!asAdmin && !isHost && !isParticipant && !isFacilityOwner)
                 return new ApiResponse<BookingDetailResponse?> { StatusCode = 403, Message = "Bạn không có quyền xem đơn đặt sân này", Data = null };
 
             var cancel = await _context.Set<BookingCancellation>()
@@ -1517,7 +1521,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 : booking.Host.Phone;
 
             // Màn chủ sân: chủ cơ sở luôn là CourtOwner (đơn tại quầy của khách không tài khoản có HostId = chủ sân)
-            string myRole = asOwner && isFacilityOwner ? "CourtOwner" : isHost ? "Host" : (isParticipant ? "Participant" : "CourtOwner");
+            string myRole = asAdmin ? "Admin" : asOwner && isFacilityOwner ? "CourtOwner" : isHost ? "Host" : (isParticipant ? "Participant" : "CourtOwner");
 
             // Dòng góp tiền không vé của người chơi kèo LFG không phải người tham gia đơn: họ nằm ở detail.Lfg
             var lfgShareUserIds = await LfgShareUserIdsAsync(new[] { booking.Id });
@@ -1585,8 +1589,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CancelledAt = cancel.CreatedAt
                 }
             };
-            detail.Lfg = await LoadLfgInfoAsync(booking.Id, includePhone: isFacilityOwner, startTime: booking.CourtSlot.StartTime);
-            await FillOwnerActionsAsync(detail, booking, ticketParticipants, isFacilityOwner);
+            detail.Lfg = await LoadLfgInfoAsync(booking.Id, includePhone: isFacilityOwner || asAdmin, startTime: booking.CourtSlot.StartTime);
+            await FillOwnerActionsAsync(detail, booking, ticketParticipants, isFacilityOwner && !asAdmin);
 
             return new ApiResponse<BookingDetailResponse?> { StatusCode = 200, Message = "Success", Data = detail };
         }
@@ -2628,6 +2632,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             filter ??= new AdminBookingFilterRequest();
             int page = filter.Page <= 0 ? 1 : filter.Page;
             int pageSize = filter.PageSize <= 0 ? 20 : Math.Min(filter.PageSize, 100);
+            if (!filter.Date.HasValue && filter.DateFrom.HasValue && filter.DateTo.HasValue && filter.DateFrom.Value.Date > filter.DateTo.Value.Date)
+                return new ApiResponse<AdminBookingListResponse> { StatusCode = 400, Message = "Ngày bắt đầu không được lớn hơn ngày kết thúc", Data = null };
 
             var query = _context.Bookings
                 .AsNoTracking()
@@ -2685,11 +2691,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
             }
 
+            BookingStatus? statusFilter = null;
             if (!string.IsNullOrWhiteSpace(filter.Status))
             {
                 if (!Enum.TryParse<BookingStatus>(filter.Status.Trim(), true, out var parsedStatus))
                     return new ApiResponse<AdminBookingListResponse> { StatusCode = 400, Message = "Trạng thái lọc không hợp lệ (PENDING, PAID, CHECKED_IN, CANCELLED)", Data = null };
-                query = query.Where(b => b.Status == parsedStatus);
+                statusFilter = parsedStatus;
             }
 
             if (!string.IsNullOrWhiteSpace(filter.Search))
@@ -2704,7 +2711,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     b.Id.ToString().ToLower().Contains(kw));
             }
 
-            var (totalCount, totalActiveRevenue, paidCount, checkedInCount, cancelledCount) = await CountByStatusAsync(query);
+            // Ô đếm theo trạng thái + doanh thu: theo mọi bộ lọc trừ status (số trên tab không đổi khi chuyển tab)
+            var (statsTotal, totalActiveRevenue, paidCount, checkedInCount, cancelledCount) = await CountByStatusAsync(query);
+            int pendingCount = statsTotal - paidCount - checkedInCount - cancelledCount;
+            if (statusFilter.HasValue)
+                query = query.Where(b => b.Status == statusFilter.Value);
+            int totalCount = statusFilter.HasValue ? await query.CountAsync() : statsTotal;
 
             var pagedBookings = await query
                 .Include(b => b.Host)
@@ -2726,12 +2738,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .GroupBy(c => c.BookingId)
                 .ToDictionary(g => g.Key, g => g.OrderByDescending(c => c.CreatedAt).First());
 
+            // Người chơi kèo LFG không tính vào số người của đơn (họ có vé kèo riêng): đếm riêng theo kèo
+            var lfgShareUserIds = await LfgShareUserIdsAsync(pagedBookingIds);
+            var lfgStats = (await _context.LfgCards.AsNoTracking()
+                    .Where(c => pagedBookingIds.Contains(c.BookingId) && !c.IsDeleted)
+                    .Select(c => new
+                    {
+                        c.Id, c.BookingId, c.CreatedAt,
+                        Accepted = c.Participants.Count(p => !p.IsDeleted && p.Status == LfgParticipantStatus.ACCEPTED),
+                        CheckedIn = c.Participants.Count(p => !p.IsDeleted && p.IsCheckedIn)
+                    }).ToListAsync())
+                .GroupBy(c => c.BookingId).ToDictionary(g => g.Key, g => g.OrderByDescending(c => c.CreatedAt).First());
+
             var items = pagedBookings.Select(b =>
             {
                 var walkIn = ParseWalkInMetadata(b.DynamicQRCode);
                 var court = b.CourtSlot.Court;
                 var facility = court.Facility;
                 cancellationsMap.TryGetValue(b.Id, out var cancelInfo);
+                var ticketParticipants = b.Participants.Where(p => !IsLfgShareRow(p, lfgShareUserIds)).ToList();
+                var lfg = lfgStats.GetValueOrDefault(b.Id);
 
                 return new AdminBookingSummaryResponse
                 {
@@ -2755,8 +2781,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CustomerName = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerName) ? walkIn.CustomerName : b.Host.FullName,
                     CustomerPhone = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerPhone) ? walkIn.CustomerPhone : b.Host.Phone,
                     CustomerNote = walkIn.Note,
-                    ParticipantCount = b.Participants.Count,
-                    CheckedInCount = b.Participants.Count(p => p.IsCheckedIn),
+                    ParticipantCount = ticketParticipants.Count,
+                    CheckedInCount = ticketParticipants.Count(p => p.IsCheckedIn),
+                    LfgCardId = lfg?.Id,
+                    LfgAcceptedCount = lfg?.Accepted ?? 0,
+                    LfgCheckedInCount = lfg?.CheckedIn ?? 0,
                     CancellationReason = cancelInfo?.Reason,
                     RefundAmount = cancelInfo?.RefundAmount,
                     PenaltyAmount = cancelInfo?.PenaltyAmount,
@@ -2775,6 +2804,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     PageSize = pageSize,
                     TotalPages = (int)Math.Ceiling((double)totalCount / pageSize),
                     TotalActiveRevenue = totalActiveRevenue,
+                    PendingCount = pendingCount,
                     PaidCount = paidCount,
                     CheckedInCount = checkedInCount,
                     CancelledCount = cancelledCount,
@@ -2783,157 +2813,64 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        public async Task<ApiResponse<BookingDetailResponse?>> GetAdminBookingDetailAsync(Guid bookingId)
-        {
-            var booking = await _context.Bookings
-                .AsNoTracking()
-                .Include(b => b.Host)
-                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
-                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Category)
-                .Include(b => b.Participants.Where(p => !p.IsDeleted)).ThenInclude(p => p.User)
-                .FirstOrDefaultAsync(b => b.Id == bookingId);
+        /// <summary>Chi tiết đơn cho Admin: cùng dữ liệu với màn chủ sân (người chơi kèo LFG chỉ nằm ở lfg, giờ check-in / check-out từng người)</summary>
+        public Task<ApiResponse<BookingDetailResponse?>> GetAdminBookingDetailAsync(Guid bookingId) =>
+            BuildBookingDetailAsync(Guid.Empty, bookingId, asOwner: false, asAdmin: true);
 
-            if (booking == null)
-                return new ApiResponse<BookingDetailResponse?> { StatusCode = 404, Message = "Không tìm thấy đơn đặt sân", Data = null };
+        /// <summary>Khoảng mặc định (ngày) của thống kê đơn Admin khi không truyền ngày</summary>
+        internal const int AdminStatsDefaultDays = 30;
 
-            var court = booking.CourtSlot.Court;
-            var cancel = await _context.Set<BookingCancellation>()
-                .AsNoTracking()
-                .Where(c => c.BookingId == bookingId)
-                .OrderByDescending(c => c.CreatedAt)
-                .FirstOrDefaultAsync();
-
-            var walkIn = ParseWalkInMetadata(booking.DynamicQRCode);
-            string displayHostName = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerName)
-                ? walkIn.CustomerName
-                : booking.Host.FullName;
-            string? displayHostPhone = walkIn.IsWalkIn && !string.IsNullOrWhiteSpace(walkIn.CustomerPhone)
-                ? walkIn.CustomerPhone
-                : booking.Host.Phone;
-
-            var detail = new BookingDetailResponse
-            {
-                BookingId = booking.Id,
-                RecurringGroupId = booking.RecurringGroupId,
-                OriginalAmount = booking.OriginalAmount,
-                DiscountType = booking.DiscountType,
-                VoucherId = booking.VoucherId,
-                VoucherDiscountAmount = booking.DiscountAmount,
-                VoucherReturned = booking.DiscountAmount > 0 && booking.VoucherId == null,
-                BookingStatus = booking.Status.ToString(),
-                IsNoShow = booking.IsNoShow,
-                MyRole = "Admin",
-                IsWalkIn = walkIn.IsWalkIn,
-                CustomerNote = walkIn.Note,
-                HostId = booking.HostId,
-                HostName = displayHostName,
-                HostPhone = displayHostPhone,
-                FacilityId = court.FacilityId,
-                FacilityName = court.Facility.Name,
-                FacilityAddress = court.Facility.StreetAddress,
-                CourtId = court.Id,
-                CourtName = court.Name,
-                SportName = court.Category?.Name,
-                CourtSlotId = booking.CourtSlotId,
-                StartTime = booking.CourtSlot.StartTime,
-                EndTime = booking.CourtSlot.EndTime,
-                TotalAmount = booking.TotalAmount,
-                PaidAmount = booking.Participants.Where(p => !p.IsDeleted && (p.PaymentStatus == PaymentStatus.PAID || p.PaymentStatus == PaymentStatus.HELD || p.PaymentStatus == PaymentStatus.RELEASED)).Sum(p => p.AmountContributed),
-                PendingAmount = booking.Participants.Where(p => !p.IsDeleted && p.PaymentStatus == PaymentStatus.PENDING).Sum(p => p.AmountContributed),
-                PaymentDeadline = booking.Status == BookingStatus.PENDING && booking.PaymentDeadline.HasValue ? VietnamTime.ToVietnam(booking.PaymentDeadline.Value) : null,
-                CreatedAt = booking.CreatedAt,
-                Participants = booking.Participants
-                    .OrderByDescending(p => p.UserId == booking.HostId)
-                    .Select(p => new BookingParticipantResponse
-                    {
-                        UserId = p.UserId,
-                        FullName = walkIn.IsWalkIn && p.UserId == booking.HostId ? displayHostName : p.User.FullName,
-                        Phone = walkIn.IsWalkIn && p.UserId == booking.HostId ? displayHostPhone : p.User.Phone,
-                        AvatarUrl = p.User.AvatarUrl,
-                        IsHost = p.UserId == booking.HostId,
-                        AmountContributed = p.AmountContributed,
-                        PaymentStatus = p.PaymentStatus.ToString(),
-                        IsCheckedIn = p.IsCheckedIn
-                    }).ToList(),
-                Cancellation = cancel == null ? null : new BookingCancellationInfo
-                {
-                    Reason = cancel.Reason,
-                    RefundAmount = cancel.RefundAmount,
-                    PenaltyAmount = cancel.PenaltyAmount,
-                    CancelledAt = cancel.CreatedAt
-                }
-            };
-            detail.Lfg = await LoadLfgInfoAsync(booking.Id, includePhone: true);
-
-            return new ApiResponse<BookingDetailResponse?> { StatusCode = 200, Message = "Success", Data = detail };
-        }
-
+        /// <summary>
+        /// Thống kê đơn đặt sân toàn hệ thống theo giờ chơi (ngày giờ Việt Nam). Không truyền ngày: 30 ngày gần nhất.
+        /// Đếm / cộng bằng truy vấn DB, không tải từng đơn vào bộ nhớ
+        /// </summary>
         public async Task<ApiResponse<AdminBookingStatisticsResponse>> GetAdminBookingStatisticsAsync(AdminBookingStatisticsFilterRequest filter)
         {
             filter ??= new AdminBookingStatisticsFilterRequest();
+            DateTime dateTo = filter.DateTo?.Date ?? VietnamTime.ToVietnam(DateTimeOffset.UtcNow).Date;
+            DateTime dateFrom = filter.DateFrom?.Date ?? dateTo.AddDays(-(AdminStatsDefaultDays - 1));
+            if (dateFrom > dateTo)
+                return new ApiResponse<AdminBookingStatisticsResponse> { StatusCode = 400, Message = "Ngày bắt đầu không được lớn hơn ngày kết thúc", Data = null };
 
-            var query = _context.Bookings
-                .AsNoTracking()
-                .Include(b => b.CourtSlot).ThenInclude(s => s.Court).ThenInclude(c => c.Facility).ThenInclude(f => f.Owner)
-                .AsQueryable();
+            var fromUtc = VietnamTime.StartOfDayUtc(dateFrom);
+            var toUtc = VietnamTime.StartOfDayUtc(dateTo.AddDays(1));
+            var query = _context.Bookings.AsNoTracking().Where(b => b.CourtSlot.StartTime >= fromUtc && b.CourtSlot.StartTime < toUtc);
+            if (filter.FacilityId.HasValue) query = query.Where(b => b.CourtSlot.Court.FacilityId == filter.FacilityId.Value);
+            if (filter.OwnerId.HasValue) query = query.Where(b => b.CourtSlot.Court.Facility.OwnerId == filter.OwnerId.Value);
 
-            if (filter.FacilityId.HasValue)
-            {
-                query = query.Where(b => b.CourtSlot.Court.FacilityId == filter.FacilityId.Value);
-            }
-
-            if (filter.OwnerId.HasValue)
-            {
-                query = query.Where(b => b.CourtSlot.Court.Facility.OwnerId == filter.OwnerId.Value);
-            }
-
-            if (filter.DateFrom.HasValue)
-            {
-                var fromUtc = VietnamTime.StartOfDayUtc(filter.DateFrom.Value);
-                query = query.Where(b => b.CourtSlot.StartTime >= fromUtc);
-            }
-
-            if (filter.DateTo.HasValue)
-            {
-                var toUtc = VietnamTime.StartOfDayUtc(filter.DateTo.Value.Date.AddDays(1));
-                query = query.Where(b => b.CourtSlot.StartTime < toUtc);
-            }
-
-            var bookings = await query.ToListAsync();
-            var bookingIds = bookings.Select(b => b.Id).ToHashSet();
-
-            var cancellations = await _context.BookingCancellations
-                .AsNoTracking()
-                .Where(c => bookingIds.Contains(c.BookingId))
+            var groups = await query
+                .GroupBy(b => new { b.Status, WalkIn = b.DynamicQRCode != null && b.DynamicQRCode.StartsWith("WALKIN|") })
+                .Select(g => new { g.Key.Status, g.Key.WalkIn, Count = g.Count(), Amount = g.Sum(b => b.TotalAmount) })
                 .ToListAsync();
+            static bool Active(BookingStatus st) => st == BookingStatus.PAID || st == BookingStatus.CHECKED_IN;
 
-            int totalBookings = bookings.Count;
-            int walkInCount = bookings.Count(b => ParseWalkInMetadata(b.DynamicQRCode).IsWalkIn);
-            int onlineCount = totalBookings - walkInCount;
-
-            int paidCount = bookings.Count(b => b.Status == BookingStatus.PAID);
-            int checkedInCount = bookings.Count(b => b.Status == BookingStatus.CHECKED_IN);
-            int cancelledCount = bookings.Count(b => b.Status == BookingStatus.CANCELLED);
+            int totalBookings = groups.Sum(g => g.Count);
+            int walkInCount = groups.Where(g => g.WalkIn).Sum(g => g.Count);
+            int paidCount = groups.Where(g => g.Status == BookingStatus.PAID).Sum(g => g.Count);
+            int checkedInCount = groups.Where(g => g.Status == BookingStatus.CHECKED_IN).Sum(g => g.Count);
+            int cancelledCount = groups.Where(g => g.Status == BookingStatus.CANCELLED).Sum(g => g.Count);
             int activeCount = paidCount + checkedInCount;
+            decimal activeRevenue = groups.Where(g => Active(g.Status)).Sum(g => g.Amount);
+            decimal walkInRevenue = groups.Where(g => Active(g.Status) && g.WalkIn).Sum(g => g.Amount);
 
-            decimal cancellationRate = totalBookings > 0
-                ? Math.Round((decimal)cancelledCount * 100m / totalBookings, 2)
-                : 0m;
+            var bookingIds = query.Select(b => b.Id);
+            var cancellationBreakdown = (await _context.BookingCancellations.AsNoTracking()
+                    .Where(c => bookingIds.Contains(c.BookingId))
+                    .GroupBy(c => c.Reason)
+                    .Select(g => new { Reason = g.Key, Count = g.Count(), Refunded = g.Sum(x => x.RefundAmount), Penalty = g.Sum(x => x.PenaltyAmount) })
+                    .ToListAsync())
+                .GroupBy(x => string.IsNullOrWhiteSpace(x.Reason) ? "Không rõ lý do" : x.Reason!)
+                .Select(g => new AdminCancellationReasonBreakdownDto
+                {
+                    Reason = g.Key,
+                    Count = g.Sum(x => x.Count),
+                    TotalRefunded = g.Sum(x => x.Refunded),
+                    TotalPenalty = g.Sum(x => x.Penalty)
+                })
+                .OrderByDescending(x => x.Count)
+                .ToList();
 
-            decimal checkInRate = activeCount > 0
-                ? Math.Round((decimal)checkedInCount * 100m / activeCount, 2)
-                : 0m;
-
-            decimal grossVolume = bookings.Sum(b => b.TotalAmount);
-            var activeBookings = bookings.Where(b => b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN).ToList();
-            decimal activeRevenue = activeBookings.Sum(b => b.TotalAmount);
-            decimal walkInRevenue = activeBookings.Where(b => ParseWalkInMetadata(b.DynamicQRCode).IsWalkIn).Sum(b => b.TotalAmount);
-            decimal onlineRevenue = activeRevenue - walkInRevenue;
-
-            decimal totalRefunded = cancellations.Sum(c => c.RefundAmount);
-            decimal totalPenalty = cancellations.Sum(c => c.PenaltyAmount);
-
-            var topFacilities = bookings
+            var topFacilities = await query
                 .GroupBy(b => new
                 {
                     b.CourtSlot.Court.FacilityId,
@@ -2950,51 +2887,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     TotalBookings = g.Count(),
                     ActiveBookings = g.Count(x => x.Status == BookingStatus.PAID || x.Status == BookingStatus.CHECKED_IN),
                     CancelledBookings = g.Count(x => x.Status == BookingStatus.CANCELLED),
-                    ActiveRevenue = g.Where(x => x.Status == BookingStatus.PAID || x.Status == BookingStatus.CHECKED_IN).Sum(x => x.TotalAmount)
+                    ActiveRevenue = g.Sum(x => x.Status == BookingStatus.PAID || x.Status == BookingStatus.CHECKED_IN ? x.TotalAmount : 0m)
                 })
                 .OrderByDescending(f => f.ActiveRevenue)
                 .ThenByDescending(f => f.TotalBookings)
                 .Take(10)
-                .ToList();
-
-            var cancellationBreakdown = cancellations
-                .GroupBy(c => string.IsNullOrWhiteSpace(c.Reason) ? "Không rõ lý do" : c.Reason)
-                .Select(g => new AdminCancellationReasonBreakdownDto
-                {
-                    Reason = g.Key,
-                    Count = g.Count(),
-                    TotalRefunded = g.Sum(x => x.RefundAmount),
-                    TotalPenalty = g.Sum(x => x.PenaltyAmount)
-                })
-                .OrderByDescending(x => x.Count)
-                .ToList();
+                .ToListAsync();
 
             var stats = new AdminBookingStatisticsResponse
             {
+                DateFrom = dateFrom,
+                DateTo = dateTo,
                 TotalBookings = totalBookings,
-                OnlineBookingsCount = onlineCount,
+                OnlineBookingsCount = totalBookings - walkInCount,
                 WalkInBookingsCount = walkInCount,
                 PaidBookingsCount = paidCount,
                 CheckedInBookingsCount = checkedInCount,
                 CancelledBookingsCount = cancelledCount,
-                CancellationRatePercent = cancellationRate,
-                CheckInRatePercent = checkInRate,
-                GrossBookingVolume = grossVolume,
+                CancellationRatePercent = totalBookings > 0 ? Math.Round((decimal)cancelledCount * 100m / totalBookings, 2) : 0m,
+                CheckInRatePercent = activeCount > 0 ? Math.Round((decimal)checkedInCount * 100m / activeCount, 2) : 0m,
+                GrossBookingVolume = groups.Sum(g => g.Amount),
                 ActiveRevenue = activeRevenue,
-                OnlineAppRevenue = onlineRevenue,
+                OnlineAppRevenue = activeRevenue - walkInRevenue,
                 WalkInCounterRevenue = walkInRevenue,
-                TotalRefundedAmount = totalRefunded,
-                TotalPenaltyRetainedAmount = totalPenalty,
+                TotalRefundedAmount = cancellationBreakdown.Sum(x => x.TotalRefunded),
+                TotalPenaltyRetainedAmount = cancellationBreakdown.Sum(x => x.TotalPenalty),
                 TopFacilities = topFacilities,
                 CancellationBreakdown = cancellationBreakdown
             };
 
-            return new ApiResponse<AdminBookingStatisticsResponse>
-            {
-                StatusCode = 200,
-                Message = "Success",
-                Data = stats
-            };
+            return new ApiResponse<AdminBookingStatisticsResponse> { StatusCode = 200, Message = "Success", Data = stats };
         }
 
         public async Task<ApiResponse<object?>> AdminCancelBookingAsync(Guid adminId, Guid bookingId, AdminCancelBookingRequest? request)
@@ -3025,9 +2947,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (booking.Status == BookingStatus.CANCELLED)
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Đơn đặt sân này đã được hủy trước đó", Data = null };
 
+                string reasonTag = string.IsNullOrWhiteSpace(request?.ReasonTag) ? "Admin xử lý khiếu nại" : request!.ReasonTag;
                 string reasonText = !string.IsNullOrWhiteSpace(request?.Reason)
-                    ? $"[Admin xử lý khiếu nại] {request.Reason.Trim()}"
-                    : "[Admin xử lý khiếu nại] Hủy đơn bởi Quản trị viên hệ thống";
+                    ? $"[{reasonTag}] {request!.Reason!.Trim()}"
+                    : $"[{reasonTag}] Hủy đơn bởi Quản trị viên hệ thống";
 
                 bool isWalkIn = ParseWalkInMetadata(booking.DynamicQRCode).IsWalkIn;
                 decimal refundRatio = refundPctInput / 100m;

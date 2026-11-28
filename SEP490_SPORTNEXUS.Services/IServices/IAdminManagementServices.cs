@@ -20,7 +20,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
 
     public interface IAdminTournamentService
     {
-        Task<ApiResponse<PagedResponse<AdminTournamentItemResponse>?>> GetTournamentsAsync(string? keyword, string? status, Guid? facilityId, Guid? ownerId, bool? isLocked, int page, int pageSize, string? approvalStatus = null);
+        Task<ApiResponse<PagedResponse<AdminTournamentItemResponse>?>> GetTournamentsAsync(string? keyword, string? status, Guid? facilityId, Guid? ownerId, bool? isLocked, int page, int pageSize, string? approvalStatus = null, bool? awaitingSettlement = null);
         Task<ApiResponse<AdminTournamentStatisticsResponse?>> GetStatisticsAsync();
         Task<ApiResponse<AdminTournamentItemResponse?>> SetLockAsync(Guid adminId, Guid tournamentId, bool locked, string? reason);
         Task<ApiResponse<AdminTournamentItemResponse?>> ReviewRequestAsync(Guid adminId, Guid tournamentId, bool approve, string? reason);

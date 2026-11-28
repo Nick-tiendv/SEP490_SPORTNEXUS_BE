@@ -58,6 +58,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 query = query.Where(f => f.ApprovalStatus == approval);
             }
             if (filter.IsLocked.HasValue) query = query.Where(f => f.IsLocked == filter.IsLocked.Value);
+            if (filter.IsSuspended.HasValue) query = query.Where(f => f.IsSuspended == filter.IsSuspended.Value);
             if (filter.OwnerId.HasValue) query = query.Where(f => f.OwnerId == filter.OwnerId.Value);
             if (!string.IsNullOrWhiteSpace(filter.Keyword))
             {
@@ -289,6 +290,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 PendingApproval = await alive.CountAsync(f => f.ApprovalStatus == FacilityApprovalStatuses.Pending),
                 Rejected = await alive.CountAsync(f => f.ApprovalStatus == FacilityApprovalStatuses.Rejected),
                 Locked = await alive.CountAsync(f => f.IsLocked),
+                Suspended = await alive.CountAsync(f => f.IsSuspended),
                 Deleted = await all.CountAsync(f => f.IsDeleted),
                 NewThisMonth = await alive.CountAsync(f => f.CreateAt >= monthStart),
                 TotalCourts = await _context.Courts.CountAsync(c => !c.IsDeleted && !c.Facility.IsDeleted),
@@ -309,6 +311,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var facility = await _context.Facilities.FirstOrDefaultAsync(f => f.Id == facilityId && !f.IsDeleted);
             if (facility == null) return Fail<object?>(404, "Không tìm thấy cơ sở thể thao");
             if (facility.ApprovalStatus == FacilityApprovalStatuses.Approved) return Fail<object?>(400, "Cơ sở đã được duyệt trước đó");
+            // Bị từ chối: chủ sân phải sửa lại thông tin (cơ sở tự về chờ duyệt) rồi Admin mới duyệt
+            if (facility.ApprovalStatus == FacilityApprovalStatuses.Rejected)
+                return Fail<object?>(400, "Cơ sở đã bị từ chối, chờ chủ sân chỉnh sửa và gửi duyệt lại");
+            if (!await OwnerActiveAsync(facility.OwnerId)) return Fail<object?>(400, OwnerLockedMessage);
 
             facility.ApprovalStatus = FacilityApprovalStatuses.Approved;
             facility.RejectReason = null;
@@ -381,7 +387,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     var res = await _bookingService.AdminCancelBookingAsync(adminId, bookingId, new AdminCancelBookingRequest
                     {
-                        Reason = $"Cơ sở bị khóa: {reason}",
+                        Reason = reason,
+                        ReasonTag = "Cơ sở bị khóa",
                         RefundPercentage = 100m
                     });
                     if (res.StatusCode == 200) cancelled++;
@@ -397,6 +404,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 $"Cơ sở \"{facility.Name}\" đã bị Quản trị viên khóa. Lý do: {reason}. Cơ sở tạm ẩn khỏi tìm kiếm và không nhận đặt mới."
                 + (cancelled > 0 ? $" {cancelled} đơn đặt sắp tới đã được hủy và hoàn tiền cho khách." : "")
                 + (promotionRefunded > 0 ? $" Gói đẩy tin đang chạy đã kết thúc, hoàn {promotionRefunded:N0} Điểm phần chưa dùng về ví." : ""), facility.Id);
+
+            // Giữ đơn: báo người đặt các đơn sắp tới (đơn vẫn hiệu lực nhưng cơ sở đang bị khóa)
+            if (!request.CancelUpcomingBookings && upcomingIds.Count > 0)
+                await NotifyKeptBookingsAsync(facility, upcomingIds);
 
             // Giải chưa kết thúc tại cơ sở: tạm hoãn (khóa) theo cơ sở, mở khóa cơ sở thì mở lại
             int postponed = await SetFacilityTournamentsLockAsync(facility, true, reason);
@@ -419,6 +430,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var facility = await _context.Facilities.FirstOrDefaultAsync(f => f.Id == facilityId && !f.IsDeleted);
             if (facility == null) return Fail<object?>(404, "Không tìm thấy cơ sở thể thao");
             if (!facility.IsLocked) return Fail<object?>(400, "Cơ sở không bị khóa");
+            if (!await OwnerActiveAsync(facility.OwnerId)) return Fail<object?>(400, OwnerLockedMessage);
 
             facility.IsLocked = false;
             facility.LockedReason = null;
@@ -477,6 +489,31 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
             }
             return tours.Count;
+        }
+
+        public const string OwnerLockedMessage = "Tài khoản chủ sân đang bị khóa, hãy mở khóa tài khoản chủ sân trước";
+
+        private Task<bool> OwnerActiveAsync(Guid ownerId) =>
+            _context.Accounts.AnyAsync(a => a.Id == ownerId && a.IsActive && !a.IsDeleted);
+
+        /// <summary>Khóa cơ sở nhưng giữ đơn: báo người đặt từng đơn sắp tới (đơn app; đơn walk-in khách không có tài khoản thì bỏ qua)</summary>
+        private async Task NotifyKeptBookingsAsync(Facility facility, List<Guid> bookingIds)
+        {
+            var rows = await _context.Bookings.AsNoTracking()
+                .Where(b => bookingIds.Contains(b.Id) && b.HostId != facility.OwnerId)
+                .Select(b => new { b.Id, b.HostId, b.CourtSlot.StartTime, CourtName = b.CourtSlot.Court.Name })
+                .ToListAsync();
+            foreach (var b in rows)
+            {
+                try
+                {
+                    await _notificationService.SendAndLogNotificationAsync(b.HostId, "Cơ sở bạn đặt đang tạm khóa",
+                        $"Cơ sở \"{facility.Name}\" đang bị Quản trị viên tạm khóa. Đơn của bạn tại {b.CourtName} ({VietnamTime.Format(b.StartTime)}) vẫn được giữ; "
+                        + "vui lòng liên hệ chủ sân trước khi tới hoặc gửi khiếu nại nếu không được phục vụ.",
+                        NotificationTypes.Booking, NotificationReferenceTypes.Booking, b.Id);
+                }
+                catch (Exception ex) { _logger.LogWarning(ex, "Notify booking {BookingId} about facility lock failed", b.Id); }
+            }
         }
 
         private async Task NotifyOwnerAsync(Guid ownerId, string title, string body, Guid facilityId)

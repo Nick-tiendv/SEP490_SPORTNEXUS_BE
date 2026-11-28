@@ -146,6 +146,36 @@ public partial class AuthServiceTests
     [Fact, UT("ResetPasswordAsync", 'A', "SĐT không thuộc tài khoản nào", "Firebase token đúng SĐT", "400", "Mã OTP không chính xác hoặc đã hết hạn.")]
     public async Task ResetPasswordAsync_06() { var p = Phone(); Is(await S.ResetPasswordAsync(Rp(p, "phone:" + p)), 400); }
 
+    async Task<string> ForgotEmailOtp(string email)
+    {
+        await using var db = Db();
+        return (await db.OtpVerifications.Where(o => o.Email == email && o.Type == "FORGOT_PASSWORD" && !o.IsUsed).OrderByDescending(o => o.CreatedAt).FirstAsync()).OtpCode;
+    }
+
+    [Fact, UT("ResetPasswordAsync", 'N', "Đã gửi OTP quên mật khẩu qua email", "Identifier = email, OtpCode đúng (lấy từ email)", "200", "Đặt lại mật khẩu thành công.")]
+    public async Task ResetPasswordAsync_07()
+    {
+        var u = await User();
+        Is(await S.ForgotPasswordAsync(new() { Identifier = u.Email }), 200, "Nếu thông tin khớp");
+        var code = await ForgotEmailOtp(u.Email);
+        Assert.Contains(Fakes.Email.Sent, m => m.To == u.Email && m.Body.Contains(code));
+        Is(await S.VerifyOtpAsync(new() { Phone = u.Email, OtpCode = code, Type = "FORGOT_PASSWORD" }), 200);
+        var r = Rp(u.Email, null); r.OtpCode = code;
+        Is(await S.ResetPasswordAsync(r), 200);
+        Is(await S.LoginAsync(new() { Username = u.Username, Password = "NewPass9" }), 200);
+    }
+
+    [Fact, UT("ResetPasswordAsync", 'B', "Đã gửi OTP quên mật khẩu qua email", "Nhập sai 5 lần rồi nhập mã đúng", "400 (mã đã bị hủy)", "Mã OTP không chính xác hoặc đã hết hạn.")]
+    public async Task ResetPasswordAsync_08()
+    {
+        var u = await User();
+        await S.ForgotPasswordAsync(new() { Identifier = u.Phone });
+        var code = await ForgotEmailOtp(u.Email);
+        for (var i = 0; i < 5; i++) Is(await S.VerifyOtpAsync(new() { Phone = u.Phone, OtpCode = "000000", Type = "FORGOT_PASSWORD" }), 400);
+        var r = Rp(u.Phone, null); r.OtpCode = code;
+        Is(await S.ResetPasswordAsync(r), 400, "Mã OTP");
+    }
+
     // ---------------- UploadAvatarAsync
     static MemoryStream Img(int n = 1024) => new(new byte[n]);
 

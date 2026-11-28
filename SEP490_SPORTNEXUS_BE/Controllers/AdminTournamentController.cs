@@ -27,13 +27,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
         /// <summary>
         /// Danh sách giải (kể cả giải bị khóa / đã hủy). Lọc: keyword, status, facilityId, ownerId, isLocked,
-        /// approvalStatus (PENDING = yêu cầu tổ chức của người chơi đang chờ duyệt)
+        /// approvalStatus (PENDING = yêu cầu tổ chức của người chơi đang chờ duyệt),
+        /// awaitingSettlement (true = giải quá hạn chờ Admin chốt). keyword tìm tên giải, cơ sở, Ban tổ chức.
+        /// Sắp xếp: giải bị khóa trước, rồi mới tạo trước
         /// </summary>
         [HttpGet]
         public async Task<IActionResult> GetAll([FromQuery] string? keyword, [FromQuery] string? status, [FromQuery] Guid? facilityId,
-            [FromQuery] Guid? ownerId, [FromQuery] bool? isLocked, [FromQuery] string? approvalStatus, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+            [FromQuery] Guid? ownerId, [FromQuery] bool? isLocked, [FromQuery] string? approvalStatus, [FromQuery] bool? awaitingSettlement,
+            [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
         {
-            var res = await _service.GetTournamentsAsync(keyword, status, facilityId, ownerId, isLocked, page, pageSize, approvalStatus);
+            var res = await _service.GetTournamentsAsync(keyword, status, facilityId, ownerId, isLocked, page, pageSize, approvalStatus, awaitingSettlement);
             return StatusCode(res.StatusCode, res);
         }
 

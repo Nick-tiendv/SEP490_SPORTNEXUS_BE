@@ -91,6 +91,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int PendingApproval { get; set; }
         public int Rejected { get; set; }
         public int Locked { get; set; }
+        /// <summary>Đang tạm ngưng do chủ sân không phản hồi khiếu nại quá 48 giờ (chưa xóa)</summary>
+        public int Suspended { get; set; }
         /// <summary>Đã bị chủ sân xóa / đóng</summary>
         public int Deleted { get; set; }
         /// <summary>Cơ sở mới tạo trong tháng hiện tại (giờ Việt Nam)</summary>

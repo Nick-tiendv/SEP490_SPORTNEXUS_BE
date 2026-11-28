@@ -122,7 +122,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var query = _context.LfgCards.AsNoTracking().Where(c => !c.IsDeleted
                 && c.Status == LfgCardStatus.PENDING && c.SlotsNeeded > 0
                 && c.Booking.Status != BookingStatus.CANCELLED
-                && c.Booking.CourtSlot.StartTime > now);
+                && c.Booking.CourtSlot.StartTime > now
+                // Cơ sở bị Admin khóa / tạm ngưng do khiếu nại / chủ sân bị khóa: không hiện kèo để người lạ không trả tiền vào
+                && !c.Booking.CourtSlot.Court.Facility.IsLocked && !c.Booking.CourtSlot.Court.Facility.IsSuspended
+                && c.Booking.CourtSlot.Court.Facility.Owner.IsActive);
             // Người xem không thấy kèo do chính mình tạo (xem ở "Kèo của tôi")
             if (viewerId.HasValue) query = query.Where(c => c.HostId != viewerId.Value);
 
@@ -780,6 +783,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var booking = await _context.Bookings.Include(b => b.CourtSlot).ThenInclude(s => s.Court).FirstAsync(b => b.Id == card.BookingId);
                 if (booking.Status == BookingStatus.CANCELLED) return Fail<object?>(400, "Đặt sân của kèo đã bị hủy.");
                 if (booking.CourtSlot.StartTime <= DateTimeOffset.UtcNow) return Fail<object?>(400, "Kèo đã tới giờ chơi, không thể tham gia.");
+                if (await FacilityUnavailableAsync(booking.CourtSlot.CourtId)) return Fail<object?>(400, FacilityUnavailableMessage);
 
                 var userActive = await _context.Accounts.AnyAsync(a => a.Id == userId && a.IsActive && !a.IsDeleted);
                 if (!userActive) return Fail<object?>(403, "Tài khoản của bạn đang bị khóa.");
@@ -922,6 +926,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// Phe chủ kèo: chủ kèo (đội trưởng) đã trả tiền sân nên đồng đội được chủ kèo trả hộ. Ai bị chặn nhận kèo / đội trưởng thiếu tiền thì không giữ tiền.
         /// Đội chủ kèo vào phe A, đội thách đấu phe B; người đại diện (chịu điểm Fair Play) là đội trưởng mỗi đội. Kèo chuyển FILLED.
         /// </summary>
+        internal const string FacilityUnavailableMessage = "Cơ sở của kèo đang tạm ngưng hoặc bị khóa, không thể tham gia kèo lúc này.";
+
+        /// <summary>Cơ sở của sân con đang bị Admin khóa, tạm ngưng do khiếu nại quá hạn, hoặc chủ sân bị khóa tài khoản</summary>
+        private Task<bool> FacilityUnavailableAsync(Guid courtId) =>
+            _context.Courts.Where(c => c.Id == courtId)
+                .AnyAsync(c => c.Facility.IsLocked || c.Facility.IsSuspended || !c.Facility.Owner.IsActive);
+
         private async Task<ApiResponse<object?>> ClaimAsTeamAsync(Guid userId, Guid cardId, Guid challengerTeamId)
         {
             using var tx = await _context.Database.BeginTransactionAsync();
@@ -937,6 +948,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var booking = await _context.Bookings.Include(b => b.CourtSlot).ThenInclude(s => s.Court).FirstAsync(b => b.Id == card.BookingId);
                 if (booking.Status == BookingStatus.CANCELLED) return Fail<object?>(400, "Đặt sân của kèo đã bị hủy.");
                 if (booking.CourtSlot.StartTime <= DateTimeOffset.UtcNow) return Fail<object?>(400, "Kèo đã tới giờ chơi, không thể tham gia.");
+                if (await FacilityUnavailableAsync(booking.CourtSlot.CourtId)) return Fail<object?>(400, FacilityUnavailableMessage);
 
                 if (!await _context.Accounts.AnyAsync(a => a.Id == userId && a.IsActive && !a.IsDeleted)) return Fail<object?>(403, "Tài khoản của bạn đang bị khóa.");
                 if (await OnboardingRules.IsMissingAsync(_context, userId)) return Fail<object?>(403, OnboardingRules.NotCompletedMessage).WithError(ErrorCodes.OnboardingRequired);

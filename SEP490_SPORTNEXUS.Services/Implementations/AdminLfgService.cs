@@ -218,7 +218,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 // Hủy đơn đặt sân qua luồng Admin chuẩn: luồng đó tự hủy kèo, hoàn 100% cho người tham gia và gửi thông báo
                 var bookingRes = await _bookingService.AdminCancelBookingAsync(adminId, card.BookingId, new AdminCancelBookingRequest
                 {
-                    Reason = $"Kèo LFG vi phạm: {reason}",
+                    Reason = reason,
+                    ReasonTag = "Kèo LFG vi phạm",
                     RefundPercentage = request.BookingRefundPercentage,
                     LockSlotAfterCancel = false
                 });
@@ -227,6 +228,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 return new ApiResponse<object?> { StatusCode = 200, Message = "Đã hủy kèo và đơn đặt sân. " + bookingRes.Message, Data = bookingRes.Data };
             }
+
+            // Chỉ hủy kèo sau giờ chơi: người đã chơi vẫn được hoàn và trừ ví chủ kèo, phải xác nhận Force
+            var startTime = await _context.Bookings.AsNoTracking().Where(b => b.Id == card.BookingId).Select(b => b.CourtSlot.StartTime).FirstAsync();
+            if (startTime <= DateTimeOffset.UtcNow && !request.Force)
+                return Fail<object?>(400, "Kèo đã tới giờ chơi. Hủy kèo lúc này vẫn hoàn 100% cho người đã chơi và trừ phần đã vào tiền sân từ ví chủ kèo; "
+                    + "nên xử lý qua khiếu nại. Nếu vẫn muốn hủy, gửi lại với force = true.");
 
             // Chỉ hủy kèo: chủ kèo vẫn giữ sân, người tham gia được mở khóa 100% tiền đang tạm giữ
             using var tx = await _context.Database.BeginTransactionAsync();
@@ -247,8 +254,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Đã hủy kèo, hoàn {result.TotalRefunded:N0} Điểm cho {result.RefundedCount} người tham gia. Đơn đặt sân của chủ kèo được giữ nguyên.",
-                    Data = new { lfgCardId = cardId, refundedParticipants = result.RefundedCount, totalRefunded = result.TotalRefunded, bookingCancelled = false }
+                    Message = $"Đã hủy kèo, hoàn {result.TotalRefunded:N0} Điểm cho {result.RefundedCount} người tham gia. Đơn đặt sân của chủ kèo được giữ nguyên."
+                        + (result.ChargedFromHost > 0 ? $" Trong đó {result.ChargedFromHost:N0} Điểm trừ từ ví chủ kèo." : ""),
+                    Data = new { lfgCardId = cardId, refundedParticipants = result.RefundedCount, totalRefunded = result.TotalRefunded, chargedFromHost = result.ChargedFromHost, bookingCancelled = false }
                 };
             }
             catch (Exception ex)

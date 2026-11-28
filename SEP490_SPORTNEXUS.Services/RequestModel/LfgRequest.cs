@@ -109,6 +109,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// <summary>Tỷ lệ hoàn tiền sân cho chủ kèo khi CancelBooking = true (0-100, mặc định 100). Người tham gia luôn được hoàn 100%</summary>
         [Range(0, 100, ErrorMessage = "Tỷ lệ hoàn tiền phải từ 0 đến 100.")]
         public decimal BookingRefundPercentage { get; set; } = 100m;
+
+        /// <summary>
+        /// Chỉ hủy kèo (CancelBooking = false) khi kèo đã tới giờ chơi: mặc định bị chặn vì người đã chơi vẫn được hoàn 100%
+        /// và phần đã chuyển vào tiền sân bị trừ ví chủ kèo. true = Admin xác nhận vẫn hủy
+        /// </summary>
+        public bool Force { get; set; } = false;
     }
 
     public class LfgSearchRequest

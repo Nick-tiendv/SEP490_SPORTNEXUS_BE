@@ -25,6 +25,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
 
         public bool IsUsed { get; set; } = false;
 
+        /// <summary>Số lần nhập sai; đủ ngưỡng thì mã bị hủy (chống đoán mã)</summary>
+        public int FailedAttempts { get; set; } = 0;
+
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     }
 }

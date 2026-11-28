@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -168,7 +169,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             int total = await alive.CountAsync();
             int locked = await alive.CountAsync(t => t.IsLocked);
             int disbanded = await teams.CountAsync(t => t.IsDeleted);
-            int newThisMonth = await teams.CountAsync(t => t.CreateAt >= monthStartUtc);
+            int newThisMonth = await alive.CountAsync(t => t.CreateAt >= monthStartUtc);
             int inActiveTournaments = await _context.TournamentParticipants
                 .Where(p => p.TeamId != null && !p.IsDeleted && !p.Team!.IsDeleted && p.PaymentStatus != PaymentStatus.REFUNDED
                     && !p.Tournament.IsDeleted && p.Tournament.Status != TournamentStatus.FINISHED && p.Tournament.Status != TournamentStatus.CANCELLED)
@@ -212,17 +213,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 inv.Status = TeamInvitationStatus.CANCELLED;
                 inv.RespondedAt = DateTimeOffset.UtcNow;
             }
+            AuditTrail.Add(_context, adminId, LockTeamAction, "Teams", null, new { TeamId = team.Id, Reason = team.LockedReason });
             await _context.SaveChangesAsync();
 
             await NotifySafelyAsync(team.CreatedById, "Đội của bạn đã bị khóa",
                 $"Đội \"{team.Name}\" đã bị Quản trị viên khóa. Lý do: {team.LockedReason}. Đội không thể đăng ký giải, mời thành viên hoặc sửa thông tin cho tới khi được mở khóa.", NotificationReferenceTypes.Team, team.Id);
+            await NotifyMembersAsync(team.Id, team.CreatedById, "Đội của bạn đã bị khóa",
+                $"Đội \"{team.Name}\" đã bị Quản trị viên khóa. Lý do: {team.LockedReason}.");
 
             var res = await GetTeamDetailAsync(teamId);
             res.Message = pending.Count > 0 ? $"Đã khóa đội và hủy {pending.Count} lời mời đang chờ." : "Đã khóa đội.";
             return res;
         }
 
-        public async Task<ApiResponse<AdminTeamDetailResponse?>> UnlockTeamAsync(Guid teamId)
+        public async Task<ApiResponse<AdminTeamDetailResponse?>> UnlockTeamAsync(Guid teamId, Guid? adminId = null)
         {
             var team = await _context.Teams.FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
             if (team == null) return Fail<AdminTeamDetailResponse?>(404, "Đội không tồn tại hoặc đã giải tán.");
@@ -233,16 +237,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             team.LockedAt = null;
             team.LockedById = null;
             team.ModifiedAt = DateTimeOffset.UtcNow;
+            AuditTrail.Add(_context, adminId, UnlockTeamAction, "Teams", null, new { TeamId = team.Id });
             await _context.SaveChangesAsync();
 
             await NotifySafelyAsync(team.CreatedById, "Đội của bạn đã được mở khóa", $"Đội \"{team.Name}\" đã được Quản trị viên mở khóa và hoạt động bình thường trở lại.", NotificationReferenceTypes.Team, team.Id);
+            await NotifyMembersAsync(team.Id, team.CreatedById, "Đội của bạn đã được mở khóa", $"Đội \"{team.Name}\" đã được Quản trị viên mở khóa.");
 
             var res = await GetTeamDetailAsync(teamId);
             res.Message = "Đã mở khóa đội.";
             return res;
         }
 
-        public async Task<ApiResponse<object?>> DisbandTeamAsync(Guid teamId, AdminDisbandTeamRequest? request)
+        public async Task<ApiResponse<object?>> DisbandTeamAsync(Guid teamId, AdminDisbandTeamRequest? request, Guid? adminId = null)
         {
             var team = await _context.Teams.FirstOrDefaultAsync(t => t.Id == teamId && !t.IsDeleted);
             if (team == null) return Fail<object?>(404, "Đội không tồn tại hoặc đã giải tán.");
@@ -254,6 +260,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var now = DateTimeOffset.UtcNow;
             if (await _context.LfgCards.AnyAsync(c => c.HostTeamId == teamId && !c.IsDeleted && c.Status == LfgCardStatus.PENDING && c.Booking.CourtSlot.StartTime > now))
                 return Fail<object?>(400, "Đội đang có kèo đội chờ đội khác nhận, không thể giải tán. Hãy hủy kèo đội trước.");
+            // Kèo đội đã đủ 2 đội, chưa tới giờ chơi: đội là chủ kèo hoặc đội nhận
+            if (await _context.LfgCards.AnyAsync(c => (c.HostTeamId == teamId || c.ChallengerTeamId == teamId) && !c.IsDeleted
+                    && c.Status == LfgCardStatus.FILLED && c.Booking.Status != BookingStatus.CANCELLED && c.Booking.CourtSlot.StartTime > now))
+                return Fail<object?>(400, "Đội đang có kèo đội sắp đá, không thể giải tán. Hãy chờ trận kết thúc hoặc hủy kèo trước.");
 
             var members = await _context.TeamMembers.Where(m => m.TeamId == teamId && !m.IsDeleted).ToListAsync();
             var pending = await _context.TeamInvitations.Where(i => i.TeamId == teamId && i.Status == TeamInvitationStatus.PENDING).ToListAsync();
@@ -266,6 +276,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 inv.Status = TeamInvitationStatus.CANCELLED;
                 inv.RespondedAt = DateTimeOffset.UtcNow;
             }
+            AuditTrail.Add(_context, adminId, DisbandTeamAction, "Teams", null,
+                new { TeamId = team.Id, team.Name, Reason = request?.Reason?.Trim(), Members = members.Count });
             await _context.SaveChangesAsync();
 
             var reason = string.IsNullOrWhiteSpace(request?.Reason) ? "" : $" Lý do: {request!.Reason!.Trim()}";
@@ -273,6 +285,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await NotifySafelyAsync(m.AccountId, "Đội đã bị giải tán", $"Đội \"{team.Name}\" đã bị Quản trị viên giải tán.{reason}", NotificationReferenceTypes.Team, team.Id);
 
             return new ApiResponse<object?> { StatusCode = 200, Message = "Đã giải tán đội." };
+        }
+
+        public const string LockTeamAction = "ADMIN_LOCK_TEAM";
+        public const string UnlockTeamAction = "ADMIN_UNLOCK_TEAM";
+        public const string DisbandTeamAction = "ADMIN_DISBAND_TEAM";
+
+        /// <summary>Báo các thành viên còn trong đội (trừ người đã được báo riêng)</summary>
+        private async Task NotifyMembersAsync(Guid teamId, Guid exceptUserId, string title, string body)
+        {
+            var memberIds = await _context.TeamMembers.AsNoTracking()
+                .Where(m => m.TeamId == teamId && !m.IsDeleted && m.AccountId != exceptUserId)
+                .Select(m => m.AccountId).ToListAsync();
+            foreach (var id in memberIds) await NotifySafelyAsync(id, title, body, NotificationReferenceTypes.Team, teamId);
         }
 
         private async Task NotifySafelyAsync(Guid userId, string title, string body, string? referenceType = null, Guid? referenceId = null)

@@ -1,6 +1,8 @@
 # Luồng Vận hành của Admin
 
-> Rà soát code nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` ngày 27/11/2026. **Chưa sửa gì**, tài liệu này chỉ mô tả hiện trạng và đề xuất.
+> Rà soát code nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking` ngày 27/11/2026.
+> **Cập nhật 27/11/2026: BE đã sửa toàn bộ đề xuất ở mục 8** (test: `SEP490_SPORTNEXUS.Tests/AdminOperationFixTests.cs`). 3 điểm cần chốt đã chốt: F20 chặn, F21 chặn, E18 làm API gỡ phạt. Riêng FA-4 chỉ đổi nhãn phía FE. Hướng dẫn FE: `docs/FE_VAN_HANH_ADMIN.md`.
+> Các bảng case bên dưới mô tả hiện trạng **trước khi sửa**; cột trạng thái sau sửa ở mục 8.
 > Phạm vi: 6 mục trong nhóm **VẬN HÀNH** của menu Admin: Quản lý cơ sở thể thao, Quản lý đặt sân, Quản lý tìm nhóm chơi (LFG), Quản lý giải đấu, Quản lý đội, Elo & trình độ.
 > Tất cả API ở đây yêu cầu `[Authorize(Roles = "Admin")]`. Không phải Admin → 403; chưa đăng nhập → 401.
 > Tài liệu liên quan: `docs/VAN_HANH_CHU_SAN.md` (phía chủ sân, các mã BK-x / CI-x), `docs/SYSTEM_OVERVIEW.md`.
@@ -395,6 +397,7 @@ Quy ước chung các API Admin ở đây: danh sách có phân trang `page` (m�
 
 | Mã | Menu | Vấn đề | Mức | Đổi API? | FE ảnh hưởng |
 |---|---|---|---|---|---|
+| | | **Tất cả các dòng dưới: Đã sửa 27/11** (FA-4: chỉ đổi nhãn ở FE) | | | |
 | FA-1 | Cơ sở / LFG | Kèo ở cơ sở bị khóa / tạm ngưng vẫn hiện và nhận người | Cao | Không (thêm chặn) | Có – hiện lỗi mới |
 | AL-1 | LFG | Admin hủy kèo đã đá xong → hoàn người đã chơi, trừ ví chủ kèo | Cao | Thêm 400 (+ tùy chọn `force`) | Có – xử lý 400 / thêm ô xác nhận |
 | AB-1 | Đặt sân | Số người / check-in sai với đơn kèo LFG (chưa áp BK-1) | Trung bình | Đổi số liệu | Có – kiểm tra hiển thị |
@@ -413,7 +416,7 @@ Quy ước chung các API Admin ở đây: danh sách có phân trang `page` (m�
 | FA-3, FA-4 | Cơ sở | Lọc tạm ngưng, nhãn doanh thu | Thấp | Thêm trường | Tùy chọn |
 | TM-2, TM-3, TM-4 | Đội | Thông báo thành viên, chặn giải tán khi có kèo sắp đá, số đếm | Thấp | Thêm 400 | Có – hiện lỗi |
 | EL-2 → EL-5 | Elo | Message sai, khóa dòng, 400/404, phân trang | Thấp | Thêm 400/404 (EL-5 có thể đổi shape) | Có nếu làm EL-5 |
-| F20, F21, E18 | – | Duyệt lại cơ sở bị từ chối, duyệt cơ sở chủ sân bị khóa, gỡ phạt khai gian | Cần chốt nghiệp vụ | – | – |
+| F20, F21, E18 | – | Duyệt lại cơ sở bị từ chối, duyệt / mở khóa cơ sở khi chủ sân bị khóa, gỡ phạt khai gian | Đã chốt: chặn F20, F21; làm E18 | Thêm 400; API mới `POST /admin/ratings/{ratingId}/revoke-penalty` | Có – ẩn nút, nút Gỡ phạt |
 
 **CM-1 (chi tiết)**: thêm vào `GET /admin/dashboard` → `pending`: `tournamentApprovals` (giải `PENDING_ADMIN`), `tournamentSettlements` (giải chờ chốt), `skillEvidence` (bằng chứng `PENDING`), `flaggedRatings`. Chỉ thêm trường.
 
@@ -424,6 +427,8 @@ Thứ tự đề xuất làm BE: FA-1 → AL-1 → AB-1 → AT-1 → EL-1 → AT
 ---
 
 ## 9. Ảnh hưởng FE và việc FE cần làm sau khi BE sửa
+
+> BE đã sửa. Hướng dẫn chi tiết cho FE (request / response, message, checklist): `docs/FE_VAN_HANH_ADMIN.md`. Mục dưới giữ lại bản tóm tắt lúc đề xuất. Bổ sung khi sửa: kèo gợi ý (`GET /lfgs/recommended`) cũng ẩn kèo ở cơ sở bị khóa; chi tiết đơn Admin dùng chung dữ liệu với màn chủ sân (thêm giờ check-in / trễ).
 
 ### 9.1 Bắt buộc khi BE làm
 
