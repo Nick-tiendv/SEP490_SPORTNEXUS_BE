@@ -10,6 +10,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     {
         // Role Player / User
         Task<ApiResponse<object?>> CreateBookingAsync(Guid hostId, CreateBookingRequest request);
+        /// <summary>Giữ chỗ tạm các ca (Locking, HeldUntil) khi sang trang thanh toán; nhả các ca đang giữ trước đó</summary>
+        Task<ApiResponse<object?>> HoldSlotsAsync(Guid userId, CreateBookingRequest request);
+        /// <summary>Nhả mọi ca người dùng đang giữ chỗ tạm</summary>
+        Task<ApiResponse<object?>> ReleaseHoldsAsync(Guid userId);
+        /// <summary>Trả về Available các ca giữ chỗ tạm đã quá hạn (job định kỳ)</summary>
+        Task<int> ExpireSlotHoldsAsync(DateTimeOffset now);
         /// <summary>Các lịch chơi (đơn đặt sân / kèo) của người dùng trùng giờ với các ca sắp đặt, để FE hỏi "có muốn tiếp tục đặt không"</summary>
         Task<ApiResponse<ScheduleConflictResponse?>> CheckScheduleConflictsAsync(Guid userId, CreateBookingRequest request);
         /// <summary>Người tạo đơn chia tiền trả nốt phần những người chưa góp để xác nhận đơn ngay</summary>

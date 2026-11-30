@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
@@ -56,7 +56,7 @@ public class AdminFinanceFixTests(DbFixture fx) : ReviewBase(fx)
 
     // ---------------- TT-1: chốt % hoa hồng theo đơn
     [Fact, UT("AdminResolveReportAsync", 'N', "Đơn 100.000đ đã chuyển tiền cho chủ sân lúc hoa hồng 5% (chủ sân nhận 95.000đ); sau đó Admin đổi hoa hồng 10%",
-        "Admin REFUND 50%", "Chủ sân còn 47.500đ (tính lại theo 5% đã chốt), PlatformFeePercent = 5")]
+        "Admin REFUND 50%", "Chủ sân còn 45.000đ (phí 5% đã chốt trên giá gốc 100.000đ), PlatformFeePercent = 5")]
     public async Task Refund_afterCommissionChange_keepsLockedPercent()
     {
         var admin = await User("Admin");
@@ -69,8 +69,8 @@ public class AdminFinanceFixTests(DbFixture fx) : ReviewBase(fx)
             Is(await Rp.AdminResolveReportAsync(admin.Id, report, new() { Decision = "REFUND", AdminNote = "Đèn hỏng", RefundPercentage = 50 }), 200);
             await using var db = Db();
             var bk = await db.Bookings.FindAsync(b);
-            Assert.Equal(47_500m, bk!.OwnerEarning);
-            Assert.Equal(2_500m, bk.PlatformFee);
+            Assert.Equal(45_000m, bk!.OwnerEarning);
+            Assert.Equal(5_000m, bk.PlatformFee);
             Assert.Equal(5m, bk.PlatformFeePercent);
         }
         finally { await Wallet.UpdateCommissionAsync(admin.Id, new() { BookingFeePercent = 5 }); }

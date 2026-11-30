@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
@@ -182,13 +182,13 @@ public class LfgTeamTests(DbFixture fx) : LfgBase(fx)
         await using var db = Db(); Assert.False(await db.LfgParticipants.AnyAsync(p => p.LfgCardId == card && !p.IsDeleted));
     }
 
-    [Fact, UT("LeaveAsync", 'N', "Kèo đội đã có đội nhận; thành viên đội nhận (được đội trưởng trả hộ) rời kèo", "", "200; hoàn 50.000đ về đội trưởng")]
+    [Fact, UT("LeaveAsync", 'N', "Kèo đội đã có đội nhận; thành viên đội nhận (được đội trưởng trả hộ) rời kèo", "", "200; kèo còn dưới 3 ngày nên hoàn 50% (25.000đ) về đội trưởng, 25.000đ chuyển cho chủ kèo")]
     public async Task ClaimTeam_memberLeaves()
     {
         var (_, _, _, card) = await TeamCard(); var (cap, m, ch) = await Challenger(memberBalance: 0);
         Is(await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id }), 200);
         Is(await Lfg.LeaveAsync(m.Id, card, "Bận việc đột xuất"), 200);
-        Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(cap.Id));
+        Assert.Equal(new[] { 425_000m, 50_000m }, await WalletOf(cap.Id));
         Assert.Equal(new[] { 0m, 0m }, await WalletOf(m.Id));
     }
 

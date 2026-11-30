@@ -17,7 +17,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         // Không SaveChanges để dùng chung transaction với BookingService.
         Task<(Voucher? Voucher, string? Error)> ValidateAndUseVoucherAsync(
             Guid voucherId,
-            Guid userId
+            Guid userId,
+            Guid facilityId
         );
         Task<List<Guid>> IssueOwnerCancellationVouchersAsync(
             Guid bookingId, IEnumerable<Guid> payerIds);

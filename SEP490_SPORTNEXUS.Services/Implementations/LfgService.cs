@@ -33,8 +33,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         private const int MaxSlots = 30;
         private const int MaxSideSize = 15;
-        /// <summary>Chủ kèo hủy kèo đã chốt: % tiền sân chủ kèo mất, chia đều bồi thường cho người đã vào kèo</summary>
-        private const decimal LockedCancelCompensationPercent = 50m;
         /// <summary>Số ca liên tiếp tối đa của 1 kèo (vd 6 ca x 2 tiếng)</summary>
         private const int MaxLfgCourtSlots = 6;
         private const int MaxFriends = 20;
@@ -550,57 +548,34 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var now = DateTimeOffset.UtcNow;
                 if (booking.Status == BookingStatus.CHECKED_IN || booking.CourtSlot.StartTime <= now)
                     return Fail<object?>(400, "Kèo đã tới giờ chơi hoặc đã check-in, không thể hủy.");
-                // Hủy kèo, hoàn 100% cho người tham gia và hoàn 100% tiền sân cho chủ kèo; chủ kèo bị trừ điểm Fair Play.
-                // Kèo đã chốt (dưới 48 giờ trước giờ chơi): chủ kèo mất 50% tiền sân, chia đều bồi thường cho người đã vào kèo, và bị trừ nặng hơn
-                bool locked = LfgRules.IsLocked(booking.CourtSlot.StartTime, now);
-                var joinerIds = locked
-                    ? await _context.LfgParticipants.Where(p => p.LfgCardId == cardId && !p.IsDeleted && p.UserId != null && p.UserId != hostId
-                        && p.Status == LfgParticipantStatus.ACCEPTED && p.PaidById == null).Select(p => p.UserId!.Value).Distinct().ToListAsync()
-                    : new List<Guid>();
+                // Hủy kèo: người tham gia được hoàn 100% và nhận mã giảm 5% (đặt ca lẻ). Tiền sân của chủ kèo hoàn theo bậc thang như hủy đơn đặt sân
+                // (từ 7 ngày 100%, từ 3 ngày 80%, từ 48 giờ 50%, dưới 48 giờ 0%); phần không hoàn chuyển cho chủ sân (nền tảng thu % trên giá gốc của ca).
+                // Chủ kèo bị trừ điểm Fair Play
+                var joinerIds = await _context.LfgParticipants.Where(p => p.LfgCardId == cardId && !p.IsDeleted && p.UserId != null && p.UserId != hostId
+                    && p.Status == LfgParticipantStatus.ACCEPTED).Select(p => p.UserId!.Value).Distinct().ToListAsync();
+                var (_, refundPercent, policyTier) = BookingCancelPolicy.Evaluate(booking.CourtSlot.StartTime - now, false, false);
 
                 var reason = string.IsNullOrWhiteSpace(request?.Reason) ? "Chủ kèo hủy kèo" : request!.Reason!.Trim();
                 var result = await LfgCancellationHelper.CancelAsync(_context, _walletRepo, _logger, card, reason);
-                decimal hostRefund = await CancelBookingWithFullRefundAsync(booking, $"Hủy kèo LFG: {reason}", "LFG_HOST_CANCEL");
-                decimal share = joinerIds.Count == 0 ? 0 : Math.Floor(booking.TotalAmount * LockedCancelCompensationPercent / 100m / joinerIds.Count);
-                decimal compensation = share * joinerIds.Count;
-                if (compensation > 0)
-                {
-                    var wallets = await _walletRepo.GetOrCreateWalletsForUpdateAsync(joinerIds.Append(hostId));
-                    wallets[hostId].Balance -= compensation;
-                    _context.Transactions.Add(new Transaction
-                    {
-                        Id = Guid.NewGuid(), WalletId = wallets[hostId].Id, Type = TransactionType.PAYOUT, Amount = compensation,
-                        Status = WalletTransactionDisplay.LfgHostCancelCompensationStatus, ReferenceId = cardId
-                    });
-                    foreach (var id in joinerIds)
-                    {
-                        wallets[id].Balance += share;
-                        _context.Transactions.Add(new Transaction
-                        {
-                            Id = Guid.NewGuid(), WalletId = wallets[id].Id, Type = TransactionType.DEPOSIT, Amount = share,
-                            Status = WalletTransactionDisplay.LfgHostCancelCompensationStatus, ReferenceId = cardId
-                        });
-                    }
-                }
-                var penalty = await FairPlayRules.ApplyAsync(_context, hostId, locked ? FairPlayRules.HostLockedCancelPenalty : FairPlayRules.HostCancelPenalty,
-                    FairPlayRules.SourceCancel, locked ? $"Chủ kèo hủy kèo đã chốt (dưới {LfgRules.LockLabel} trước giờ chơi): {reason}" : $"Chủ kèo tự hủy kèo: {reason}", cardId);
+                decimal hostRefund = await CancelBookingAsync(booking, $"Hủy kèo LFG: {reason}", refundPercent > 0 ? "LFG_HOST_CANCEL" : "NO_REFUND_LATE_CANCEL", refundPercent);
+                VoucherService.IssueLfgHostCancelVouchers(_context, booking.Id, joinerIds);
+                var penalty = await FairPlayRules.ApplyAsync(_context, hostId, FairPlayRules.HostCancelPenalty, FairPlayRules.SourceCancel, $"Chủ kèo tự hủy kèo: {reason}", cardId);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
                 if (result != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, result, "Chủ kèo", reason, bookingCancelled: false);
-                foreach (var id in compensation > 0 ? joinerIds : new List<Guid>())
-                    await NotifySafelyAsync(id, "Nhận tiền bồi thường hủy kèo",
-                        $"Chủ kèo hủy kèo đã chốt (dưới {LfgRules.LockLabel} trước giờ chơi). Bạn được hoàn 100% tiền của mình và nhận thêm {share:N0} Điểm bồi thường vào ví.", NotificationReferenceTypes.LfgCard, cardId);
+                foreach (var id in joinerIds)
+                    await NotifySafelyAsync(id, "Nhận mã giảm giá do chủ kèo hủy kèo",
+                        $"Chủ kèo đã hủy kèo. Bạn được hoàn 100% tiền của mình và nhận mã giảm {VoucherService.LfgHostCancelVoucherPercent}% (đặt 1 ca lẻ) trong ví.", NotificationReferenceTypes.LfgCard, cardId);
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Đã hủy kèo. Hoàn {result?.TotalRefunded ?? 0:N0} Điểm cho {result?.RefundedCount ?? 0} người tham gia và hoàn {hostRefund:N0} Điểm tiền sân cho bạn."
-                        + (compensation > 0 ? $" Vì kèo đã chốt (dưới {LfgRules.LockLabel} trước giờ chơi), bạn bị trừ {compensation:N0} Điểm (50% tiền sân) chia đều bồi thường cho {joinerIds.Count} người tham gia ({share:N0} Điểm / người)." : "")
+                    Message = $"Đã hủy kèo. Hoàn {result?.TotalRefunded ?? 0:N0} Điểm cho {result?.RefundedCount ?? 0} người tham gia; tiền sân được hoàn {refundPercent:0.##}% ({hostRefund:N0} Điểm) theo chính sách hủy."
                         + (penalty != 0 ? $" Bạn bị trừ {Math.Abs(penalty):0.##} điểm Fair Play vì tự hủy kèo." : ""),
                     Data = new
                     {
                         lfgCardId = card.Id, refundedParticipants = result?.RefundedCount ?? 0, totalRefundedToParticipants = result?.TotalRefunded ?? 0,
-                        hostRefund, isLocked = locked, compensationTotal = compensation, compensationPerJoiner = share, fairPlayPenalty = penalty
+                        hostRefund, refundPercent, policyTier, vouchersIssued = joinerIds.Count, fairPlayPenalty = penalty
                     }
                 };
             }
@@ -723,15 +698,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>Hủy đơn sân của kèo và hoàn 100% tiền sân (cùng transaction của luồng gọi)</summary>
-        private async Task<decimal> CancelBookingWithFullRefundAsync(Booking booking, string reason, string refundStatus)
+        private Task<decimal> CancelBookingWithFullRefundAsync(Booking booking, string reason, string refundStatus) =>
+            CancelBookingAsync(booking, reason, refundStatus, 100m);
+
+        /// <summary>
+        /// Hủy đơn sân của kèo, hoàn refundPercent% tiền sân; phần còn lại chuyển cho chủ sân qua BookingPayoutHelper
+        /// (người nhận suất đã gắn vào đơn vẫn được hoàn đủ). Cùng transaction của luồng gọi
+        /// </summary>
+        private async Task<decimal> CancelBookingAsync(Booking booking, string reason, string refundStatus, decimal refundPercent)
         {
             await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Bookings\" WHERE \"Id\" = {booking.Id} FOR UPDATE");
             if (booking.Status == BookingStatus.CANCELLED) return 0;
-            var refund = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, booking.TotalAmount, refundStatus);
+            decimal amount = Math.Round(booking.TotalAmount * refundPercent / 100m, 0);
+            var refund = await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, amount, refundStatus, refundPercent: refundPercent);
             _context.BookingCancellations.Add(new BookingCancellation
             {
                 Id = Guid.NewGuid(), BookingId = booking.Id, CancelledBy = booking.HostId, Reason = reason.Length > 500 ? reason[..500] : reason,
-                RefundAmount = refund, PenaltyAmount = 0
+                RefundAmount = refund, PenaltyAmount = Math.Max(0, booking.TotalAmount - refund)
             });
             booking.Status = BookingStatus.CANCELLED;
             if (booking.CourtSlot.Status is CourtSlotStatus.Booked or CourtSlotStatus.Locking)
@@ -1216,7 +1199,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var card = await _lfgRepo.GetLfgCardForUpdateAsync(cardId);
                 if (card == null || card.IsDeleted) return Fail<object?>(404, "Không tìm thấy kèo.");
-                if (card.HostId == userId) return Fail<object?>(400, $"Chủ kèo không thể rời kèo. Hãy hủy kèo (sau mốc chốt {LfgRules.LockLabel} trước giờ chơi, hủy sẽ mất 50% tiền sân bồi thường cho người tham gia).");
+                if (card.HostId == userId) return Fail<object?>(400, $"Chủ kèo không thể rời kèo. Hãy hủy kèo (tiền sân hoàn theo chính sách hủy: từ 7 ngày 100%, từ 3 ngày 80%, từ 48 giờ 50%, dưới 48 giờ 0%).");
 
                 var participant = await _context.LfgParticipants.FirstOrDefaultAsync(p => p.LfgCardId == cardId && p.UserId == userId && !p.IsDeleted);
                 if (participant == null || (participant.Status != LfgParticipantStatus.ACCEPTED && participant.Status != LfgParticipantStatus.PENDING && participant.Status != LfgParticipantStatus.INVITED))
@@ -1294,16 +1277,40 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     };
                 }
 
-                // Chưa chốt: hoàn 100%. Người được trả hộ tự rời thì hoàn phần tiền đó cho người đã trả hộ
-                decimal refunded;
+                // Chưa chốt: hoàn theo bậc thang như hủy đơn đặt sân (từ 7 ngày 100%, từ 3 ngày 80%, từ 48 giờ 50%);
+                // phần không hoàn chuyển cho chủ kèo để bù tiền sân. Người được trả hộ tự rời thì tính trên phần tiền của người đã trả hộ
+                var (_, refundPercent, _) = BookingCancelPolicy.Evaluate(startTime - now, false, false);
+                decimal refunded, forfeitedToHost = 0;
                 if (participant.PaidById.HasValue)
                 {
-                    var err = await RefundToPayerAsync(card, participant);
-                    if (err != null) { await tx.RollbackAsync(); return Fail<object?>(400, err); }
+                    if (participant.PaidById != card.HostId && refundPercent < 100)
+                    {
+                        var payer = await _context.LfgParticipants.FirstOrDefaultAsync(p => p.LfgCardId == cardId && p.UserId == participant.PaidById && !p.IsDeleted);
+                        if (payer != null && payer.PaymentStatus == PaymentStatus.HELD)
+                        {
+                            forfeitedToHost = await LfgEscrowHelper.ForfeitToHostAsync(_context, _walletRepo, _logger, payer, card, Kept(card.PricePerPerson, refundPercent));
+                            participant.PaymentStatus = PaymentStatus.REFUNDED;
+                            participant.SettledAt = now;
+                            var shareErr = await LfgEscrowHelper.RefundShareAsync(_context, _walletRepo, _logger, payer, card, card.PricePerPerson - forfeitedToHost, allowHostNegative: false);
+                            if (shareErr != null) { await tx.RollbackAsync(); return Fail<object?>(400, shareErr); }
+                        }
+                        else
+                        {
+                            var err = await RefundToPayerAsync(card, participant);
+                            if (err != null) { await tx.RollbackAsync(); return Fail<object?>(400, err); }
+                        }
+                    }
+                    else
+                    {
+                        var err = await RefundToPayerAsync(card, participant);
+                        if (err != null) { await tx.RollbackAsync(); return Fail<object?>(400, err); }
+                    }
                     refunded = 0;
                 }
                 else
                 {
+                    if (refundPercent < 100 && participant.PaymentStatus == PaymentStatus.HELD)
+                        forfeitedToHost = await LfgEscrowHelper.ForfeitToHostAsync(_context, _walletRepo, _logger, participant, card, Kept(participant.AmountPaid, refundPercent));
                     var (result, refundError) = await LfgEscrowHelper.RefundAsync(_context, _walletRepo, _logger, participant, card, allowHostNegative: false);
                     if (refundError != null) { await tx.RollbackAsync(); return Fail<object?>(400, refundError); }
                     refunded = result?.Amount ?? 0;
@@ -1331,16 +1338,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await tx.CommitAsync();
 
                 await NotifySafelyAsync(card.HostId, "Có người hủy suất",
-                    $"{userName} đã hủy suất trong kèo của bạn" + (paidFriends.Count > 0 ? $" cùng {paidFriends.Count} người được trả hộ" : "") + $". Lý do: {reason}. Kèo được mở lại {1 + paidFriends.Count} suất.", NotificationReferenceTypes.LfgCard, cardId);
+                    $"{userName} đã hủy suất trong kèo của bạn" + (paidFriends.Count > 0 ? $" cùng {paidFriends.Count} người được trả hộ" : "") + $". Lý do: {reason}. Kèo được mở lại {1 + paidFriends.Count} suất."
+                    + (forfeitedToHost > 0 ? $" Bạn được đền bù {forfeitedToHost:N0} Điểm vào số dư ví." : ""), NotificationReferenceTypes.LfgCard, cardId);
                 foreach (var f in paidFriends)
                     await NotifySafelyAsync(f.UserId!.Value, "Bạn đã rời kèo", $"{userName} (người trả hộ bạn) đã hủy suất nên suất của bạn cũng bị hủy.", NotificationReferenceTypes.LfgCard, cardId);
                 if (participant.PaidById.HasValue)
-                    await NotifySafelyAsync(participant.PaidById.Value, "Bạn bè đã rời kèo", $"{userName} đã hủy suất. Bạn được hoàn {card.PricePerPerson:N0} Điểm đã trả hộ.", NotificationReferenceTypes.LfgCard, cardId);
+                    await NotifySafelyAsync(participant.PaidById.Value, "Bạn bè đã rời kèo", $"{userName} đã hủy suất. Bạn được hoàn {card.PricePerPerson - forfeitedToHost:N0} Điểm đã trả hộ ({refundPercent:0.##}% theo chính sách hủy).", NotificationReferenceTypes.LfgCard, cardId);
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
                     Message = participant.PaidById.HasValue ? "Đã hủy suất. Phần tiền được trả hộ đã hoàn lại cho người trả hộ."
-                        : $"Đã hủy suất và được hoàn {refunded:N0} Điểm." + (paidFriends.Count > 0 ? $" {paidFriends.Count} người bạn trả hộ cũng đã rời kèo." : "")
+                        : $"Đã hủy suất và được hoàn {refunded:N0} Điểm ({refundPercent:0.##}% theo chính sách hủy)."
+                            + (forfeitedToHost > 0 ? $" {forfeitedToHost:N0} Điểm chuyển cho chủ kèo để đền bù." : "")
+                            + (paidFriends.Count > 0 ? $" {paidFriends.Count} người bạn trả hộ cũng đã rời kèo." : "")
                 };
             }
             catch (Exception ex)
@@ -1539,6 +1549,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>Hoàn 1 phần tiền cho người đã trả hộ suất này (chủ kèo trả hộ thì không có gì để hoàn)</summary>
+        /// <summary>Phần không được hoàn (chuyển cho chủ kèo) khi hoàn refundPercent%</summary>
+        private static decimal Kept(decimal amount, decimal refundPercent) => amount - Math.Round(amount * refundPercent / 100m, 0);
+
         private async Task<string?> RefundToPayerAsync(LfgCard card, LfgParticipant paidRow)
         {
             paidRow.PaymentStatus = PaymentStatus.REFUNDED;

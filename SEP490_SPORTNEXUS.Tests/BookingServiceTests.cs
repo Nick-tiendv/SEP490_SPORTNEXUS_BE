@@ -280,15 +280,15 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
         return (o, p, c, ids);
     }
 
-    [Fact, UT("CancelBookingAsync", 'N', "Đơn PAID 100.000đ, còn 5 ngày tới giờ chơi", "Host hủy", "200; hoàn 80% (80.000đ); chủ sân nhận 20.000đ trừ phí 5% (19.000đ)", "Hủy đơn thành công. Hoàn tiền 80%: 80,000 Điểm. Phí hủy: 20,000 Điểm.")]
+    [Fact, UT("CancelBookingAsync", 'N', "Đơn PAID 100.000đ, còn 5 ngày tới giờ chơi", "Host hủy", "200; hoàn 80% (80.000đ); chủ sân nhận 20.000đ trừ phí 5% giá gốc (15.000đ)", "Hủy đơn thành công. Hoàn tiền 80%: 80,000 Điểm. Phí hủy: 20,000 Điểm.")]
     public async Task CancelBookingAsync_tier80_splitRetained()
     {
         var (o, p, _, b) = await Paid(24 * 5);
         Is(await S.CancelBookingAsync(b, p.Id, null), 200, "Hoàn tiền 80%");
         Assert.Equal(new[] { 480_000m, 0m }, await WalletOf(p.Id));
-        Assert.Equal(19_000m, (await WalletOf(o.Id))[0]);
+        Assert.Equal(15_000m, (await WalletOf(o.Id))[0]);
         await using var db = Db(); var e = (await db.Bookings.FindAsync(b))!;
-        Assert.Equal(1_000m, e.PlatformFee);
+        Assert.Equal(5_000m, e.PlatformFee);
         Assert.Equal(e.PaidAmount, e.RefundedAmount + e.OwnerEarning + e.PlatformFee);
         Assert.Equal(BookingCancelPolicy.TierRefund80, (await db.BookingCancellations.FirstAsync(c => c.BookingId == b)).PolicyTier);
     }

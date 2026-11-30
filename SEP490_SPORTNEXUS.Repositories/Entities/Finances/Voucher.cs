@@ -27,7 +27,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances
 
         public DateTimeOffset ExpiredDate { get; set; }
 
-        /// <summary>OWNER_CANCEL | FORCE_MAJEURE | ADMIN (VoucherSources)</summary>
+        /// <summary>OWNER_CANCEL | FORCE_MAJEURE | LFG_HOST_CANCEL | ADMIN (VoucherSources)</summary>
         [Required, MaxLength(20)]
         public string Source { get; set; } = VoucherSources.Admin;
 
@@ -36,6 +36,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances
 
         /// <summary>Admin tạo mã (chỉ có với Source = ADMIN)</summary>
         public Guid? CreatedById { get; set; }
+
+        /// <summary>Chỉ dùng được khi đặt sân ở cơ sở này (mã đền bù chủ sân hủy); null = dùng ở mọi cơ sở</summary>
+        public Guid? FacilityId { get; set; }
 
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     }

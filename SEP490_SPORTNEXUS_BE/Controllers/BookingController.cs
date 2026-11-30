@@ -30,6 +30,34 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Giữ chỗ tạm khi sang trang thanh toán. Body giống POST /api/v1/bookings (courtSlotId, numberOfSlots, courtSlotIds).
+        /// Ca chuyển Locking trong 5 phút (heldUntil), người khác thấy xám qua SignalR "courtSlotsChanged"; gọi lại để gia hạn.
+        /// Chọn lượt mới thì các ca đang giữ trước đó được nhả. 409 = ca đã bị người khác giữ / đặt
+        /// </summary>
+        [HttpPost("hold")]
+        [Authorize]
+        public async Task<IActionResult> HoldSlots([FromBody] CreateBookingRequest request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.HoldSlotsAsync(userId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Nhả mọi ca đang giữ chỗ tạm (rời trang thanh toán / quay lại chọn ca)</summary>
+        [HttpDelete("hold")]
+        [Authorize]
+        public async Task<IActionResult> ReleaseHolds()
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
+
+            var res = await _service.ReleaseHoldsAsync(userId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
         /// Kiểm tra trước khi đặt: người dùng đã có lịch chơi (đơn đặt sân / kèo LFG) trùng giờ với các ca sắp đặt chưa.
         /// Body giống POST /api/v1/bookings (courtSlotId, numberOfSlots, courtSlotIds). Không đặt sân, không giữ ca.
         /// hasConflict = true thì FE hỏi "Bạn đã có suất đặt khung giờ này, bạn có muốn tiếp tục đặt không?" rồi mới gọi đặt sân

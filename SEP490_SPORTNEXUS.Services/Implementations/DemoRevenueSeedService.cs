@@ -296,7 +296,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 payer.Balance += refund; // nạp amount, giữ amount, hoàn refund
                 decimal toOwner = amount - refund;
                 if (toOwner > 0) Tx(hostId, TransactionType.RELEASE, toOwner, BookingPayoutHelper.ReleaseStatus, b.Id, at);
-                decimal fee = Math.Round(toOwner * _feePercent / 100m, 0);
+                decimal fee = toOwner > 0 ? Math.Min(toOwner, BookingPayoutHelper.FeeOf(b, _feePercent)) : 0m;
                 decimal earning = toOwner - fee;
                 b.RefundedAmount = refund;
                 b.PlatformFee = fee;

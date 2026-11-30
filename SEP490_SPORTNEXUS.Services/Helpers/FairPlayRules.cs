@@ -32,8 +32,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const decimal LatePenalty = -10m;
         public const decimal LateCancelPenalty = -10m;
         public const decimal HostCancelPenalty = -10m;
-        /// <summary>Chủ kèo hủy kèo đã chốt (dưới 48 giờ trước giờ chơi)</summary>
-        public const decimal HostLockedCancelPenalty = -20m;
         /// <summary>Chủ sân hủy đơn của khách với lý do chính đáng, dưới 48 giờ trước giờ chơi</summary>
         public const decimal OwnerLateCancelPenalty = -10m;
         /// <summary>Chủ sân hủy đơn của khách với lý do không chính đáng, dưới 48 giờ trước giờ chơi</summary>

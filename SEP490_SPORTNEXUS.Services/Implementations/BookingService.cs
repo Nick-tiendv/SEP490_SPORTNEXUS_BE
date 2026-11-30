@@ -309,6 +309,134 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
+        /// <summary>Thời gian giữ chỗ tạm 1 ca khi người dùng ở trang thanh toán</summary>
+        public static readonly TimeSpan SlotHoldDuration = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// Ca còn đặt / giữ được bởi người này: Available, hoặc đang được chính họ giữ chỗ tạm, hoặc giữ chỗ tạm đã quá hạn.
+        /// Ca Locking của đơn chia tiền (HeldUntil = null) không tính là trống
+        /// </summary>
+        internal static bool IsFreeFor(CourtSlot slot, Guid userId, DateTimeOffset now) =>
+            slot.Status == CourtSlotStatus.Available
+            || (slot.Status == CourtSlotStatus.Locking && slot.HeldUntil != null && (slot.HeldByUserId == userId || slot.HeldUntil <= now));
+
+        private static void ClearHold(CourtSlot slot)
+        {
+            slot.Status = CourtSlotStatus.Available;
+            slot.HeldByUserId = null;
+            slot.HeldUntil = null;
+        }
+
+        public async Task<ApiResponse<object?>> HoldSlotsAsync(Guid userId, CreateBookingRequest request)
+        {
+            if (request == null) return new ApiResponse<object?> { StatusCode = 400, Message = "Dữ liệu giữ chỗ không hợp lệ", Data = null };
+
+            var (slotIds, resolveError) = await ResolveTargetSlotIdsAsync(request.CourtSlotId, request.CourtSlotIds, request.NumberOfSlots);
+            if (resolveError != null) return resolveError;
+
+            var now = DateTimeOffset.UtcNow;
+            var heldUntil = now + SlotHoldDuration;
+            using var transaction = await _context.Database.BeginTransactionAsync();
+
+            var targets = new List<CourtSlot>();
+            foreach (var slotId in slotIds!)
+            {
+                var slot = await _slotRepo.GetSlotForUpdateAsync(slotId);
+                if (slot == null)
+                {
+                    await transaction.RollbackAsync();
+                    return new ApiResponse<object?> { StatusCode = 404, Message = $"Không tìm thấy ca sân ({slotId})", Data = null };
+                }
+                if (slot.StartTime <= now)
+                {
+                    await transaction.RollbackAsync();
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã qua giờ bắt đầu, không thể giữ chỗ", Data = null };
+                }
+                if (!IsFreeFor(slot, userId, now))
+                {
+                    await transaction.RollbackAsync();
+                    return new ApiResponse<object?>
+                    {
+                        StatusCode = 409,
+                        Message = $"Ca sân ({VietnamTime.Format(slot.StartTime, "HH:mm")} - {VietnamTime.Format(slot.EndTime, "HH:mm")} ngày {VietnamTime.Format(slot.StartTime, "dd/MM/yyyy")}) đã có người đặt, đang được người khác giữ chỗ hoặc đang bảo trì",
+                        Data = null
+                    };
+                }
+                targets.Add(slot);
+            }
+
+            // Mỗi người chỉ giữ 1 lượt chọn: nhả các ca đang giữ trước đó không nằm trong lượt này
+            var previousIds = await _context.CourtSlots.AsNoTracking()
+                .Where(s => s.HeldByUserId == userId && s.Status == CourtSlotStatus.Locking && !slotIds!.Contains(s.Id))
+                .Select(s => s.Id).ToListAsync();
+            await ReleaseLockedAsync(previousIds, s => s.HeldByUserId == userId);
+
+            foreach (var slot in targets)
+            {
+                slot.Status = CourtSlotStatus.Locking;
+                slot.HeldByUserId = userId;
+                slot.HeldUntil = heldUntil;
+            }
+
+            await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            return new ApiResponse<object?>
+            {
+                StatusCode = 200,
+                Message = $"Đã giữ chỗ trong {(int)SlotHoldDuration.TotalMinutes} phút, vui lòng thanh toán trước khi hết hạn",
+                Data = new { courtSlotIds = slotIds, heldUntil = VietnamTime.ToVietnam(heldUntil), holdSeconds = (int)SlotHoldDuration.TotalSeconds }
+            };
+        }
+
+        public async Task<ApiResponse<object?>> ReleaseHoldsAsync(Guid userId)
+        {
+            var ids = await _context.CourtSlots.AsNoTracking()
+                .Where(s => s.HeldByUserId == userId && s.Status == CourtSlotStatus.Locking)
+                .Select(s => s.Id).ToListAsync();
+            int released = 0;
+            if (ids.Count > 0)
+            {
+                using var transaction = await _context.Database.BeginTransactionAsync();
+                released = await ReleaseLockedAsync(ids, s => s.HeldByUserId == userId);
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+            }
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Đã nhả chỗ", Data = new { released } };
+        }
+
+        /// <summary>
+        /// Khóa dòng (trong transaction của người gọi) rồi kiểm tra lại trước khi nhả: ca có thể vừa được đặt xong / gia hạn,
+        /// đọc trước rồi ghi đè sẽ trả nhầm ca Booked về Available
+        /// </summary>
+        private async Task<int> ReleaseLockedAsync(IEnumerable<Guid> ids, Func<CourtSlot, bool> stillHeld)
+        {
+            int released = 0;
+            foreach (var id in ids.OrderBy(i => i))
+            {
+                var slot = await _slotRepo.GetSlotForUpdateAsync(id);
+                if (slot == null || slot.Status != CourtSlotStatus.Locking || slot.HeldUntil == null || !stillHeld(slot)) continue;
+                ClearHold(slot);
+                released++;
+            }
+            return released;
+        }
+
+        public async Task<int> ExpireSlotHoldsAsync(DateTimeOffset now)
+        {
+            var ids = await _context.CourtSlots
+                .Where(s => s.Status == CourtSlotStatus.Locking && s.HeldUntil != null && s.HeldUntil <= now)
+                .Select(s => s.Id)
+                .ToListAsync();
+            if (ids.Count == 0) return 0;
+
+            using var transaction = await _context.Database.BeginTransactionAsync();
+            int released = await ReleaseLockedAsync(ids, s => s.HeldUntil <= now);
+            await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return released;
+        }
+
         public async Task<ApiResponse<object?>> CreateBookingAsync(Guid hostId, CreateBookingRequest request)
         {
             if (request == null)
@@ -363,13 +491,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         };
                     }
 
-                    if (slot.Status != CourtSlotStatus.Available)
+                    if (!IsFreeFor(slot, hostId, now))
                     {
                         await transaction.RollbackAsync();
                         return new ApiResponse<object?>
                         {
                             StatusCode = 400,
-                            Message = $"Ca sân ({VietnamTime.Format(slot.StartTime, "HH:mm")} - {VietnamTime.Format(slot.EndTime, "HH:mm")} ngày {VietnamTime.Format(slot.StartTime, "dd/MM/yyyy")}) đã có người đặt hoặc đang bảo trì",
+                            Message = $"Ca sân ({VietnamTime.Format(slot.StartTime, "HH:mm")} - {VietnamTime.Format(slot.EndTime, "HH:mm")} ngày {VietnamTime.Format(slot.StartTime, "dd/MM/yyyy")}) đã có người đặt, đang được người khác giữ chỗ hoặc đang bảo trì",
                             Data = null
                         };
                     }
@@ -401,14 +529,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 int pickedSlots = lockedSlots.Count;
                 lockedSlots = MergeConsecutiveSlots(lockedSlots);
 
-                // Voucher chỉ áp dụng cho đơn tạo ra đúng 1 Booking.
-                if (request.VoucherId.HasValue && lockedSlots.Count != 1)
+                // Voucher chỉ áp dụng cho 1 ca lẻ: không áp cho nhiều ca (kể cả ca liền nhau gộp thành 1 đơn) hay gói định kỳ
+                if (request.VoucherId.HasValue && (pickedSlots != 1 || request.IsRecurring))
                 {
                     await transaction.RollbackAsync();
                     return new ApiResponse<object?>
                     {
                         StatusCode = 400,
-                        Message = "Voucher chỉ được sử dụng khi đặt một đơn sân duy nhất.",
+                        Message = VoucherService.SingleSlotOnlyMessage,
                         Data = null
                     };
                 }
@@ -493,7 +621,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     var (voucher, voucherError) =
                         await _voucherService.ValidateAndUseVoucherAsync(
                             request.VoucherId.Value,
-                            hostId
+                            hostId,
+                            await _context.Courts.AsNoTracking().Where(c => c.Id == lockedSlots[0].CourtId).Select(c => c.FacilityId).FirstAsync()
                         );
 
                     if (voucherError != null || voucher == null)
@@ -551,6 +680,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     var share = shares[slot.Id];
                     // Đơn chia tiền giữ chỗ ca (Locking) tới khi đủ tiền; hạn góp 30 phút và không quá giờ bắt đầu
                     slot.Status = isSplit ? CourtSlotStatus.Locking : CourtSlotStatus.Booked;
+                    slot.HeldByUserId = null;
+                    slot.HeldUntil = null;
 
                     var booking = new Booking
                     {
@@ -2012,7 +2143,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         };
                     }
 
-                    if (slot.Status != CourtSlotStatus.Available)
+                    if (!IsFreeFor(slot, ownerId, DateTimeOffset.UtcNow))
                     {
                         await transaction.RollbackAsync();
                         return new ApiResponse<object?>
@@ -2101,6 +2232,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 foreach (var slot in lockedSlots)
                 {
                     slot.Status = CourtSlotStatus.Booked;
+                    slot.HeldByUserId = null;
+                    slot.HeldUntil = null;
                     _context.CourtSlots.Update(slot);
                     bool checkInNow = CanAutoCheckIn(slot);
                     if (checkInNow) autoCheckedInSlots++;
