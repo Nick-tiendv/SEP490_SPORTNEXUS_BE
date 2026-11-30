@@ -525,6 +525,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             int maxCourts = await _context.Courts.AsNoTracking()
                 .CountAsync(c => c.FacilityId == facilityId && c.CategoryId == sportId && !c.IsDeleted && c.Status == CourtStatuses.Active);
 
+            // BTC chọn sân con theo buổi: gom mọi ca của các sân đó trong ngày / buổi vào CourtSlotIds rồi kiểm tra như ca cụ thể
+            foreach (var item in items.Where(i => i?.CourtIds != null && i.CourtIds.Count > 0))
+            {
+                var session = item.Session?.Trim().ToUpperInvariant() ?? "";
+                if (!ScheduleSessions.TryGetValue(session, out var window)) return (null, "Buổi thi đấu chỉ nhận: MORNING, AFTERNOON, EVENING, FULL_DAY.");
+                var courtIds = item.CourtIds!.Distinct().ToList();
+                if (courtIds.Count != item.CourtIds!.Count) return (null, "Có sân con bị chọn trùng.");
+                var courtNames = await _context.Courts.AsNoTracking()
+                    .Where(c => courtIds.Contains(c.Id) && c.FacilityId == facilityId && c.CategoryId == sportId && !c.IsDeleted && c.Status == CourtStatuses.Active)
+                    .ToDictionaryAsync(c => c.Id, c => c.Name);
+                if (courtNames.Count != courtIds.Count) return (null, "Có sân con không tồn tại, không thuộc cơ sở hoặc khác môn của giải.");
+                var from = VietnamTime.ToUtc(item.Date.Date, window.Start);
+                var to = VietnamTime.ToUtc(item.Date.Date, window.End);
+                var courtSlots = await _context.CourtSlots.AsNoTracking()
+                    .Where(sl => courtIds.Contains(sl.CourtId) && !sl.IsDeleted && sl.StartTime >= from && sl.EndTime <= to)
+                    .Select(sl => new { sl.Id, sl.CourtId }).ToListAsync();
+                var empty = courtIds.FirstOrDefault(id => courtSlots.All(sl => sl.CourtId != id));
+                if (empty != Guid.Empty)
+                    return (null, $"{courtNames[empty]} chưa có ca nào trong buổi {session} ngày {item.Date:dd/MM/yyyy}.");
+                item.CourtSlotIds = (item.CourtSlotIds ?? new()).Concat(courtSlots.Select(sl => sl.Id)).ToList();
+            }
+
             // Ca cụ thể BTC chọn: phải là ca chưa tới giờ, còn trống, của sân con cùng môn đang hoạt động tại cơ sở
             var allSlotIds = items.Where(i => i?.CourtSlotIds != null).SelectMany(i => i.CourtSlotIds!).ToList();
             if (allSlotIds.Count != allSlotIds.Distinct().Count()) return (null, "Có ca sân bị chọn trùng.");
@@ -576,6 +598,58 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 rows.Add(new ScheduleRow(key, session, courtCount, rowSlots.Count > 0 ? item.CourtSlotIds!.ToList() : null));
             }
             return (System.Text.Json.JsonSerializer.Serialize(rows.OrderBy(r => r.Date).ThenBy(r => r.Session), ScheduleJsonOptions), null);
+        }
+
+        /// <summary>
+        /// Cửa sổ chọn sân khi tạo giải: các sân con cùng môn đang hoạt động của cơ sở, mỗi sân kèm các ca trong ngày / buổi.
+        /// Sân chọn được (available) khi có ca trong buổi và mọi ca đều trống, chưa có khách đặt, cách lúc gửi ít nhất 48 giờ
+        /// </summary>
+        public async Task<ApiResponse<object?>> GetCourtAvailabilityAsync(Guid facilityId, Guid categoryId, DateTime date, string? session)
+        {
+            var key = session?.Trim().ToUpperInvariant() ?? "";
+            if (!ScheduleSessions.TryGetValue(key, out var window))
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Buổi thi đấu chỉ nhận: MORNING, AFTERNOON, EVENING, FULL_DAY." };
+            var from = VietnamTime.ToUtc(date.Date, window.Start);
+            var to = VietnamTime.ToUtc(date.Date, window.End);
+            var now = DateTimeOffset.UtcNow;
+            var courts = await _context.Courts.AsNoTracking()
+                .Where(c => c.FacilityId == facilityId && c.CategoryId == categoryId && !c.IsDeleted && c.Status == CourtStatuses.Active)
+                .OrderBy(c => c.Name).Select(c => new { c.Id, c.Name }).ToListAsync();
+            var ids = courts.Select(c => c.Id).ToList();
+            var slots = await _context.CourtSlots.AsNoTracking()
+                .Where(sl => ids.Contains(sl.CourtId) && !sl.IsDeleted && sl.StartTime >= from && sl.EndTime <= to)
+                .OrderBy(sl => sl.StartTime)
+                .Select(sl => new { sl.Id, sl.CourtId, sl.StartTime, sl.EndTime, sl.Status,
+                    HasBooking = _context.Bookings.Any(b => b.CourtSlotId == sl.Id && !b.IsDeleted && b.Status != BookingStatus.CANCELLED) })
+                .ToListAsync();
+
+            static string? BusyReason(CourtSlotStatus status, bool hasBooking) =>
+                hasBooking || status == CourtSlotStatus.Booked ? "Đã có khách đặt"
+                : status == CourtSlotStatus.Locking ? "Đang được giữ chỗ"
+                : status == CourtSlotStatus.Reserved ? "Đã được giữ cho giải / trận đấu khác"
+                : status == CourtSlotStatus.Maintenance ? "Sân đang bảo trì"
+                : status != CourtSlotStatus.Available ? "Ca không còn trống" : null;
+
+            var data = courts.Select(c =>
+            {
+                var cs = slots.Where(sl => sl.CourtId == c.Id).Select(sl =>
+                {
+                    var reason = sl.StartTime - now < MinSlotLead ? $"Quá gần: phải cách lúc gửi ít nhất {MinSlotLead.TotalHours:0} giờ" : BusyReason(sl.Status, sl.HasBooking);
+                    return new CourtAvailabilitySlotResponse
+                    {
+                        SlotId = sl.Id, StartTime = VietnamTime.ToVietnam(sl.StartTime), EndTime = VietnamTime.ToVietnam(sl.EndTime),
+                        Available = reason == null, Reason = reason
+                    };
+                }).ToList();
+                return new CourtAvailabilityResponse
+                {
+                    CourtId = c.Id, CourtName = c.Name, TotalSlots = cs.Count, FreeSlots = cs.Count(x => x.Available),
+                    Available = cs.Count > 0 && cs.All(x => x.Available),
+                    Reason = cs.Count == 0 ? "Chưa có ca trong buổi này" : cs.FirstOrDefault(x => !x.Available)?.Reason,
+                    Slots = cs
+                };
+            }).ToList();
+            return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = data };
         }
 
         /// <summary>Lịch sân yêu cầu đọc từ JSON, kèm khung giờ của buổi để hiển thị</summary>

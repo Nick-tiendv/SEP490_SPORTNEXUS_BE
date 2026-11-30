@@ -139,6 +139,68 @@ public class TournamentRequestedSlotTests(DbFixture fx) : TeamBase(fx)
         Assert.Contains(s1.Id.ToString(), json); Assert.Contains(s2.Id.ToString(), json);
     }
 
+    // ---------------- Chọn sân con theo buổi (courtIds)
+
+    CreateTournamentRequest ReqCourts(Court court, CourtSlot first, string session) => new()
+    {
+        FacilityId = court.FacilityId, CategoryId = court.CategoryId, Name = Uniq("Giải "), StartDate = first.StartTime.AddHours(-2),
+        CategoryType = TournamentCategoryType.SINGLES, MaxParticipants = 4, ContractFileUrl = ContractUrl,
+        RequestedSchedule = new() { new() { Date = VietnamTime.ToVietnam(first.StartTime).Date, Session = session, CourtIds = new() { court.Id } } }
+    };
+
+    [Fact, UT("CreateTournamentAsync", 'N', "Sân con có 2 ca buổi sáng và 1 ca buổi tối", "requestedSchedule chọn sân con, buổi MORNING",
+        "201; 2 ca buổi sáng Reserved gắn với giải, ca buổi tối vẫn trống", "Đã giữ 2 ca sân")]
+    public async Task Create_byCourt_holdsAllSlotsInSession()
+    {
+        var (_, court, s1, s2) = await Setup(); var u = await Organizer();
+        var evening = await Slot(court, At(VietnamTime.ToVietnam(s1.StartTime).Date, 19));
+        var created = await Tours.CreateTournamentAsync(u.Id, ReqCourts(court, s1, "MORNING"));
+        Is(created, 201, "Đã giữ 2 ca sân");
+        var id = TournamentIdOf(created);
+        foreach (var s in new[] { s1, s2 }) { var x = await SlotOf(s.Id); Assert.Equal(CourtSlotStatus.Reserved, x.Status); Assert.Equal(id, x.TournamentId); }
+        Assert.Equal(CourtSlotStatus.Available, (await SlotOf(evening.Id)).Status);
+    }
+
+    [Fact, UT("CreateTournamentAsync", 'A', "Sân con có 1 ca buổi sáng đã có khách đặt", "requestedSchedule chọn sân con, buổi MORNING", "400; ca vẫn như cũ", "không còn trống")]
+    public async Task Create_byCourt_bookedSlot_rejected()
+    {
+        var (o, court, s1, s2) = await Setup();
+        await using (var db = Db()) await db.CourtSlots.Where(s => s.Id == s1.Id).ExecuteUpdateAsync(x => x.SetProperty(s => s.Status, CourtSlotStatus.Booked));
+        Is(await Tours.CreateTournamentAsync(o.Id, ReqCourts(court, s1, "MORNING")), 400, "không còn trống");
+        Assert.Equal(CourtSlotStatus.Available, (await SlotOf(s2.Id)).Status);
+    }
+
+    [Fact, UT("CreateTournamentAsync", 'A', "Sân con chỉ có ca buổi sáng", "requestedSchedule chọn sân con, buổi EVENING", "400", "chưa có ca nào trong buổi")]
+    public async Task Create_byCourt_noSlotsInSession_rejected()
+    {
+        var (o, court, s1, _) = await Setup();
+        Is(await Tours.CreateTournamentAsync(o.Id, ReqCourts(court, s1, "EVENING")), 400, "chưa có ca nào trong buổi");
+    }
+
+    [Fact, UT("GetCourtAvailabilityAsync", 'N', "Cơ sở có 2 sân con cùng môn: sân A 2 ca trống, sân B 1 ca đã có khách đặt", "Xem buổi MORNING",
+        "200; sân A available, sân B không available với lý do đã có khách đặt")]
+    public async Task Availability_marksBookedCourt()
+    {
+        var (_, courtA, s1, _) = await Setup();
+        var facility = new Facility { Id = courtA.FacilityId }; var sport = new SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData.SportCategory { Id = courtA.CategoryId };
+        var courtB = await Court(facility, sport);
+        var day = VietnamTime.ToVietnam(s1.StartTime).Date;
+        await Slot(courtB, At(day, 8), status: CourtSlotStatus.Booked);
+        var res = await Tours.GetCourtAvailabilityAsync(courtA.FacilityId, courtA.CategoryId, day, "morning");
+        Is(res, 200);
+        var list = Assert.IsType<List<SEP490_SPORTNEXUS_BE.Services.ResponseModel.CourtAvailabilityResponse>>(res.Data);
+        var a = list.Single(c => c.CourtId == courtA.Id); var b = list.Single(c => c.CourtId == courtB.Id);
+        Assert.True(a.Available); Assert.Equal(2, a.FreeSlots);
+        Assert.False(b.Available); Assert.Equal("Đã có khách đặt", b.Reason);
+    }
+
+    [Fact, UT("GetCourtAvailabilityAsync", 'A', "", "session = NIGHT", "400", "Buổi thi đấu chỉ nhận")]
+    public async Task Availability_badSession_rejected()
+    {
+        var (_, court, s1, _) = await Setup();
+        Is(await Tours.GetCourtAvailabilityAsync(court.FacilityId, court.CategoryId, s1.StartTime.Date, "NIGHT"), 400, "Buổi thi đấu chỉ nhận");
+    }
+
     // ---------------- Duyệt / từ chối / quá hạn / rút form
 
     [Fact, UT("ReviewRequestAsync", 'N', "Giải chờ duyệt, 2 ca đã giữ từ lúc gửi", "Admin duyệt", "200; ca vẫn giữ cho giải, tiền thuê vẫn tạm giữ", "Đã khóa 2 ca")]
