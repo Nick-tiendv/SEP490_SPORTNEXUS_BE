@@ -273,12 +273,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var account = await _context.Accounts.FindAsync(id);
             if (account == null)
                 return new ApiResponse<AccountReponse?> { StatusCode = 404, Message = "Không tìm thấy tài khoản", Data = null };
+            // Username cannot be changed by anyone, including the account owner and admin.
+            if (!string.IsNullOrWhiteSpace(request.Username)
+                && request.Username.Trim() != account.Username)
+            {
+                return new ApiResponse<AccountReponse?>
+                {
+                    StatusCode = 403,
+                    Message = "Không thể thay đổi tên đăng nhập sau khi tạo tài khoản.",
+                    Data = null
+                };
+            }
             if (account.IsDeleted) return Bad(DeletedAccountMessage);
 
             // Admin không được thay đổi thông tin riêng tư của người dùng (tên đăng nhập, mật khẩu, họ tên, SĐT, email, ảnh đại diện):
             // người dùng tự cập nhật trong hồ sơ của mình. Admin chỉ được đổi vai trò và trạng thái hoạt động
-            bool touchesPrivateInfo = (!string.IsNullOrWhiteSpace(request.Username) && request.Username != account.Username)
-                || !string.IsNullOrEmpty(request.Password)
+            bool touchesPrivateInfo = !string.IsNullOrEmpty(request.Password)
                 || (request.FullName != null && request.FullName.Trim() != account.FullName)
                 || (!string.IsNullOrWhiteSpace(request.Phone) && AccountRules.NormalizePhone(request.Phone) != account.Phone)
                 || (!string.IsNullOrWhiteSpace(request.Email) && AccountRules.NormalizeEmail(request.Email) != account.Email.ToLower())
