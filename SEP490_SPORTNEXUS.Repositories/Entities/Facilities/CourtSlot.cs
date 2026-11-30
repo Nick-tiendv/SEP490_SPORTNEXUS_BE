@@ -34,5 +34,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
         public Guid? TournamentId { get; set; }
         [ForeignKey(nameof(TournamentId))]
         public SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.Tournament? Tournament { get; set; }
+
+        /// <summary>Người đang giữ chỗ tạm (Status = Locking) trong lúc ở trang thanh toán. Null với ca Locking của đơn chia tiền</summary>
+        public Guid? HeldByUserId { get; set; }
+
+        /// <summary>Hết hạn giữ chỗ tạm; quá hạn thì người khác được giữ / đặt và job nền trả ca về Available</summary>
+        public DateTimeOffset? HeldUntil { get; set; }
     }
 }

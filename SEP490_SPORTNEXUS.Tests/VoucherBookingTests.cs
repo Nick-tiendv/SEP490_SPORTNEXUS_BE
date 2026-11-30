@@ -32,6 +32,46 @@ public class VoucherBookingTests(DbFixture fx) : TestBase(fx)
         return (o, p, sl.Id, await db.Bookings.Where(b => b.CourtSlotId == sl.Id).Select(b => b.Id).FirstAsync(), v.Id);
     }
 
+    [Fact, UT("CreateBookingAsync", 'A', "Voucher 20% còn hạn, 2 ca liền nhau cùng sân", "courtSlotId + NumberOfSlots = 2 + voucherId", "400; voucher vẫn ACTIVE", "Voucher chỉ áp dụng khi đặt 1 ca lẻ")]
+    public async Task CreateBookingAsync_voucherMultiSlot_rejected()
+    {
+        var (_, _, c, _) = await Venue(); var p = await User(balance: 500_000); var t = Hour(30);
+        var s1 = await Slot(c, t); await Slot(c, t.AddHours(1));
+        var v = await NewVoucher(p.Id);
+        Is(await S.CreateBookingAsync(p.Id, new() { CourtSlotId = s1.Id, NumberOfSlots = 2, VoucherId = v.Id }), 400, "1 ca lẻ");
+        Assert.Equal(VoucherStatuses.Active, await VoucherStatus(v.Id));
+    }
+
+    [Fact, UT("CreateBookingAsync", 'A', "Voucher đền bù chủ sân hủy gắn với cơ sở A", "Đặt ca lẻ ở cơ sở B với voucher đó", "400; voucher vẫn ACTIVE", "Voucher chỉ áp dụng khi đặt sân tại cơ sở đã hủy đơn của bạn")]
+    public async Task CreateBookingAsync_ownerCancelVoucherOtherFacility_rejected()
+    {
+        var (_, fA, _, _) = await Venue(); var (_, _, cB, _) = await Venue(); var p = await User(balance: 500_000); var sl = await Slot(cB, Hour(30));
+        var v = await Add(new Voucher { Id = Guid.NewGuid(), UserId = p.Id, DiscountPercent = 10, Status = VoucherStatuses.Active, ExpiredDate = DateTimeOffset.UtcNow.AddDays(30), Source = VoucherSources.OwnerCancel, FacilityId = fA.Id });
+        Is(await S.CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id, VoucherId = v.Id }), 400, "cơ sở đã hủy");
+        Assert.Equal(VoucherStatuses.Active, await VoucherStatus(v.Id));
+    }
+
+    [Fact, UT("CreateBookingAsync", 'N', "Voucher đền bù chủ sân hủy gắn với cơ sở A", "Đặt ca lẻ ở cơ sở A", "201; giảm 10%")]
+    public async Task CreateBookingAsync_ownerCancelVoucherSameFacility_ok()
+    {
+        var (_, f, c, _) = await Venue(); var p = await User(balance: 500_000); var sl = await Slot(c, Hour(30));
+        var v = await Add(new Voucher { Id = Guid.NewGuid(), UserId = p.Id, DiscountPercent = 10, Status = VoucherStatuses.Active, ExpiredDate = DateTimeOffset.UtcNow.AddDays(30), Source = VoucherSources.OwnerCancel, FacilityId = f.Id });
+        Is(await S.CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id, VoucherId = v.Id }), 201);
+        Assert.Equal(410_000m, (await WalletOf(p.Id))[0]);
+    }
+
+    [Fact, UT("OwnerCancelBookingAsync", 'N', "Đơn PAID của khách", "Chủ sân hủy", "Khách nhận mã 10% OWNER_CANCEL gắn với cơ sở của đơn")]
+    public async Task OwnerCancel_voucherBoundToFacility()
+    {
+        var (o, f, c, _) = await Venue(); var p = await User(balance: 500_000); var sl = await Slot(c, Hour(30));
+        Is(await S.CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id }), 201);
+        Guid b; await using (var db = Db()) b = await db.Bookings.Where(x => x.CourtSlotId == sl.Id).Select(x => x.Id).FirstAsync();
+        Is(await S.OwnerCancelBookingAsync(o.Id, b, new() { CancelReasonId = 1, Reason = "Sân hỏng" }), 200);
+        await using var db2 = Db();
+        var v = await db2.Vouchers.SingleAsync(x => x.UserId == p.Id);
+        Assert.Equal((10, VoucherSources.OwnerCancel, (Guid?)f.Id), (v.DiscountPercent, v.Source, v.FacilityId));
+    }
+
     async Task<string> VoucherStatus(Guid id) { await using var db = Db(); return (await db.Vouchers.AsNoTracking().FirstAsync(v => v.Id == id)).Status; }
 
     async Task<decimal> OwnerSubsidy(Guid bookingId, Guid ownerId)
@@ -135,14 +175,14 @@ public class VoucherBookingTests(DbFixture fx) : TestBase(fx)
         Assert.Equal(95_000m, bk!.OwnerEarning); Assert.Equal(5_000m, bk.PlatformFee);
     }
 
-    [Fact, UT("RefundAsync", 'N', "Đơn có voucher đã quyết toán (chủ sân nhận 95.000đ)", "Khiếu nại hoàn 40.000đ, không trả voucher", "Khách +40.000đ; chủ sân còn 57.000đ ((100.000 - 40.000) - 5%), vẫn giữ 19.000đ tiền bù; voucher USED")]
+    [Fact, UT("RefundAsync", 'N', "Đơn có voucher đã quyết toán (chủ sân nhận 95.000đ)", "Khiếu nại hoàn 40.000đ, không trả voucher", "Khách +40.000đ; chủ sân còn 55.000đ ((100.000 - 40.000) - 5% giá gốc 100.000), vẫn giữ 19.000đ tiền bù; voucher USED")]
     public async Task RefundAfterSettlement_partialKeepsSubsidy()
     {
         var (o, p, sl, b, v) = await PaidWithVoucher();
         await Settle(sl);
         Assert.Equal(40_000m, await Refund(b, 40_000m, releaseVoucher: false));
         Assert.Equal(460_000m, (await WalletOf(p.Id))[0]);
-        Assert.Equal(57_000m, (await WalletOf(o.Id))[0]);
+        Assert.Equal(55_000m, (await WalletOf(o.Id))[0]);
         Assert.Equal(19_000m, await OwnerSubsidy(b, o.Id));
         Assert.Equal(VoucherStatuses.Used, await VoucherStatus(v));
     }
@@ -203,7 +243,7 @@ public class VoucherBookingTests(DbFixture fx) : TestBase(fx)
         Assert.Equal(2, await db.Vouchers.CountAsync(x => x.UserId == p.Id && x.Status == VoucherStatuses.Active));
     }
 
-    [Fact, UT("AdminCancelBookingAsync", 'N', "Đơn có voucher (khách trả 80.000đ)", "RefundPercentage = 50", "200; khách hoàn 40.000đ; voucher về ACTIVE; chủ sân chỉ nhận phần khách trả: 38.000đ (40.000 - 5%), không có tiền bù")]
+    [Fact, UT("AdminCancelBookingAsync", 'N', "Đơn có voucher (khách trả 80.000đ)", "RefundPercentage = 50", "200; khách hoàn 40.000đ; voucher về ACTIVE; chủ sân chỉ nhận phần khách trả: 35.000đ (40.000 - 5% giá gốc 100.000), không có tiền bù")]
     public async Task AdminCancelBookingAsync_voucherReleased()
     {
         var a = await User("Admin");
@@ -211,7 +251,7 @@ public class VoucherBookingTests(DbFixture fx) : TestBase(fx)
         Is(await S.AdminCancelBookingAsync(a.Id, b, new() { Reason = "Tranh chấp", RefundPercentage = 50 }), 200);
         Assert.Equal(460_000m, (await WalletOf(p.Id))[0]);
         Assert.Equal(VoucherStatuses.Active, await VoucherStatus(v));
-        Assert.Equal(38_000m, (await WalletOf(o.Id))[0]);
+        Assert.Equal(35_000m, (await WalletOf(o.Id))[0]);
         Assert.Equal(0m, await OwnerSubsidy(b, o.Id));
     }
 

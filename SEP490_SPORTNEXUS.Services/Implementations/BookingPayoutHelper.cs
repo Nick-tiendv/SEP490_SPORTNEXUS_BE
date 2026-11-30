@@ -18,7 +18,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// <summary>
     /// Tiền đặt sân (escrow) nằm trong FrozenBalance của chính từng người đã trả:
     /// - Trả tiền: Balance -> FrozenBalance (người tham gia ở trạng thái HELD)
-    /// - Hết giờ ca (chơi xong): FrozenBalance của từng người -> ví chủ sân (trừ phí hoa hồng nền tảng do Admin cấu hình, mặc định 5%)
+    /// - Hết giờ ca (chơi xong): FrozenBalance của từng người -> ví chủ sân (trừ phí hoa hồng nền tảng do Admin cấu hình, mặc định 5% trên giá gốc của ca)
     /// - Hủy đơn trước khi chơi: phần được hoàn quay về Balance của từng người, phần phí hủy chuyển cho chủ sân
     /// - Hoàn tiền sau khi tiền đã về ví chủ sân (khiếu nại hợp lệ): trừ lại ví chủ sân, cộng cho người đã trả
     /// Mọi hàm khóa ví và không tự mở transaction: gọi trong transaction của luồng gọi rồi SaveChanges + commit.
@@ -205,7 +205,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             feePercent = booking.PlatformFeePercent.Value;
             decimal subsidy = booking.VoucherId != null ? booking.DiscountAmount : 0m;
             decimal gross = Math.Max(0, booking.PaidAmount + subsidy - booking.RefundedAmount);
-            decimal fee = Math.Round(gross * feePercent / 100m, 0);
+            decimal fee = gross > 0 ? Math.Min(gross, FeeOf(booking, feePercent)) : 0m;
             decimal delta = gross - fee - booking.OwnerEarning;
             booking.PlatformFee = fee;
 
@@ -236,6 +236,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             });
 
             booking.OwnerEarning += delta;
+        }
+
+        /// <summary>
+        /// Phí nền tảng = % hoa hồng trên giá gốc của ca (trước giảm giá định kỳ / voucher), không phụ thuộc phần chủ sân giữ lại:
+        /// hủy đơn mà chủ sân giữ một phần thì nền tảng vẫn thu đủ % trên giá gốc (tối đa bằng phần giữ lại), hoàn hết thì không thu
+        /// </summary>
+        public static decimal FeeOf(Booking booking, decimal feePercent)
+        {
+            decimal basePrice = booking.OriginalAmount > 0 ? booking.OriginalAmount : booking.TotalAmount + booking.DiscountAmount;
+            return Math.Round(basePrice * feePercent / 100m, 0);
         }
 
         /// <summary>Chuyển tiền bù voucher: amount > 0 Ví Nền Tảng -> chủ sân, amount < 0 chủ sân -> Ví Nền Tảng. Ví có thể âm</summary>

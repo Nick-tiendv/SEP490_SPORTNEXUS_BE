@@ -39,6 +39,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Mã xoa dịu hệ thống tặng khách khi Admin phân xử khiếu nại là bất khả kháng do thời tiết (FORCE_MAJEURE), cùng hạn 30 ngày</summary>
         public const int ForceMajeureVoucherPercent = 5;
 
+        /// <summary>Mã bù đắp hệ thống tặng người tham gia khi chủ kèo LFG hủy kèo (đặt ca lẻ ở mọi cơ sở), cùng hạn 30 ngày</summary>
+        public const int LfgHostCancelVoucherPercent = 5;
+
+        /// <summary>Voucher chỉ áp dụng cho đơn 1 ca lẻ (không áp cho gói định kỳ, đặt nhiều ca, chia tiền)</summary>
+        public const string SingleSlotOnlyMessage = "Voucher chỉ áp dụng khi đặt 1 ca lẻ (không áp dụng đặt định kỳ hoặc nhiều ca).";
+
         // =========================================================
         // USER: LẤY DANH SÁCH VOUCHER CỦA USER
         // =========================================================
@@ -69,6 +75,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Source = v.Source,
                     ExpiredDate = v.ExpiredDate,
                     SourceBookingId = v.SourceBookingId,
+                    FacilityId = v.FacilityId,
                     CreatedAt = v.CreatedAt
                 })
                 .ToListAsync();
@@ -110,9 +117,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         // BOOKING: CẤP VOUCHER KHI CHỦ SÂN HỦY BOOKING
         // =========================================================
 
-        public Task<List<Guid>> IssueOwnerCancellationVouchersAsync(
+        public async Task<List<Guid>> IssueOwnerCancellationVouchersAsync(
             Guid bookingId, IEnumerable<Guid> payerIds)
         {
+            // Mã đền bù chủ sân hủy chỉ dùng lại ở chính cơ sở đó
+            var facilityId = await _context.Bookings.AsNoTracking().Where(b => b.Id == bookingId)
+                .Select(b => (Guid?)b.CourtSlot.Court.FacilityId).FirstOrDefaultAsync();
             var userIds = payerIds
                 .Where(id => id != Guid.Empty)
                 .Distinct()
@@ -131,13 +141,33 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Status = VoucherStatuses.Active,
                     ExpiredDate = expiredDate,
                     Source = VoucherSources.OwnerCancel,
-                    SourceBookingId = bookingId
+                    SourceBookingId = bookingId,
+                    FacilityId = facilityId
                 });
             }
 
             // Không SaveChanges ở đây.
             // BookingService sẽ SaveChanges và Commit transaction.
-            return Task.FromResult(userIds);
+            return userIds;
+        }
+
+        /// <summary>Cấp mã 5% cho người tham gia khi chủ kèo hủy kèo LFG (không SaveChanges: gọi trong transaction hủy kèo)</summary>
+        public static void IssueLfgHostCancelVouchers(ApplicationDbContext context, Guid bookingId, IEnumerable<Guid> userIds)
+        {
+            var expiredDate = DateTimeOffset.UtcNow + OwnerCancelVoucherValidity;
+            foreach (var userId in userIds.Where(id => id != Guid.Empty).Distinct())
+            {
+                context.Vouchers.Add(new Voucher
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = userId,
+                    DiscountPercent = LfgHostCancelVoucherPercent,
+                    Status = VoucherStatuses.Active,
+                    ExpiredDate = expiredDate,
+                    Source = VoucherSources.LfgHostCancel,
+                    SourceBookingId = bookingId
+                });
+            }
         }
 
         // =========================================================
@@ -146,7 +176,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<(Voucher? Voucher, string? Error)> ValidateAndUseVoucherAsync(
             Guid voucherId,
-            Guid userId)
+            Guid userId,
+            Guid facilityId)
         {
             // Ensure this method is called inside BookingService's transaction.
             if (_context.Database.CurrentTransaction == null)
@@ -186,6 +217,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (voucher.ExpiredDate <= DateTimeOffset.UtcNow)
             {
                 return (null, "Voucher đã hết hạn");
+            }
+
+            if (voucher.FacilityId.HasValue && voucher.FacilityId != facilityId)
+            {
+                return (null, "Voucher chỉ áp dụng khi đặt sân tại cơ sở đã hủy đơn của bạn");
             }
 
             // Mark as USED, but do not save here.
@@ -233,8 +269,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!string.IsNullOrWhiteSpace(source))
             {
                 var src = source.Trim().ToUpperInvariant();
-                if (src is not (VoucherSources.OwnerCancel or VoucherSources.ForceMajeure or VoucherSources.Admin))
-                    return new ApiResponse<AdminVoucherPageResponse?> { StatusCode = 400, Message = $"source chỉ nhận: {VoucherSources.OwnerCancel}, {VoucherSources.ForceMajeure}, {VoucherSources.Admin}", Data = null };
+                if (src is not (VoucherSources.OwnerCancel or VoucherSources.ForceMajeure or VoucherSources.LfgHostCancel or VoucherSources.Admin))
+                    return new ApiResponse<AdminVoucherPageResponse?> { StatusCode = 400, Message = $"source chỉ nhận: {VoucherSources.OwnerCancel}, {VoucherSources.ForceMajeure}, {VoucherSources.LfgHostCancel}, {VoucherSources.Admin}", Data = null };
                 baseQuery = baseQuery.Where(v => v.Source == src);
             }
             if (!string.IsNullOrWhiteSpace(keyword))

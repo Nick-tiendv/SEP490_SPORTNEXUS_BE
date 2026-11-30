@@ -9,11 +9,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     /// - Trước mốc: kèo đang gom người. Chưa đủ người (và trả đủ tiền) tới mốc này thì hệ thống tự hủy: người tham gia được hoàn 100%,
     ///   chủ kèo chỉ được hoàn 50% tiền sân (50% còn lại là phí giữ sân cho chủ sân). Hệ thống nhắc chủ kèo trước mốc 6 giờ;
     ///   chủ kèo có thể chốt sớm và tự gánh suất trống (confirm-absorb) để kèo không bị hủy.
-    ///   Người chơi tự hủy suất được hoàn 100%; chủ kèo tự hủy kèo được (hoàn 100% cho mọi người, chủ kèo bị trừ 10 điểm Fair Play).
+    ///   Người chơi tự hủy suất được hoàn theo bậc thang như hủy đơn đặt sân (từ 7 ngày 100%, từ 3 ngày 80%, từ 48 giờ 50%),
+    ///   phần không hoàn chuyển cho chủ kèo.
     /// - Từ mốc trở đi: kèo đã chốt.
     ///   Người chơi hủy suất (bùng kèo): tiền đang giữ của họ chuyển thẳng vào số dư của chủ kèo để đền bù, bị trừ 10 điểm Fair Play.
-    ///   Chủ kèo hủy kèo: người tham gia được hoàn 100% và nhận thêm phần bồi thường = 50% tiền sân chia đều (trừ vào phần hoàn
-    ///   tiền sân của chủ kèo), chủ kèo bị trừ 20 điểm Fair Play.
+    /// - Chủ kèo hủy kèo (bất kỳ lúc nào trước giờ chơi): người tham gia được hoàn 100% và nhận mã giảm 5% (đặt 1 ca lẻ);
+    ///   tiền sân của chủ kèo hoàn theo bậc thang (từ 7 ngày 100%, từ 3 ngày 80%, từ 48 giờ 50%, dưới 48 giờ 0%), phần còn lại
+    ///   chuyển cho chủ sân; chủ kèo bị trừ 10 điểm Fair Play.
     /// </summary>
     public static class LfgRules
     {

@@ -141,7 +141,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
 
         private void SettleOwner(Booking b, Guid ownerId, decimal toOwner, DateTimeOffset at)
         {
-            decimal fee = Math.Round(toOwner * _feePercent / 100m, 0);
+            decimal fee = toOwner > 0 ? Math.Min(toOwner, BookingPayoutHelper.FeeOf(b, _feePercent)) : 0m;
             b.PlatformFee = fee;
             b.OwnerEarning = toOwner - fee;
             b.SettledAt = at;
