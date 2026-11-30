@@ -118,9 +118,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public int CourtCount { get; set; }
         /// <summary>
         /// Các ca cụ thể (CourtSlot.Id) Ban tổ chức chọn trong ngày / buổi này; phải đang trống. Có chọn thì CourtCount tự tính = số sân con có ca được chọn.
-        /// Khi Admin duyệt giải, ca nào còn trống sẽ tự khóa cho giải (không cần chủ sân giữ tay)
+        /// Các ca được giữ ngay khi gửi form (Reserved, khách không đặt được); quá 24h chưa duyệt / bị từ chối thì tự trả
         /// </summary>
         public List<Guid>? CourtSlotIds { get; set; }
+        /// <summary>
+        /// Các sân con Ban tổ chức chọn cho buổi này (lấy từ GET /api/v1/tournaments/court-availability): BE tự gom mọi ca của các sân này
+        /// trong ngày / buổi rồi giữ ngay khi gửi form như CourtSlotIds. Sân nào có ca đã có khách đặt / đang được giữ thì báo lỗi
+        /// </summary>
+        public List<Guid>? CourtIds { get; set; }
     }
 
 

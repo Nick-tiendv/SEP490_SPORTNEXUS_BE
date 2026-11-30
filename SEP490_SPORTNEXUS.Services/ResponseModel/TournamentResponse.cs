@@ -112,6 +112,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<TournamentPrizeResponse> Prizes { get; set; } = new();
     }
 
+    /// <summary>1 sân con trong cửa sổ chọn sân khi tạo giải</summary>
+    public class CourtAvailabilityResponse
+    {
+        public Guid CourtId { get; set; }
+        public string CourtName { get; set; } = null!;
+        /// <summary>true = chọn được (có ca trong buổi và mọi ca đều trống); false = hiện xám</summary>
+        public bool Available { get; set; }
+        /// <summary>Lý do không chọn được (ca đầu tiên bị vướng)</summary>
+        public string? Reason { get; set; }
+        public int TotalSlots { get; set; }
+        public int FreeSlots { get; set; }
+        public List<CourtAvailabilitySlotResponse> Slots { get; set; } = new();
+    }
+
+    public class CourtAvailabilitySlotResponse
+    {
+        public Guid SlotId { get; set; }
+        public DateTimeOffset StartTime { get; set; }
+        public DateTimeOffset EndTime { get; set; }
+        public bool Available { get; set; }
+        public string? Reason { get; set; }
+    }
+
     public class RequestedScheduleResponse
     {
         /// <summary>yyyy-MM-dd (giờ Việt Nam)</summary>

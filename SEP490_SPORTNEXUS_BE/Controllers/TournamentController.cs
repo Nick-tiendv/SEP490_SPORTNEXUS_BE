@@ -50,6 +50,18 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return PhysicalFile(path, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", def!.TemplateDownloadName);
         }
 
+        /// <summary>
+        /// Cửa sổ chọn sân trong form tạo giải: sân con cùng môn của cơ sở và trạng thái trong ngày / buổi
+        /// (session = MORNING | AFTERNOON | EVENING | FULL_DAY). Sân available = false thì hiện xám
+        /// </summary>
+        [HttpGet("court-availability")]
+        [Authorize]
+        public async Task<IActionResult> GetCourtAvailability([FromQuery] Guid facilityId, [FromQuery] Guid categoryId, [FromQuery] DateTime date, [FromQuery] string? session)
+        {
+            var res = await _service.GetCourtAvailabilityAsync(facilityId, categoryId, date, session);
+            return StatusCode(res.StatusCode, res);
+        }
+
         #region CourtOwner Endpoints
 
         /// <summary>
