@@ -80,8 +80,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!match.Participant1Id.HasValue || !match.Participant2Id.HasValue) return;
             var sportId = match.Tournament.CategoryId;
 
-            var a = await SideAsync(context, match.Participant1Id.Value, sportId);
-            var b = await SideAsync(context, match.Participant2Id.Value, sportId);
+            var a = await SideAsync(context, match.Participant1Id.Value, sportId, match.Id);
+            var b = await SideAsync(context, match.Participant2Id.Value, sportId, match.Id);
             if (a == null || b == null) return;
 
             bool isGroup = match.Stage == BracketStages.Group;
@@ -178,7 +178,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// </summary>
         private sealed record Side(bool IsTeam, List<SportRating> Main, List<SportRating> Members, double? MembersAverage);
 
-        private static async Task<Side?> SideAsync(ApplicationDbContext context, Guid participantId, Guid sportId)
+        private static async Task<Side?> SideAsync(ApplicationDbContext context, Guid participantId, Guid sportId, Guid matchId)
         {
             var p = await context.TournamentParticipants.AsNoTracking().Where(x => x.Id == participantId)
                 .Select(x => new { x.UserId, x.TeamId, x.TournamentId }).FirstOrDefaultAsync();
@@ -187,10 +187,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (p.TeamId.HasValue)
             {
                 var userIds = await context.TeamMembers.AsNoTracking().Where(m => m.TeamId == p.TeamId.Value && !m.IsDeleted).Select(m => m.AccountId).ToListAsync();
-                // Thành viên thật sự ra sân: đã check-in vé của mình ở bảng đấu này
-                var checkedIn = (await context.TournamentParticipants.AsNoTracking()
-                    .Where(x => x.TournamentId == p.TournamentId && x.TeamId == p.TeamId && !x.IsDeleted && x.IsCheckedIn && x.UserId != null)
-                    .Select(x => x.UserId!.Value).ToListAsync()).ToHashSet();
+                // Thành viên thật sự ra sân: đã điểm danh trận này bằng vé của mình
+                var checkedIn = (await context.CheckInLogs.AsNoTracking()
+                    .Where(c => !c.IsDeleted && c.BracketMatchId == matchId && c.TournamentParticipant!.TeamId == p.TeamId
+                        && c.TournamentParticipant.TournamentId == p.TournamentId && c.TournamentParticipant.UserId != null)
+                    .Select(c => c.TournamentParticipant!.UserId!.Value).ToListAsync()).ToHashSet();
                 var all = new List<(Guid UserId, SportRating Rating)>();
                 foreach (var id in userIds) all.Add((id, await GetOrCreatePersonalAsync(context, id, sportId)));
                 double? average = all.Count == 0 ? null : all.Average(x => x.Rating.Rating);

@@ -268,6 +268,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<Guid?>("BookingParticipantId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("BracketMatchId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("CheckOutType")
                         .HasColumnType("text");
 
@@ -295,6 +298,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("BookingParticipantId");
+
+                    b.HasIndex("BracketMatchId");
 
                     b.HasIndex("CheckedOutAt");
 
@@ -3553,6 +3558,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .WithMany()
                         .HasForeignKey("BookingParticipantId");
 
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.BracketMatch", "BracketMatch")
+                        .WithMany()
+                        .HasForeignKey("BracketMatchId");
+
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.Facility", "Facility")
                         .WithMany()
                         .HasForeignKey("FacilityId")
@@ -3568,6 +3577,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasForeignKey("TournamentParticipantId");
 
                     b.Navigation("BookingParticipant");
+
+                    b.Navigation("BracketMatch");
 
                     b.Navigation("Facility");
 

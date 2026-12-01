@@ -294,6 +294,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var (requestedScheduleJson, requestedScheduleError) = await ValidateRequestedScheduleAsync(request.RequestedSchedule, request.FacilityId, request.CategoryId, startDate, endDate);
             if (requestedScheduleError != null) return new ApiResponse<object?> { StatusCode = 400, Message = requestedScheduleError };
 
+            // Nhân sự nhập trong form: kiểm tra như thêm từng người, nhân sự điểm danh tối đa số sân × 2
+            var staffInputs = new List<StaffInput>();
+            foreach (var s in request.Staffs ?? new List<AddTournamentStaffRequest>())
+            {
+                var (input, inputError) = await ValidateStaffAsync(s);
+                if (inputError != null) return inputError;
+                staffInputs.Add(input!);
+            }
+            var staffAccounts = staffInputs.Where(s => s.AccountId.HasValue).Select(s => s.AccountId!.Value).ToList();
+            if (staffAccounts.Count != staffAccounts.Distinct().Count())
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Có tài khoản bị nhập trùng trong danh sách nhân sự." };
+            int checkInStaffs = staffInputs.Count(s => s.Role == TournamentStaffRoles.CheckIn);
+            if (checkInStaffs > 0)
+            {
+                int maxCheckIn = await MaxCheckInStaffAsync(requestedScheduleJson, request.FacilityId, request.CategoryId);
+                if (checkInStaffs > maxCheckIn) return new ApiResponse<object?> { StatusCode = 400, Message = CheckInStaffLimitMessage(maxCheckIn) };
+            }
+
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
@@ -339,6 +357,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         RewardAmount = p.RewardAmount
                     });
                 }
+                _context.TournamentStaffs.AddRange(staffInputs.Select(s => new TournamentStaff
+                {
+                    Id = Guid.NewGuid(), TournamentId = tournamentId, FullName = s.FullName, Phone = s.Phone, Role = s.Role, AccountId = s.AccountId, Note = s.Note
+                }));
 
                 await _context.SaveChangesAsync();
 
@@ -385,6 +407,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await NotifyTournamentAsync(adminIds, "Có giải đấu chờ duyệt",
                     $"{hostName} tạo giải \"{request.Name}\" tại {facility.Name}{when}. Hãy kiểm tra"
                     + (isFacilityOwner ? "" : " hợp đồng thuê sân") + $" và duyệt trước {VietnamTime.Format(approvalDeadline)}; quá hạn giải tự bị từ chối, ca sân được trả lại.", tournamentId);
+                foreach (var s in staffInputs.Where(s => s.AccountId.HasValue))
+                    await NotifyTournamentAsync(new[] { s.AccountId!.Value }, "Bạn được thêm vào Ban tổ chức giải", StaffNotice(s.Role, request.Name), tournamentId);
 
                 return new ApiResponse<object?>
                 {
@@ -1155,14 +1179,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Bảng đấu không tồn tại." };
 
-            // Được điểm danh: Ban tổ chức, Admin, hoặc trọng tài (có tài khoản) của giải còn diễn ra
-            bool isReferee = !IsClosed(tour) && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == tournamentId && s.AccountId == ownerId
-                && !s.IsDeleted && s.Role == TournamentStaffRoles.Referee);
-            if (tour.OrganizerId != ownerId && !isAdmin && !isReferee)
-                return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ Ban tổ chức, Quản trị viên hoặc trọng tài của giải mới được điểm danh." };
+            // Được điểm danh: Ban tổ chức, Admin, hoặc nhân sự điểm danh (CHECKIN, có tài khoản) của giải còn diễn ra.
+            // Trọng tài chỉ nhập tỉ số trận được phân công, không điểm danh
+            bool isCheckInStaff = !IsClosed(tour) && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == tournamentId && s.AccountId == ownerId
+                && !s.IsDeleted && s.Role == TournamentStaffRoles.CheckIn);
+            if (tour.OrganizerId != ownerId && !isAdmin && !isCheckInStaff)
+                return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ Ban tổ chức, Quản trị viên hoặc nhân sự điểm danh của giải mới được điểm danh." };
 
             Guid targetParticipantId = Guid.Empty;
             (long Window, string Signature)? dynamicQr = null;
+            // Trận cần điểm danh: mã QR của trận (TM-...) hoặc matchId khi nhập tay; bỏ trống = trận chưa xong sớm nhất đã xếp ca
+            Guid? matchId = request.MatchId;
+            string? matchSignature = null;
 
             if (request.ParticipantId.HasValue)
             {
@@ -1171,8 +1199,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             else if (!string.IsNullOrEmpty(request.QrCode))
             {
                 var qr = request.QrCode.Trim();
+                if (QrTokens.TryParseMatchTicket(qr, out var qrMatchId, out var qrMatchParticipantId, out var qrMatchSignature))
+                {
+                    targetParticipantId = qrMatchParticipantId;
+                    matchId = qrMatchId;
+                    matchSignature = qrMatchSignature;
+                }
                 // Mã động trên vé (TICKETT_..., đổi mỗi 30 giây): kiểm chữ ký sau khi nạp người tham gia
-                if (QrTokens.TryParseDynamic(qr, out var qrKind, out var qrParticipantId, out var qrWindow, out var qrSignature))
+                else if (QrTokens.TryParseDynamic(qr, out var qrKind, out var qrParticipantId, out var qrWindow, out var qrSignature))
                 {
                     if (qrKind != QrTokens.TicketKind.Tournament)
                         return new ApiResponse<object?> { StatusCode = 400, Message = "Đây không phải vé giải đấu." };
@@ -1223,24 +1257,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (dynamicQr.HasValue && (string.IsNullOrEmpty(participant.QrCode)
                 || !QrTokens.VerifyDynamic(participant.Id, participant.QrCode, dynamicQr.Value.Window, dynamicQr.Value.Signature, BookingService.QrSigningKey(_configuration))))
                 return new ApiResponse<object?> { StatusCode = 400, Message = CheckInService.ExpiredQrMessage };
+            if (matchSignature != null && (string.IsNullOrEmpty(participant.QrCode)
+                || !QrTokens.VerifyMatchTicket(matchId!.Value, participant.Id, participant.QrCode, matchSignature, BookingService.QrSigningKey(_configuration))))
+                return new ApiResponse<object?> { StatusCode = 400, Message = CheckInService.ExpiredQrMessage };
 
-            // Cùng điều kiện với chủ sân quét QR: chưa điểm danh, đã thanh toán, giải còn diễn ra, từ 45 phút trước trận
+            // Cùng điều kiện với chủ sân quét QR: đã thanh toán, giải còn diễn ra, trận đã xếp ca, từ 45 phút trước trận, chưa điểm danh trận này
             await CheckInService.LockTournamentParticipantAsync(_context, participant);
-            var checkInError = await CheckInService.TournamentCheckInErrorAsync(_context, participant);
+            var (checkInMatch, checkInError) = await CheckInService.TournamentMatchCheckInAsync(_context, participant, matchId);
             if (checkInError != null)
                 return new ApiResponse<object?> { StatusCode = 400, Message = checkInError };
 
-            CheckInService.MarkTournamentCheckedIn(_context, participant, tour.FacilityId, ownerId);
+            CheckInService.MarkTournamentCheckedIn(_context, participant, checkInMatch!.Id, tour.FacilityId, ownerId);
             await _context.SaveChangesAsync();
             await tx.CommitAsync();
 
-            // Báo người chơi để màn vé QR làm mờ mã ngay (thông báo là phụ, lỗi không ảnh hưởng điểm danh)
+            // Báo người chơi để màn vé làm mờ mã QR của trận ngay (thông báo là phụ, lỗi không ảnh hưởng điểm danh)
             if (participant.UserId.HasValue)
             {
                 try
                 {
-                    await NotifyTournamentAsync(new[] { participant.UserId.Value }, "Đã điểm danh giải đấu",
-                        $"Bạn đã được điểm danh tại giải \"{tour.Name}\". Mã QR vé không còn dùng được.", tour.Id);
+                    await NotifyTournamentAsync(new[] { participant.UserId.Value }, "Đã điểm danh trận đấu",
+                        $"Bạn đã được điểm danh trận {checkInMatch.RoundName} tại giải \"{tour.Name}\". Mã QR của trận này không còn dùng được.", tour.Id);
                 }
                 catch { }
             }
@@ -1260,6 +1297,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     teamName = participant.Team?.Name,
                     tournamentId = participant.TournamentId,
                     tournamentName = participant.Tournament.Name,
+                    matchId = checkInMatch.Id,
+                    roundName = checkInMatch.RoundName,
                     isCheckedIn = true,
                     checkedInAt = DateTimeOffset.UtcNow
                 }
@@ -2484,7 +2523,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
                 }
 
-                // Check-out vé giải: đấu thủ thua bị loại sau trận này; trận chung kết thì check-out mọi người còn lại
+                // Check-out vé giải: lượt điểm danh của trận này; đấu thủ thua bị loại sau trận này; trận chung kết thì check-out mọi người còn lại
+                await CheckInService.CheckOutMatchAsync(_context, match.Id, DateTimeOffset.UtcNow);
                 Guid eliminatedId = actualWinnerId == match.Participant1Id ? match.Participant2Id!.Value : match.Participant1Id!.Value;
                 if (tournamentFinished || !isGroupMatch)
                     await CheckInService.CheckOutTournamentAsync(_context, match.TournamentId, tournamentFinished ? null : eliminatedId, actualWinnerId, DateTimeOffset.UtcNow);

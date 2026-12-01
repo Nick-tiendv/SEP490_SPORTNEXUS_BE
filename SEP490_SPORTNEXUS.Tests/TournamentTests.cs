@@ -81,6 +81,17 @@ public abstract class TeamBase(DbFixture fx) : TestBase(fx)
     }
 
     protected async Task SetStatus(Guid tour, TournamentStatus st) { await using var db = Db(); (await db.Tournaments.FindAsync(tour))!.Status = st; await db.SaveChangesAsync(); }
+
+    /// <summary>Bracket() rồi xếp trận vào ca giữ cho giải bắt đầu sau startMinutes phút (mặc định 15: đang trong khung điểm danh 45 phút trước trận)</summary>
+    protected async Task<(Account owner, Facility fac, SportCategory sport, Guid child, Guid match, Account p1, Account p2)> ScheduledBracket(double startMinutes = 15)
+    {
+        var r = await Bracket();
+        var sl = await Slot(await Court(r.fac, r.sport), DateTimeOffset.UtcNow.AddMinutes(startMinutes), status: CourtSlotStatus.Reserved);
+        await using var db = Db();
+        (await db.BracketMatches.FindAsync(r.match))!.CourtSlotId = sl.Id;
+        await db.SaveChangesAsync();
+        return r;
+    }
 }
 
 public class TeamServiceTests(DbFixture fx) : TeamBase(fx)
@@ -1155,14 +1166,14 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("RemoveParticipantAsync", 'A', "Bảng của chủ sân khác", "participantId", "403", "Bạn không có quyền quản lý giải đấu của cơ sở này.")]
     public async Task RemoveParticipantAsync_04() { var (_, _, _, c) = await Tour(); Is(await S.RemoveParticipantAsync((await Owner()).Id, c, Guid.NewGuid(), "Vi phạm điều lệ"), 403); }
 
-    [Fact, UT("CheckInParticipantAsync", 'N', "U đã đăng ký (PAID)", "ParticipantId của U", "200; U được điểm danh", "Điểm danh thành công cho '...'.")]
-    public async Task CheckInParticipantAsync_01() { var (o, _, _, c) = await Tour(); var u = await User(); await S.RegisterTournamentAsync(u.Id, c, null); Is(await S.CheckInParticipantAsync(o.Id, c, new() { ParticipantId = await Pid(c, u.Id) }), 200, "Điểm danh thành công"); }
+    [Fact, UT("CheckInParticipantAsync", 'N', "Trận của U đã xếp ca sau 15 phút", "ParticipantId của U", "200; U được điểm danh trận sắp tới", "Điểm danh thành công cho '...'.")]
+    public async Task CheckInParticipantAsync_01() { var (o, _, _, c, _, u, _) = await ScheduledBracket(); Is(await S.CheckInParticipantAsync(o.Id, c, new() { ParticipantId = await Pid(c, u.Id) }), 200, "Điểm danh thành công"); }
 
-    [Fact, UT("CheckInParticipantAsync", 'N', "U đã đăng ký (PAID)", "QrCode = Id người tham gia", "200", "Điểm danh thành công cho '...'.")]
-    public async Task CheckInParticipantAsync_02() { var (o, _, _, c) = await Tour(); var u = await User(); await S.RegisterTournamentAsync(u.Id, c, null); Is(await S.CheckInParticipantAsync(o.Id, c, new() { QrCode = (await Pid(c, u.Id)).ToString() }), 200); }
+    [Fact, UT("CheckInParticipantAsync", 'N', "Trận của U đã xếp ca sau 15 phút", "QrCode = Id người tham gia", "200", "Điểm danh thành công cho '...'.")]
+    public async Task CheckInParticipantAsync_02() { var (o, _, _, c, _, u, _) = await ScheduledBracket(); Is(await S.CheckInParticipantAsync(o.Id, c, new() { QrCode = (await Pid(c, u.Id)).ToString() }), 200); }
 
-    [Fact, UT("CheckInParticipantAsync", 'A', "U đã được điểm danh", "Điểm danh lần 2", "400", "Người tham gia này đã được điểm danh trước đó.")]
-    public async Task CheckInParticipantAsync_03() { var (o, _, _, c) = await Tour(); var u = await User(); await S.RegisterTournamentAsync(u.Id, c, null); var pid = await Pid(c, u.Id); await S.CheckInParticipantAsync(o.Id, c, new() { ParticipantId = pid }); Is(await S.CheckInParticipantAsync(o.Id, c, new() { ParticipantId = pid }), 400, "trước đó"); }
+    [Fact, UT("CheckInParticipantAsync", 'A', "U đã được điểm danh trận sắp tới", "Điểm danh lần 2", "400", "Người tham gia này đã được điểm danh cho trận này trước đó.")]
+    public async Task CheckInParticipantAsync_03() { var (o, _, _, c, _, u, _) = await ScheduledBracket(); var pid = await Pid(c, u.Id); await S.CheckInParticipantAsync(o.Id, c, new() { ParticipantId = pid }); Is(await S.CheckInParticipantAsync(o.Id, c, new() { ParticipantId = pid }), 400, "trước đó"); }
 
     [Fact, UT("CheckInParticipantAsync", 'A', "", "Không truyền QrCode và ParticipantId", "400", "Vui lòng cung cấp mã QR vé hoặc ID người tham gia (participantId) hợp lệ để điểm danh.")]
     public async Task CheckInParticipantAsync_04() { var (o, _, _, c) = await Tour(); Is(await S.CheckInParticipantAsync(o.Id, c, new() { QrCode = "rác" }), 400); }
@@ -1633,11 +1644,13 @@ public class RatingServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("ApplyMatchAsync (qua UpdateScoreAndAdvanceAsync)", 'N', "Chung kết 2 đội 2 người, mọi người Elo cá nhân 1000; đội thắng chỉ đội trưởng check-in, đội thua không ai check-in", "Đội 1 thắng", "Elo đội 1040 / 960; đội thắng: chỉ đội trưởng 1020, thành viên giữ 1000; đội thua (0 check-in → fallback cả đội) 980")]
     public async Task ApplyMatch_03()
     {
-        var (o, _, s, child) = await Tour(TournamentCategoryType.PREMADE_TEAMS, max: 2);
+        var (o, f, s, child) = await Tour(TournamentCategoryType.PREMADE_TEAMS, max: 2);
         var m1 = await User(); var (c1, t1) = await Team(m1); var m2 = await User(); var (c2, t2) = await Team(m2);
         Is(await Tours.RegisterTournamentAsync(c1.Id, child, t1), 200); Is(await Tours.RegisterTournamentAsync(c2.Id, child, t2), 200);
         Is(await Tours.GenerateBracketAsync(child, o.Id), 200);
-        Guid m; Guid winnerTeam; await using (var db = Db()) { var mt = await db.BracketMatches.Include(x => x.Participant1).FirstAsync(x => x.TournamentId == child); m = mt.Id; winnerTeam = mt.Participant1!.TeamId!.Value; }
+        // Điểm danh theo trận: trận phải đã xếp ca và trong khung điểm danh
+        var sl = await Slot(await Court(f, s), DateTimeOffset.UtcNow.AddMinutes(15), status: CourtSlotStatus.Reserved);
+        Guid m; Guid winnerTeam; await using (var db = Db()) { var mt = await db.BracketMatches.Include(x => x.Participant1).FirstAsync(x => x.TournamentId == child); mt.CourtSlotId = sl.Id; await db.SaveChangesAsync(); m = mt.Id; winnerTeam = mt.Participant1!.TeamId!.Value; }
         var (winCap, winMember, loseTeam, loseCap, loseMember) = winnerTeam == t1 ? (c1, m1, t2, c2, m2) : (c2, m2, t1, c1, m1);
         Is(await Tours.CheckInParticipantAsync(o.Id, child, new() { ParticipantId = await Pid(child, winCap.Id) }), 200);
         Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 0 }), 200);
@@ -1880,11 +1893,11 @@ public class TournamentStaffTests(DbFixture fx) : TeamBase(fx)
         }
     }
 
-    [Fact, UT("AddStaffAsync + UpdateScoreAndAdvanceAsync", 'A', "Vai trò SCORER đã gộp vào REFEREE", "Thêm nhân sự Role = SCORER rồi nhập tỉ số", "400 khi thêm; người đó không nhập được tỉ số (403)", "Vai trò chỉ nhận: REFEREE, OTHER.")]
+    [Fact, UT("AddStaffAsync + UpdateScoreAndAdvanceAsync", 'A', "Vai trò SCORER đã gộp vào REFEREE", "Thêm nhân sự Role = SCORER rồi nhập tỉ số", "400 khi thêm; người đó không nhập được tỉ số (403)", "Vai trò chỉ nhận: REFEREE, CHECKIN, OTHER.")]
     public async Task UpdateScore_scorerRoleRemoved()
     {
         var (o, _, _, c, m, _, _) = await Bracket(); var scorer = await User();
-        Is(await S.AddStaffAsync(o.Id, c, Ref(scorer.Id, "SCORER")), 400, "REFEREE, OTHER");
+        Is(await S.AddStaffAsync(o.Id, c, Ref(scorer.Id, "SCORER")), 400, "REFEREE, CHECKIN, OTHER");
         Is(await S.UpdateScoreAndAdvanceAsync(scorer.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 403);
     }
 
@@ -2015,17 +2028,11 @@ public class TournamentJobTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("DecideRegistrationAsync", 'A', "Bảng chưa hết hạn đăng ký", "Decision = CANCEL", "400", "Bảng đấu không ở trạng thái chờ quyết định ...")]
     public async Task DecideRegistration_notPending() { var (o, _, _, c) = await Tour(); Is(await S.DecideRegistrationAsync(o.Id, c, new() { Decision = "CANCEL" }), 400, "chờ quyết định"); }
 
-    [Fact, UT("ProcessDueAsync", 'N', "Chung kết đã xếp ca bắt đầu 20 phút trước, chỉ đấu thủ 1 đã check-in", "Chạy job", "Đấu thủ 2 bị xử thua (WALKOVER), trừ 10 Fair Play; giải kết thúc")]
+    [Fact, UT("ProcessDueAsync", 'N', "Chung kết đã xếp ca bắt đầu 20 phút trước, chỉ đấu thủ 1 đã điểm danh trận", "Chạy job", "Đấu thủ 2 bị xử thua (WALKOVER), trừ 10 Fair Play; giải kết thúc")]
     public async Task ProcessDue_walkover()
     {
-        var (o, f, s, c, m, p1, p2) = await Bracket();
-        var sl = await Slot(await Court(f, s), DateTimeOffset.UtcNow.AddMinutes(-20), status: CourtSlotStatus.Reserved);
-        await using (var db = Db())
-        {
-            (await db.BracketMatches.FindAsync(m))!.CourtSlotId = sl.Id;
-            var tp = await db.TournamentParticipants.FirstAsync(x => x.TournamentId == c && x.UserId == p1.Id); tp.IsCheckedIn = true;
-            await db.SaveChangesAsync();
-        }
+        var (o, _, _, c, m, p1, p2) = await ScheduledBracket(startMinutes: -20);
+        Is(await S.CheckInParticipantAsync(o.Id, c, new() { ParticipantId = await Pid(c, p1.Id) }), 200);
         Assert.True(await S.ProcessDueAsync(Now) >= 1);
         await using var db2 = Db();
         var match = await db2.BracketMatches.FindAsync(m);

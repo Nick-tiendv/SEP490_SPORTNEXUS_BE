@@ -26,6 +26,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities
         [ForeignKey(nameof(TournamentParticipantId))]
         public TournamentParticipant? TournamentParticipant { get; set; }
 
+        /// <summary>Trận được điểm danh (vé giải điểm danh theo từng trận); null với vé đặt sân / kèo và lượt điểm danh giải cũ</summary>
+        public Guid? BracketMatchId { get; set; }
+        [ForeignKey(nameof(BracketMatchId))]
+        public BracketMatch? BracketMatch { get; set; }
+
         public DateTimeOffset CheckedInAt { get; set; } = DateTimeOffset.UtcNow;
 
         /// <summary>Người quét vé (chủ sân / trọng tài), null với điểm danh thủ công cũ</summary>

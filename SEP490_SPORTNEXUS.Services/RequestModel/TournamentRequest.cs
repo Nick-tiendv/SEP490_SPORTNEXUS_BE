@@ -52,6 +52,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// <summary>Chỉ dùng cho giải đấu đội (categoryType = 1): số thành viên tối thiểu / tối đa mỗi đội. Bỏ trống = theo cấu hình môn</summary>
         public int? MinTeamSize { get; set; }
         public int? MaxTeamSize { get; set; }
+        /// <summary>
+        /// Nhân sự giải nhập ngay trong form (cùng dạng POST /tournaments/{id}/staff). Nhân sự điểm danh (role CHECKIN) bắt buộc có tài khoản,
+        /// tối đa số sân × 2 (số sân nhiều nhất trong 1 buổi của requestedSchedule; không có lịch sân thì số sân con cùng môn của cơ sở)
+        /// </summary>
+        public List<AddTournamentStaffRequest>? Staffs { get; set; }
     }
 
     /// <summary>Chủ sân sửa thông tin chung của giải. Trường bỏ trống = giữ nguyên</summary>
@@ -224,7 +229,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     public class CheckInTournamentRequest
     {
         public Guid? ParticipantId { get; set; }
+        /// <summary>Mã QR của trận trên vé (TM-...). Mã vé cũ (TN-..., TICKETT_...) / participantId: điểm danh trận chưa xong sớm nhất đã xếp ca</summary>
         public string? QrCode { get; set; }
+        /// <summary>Trận cần điểm danh khi nhập tay participantId (bỏ trống = trận chưa xong sớm nhất đã xếp ca)</summary>
+        public Guid? MatchId { get; set; }
     }
 }
 

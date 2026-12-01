@@ -141,8 +141,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             int done = 0;
             foreach (var m in due)
             {
-                bool p1 = await SidePresentAsync(m.Participant1Id!.Value);
-                bool p2 = await SidePresentAsync(m.Participant2Id!.Value);
+                bool p1 = await SidePresentAsync(m.Participant1Id!.Value, m.Id);
+                bool p2 = await SidePresentAsync(m.Participant2Id!.Value, m.Id);
                 if (p1 == p2) continue; // cả 2 cùng có mặt / cùng vắng: Ban tổ chức tự xử lý
                 var winner = p1 ? m.Participant1Id.Value : m.Participant2Id.Value;
                 var absent = p1 ? m.Participant2Id.Value : m.Participant1Id.Value;
@@ -158,13 +158,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return done;
         }
 
-        /// <summary>1 bên đã check-in: đấu thủ đơn đã quét vé, hoặc ít nhất 1 thành viên của đội đã quét vé</summary>
-        private async Task<bool> SidePresentAsync(Guid participantId)
+        /// <summary>1 bên đã điểm danh trận này: đấu thủ đơn đã quét mã của trận, hoặc ít nhất 1 thành viên của đội đã quét mã của trận</summary>
+        private async Task<bool> SidePresentAsync(Guid participantId, Guid matchId)
         {
-            var p = await _context.TournamentParticipants.AsNoTracking().Where(x => x.Id == participantId).Select(x => new { x.TournamentId, x.TeamId, x.IsCheckedIn }).FirstOrDefaultAsync();
+            var p = await _context.TournamentParticipants.AsNoTracking().FirstOrDefaultAsync(x => x.Id == participantId);
             if (p == null) return false;
-            if (p.TeamId == null) return p.IsCheckedIn;
-            return await _context.TournamentParticipants.AnyAsync(x => x.TournamentId == p.TournamentId && x.TeamId == p.TeamId && !x.IsDeleted && x.IsCheckedIn);
+            var sideIds = await CheckInService.SideIdsAsync(_context, p);
+            return await _context.CheckInLogs.AnyAsync(c => !c.IsDeleted && c.BracketMatchId == matchId
+                && c.TournamentParticipantId != null && sideIds.Contains(c.TournamentParticipantId.Value));
         }
     }
 }

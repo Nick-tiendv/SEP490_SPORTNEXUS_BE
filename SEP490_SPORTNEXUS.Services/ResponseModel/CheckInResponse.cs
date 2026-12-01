@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
@@ -64,6 +65,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public bool IsCheckedIn { get; set; }
 
         /// <summary>ACTIVE (dùng được) | PENDING_PAYMENT (đơn chia tiền chưa góp đủ) | CHECKED_IN | EXPIRED (đã hết giờ, chưa check-in) | CANCELLED</summary>
+        public string Status { get; set; } = null!;
+
+        /// <summary>Vé giải: các trận của đấu thủ / đội (đã có đủ 2 bên), mỗi trận 1 mã QR riêng để điểm danh; rỗng với vé đặt sân / kèo</summary>
+        public List<MyTicketMatchResponse> Matches { get; set; } = new();
+    }
+
+    public class MyTicketMatchResponse
+    {
+        public Guid MatchId { get; set; }
+        public string RoundName { get; set; } = null!;
+        public string? GroupName { get; set; }
+        public string? OpponentName { get; set; }
+        public string? CourtName { get; set; }
+        /// <summary>Giờ Việt Nam; null khi trận chưa xếp ca</summary>
+        public DateTimeOffset? StartTime { get; set; }
+        public DateTimeOffset? EndTime { get; set; }
+        /// <summary>Mã QR của trận (TM-...), vẫn trả khi đã điểm danh để FE làm mờ; null khi trận đã xong / giải bị hủy / vé không còn dùng được</summary>
+        public string? QrCode { get; set; }
+        public bool IsCheckedIn { get; set; }
+        /// <summary>ACTIVE (chờ điểm danh) | CHECKED_IN | FINISHED (trận đã xong) | CANCELLED</summary>
         public string Status { get; set; } = null!;
     }
 }
