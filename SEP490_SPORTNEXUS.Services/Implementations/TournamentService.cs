@@ -1192,9 +1192,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     targetParticipantId = directGuid;
                 }
+                else if (qr.StartsWith(QrTokens.TournamentPrefix + "-", StringComparison.Ordinal))
+                {
+                    // Mã tĩnh TN-xxxx trên vé
+                    targetParticipantId = await _context.TournamentParticipants
+                        .Where(p => p.QrCode == qr && p.TournamentId == tournamentId && !p.IsDeleted)
+                        .Select(p => p.Id).FirstOrDefaultAsync();
+                    if (targetParticipantId == Guid.Empty)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = CheckInService.InvalidQrMessage };
+                }
                 else
                 {
-                    // Mã tĩnh TN-xxxx không còn dùng để điểm danh
                     return new ApiResponse<object?> { StatusCode = 400, Message = CheckInService.InvalidQrMessage };
                 }
             }
@@ -1807,8 +1815,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     participant.QrCode = QrTokens.New(QrTokens.TournamentPrefix);
                     await _context.SaveChangesAsync();
                 }
-                // Mã động đổi mỗi 30 giây (chống chụp màn hình gửi người khác): FE gọi lại API để làm mới
-                var qrCode = QrTokens.Dynamic(participant.Id, participant.QrCode, BookingService.QrSigningKey(_configuration), kind: QrTokens.TicketKind.Tournament);
+                // Mã tĩnh cố định theo vé (không đổi theo thời gian)
+                var qrCode = participant.QrCode;
 
                 var ticket = new TournamentQrTicketResponse
                 {

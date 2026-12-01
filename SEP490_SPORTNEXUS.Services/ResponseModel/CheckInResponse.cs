@@ -40,4 +40,30 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Số phút từ check-in tới check-out</summary>
         public int? DurationMinutes { get; set; }
     }
+
+    /// <summary>Một vé QR của người chơi (đặt sân, kèo LFG hoặc giải đấu)</summary>
+    public class MyTicketResponse
+    {
+        /// <summary>BOOKING, LFG hoặc TOURNAMENT</summary>
+        public string TicketType { get; set; } = null!;
+
+        /// <summary>Id đơn đặt sân / kèo LFG / giải đấu tương ứng với TicketType</summary>
+        public Guid RefId { get; set; }
+
+        /// <summary>Tên giải (TOURNAMENT); null với vé đặt sân / kèo</summary>
+        public string? Title { get; set; }
+        public string? FacilityName { get; set; }
+        public string? CourtName { get; set; }
+
+        /// <summary>Giờ Việt Nam. Vé giải: ngày bắt đầu / kết thúc giải</summary>
+        public DateTimeOffset? StartTime { get; set; }
+        public DateTimeOffset? EndTime { get; set; }
+
+        /// <summary>Mã tĩnh để vẽ QR; null khi Status = PENDING_PAYMENT</summary>
+        public string? QrCode { get; set; }
+        public bool IsCheckedIn { get; set; }
+
+        /// <summary>ACTIVE (dùng được) | PENDING_PAYMENT (đơn chia tiền chưa góp đủ) | CHECKED_IN | EXPIRED (đã hết giờ, chưa check-in) | CANCELLED</summary>
+        public string Status { get; set; } = null!;
+    }
 }

@@ -1859,8 +1859,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await _context.SaveChangesAsync();
             }
 
-            // Mã động đổi mỗi 30 giây, ký bằng khóa máy chủ nên không tự tạo được từ id đơn / id người chơi
-            string dynamicQr = QrTokens.Dynamic(participant.Id, participant.QrCode!, QrSigningKey(_configuration));
+            // Mã tĩnh ngẫu nhiên cố định theo vé; trạng thái vé do BE tra khi quét
+            string dynamicQr = participant.QrCode!;
             return new ApiResponse<string?> { StatusCode = 200, Message = "Success", Data = dynamicQr };
         }
 
