@@ -267,10 +267,14 @@ builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.Aud
 // Ca sân đổi (đặt / trả / bảo trì...) → SignalR "courtSlotsChanged" cho người đang xem lịch sân của cơ sở
 builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.ICourtSlotChangeSink, SEP490_SPORTNEXUS_BE.API.Hubs.SignalRCourtSlotNotifier>();
 builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.CourtSlotChangeTracker>();
+// Bản ghi đổi trạng thái (đơn, chia tiền, LFG, giải, đơn hàng...) → SignalR "statusChanged" cho người đang xem bản ghi đó
+builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.IEntityStatusChangeSink, SEP490_SPORTNEXUS_BE.API.Hubs.SignalREntityStatusNotifier>();
+builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.EntityStatusChangeTracker>();
 builder.Services.AddDbContext<ApplicationDbContext>((sp, options) => {
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"), x => x.UseNetTopologySuite());
     var slotTracker = sp.GetRequiredService<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.CourtSlotChangeTracker>();
-    options.AddInterceptors(sp.GetRequiredService<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.AuditInterceptor>(), slotTracker.Save, slotTracker.Transaction);
+    var statusTracker = sp.GetRequiredService<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.EntityStatusChangeTracker>();
+    options.AddInterceptors(sp.GetRequiredService<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.AuditInterceptor>(), slotTracker.Save, slotTracker.Transaction, statusTracker.Save, statusTracker.Transaction);
 });
 
 // (Tùy chọn) Cấu hình CORS để frontend có thể gọi API

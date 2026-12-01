@@ -114,10 +114,13 @@ public static class TestHost
         s.AddLogging(b => b.Services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(new ErrorFileLogger()));
         s.AddSingleton<IHttpClientFactory>(fakes.Http);
         s.AddSingleton<AuditInterceptor>();
+        s.AddSingleton<IEntityStatusChangeSink>(fakes.Status);
+        s.AddSingleton<EntityStatusChangeTracker>();
         s.AddDbContext<ApplicationDbContext>((sp, o) =>
         {
             o.UseNpgsql(conn, x => x.UseNetTopologySuite());
-            o.AddInterceptors(sp.GetRequiredService<AuditInterceptor>());
+            var st = sp.GetRequiredService<EntityStatusChangeTracker>();
+            o.AddInterceptors(sp.GetRequiredService<AuditInterceptor>(), st.Save, st.Transaction);
         });
         // dịch vụ ngoài: bản giả
         s.AddSingleton<IFileStorageService>(fakes.Storage);
@@ -217,6 +220,14 @@ public sealed class Fakes
     public FakeFcm Fcm { get; } = new();
     public FakePhone Phone { get; } = new();
     public FakeHttpFactory Http { get; } = new();
+    public FakeStatusSink Status { get; } = new();
+}
+
+/// <summary>Ghi lại các "statusChanged" đã báo</summary>
+public sealed class FakeStatusSink : IEntityStatusChangeSink
+{
+    public readonly System.Collections.Concurrent.ConcurrentQueue<EntityStatusChange> Changes = new();
+    public void Publish(IReadOnlyCollection<EntityStatusChange> changes) { foreach (var c in changes) Changes.Enqueue(c); }
 }
 
 public sealed class FakeStorage : IFileStorageService

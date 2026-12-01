@@ -198,6 +198,15 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("ExpireUnpaidSplitBookingsAsync", 'B', "Đơn chia tiền còn hạn góp", "now", "Đơn vẫn PENDING")]
     public async Task ExpireUnpaidSplitBookingsAsync_02() { var (_, _, _, b) = await Split(); await S.ExpireUnpaidSplitBookingsAsync(Now); Assert.Equal(BookingStatus.PENDING, await StatusOf(b)); }
 
+    [Fact, UT("ExpireUnpaidSplitBookingsAsync", 'N', "Đơn chia tiền quá hạn góp", "now", "Báo statusChanged Booking CANCELLED (SignalR)")]
+    public async Task ExpireUnpaidSplitBookingsAsync_03()
+    {
+        var (_, _, _, b) = await Split();
+        await using (var db = Db()) { var e = await db.Bookings.FindAsync(b); e!.PaymentDeadline = Now.AddMinutes(-1); await db.SaveChangesAsync(); }
+        await S.ExpireUnpaidSplitBookingsAsync(Now);
+        Assert.Contains(Fx.Fakes.Status.Changes, c => c.Type == "Booking" && c.Id == b && c.Status == "CANCELLED");
+    }
+
     // ---------------- AddParticipantsAsync
     [Fact, UT("AddParticipantsAsync", 'N', "Đơn chia tiền host + 1 bạn, chưa ai góp", "Mời thêm 1 bạn", "200; chia lại tiền (mỗi người góp ít hơn), hoàn phần dư cho host", "Đã thêm 1 người bạn vào đơn và cập nhật mức chia tiền")]
     public async Task AddParticipantsAsync_01() { var (h, _, _, b) = await Split(); var x = await User(balance: 100_000); Is(await S.AddParticipantsAsync(h.Id, b, new() { ParticipantIds = new() { x.Id } }), 200, "Đã thêm 1"); }

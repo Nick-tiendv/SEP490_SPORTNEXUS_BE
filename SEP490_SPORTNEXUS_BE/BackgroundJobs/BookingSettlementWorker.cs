@@ -49,14 +49,13 @@ namespace SEP490_SPORTNEXUS_BE.API.BackgroundJobs
                     var bookingService = scope.ServiceProvider.GetRequiredService<IBookingService>();
                     var now = DateTimeOffset.UtcNow;
                     int remindedSplit = await bookingService.RemindUnpaidSplitBookingsAsync(now);
-                    int expiredSplit = await bookingService.ExpireUnpaidSplitBookingsAsync(now);
                     int remindedLfg = await service.RemindUnfilledLfgHostsAsync(now, stoppingToken);
                     int expiredLfg = await service.ExpireUnfilledLfgAsync(now, stoppingToken);
                     int settled = await service.SettleDueAsync(now, stoppingToken);
                     int checkedOut = await scope.ServiceProvider.GetRequiredService<ICheckInService>().AutoCheckOutAsync(now, stoppingToken);
-                    if (remindedSplit + expiredSplit + remindedLfg + expiredLfg + settled + checkedOut > 0)
-                        _logger.LogInformation("Booking money: {Reminded} split bookings reminded, {Split} split bookings expired, {LfgReminded} LFG hosts reminded, {Lfg} LFG cards expired, {Settled} bookings paid to owners, {CheckedOut} check-ins closed",
-                            remindedSplit, expiredSplit, remindedLfg, expiredLfg, settled, checkedOut);
+                    if (remindedSplit + remindedLfg + expiredLfg + settled + checkedOut > 0)
+                        _logger.LogInformation("Booking money: {Reminded} split bookings reminded, {LfgReminded} LFG hosts reminded, {Lfg} LFG cards expired, {Settled} bookings paid to owners, {CheckedOut} check-ins closed",
+                            remindedSplit, remindedLfg, expiredLfg, settled, checkedOut);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
