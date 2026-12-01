@@ -56,6 +56,19 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var res = await _service.GetMyHistoryAsync(userId, type, page, pageSize);
             return StatusCode(res.StatusCode, res);
         }
+
+        /// <summary>
+        /// Mọi vé QR của tôi (đặt sân, kèo LFG, giải đấu), sắp theo giờ chơi. Gồm cả vé đã check-in / hết hạn / bị hủy,
+        /// FE chia nhóm theo status: ACTIVE | PENDING_PAYMENT | CHECKED_IN | EXPIRED | CANCELLED
+        /// </summary>
+        [HttpGet("my-tickets")]
+        [Authorize]
+        public async Task<IActionResult> GetMyTickets()
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.GetMyTicketsAsync(userId);
+            return StatusCode(res.StatusCode, res);
+        }
     }
 
     [Route("api/v1/reviews")]

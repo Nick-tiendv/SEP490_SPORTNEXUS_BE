@@ -26,6 +26,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         {
             var reasons = new List<string>();
             if (!player.Sports.TryGetValue(card.SportCategoryId, out var sport)) return (0, reasons);
+            // Ngoài bán kính di chuyển trong khảo sát: không gợi ý
+            int radius = player.RadiusKm ?? DefaultRadiusKm;
+            if (card.DistanceKm.HasValue && card.DistanceKm.Value > radius) return (0, reasons);
             int score = 0;
 
             // Trình độ
@@ -44,9 +47,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             if (card.DistanceKm.HasValue)
             {
                 double km = card.DistanceKm.Value;
-                int radius = player.RadiusKm ?? DefaultRadiusKm;
-                if (km <= radius) { score += (int)Math.Round(20 - 10 * km / radius); reasons.Add($"Cách bạn {km:0.#} km"); }
-                else if (km <= radius * 2) score += 5;
+                score += (int)Math.Round(20 - 10 * km / radius); reasons.Add($"Cách bạn {km:0.#} km");
             }
 
             // Nội dung hay chơi (đơn / đôi / số người mỗi đội)

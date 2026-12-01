@@ -12,6 +12,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,7 +36,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _notificationService = notificationService;
         }
 
-        internal const string InvalidQrMessage = "Mã QR không hợp lệ. Vui lòng mở vé trên ứng dụng SportNexus (mã QR đổi mỗi 30 giây).";
+        internal const string InvalidQrMessage = "Mã QR không hợp lệ. Vui lòng mở vé trên ứng dụng SportNexus.";
         internal const string ExpiredQrMessage = "Mã QR không hợp lệ hoặc đã hết hạn, vui lòng mở lại vé trên ứng dụng.";
 
 
@@ -60,8 +61,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Bạn không phải chủ của cơ sở này nên không thể check-in tại đây." };
 
             qrCode = qrCode.Trim();
-            // Chỉ nhận mã động (đổi mỗi 30 giây); mã tĩnh BK- / LFG- / TN- không còn dùng để check-in
-            if (!QrTokens.TryParseDynamic(qrCode, out var kind, out var participantId, out var window, out var signature))
+            // Vé dùng mã tĩnh BK- / LFG- / TN- (cố định theo vé); vẫn nhận mã động TICKET_ cũ để FE chuyển dần
+            bool isStatic = false;
+            long window = 0; string signature = "";
+            QrTokens.TicketKind kind; Guid participantId;
+            var staticHit = await FindStaticTicketAsync(qrCode);
+            if (staticHit != null) { (kind, participantId) = staticHit.Value; isStatic = true; }
+            else if (!QrTokens.TryParseDynamic(qrCode, out kind, out participantId, out window, out signature))
                 return new ApiResponse<object?> { StatusCode = 400, Message = InvalidQrMessage };
             var signingKey = BookingService.QrSigningKey(_configuration);
 
@@ -90,7 +96,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                                     .ThenInclude(c => c.Facility)
                         .FirstOrDefaultAsync(x => x.Id == participantId);
                     if (bp == null || string.IsNullOrEmpty(bp.QrCode)
-                        || !QrTokens.VerifyDynamic(bp.Id, bp.QrCode, window, signature, signingKey))
+                        || (!isStatic && !QrTokens.VerifyDynamic(bp.Id, bp.QrCode, window, signature, signingKey)))
                         return new ApiResponse<object?> { StatusCode = 400, Message = ExpiredQrMessage };
 
                     // Khóa đơn (cùng thứ tự với điểm danh thủ công / kết thúc ca) rồi đọc lại trạng thái
@@ -145,7 +151,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                                         .ThenInclude(c => c.Facility)
                         .FirstOrDefaultAsync(x => x.Id == participantId && !x.IsDeleted);
                     if (lp == null || string.IsNullOrEmpty(lp.QrCode)
-                        || !QrTokens.VerifyDynamic(lp.Id, lp.QrCode, window, signature, signingKey))
+                        || (!isStatic && !QrTokens.VerifyDynamic(lp.Id, lp.QrCode, window, signature, signingKey)))
                         return new ApiResponse<object?> { StatusCode = 400, Message = ExpiredQrMessage };
 
                     var lSlot = lp.LfgCard.Booking.CourtSlot;
@@ -166,7 +172,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 // 3. Vé giải đấu: TICKETT_...
                 var tp = await _context.TournamentParticipants.Include(x => x.Tournament).FirstOrDefaultAsync(x => x.Id == participantId && !x.IsDeleted);
                 if (tp == null || string.IsNullOrEmpty(tp.QrCode)
-                    || !QrTokens.VerifyDynamic(tp.Id, tp.QrCode, window, signature, signingKey))
+                    || (!isStatic && !QrTokens.VerifyDynamic(tp.Id, tp.QrCode, window, signature, signingKey)))
                     return new ApiResponse<object?> { StatusCode = 400, Message = ExpiredQrMessage };
                 var tourTicket = new
                 {
@@ -190,6 +196,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 _logger.LogError(ex, "Check-in scan failed at facility {FacilityId}", facilityId);
                 return new ApiResponse<object?> { StatusCode = 500, Message = previewOnly ? "Kiểm tra mã QR thất bại, vui lòng thử lại sau." : "Check-in thất bại, vui lòng thử lại sau." };
             }
+        }
+
+        /// <summary>Tra mã tĩnh BK- / LFG- / TN- ra loại vé và participantId; null nếu không phải mã tĩnh hoặc không tồn tại</summary>
+        private async Task<(QrTokens.TicketKind Kind, Guid ParticipantId)?> FindStaticTicketAsync(string code)
+        {
+            if (code.StartsWith(QrTokens.BookingPrefix + "-", StringComparison.Ordinal))
+            {
+                var id = await _context.BookingParticipants.Where(x => x.QrCode == code).Select(x => (Guid?)x.Id).FirstOrDefaultAsync();
+                return id == null ? null : (QrTokens.TicketKind.Booking, id.Value);
+            }
+            if (code.StartsWith(QrTokens.LfgPrefix + "-", StringComparison.Ordinal))
+            {
+                var id = await _context.LfgParticipants.Where(x => x.QrCode == code && !x.IsDeleted).Select(x => (Guid?)x.Id).FirstOrDefaultAsync();
+                return id == null ? null : (QrTokens.TicketKind.Lfg, id.Value);
+            }
+            if (code.StartsWith(QrTokens.TournamentPrefix + "-", StringComparison.Ordinal))
+            {
+                var id = await _context.TournamentParticipants.Where(x => x.QrCode == code && !x.IsDeleted).Select(x => (Guid?)x.Id).FirstOrDefaultAsync();
+                return id == null ? null : (QrTokens.TicketKind.Tournament, id.Value);
+            }
+            return null;
         }
 
         /// <summary>Kết quả kiểm tra vé: chủ vé (họ tên, ảnh để đối chiếu) + thông tin vé + check-in được không</summary>
@@ -403,6 +430,72 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// Lịch sử check-in của chính người chơi (mới nhất trước): vé đặt sân, vé kèo LFG và vé giải đấu
         /// (giải đấu đội: lượt check-in của đội mà người chơi đang là thành viên). type lọc theo một loại vé
         /// </summary>
+        public async Task<ApiResponse<List<MyTicketResponse>?>> GetMyTicketsAsync(Guid userId)
+        {
+            var now = DateTimeOffset.UtcNow;
+            static string StatusOf(bool cancelled, bool checkedIn, bool ended, bool pending) =>
+                cancelled ? "CANCELLED" : checkedIn ? "CHECKED_IN" : ended ? "EXPIRED" : pending ? "PENDING_PAYMENT" : "ACTIVE";
+
+            // Vé đặt sân: bỏ dòng góp tiền của người chơi kèo (không có mã) và người bị bỏ khỏi đơn
+            var bookings = await _context.BookingParticipants.AsNoTracking()
+                .Where(p => p.UserId == userId && !p.IsDeleted && p.QrCode != null && !p.Booking.IsDeleted)
+                .Select(p => new
+                {
+                    p.BookingId, p.QrCode, p.IsCheckedIn, p.Booking.Status,
+                    Facility = p.Booking.CourtSlot.Court.Facility.Name, Court = p.Booking.CourtSlot.Court.Name,
+                    p.Booking.CourtSlot.StartTime, p.Booking.CourtSlot.EndTime
+                }).ToListAsync();
+
+            var lfgs = await _context.LfgParticipants.AsNoTracking()
+                .Where(p => p.UserId == userId && !p.IsDeleted && p.QrCode != null && p.Status == LfgParticipantStatus.ACCEPTED)
+                .Select(p => new
+                {
+                    p.LfgCardId, p.QrCode, p.IsCheckedIn, CardStatus = p.LfgCard.Status,
+                    Facility = p.LfgCard.Booking.CourtSlot.Court.Facility.Name, Court = p.LfgCard.Booking.CourtSlot.Court.Name,
+                    p.LfgCard.Booking.CourtSlot.StartTime, p.LfgCard.Booking.CourtSlot.EndTime
+                }).ToListAsync();
+
+            var tours = await _context.TournamentParticipants.AsNoTracking()
+                .Where(p => p.UserId == userId && !p.IsDeleted && p.QrCode != null && !p.Tournament.IsDeleted)
+                .Select(p => new
+                {
+                    p.TournamentId, p.QrCode, p.IsCheckedIn, p.Tournament.Name, p.Tournament.Status,
+                    Facility = p.Tournament.Facility.Name, p.Tournament.StartDate, p.Tournament.EndDate
+                }).ToListAsync();
+
+            var result = new List<MyTicketResponse>();
+            result.AddRange(bookings.Select(b => new MyTicketResponse
+            {
+                TicketType = "BOOKING", RefId = b.BookingId, FacilityName = b.Facility, CourtName = b.Court,
+                StartTime = VietnamTime.ToVietnam(b.StartTime), EndTime = VietnamTime.ToVietnam(b.EndTime),
+                IsCheckedIn = b.IsCheckedIn,
+                Status = StatusOf(b.Status == BookingStatus.CANCELLED, b.IsCheckedIn, b.EndTime <= now, b.Status == BookingStatus.PENDING),
+                QrCode = b.Status == BookingStatus.PENDING ? null : b.QrCode
+            }));
+            result.AddRange(lfgs.Select(l => new MyTicketResponse
+            {
+                TicketType = "LFG", RefId = l.LfgCardId, FacilityName = l.Facility, CourtName = l.Court,
+                StartTime = VietnamTime.ToVietnam(l.StartTime), EndTime = VietnamTime.ToVietnam(l.EndTime),
+                QrCode = l.QrCode, IsCheckedIn = l.IsCheckedIn,
+                Status = StatusOf(l.CardStatus == LfgCardStatus.CANCELLED, l.IsCheckedIn, l.EndTime <= now, false)
+            }));
+            result.AddRange(tours.Select(t => new MyTicketResponse
+            {
+                TicketType = "TOURNAMENT", RefId = t.TournamentId, Title = t.Name, FacilityName = t.Facility,
+                StartTime = t.StartDate == null ? null : VietnamTime.ToVietnam(t.StartDate.Value),
+                EndTime = t.EndDate == null ? null : VietnamTime.ToVietnam(t.EndDate.Value),
+                QrCode = t.QrCode, IsCheckedIn = t.IsCheckedIn,
+                Status = StatusOf(t.Status == TournamentStatus.CANCELLED, t.IsCheckedIn,
+                    t.Status == TournamentStatus.FINISHED || (t.EndDate != null && t.EndDate <= now), false)
+            }));
+
+            return new ApiResponse<List<MyTicketResponse>?>
+            {
+                StatusCode = 200, Message = "Success",
+                Data = result.OrderBy(t => t.StartTime ?? DateTimeOffset.MaxValue).ToList()
+            };
+        }
+
         public async Task<ApiResponse<PagedResponse<CheckInHistoryItemResponse>?>> GetMyHistoryAsync(Guid userId, string? type, int page, int pageSize)
         {
             page = page < 1 ? 1 : page;

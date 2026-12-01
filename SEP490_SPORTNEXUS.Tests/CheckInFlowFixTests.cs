@@ -27,33 +27,66 @@ public class CheckInFlowFixTests(DbFixture fx) : LfgBase(fx)
 
     async Task<string> LfgQr(Guid userId, Guid card) => (await Lfg.GetQrTicketAsync(userId, card)).Data!.QrCode!;
 
-    // ---------------- QR động cho vé kèo LFG, bỏ mã tĩnh
-    [Fact, UT("ScanQrCodeAsync", 'N', "Người chơi đã vào kèo, ca bắt đầu sau 15 phút", "QR động TICKETL_ lấy từ vé kèo", "200; check-in LFG, log ghi người quét", "Check-in LFG thành công!")]
-    public async Task Scan_lfgDynamic_ok()
+    // ---------------- Vé dùng mã tĩnh cố định
+    [Fact, UT("ScanQrCodeAsync", 'N', "Người chơi đã vào kèo, ca bắt đầu sau 15 phút", "Mã tĩnh LFG- lấy từ vé kèo", "200; check-in LFG, log ghi người quét", "Check-in LFG thành công!")]
+    public async Task Scan_lfgTicket_ok()
     {
         var (o, f, _, card, _, p, _) = await LfgReady();
         var qr = await LfgQr(p, card);
-        Assert.StartsWith(QrTokens.DynamicLfgPrefix, qr);
+        Assert.StartsWith(QrTokens.LfgPrefix + "-", qr);
         Is(await S.ScanQrCodeAsync(o, f, qr), 200, "Check-in LFG thành công");
         await using var db = Db();
         Assert.True(await db.CheckInLogs.AnyAsync(l => l.LfgParticipant!.UserId == p && l.ScannedById == o));
     }
 
-    [Fact, UT("ScanQrCodeAsync", 'A', "Người chơi đã vào kèo", "Mã tĩnh LFG-... lưu trong DB", "400", "Mã QR không hợp lệ. Vui lòng mở vé trên ứng dụng SportNexus")]
-    public async Task Scan_lfgStatic_rejected()
+    [Fact, UT("ScanQrCodeAsync", 'A', "Người chơi đã vào kèo", "Mã không tồn tại LFG-xxx", "400", "Mã QR không hợp lệ. Vui lòng mở vé trên ứng dụng SportNexus")]
+    public async Task Scan_unknownStatic_rejected()
     {
         var (o, f, _, card, _, p, _) = await LfgReady();
-        string staticQr; await using (var db = Db()) staticQr = (await db.LfgParticipants.FirstAsync(x => x.LfgCardId == card && x.UserId == p)).QrCode!;
-        Is(await S.ScanQrCodeAsync(o, f, staticQr), 400, "mở vé trên ứng dụng");
+        Is(await S.ScanQrCodeAsync(o, f, QrTokens.New(QrTokens.LfgPrefix)), 400, "mở vé trên ứng dụng");
     }
 
-    [Fact, UT("ScanQrCodeAsync", 'A', "Đơn PAID trong khung check-in", "Mã tĩnh BK-... (từng gửi qua email)", "400", "Mã QR không hợp lệ. Vui lòng mở vé trên ứng dụng SportNexus")]
-    public async Task Scan_bookingStatic_rejected()
+    [Fact, UT("ScanQrCodeAsync", 'A', "Đơn PAID trong khung check-in", "Mã tĩnh BK-... của vé", "200", "Check-in Booking thành công!")]
+    public async Task Scan_bookingStatic_ok()
     {
         var r = await LfgReady();
         string staticQr; await using (var db = Db()) staticQr = (await db.BookingParticipants.FirstAsync(x => x.BookingId == r.booking && x.UserId == r.host)).QrCode!;
         Assert.StartsWith(QrTokens.BookingPrefix + "-", staticQr);
-        Is(await S.ScanQrCodeAsync(r.owner, r.facility, staticQr), 400, "mở vé trên ứng dụng");
+        Assert.Equal(staticQr, (await Booking.GetDynamicQrTicketAsync(r.host, r.booking)).Data);
+        Is(await S.ScanQrCodeAsync(r.owner, r.facility, staticQr), 200, "Check-in Booking thành công");
+        Is(await S.ScanQrCodeAsync(r.owner, r.facility, staticQr), 400, "đã được điểm danh");
+    }
+
+    // ---------------- Danh sách vé QR của tôi
+    [Fact, UT("GetMyTicketsAsync", 'N', "Chủ kèo có vé đơn, người chơi đã vào kèo", "Lấy my-tickets của từng người", "200; chủ kèo 1 vé BOOKING ACTIVE, người chơi 1 vé LFG ACTIVE (không có vé đơn)", "Success")]
+    public async Task MyTickets_bookingAndLfg()
+    {
+        var r = await LfgReady();
+        var host = (await S.GetMyTicketsAsync(r.host)).Data!;
+        var hb = Assert.Single(host, t => t.TicketType == "BOOKING" && t.RefId == r.booking);
+        Assert.Equal("ACTIVE", hb.Status); Assert.StartsWith(QrTokens.BookingPrefix + "-", hb.QrCode);
+        var player = (await S.GetMyTicketsAsync(r.player)).Data!;
+        Assert.DoesNotContain(player, t => t.TicketType == "BOOKING");
+        var pl = Assert.Single(player, t => t.TicketType == "LFG" && t.RefId == r.card);
+        Assert.Equal("ACTIVE", pl.Status); Assert.StartsWith(QrTokens.LfgPrefix + "-", pl.QrCode);
+    }
+
+    [Fact, UT("GetMyTicketsAsync", 'N', "Vé đơn đã được quét", "Lấy my-tickets", "Vé vẫn trả về, status CHECKED_IN", "Success")]
+    public async Task MyTickets_checkedInStillListed()
+    {
+        var r = await LfgReady();
+        var qr = (await Booking.GetDynamicQrTicketAsync(r.host, r.booking)).Data!;
+        Is(await S.ScanQrCodeAsync(r.owner, r.facility, qr), 200);
+        var t = Assert.Single((await S.GetMyTicketsAsync(r.host)).Data!, x => x.RefId == r.booking);
+        Assert.Equal("CHECKED_IN", t.Status); Assert.True(t.IsCheckedIn);
+    }
+
+    [Fact, UT("GetMyTicketsAsync", 'B', "Ca đã kết thúc, chưa check-in", "Lấy my-tickets", "Vé vẫn trả về, status EXPIRED", "Success")]
+    public async Task MyTickets_expiredStillListed()
+    {
+        var r = await LfgReady(-3);
+        var t = Assert.Single((await S.GetMyTicketsAsync(r.host)).Data!, x => x.RefId == r.booking);
+        Assert.Equal("EXPIRED", t.Status);
     }
 
     // ---------------- P2-2: khóa dòng khi quét cùng lúc
@@ -105,23 +138,30 @@ public class TournamentCheckInFixTests(DbFixture fx) : TeamBase(fx)
 {
     async Task<string> TicketQr(Guid userId, Guid tour) => ((TournamentQrTicketResponse)(await Tours.GetQrTicketAsync(userId, tour)).Data!).QrCode!;
 
-    [Fact, UT("CheckInParticipantAsync", 'N', "U đã đăng ký giải", "BTC quét QR động TICKETT_ của U", "200; log ghi người điểm danh", "Điểm danh thành công cho '...'.")]
-    public async Task Organizer_dynamicQr_ok()
+    [Fact, UT("GetMyTicketsAsync", 'N', "U đã đăng ký giải", "Lấy my-tickets", "1 vé TOURNAMENT có mã TN- và tên giải", "Success")]
+    public async Task MyTickets_tournament()
+    {
+        var (_, _, _, c) = await Tour(); var u = await User(); await Tours.RegisterTournamentAsync(u.Id, c, null);
+        var t = Assert.Single((await Svc<ICheckInService>().GetMyTicketsAsync(u.Id)).Data!, x => x.TicketType == "TOURNAMENT" && x.RefId == c);
+        Assert.StartsWith(QrTokens.TournamentPrefix + "-", t.QrCode); Assert.False(string.IsNullOrEmpty(t.Title));
+    }
+
+    [Fact, UT("CheckInParticipantAsync", 'N', "U đã đăng ký giải", "BTC quét mã tĩnh TN- trên vé của U", "200; log ghi người điểm danh", "Điểm danh thành công cho '...'.")]
+    public async Task Organizer_ticketQr_ok()
     {
         var (o, _, _, c) = await Tour(); var u = await User(); await Tours.RegisterTournamentAsync(u.Id, c, null);
         var qr = await TicketQr(u.Id, c);
-        Assert.StartsWith(QrTokens.DynamicTournamentPrefix, qr);
+        Assert.StartsWith(QrTokens.TournamentPrefix + "-", qr);
         Is(await Tours.CheckInParticipantAsync(o.Id, c, new() { QrCode = qr }), 200, "Điểm danh thành công");
         await using var db = Db();
         Assert.True(await db.CheckInLogs.AnyAsync(l => l.TournamentParticipant!.UserId == u.Id && l.ScannedById == o.Id));
     }
 
-    [Fact, UT("CheckInParticipantAsync", 'A', "U đã đăng ký giải", "BTC nhập mã tĩnh TN-... của U", "400", "Mã QR không hợp lệ. Vui lòng mở vé trên ứng dụng SportNexus")]
-    public async Task Organizer_staticQr_rejected()
+    [Fact, UT("CheckInParticipantAsync", 'A', "U đã đăng ký giải", "BTC nhập mã TN-... không tồn tại", "400", "Mã QR không hợp lệ. Vui lòng mở vé trên ứng dụng SportNexus")]
+    public async Task Organizer_unknownQr_rejected()
     {
         var (o, _, _, c) = await Tour(); var u = await User(); await Tours.RegisterTournamentAsync(u.Id, c, null);
-        string staticQr; await using (var db = Db()) staticQr = (await db.TournamentParticipants.FirstAsync(p => p.TournamentId == c && p.UserId == u.Id)).QrCode!;
-        Is(await Tours.CheckInParticipantAsync(o.Id, c, new() { QrCode = staticQr }), 400, "mở vé trên ứng dụng");
+        Is(await Tours.CheckInParticipantAsync(o.Id, c, new() { QrCode = QrTokens.New(QrTokens.TournamentPrefix) }), 400, "mở vé trên ứng dụng");
     }
 
     [Fact, UT("CheckInParticipantAsync", 'A', "Trận của người này xếp ca sau 3 giờ", "BTC điểm danh bằng participantId", "400 (cùng khung 45 phút với chủ sân quét)", "Chưa tới giờ check-in: mở từ 45 phút trước trận (...).")]
