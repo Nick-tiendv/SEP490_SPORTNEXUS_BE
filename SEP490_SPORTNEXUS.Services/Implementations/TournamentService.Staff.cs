@@ -278,15 +278,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return byId == null ? (null, Res(404, "Tài khoản nhân sự không tồn tại.")) : (byId, null);
         }
 
-        private static string RoleLabel(string role) => role switch
+        /// <summary>Thông báo khi được thêm vào nhân sự giải: nói đúng quyền của từng vai trò</summary>
+        private static string StaffNotice(string role, string tourName) => role switch
         {
-            TournamentStaffRoles.Referee => "trọng tài",
-            _ => "nhân sự"
+            TournamentStaffRoles.CheckIn => $"Bạn là nhân sự điểm danh của giải \"{tourName}\" và có thể quét mã QR điểm danh người thi đấu tới khi giải kết thúc.",
+            TournamentStaffRoles.Referee => $"Bạn là trọng tài của giải \"{tourName}\" và có thể nhập tỉ số các trận được phân công tới khi giải kết thúc.",
+            _ => $"Bạn được Ban tổ chức thêm vào danh sách nhân sự của giải \"{tourName}\"."
         };
-
-        private static string StaffNotice(string role, string tourName) => role == TournamentStaffRoles.CheckIn
-            ? $"Bạn là nhân sự điểm danh của giải \"{tourName}\" và có thể quét mã QR điểm danh người thi đấu tới khi giải kết thúc."
-            : $"Bạn là {RoleLabel(role)} của giải \"{tourName}\" và có thể nhập tỉ số các trận tới khi giải kết thúc.";
 
         private sealed record StaffInput(string FullName, string Phone, string Role, Guid? AccountId, string? Note);
 

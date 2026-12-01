@@ -1,6 +1,8 @@
 # Hướng dẫn FE: Thay đổi luồng Check-in / Check-out
 
 > BE cập nhật ngày 26/11/2026, nhánh `feature/SCRUM-40-Fix-LFG-Cancel-Booking`. Không có migration mới. Mô tả nghiệp vụ đầy đủ: `docs/SYSTEM_OVERVIEW.md`, mục 8.
+>
+> **Vé giải đấu đã đổi (01/12/2026):** điểm danh theo từng trận (mã `TM-...` của trận), chủ sân không quét được vé giải do người khác tổ chức. Phần vé giải trong file này xem lại theo `docs/FE_DIEM_DANH_THEO_TRAN.md`.
 
 ## 1. Tóm tắt
 

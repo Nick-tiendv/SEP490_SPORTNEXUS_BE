@@ -1176,8 +1176,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        public async Task<ApiResponse<object?>> CheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request, bool isAdmin = false)
+        public Task<ApiResponse<object?>> CheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request, bool isAdmin = false) =>
+            CheckInParticipantCoreAsync(ownerId, tournamentId, request, isAdmin, previewOnly: false);
+
+        /// <summary>
+        /// Kiểm tra mã trước khi điểm danh (Ban tổ chức / Admin / nhân sự điểm danh): chạy đúng các bước như điểm danh thật nhưng không ghi gì.
+        /// Nhận ra vé thì trả 200 kèm chủ vé (họ tên, ảnh đại diện để đối chiếu), trận sẽ điểm danh và canCheckIn / reason
+        /// </summary>
+        public Task<ApiResponse<object?>> PreviewCheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request, bool isAdmin = false) =>
+            CheckInParticipantCoreAsync(ownerId, tournamentId, request, isAdmin, previewOnly: true);
+
+        private async Task<ApiResponse<object?>> CheckInParticipantCoreAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest? request, bool isAdmin, bool previewOnly)
         {
+            request ??= new CheckInTournamentRequest();
             var tour = await _context.Tournaments
                 .Include(t => t.Facility)
                 .FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
@@ -1270,6 +1281,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Cùng điều kiện với chủ sân quét QR: đã thanh toán, giải còn diễn ra, trận đã xếp ca, từ 45 phút trước trận, chưa điểm danh trận này
             await CheckInService.LockTournamentParticipantAsync(_context, participant);
             var (checkInMatch, checkInError) = await CheckInService.TournamentMatchCheckInAsync(_context, participant, matchId);
+            // Chủ vé + trận để người quét đối chiếu đúng người, đúng trận
+            object Ticket(bool? canCheckIn, string? reason) => new
+            {
+                canCheckIn, reason,
+                participantId = participant.Id,
+                userId = participant.UserId,
+                fullName = participant.User?.FullName,
+                avatarUrl = participant.User?.AvatarUrl,
+                phone = participant.User?.Phone,
+                teamId = participant.TeamId,
+                teamName = participant.Team?.Name,
+                tournamentId = participant.TournamentId,
+                tournamentName = participant.Tournament.Name,
+                matchId = checkInMatch?.Id,
+                roundName = checkInMatch?.RoundName,
+                startTime = checkInMatch?.CourtSlot == null ? (DateTimeOffset?)null : VietnamTime.ToVietnam(checkInMatch.CourtSlot.StartTime),
+                courtName = checkInMatch?.CourtSlot?.Court?.Name,
+                isCheckedIn = canCheckIn == null,
+                checkedInAt = canCheckIn == null ? DateTimeOffset.UtcNow : (DateTimeOffset?)null
+            };
+            if (previewOnly)
+            {
+                await tx.RollbackAsync();
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = checkInError ?? "Vé hợp lệ, bấm Điểm danh để xác nhận.",
+                    Data = Ticket(checkInError == null, checkInError)
+                };
+            }
             if (checkInError != null)
                 return new ApiResponse<object?> { StatusCode = 400, Message = checkInError };
 
@@ -1282,7 +1323,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 try
                 {
-                    await NotifyTournamentAsync(new[] { participant.UserId.Value }, "Đã điểm danh trận đấu",
+                    await NotifyTournamentAsync(new[] { participant.UserId.Value }, CheckInService.TournamentCheckedInTitle,
                         $"Bạn đã được điểm danh trận {checkInMatch.RoundName} tại giải \"{tour.Name}\". Mã QR của trận này không còn dùng được.", tour.Id);
                 }
                 catch { }
@@ -1293,21 +1334,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 StatusCode = 200,
                 Message = $"Điểm danh thành công cho '{displayName}'.",
-                Data = new
-                {
-                    participantId = participant.Id,
-                    userId = participant.UserId,
-                    fullName = participant.User?.FullName,
-                    phone = participant.User?.Phone,
-                    teamId = participant.TeamId,
-                    teamName = participant.Team?.Name,
-                    tournamentId = participant.TournamentId,
-                    tournamentName = participant.Tournament.Name,
-                    matchId = checkInMatch.Id,
-                    roundName = checkInMatch.RoundName,
-                    isCheckedIn = true,
-                    checkedInAt = DateTimeOffset.UtcNow
-                }
+                Data = Ticket(null, null)
             };
         }
 
@@ -1484,6 +1511,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     : new HashSet<Guid>();
                 bool CanSee(Guid? userId, Guid? teamId) => organizer || (currentUserId.HasValue && userId == currentUserId.Value)
                     || (teamId.HasValue && myTeamIds.Contains(teamId.Value));
+                // Điểm danh theo từng trận: isCheckedIn = đã điểm danh trận hiện tại của đấu thủ / đội
+                var matchTickets = await TournamentMatchTickets.LoadAsync(_context,
+                    participants.Select(p => new TournamentMatchTickets.TicketOwner(p.Id, p.TournamentId, p.TeamId, p.QrCode, p.PaymentStatus, tour.Status)).ToList(),
+                    BookingService.QrSigningKey(_configuration));
 
                 var response = participants.Select(p => new TournamentParticipantResponse
                 {
@@ -1498,7 +1529,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     TeamName = p.Team?.Name,
                     PaymentStatus = p.PaymentStatus.ToString(),
                     QrCode = organizer || (currentUserId.HasValue && p.UserId == currentUserId.Value) ? p.QrCode : null,
-                    IsCheckedIn = (p.PaymentStatus == PaymentStatus.CHECKED_IN),
+                    IsCheckedIn = TournamentMatchTickets.CurrentMatchCheckedIn(matchTickets[p.Id]),
                     TeamMembers = p.Team?.Members?.Where(m => !m.IsDeleted).Select(m => new TeamMemberResponse
                     {
                         AccountId = m.AccountId,
@@ -1709,6 +1740,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     await tx.RollbackAsync();
                     return new ApiResponse<object?> { StatusCode = 400, Message = teamId.HasValue ? "Đội đã đăng ký tham gia bảng đấu này rồi!" : "Bạn đã đăng ký tham gia bảng đấu này rồi!" };
                 }
+                // Mỗi người chỉ thi đấu cho 1 đội trong 1 bảng đấu: có thành viên đã ở trong bảng (qua đội khác) thì đội không đăng ký được
+                if (tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS && teamId.HasValue)
+                {
+                    var rosterIds = await _context.TeamMembers.Where(m => m.TeamId == teamId.Value && !m.IsDeleted).Select(m => m.AccountId).ToListAsync();
+                    rosterIds.AddRange(await _context.Teams.Where(t => t.Id == teamId.Value).Select(t => t.CreatedById).ToListAsync());
+                    rosterIds.Add(userId);
+                    var taken = await _context.TournamentParticipants.AsNoTracking()
+                        .Where(p => p.TournamentId == tournamentId && !p.IsDeleted && p.UserId != null && rosterIds.Contains(p.UserId.Value))
+                        .Select(p => new { p.UserId, Name = p.User!.FullName, TeamName = p.Team != null ? p.Team.Name : null })
+                        .Distinct().ToListAsync();
+                    if (taken.Count > 0)
+                    {
+                        await tx.RollbackAsync();
+                        var who = string.Join(", ", taken.Select(t => t.TeamName == null ? t.Name : $"{t.Name} (đội {t.TeamName})"));
+                        return new ApiResponse<object?> { StatusCode = 400, Message = $"Mỗi người chỉ thi đấu cho 1 đội trong một bảng đấu. {who} đã đăng ký bảng đấu này nên đội chưa đăng ký được." };
+                    }
+                }
                 if (tour.MaxParticipants > 0)
                 {
                     int lockedCount = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS
@@ -1860,8 +1908,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     participant.QrCode = QrTokens.New(QrTokens.TournamentPrefix);
                     await _context.SaveChangesAsync();
                 }
-                // Mã tĩnh cố định theo vé (không đổi theo thời gian)
+                // Mã tĩnh cố định theo vé (không đổi theo thời gian); mỗi trận có thêm 1 mã riêng để điểm danh trận đó
                 var qrCode = participant.QrCode;
+                var matches = (await TournamentMatchTickets.LoadAsync(_context,
+                    new[] { new TournamentMatchTickets.TicketOwner(participant.Id, participant.TournamentId, participant.TeamId, qrCode, participant.PaymentStatus, participant.Tournament.Status) },
+                    BookingService.QrSigningKey(_configuration)))[participant.Id];
 
                 var ticket = new TournamentQrTicketResponse
                 {
@@ -1876,9 +1927,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     FullName = participant.User?.FullName ?? "",
                     TeamName = participant.Team?.Name,
                     QrCode = qrCode,
-                    IsCheckedIn = participant.IsCheckedIn || participant.PaymentStatus == PaymentStatus.CHECKED_IN,
+                    IsCheckedIn = TournamentMatchTickets.CurrentMatchCheckedIn(matches),
                     PaymentStatus = participant.PaymentStatus.ToString(),
-                    TournamentStatus = participant.Tournament.Status.ToString()
+                    TournamentStatus = participant.Tournament.Status.ToString(),
+                    Matches = matches
                 };
 
                 return new ApiResponse<object?> { StatusCode = 200, Message = "Lấy mã QR vé tham dự thành công.", Data = ticket };
@@ -2006,6 +2058,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .ToListAsync();
 
                 var regCounts = await RegisteredCountsAsync(registrations.Select(p => p.Tournament));
+                var matchTickets = await TournamentMatchTickets.LoadAsync(_context,
+                    registrations.Select(p => new TournamentMatchTickets.TicketOwner(p.Id, p.TournamentId, p.TeamId, p.QrCode, p.PaymentStatus, p.Tournament.Status)).ToList(),
+                    BookingService.QrSigningKey(_configuration));
                 var result = registrations.Select(p => new MyTournamentRegistrationResponse
                 {
                     ParticipantId = p.Id,
@@ -2018,7 +2073,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     PaymentStatus = p.PaymentStatus.ToString(),
                     TournamentStatus = p.Tournament.Status.ToString(),
                     QrCode = p.QrCode,
-                    IsCheckedIn = p.IsCheckedIn || p.PaymentStatus == PaymentStatus.CHECKED_IN,
+                    IsCheckedIn = TournamentMatchTickets.CurrentMatchCheckedIn(matchTickets[p.Id]),
+                    // Mã từng trận chỉ trên vé của chính người đăng nhập (dòng của đồng đội không trả)
+                    Matches = p.UserId == userId ? matchTickets[p.Id] : new List<MyTicketMatchResponse>(),
                     TeamId = p.TeamId,
                     TeamName = p.Team?.Name,
                     StartDate = p.Tournament.StartDate,
@@ -2046,6 +2103,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var bracket = await _bracketRepo.GetFullBracketAsync(tournamentId);
             var officials = await LoadOfficialsAsync(_context, bracket.Select(m => m.Id).ToList());
+            var presence = await TournamentMatchTickets.PresenceAsync(_context, bracket
+                .Select(m => new TournamentMatchTickets.MatchSides(m.Id, m.Participant1Id, m.Participant1?.TeamId, m.Participant2Id, m.Participant2?.TeamId)).ToList());
             var result = bracket.Select(m => new
             {
                 m.Id,
@@ -2064,7 +2123,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 P2 = m.Participant2?.Team?.Name ?? m.Participant2?.User?.FullName ?? "TBD",
                 Winner = m.Winner?.Team?.Name ?? m.Winner?.User?.FullName,
                 Scores = m.Scores.OrderBy(s => s.SetNumber).Select(s => new { s.SetNumber, s.ScoreP1, s.ScoreP2, IsTiebreak = s.SetNumber == SportScoringRules.TiebreakSetNumber }),
-                Officials = officials.GetValueOrDefault(m.Id) ?? new List<MatchOfficialResponse>()
+                Officials = officials.GetValueOrDefault(m.Id) ?? new List<MatchOfficialResponse>(),
+                // Có mặt của từng bên ở trận này (điểm danh theo trận)
+                Participant1CheckedIn = presence.GetValueOrDefault(m.Id).P1,
+                Participant2CheckedIn = presence.GetValueOrDefault(m.Id).P2
             });
             return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = result };
         }
@@ -2098,6 +2160,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var p1Name = mParticipantDisplayName(match.Participant1);
                 var p2Name = mParticipantDisplayName(match.Participant2);
                 var winnerName = mParticipantDisplayName(match.Winner);
+                var presence = (await TournamentMatchTickets.PresenceAsync(_context, new[] { new TournamentMatchTickets.MatchSides(match.Id,
+                    match.Participant1Id, match.Participant1?.TeamId, match.Participant2Id, match.Participant2?.TeamId) })).GetValueOrDefault(match.Id);
 
                 var detail = new MatchDetailResponse
                 {
@@ -2122,6 +2186,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Participant2Name = p2Name,
                     Participant2Avatar = match.Participant2?.User?.AvatarUrl,
                     Participant2Phone = seePhones ? match.Participant2?.User?.Phone : null,
+                    Participant1CheckedIn = presence.P1,
+                    Participant2CheckedIn = presence.P2,
                     WinnerId = match.WinnerId,
                     WinnerName = winnerName,
                     Scores = match.Scores.OrderBy(s => s.SetNumber).Select(s => new MatchSetScoreResponse
@@ -2177,6 +2243,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Take(500).ToListAsync();
 
             bool Mine(TournamentParticipant? p) => p != null && (p.UserId == userId || (p.TeamId.HasValue && myTeamIds.Contains(p.TeamId.Value)));
+            // Mã QR điểm danh từng trận trên vé của chính tôi (thành viên đội mỗi người 1 vé)
+            var rowTourIds = rows.Select(m => m.TournamentId).Distinct().ToList();
+            var myTickets = await _context.TournamentParticipants.AsNoTracking()
+                .Where(p => p.UserId == userId && !p.IsDeleted && rowTourIds.Contains(p.TournamentId))
+                .Select(p => new TournamentMatchTickets.TicketOwner(p.Id, p.TournamentId, p.TeamId, p.QrCode, p.PaymentStatus, p.Tournament.Status))
+                .ToListAsync();
+            var myMatchTickets = (await TournamentMatchTickets.LoadAsync(_context, myTickets, BookingService.QrSigningKey(_configuration)))
+                .SelectMany(x => x.Value).GroupBy(x => x.MatchId).ToDictionary(g => g.Key, g => g.First());
             var data = rows
                 .OrderBy(m => m.CourtSlot == null).ThenBy(m => m.CourtSlot?.StartTime).ThenBy(m => m.Tournament.StartDate)
                 .Select(m =>
@@ -2197,7 +2271,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         FacilityAddress = m.Tournament.Facility?.StreetAddress,
                         MySideName = mParticipantDisplayName(p1Mine ? m.Participant1 : m.Participant2),
                         OpponentName = mParticipantDisplayName(p1Mine ? m.Participant2 : m.Participant1),
-                        WinnerName = mParticipantDisplayName(m.Winner)
+                        WinnerName = mParticipantDisplayName(m.Winner),
+                        QrCode = myMatchTickets.GetValueOrDefault(m.Id)?.QrCode,
+                        IsCheckedIn = myMatchTickets.GetValueOrDefault(m.Id)?.IsCheckedIn ?? false
                     };
                 }).ToList();
             return new ApiResponse<object?> { StatusCode = 200, Message = data.Count == 0 ? "Bạn chưa có trận đấu nào" : "Success", Data = data };
@@ -2654,12 +2730,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         internal static readonly TimeSpan UrgentCancelWindow = TimeSpan.FromDays(7);
         /// <summary>Sàn % hoàn tiền thuê ca chưa đá khi giải kết thúc sớm</summary>
         internal const decimal FinishedEarlyMinRentRefundPercent = 50m;
+        /// <summary>
+        /// Sàn % hoàn tiền thuê ca chưa đá khi giải hủy vì thiếu người: hạn quyết định nằm trong 48h trước ngày bắt đầu nên theo mốc hủy
+        /// đặt sân ca ngày đầu luôn hoàn 0%, trong khi ca được mở lại cho khách khác đặt
+        /// </summary>
+        internal const decimal ShortOfPlayersMinRentRefundPercent = 50m;
 
         /// <summary>
-        /// organizerFault = false: hủy do hệ thống / do thiếu người khi hết hạn đăng ký, không tính vi phạm cho Ban tổ chức
+        /// organizerFault = false: hủy do hệ thống / do thiếu người khi hết hạn đăng ký, không tính vi phạm cho Ban tổ chức.
+        /// bySystem = true: job tự hủy khi Ban tổ chức không quyết định kịp
         /// </summary>
         private async Task<ApiResponse<object?>> CancelTournamentCoreAsync(Guid actorId, Guid tournamentId, string? reason, bool isAdmin, bool organizerFault,
-            decimal? rentRefundPercent = null)
+            decimal? rentRefundPercent = null, bool bySystem = false)
         {
             reason = reason?.Trim();
             if (rentRefundPercent is < 0 or > 100) return new ApiResponse<object?> { StatusCode = 400, Message = "Phần trăm hoàn tiền thuê sân phải từ 0 đến 100." };
@@ -2743,12 +2825,29 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 foreach (var id in targetIds) await CheckInService.CheckOutTournamentAsync(_context, id, null, null, DateTimeOffset.UtcNow);
                 await _context.SaveChangesAsync();
                 int releasedSlots = 0;
-                foreach (var id in targetIds) releasedSlots += await ReleaseTournamentCourtTimeAsync(id, rentPct);
+                foreach (var id in targetIds) releasedSlots += await ReleaseTournamentCourtTimeAsync(id, rentPct, organizerFault ? 0m : ShortOfPlayersMinRentRefundPercent);
                 await tx.CommitAsync();
 
-                var by = isAdmin && tour.OrganizerId != actorId ? "Quản trị viên" : "Ban tổ chức";
+                var by = bySystem ? "Hệ thống" : isAdmin && tour.OrganizerId != actorId ? "Quản trị viên" : "Ban tổ chức";
                 await NotifyTournamentAsync(userIds, "Giải đấu đã bị hủy",
                     $"{by} đã hủy giải \"{tour.Name}\". Lệ phí đã được hoàn về ví của bạn. Lý do: {reason}", tour.Id);
+                if (!organizerFault)
+                {
+                    // Hủy vì thiếu người: báo Ban tổ chức khi hệ thống tự hủy, báo chủ sân ca đã mở lại và tiền thuê nhận được
+                    var rent = await _context.TournamentCourtRentals.AsNoTracking()
+                        .Where(r => targetIds.Contains(r.TournamentId) && !r.IsDeleted && r.SettledAt >= now)
+                        .Select(r => new { r.RefundedAmount, r.OwnerEarning }).ToListAsync();
+                    decimal rentRefunded = rent.Sum(r => r.RefundedAmount), ownerEarning = rent.Sum(r => r.OwnerEarning);
+                    if (bySystem)
+                        await NotifyTournamentAsync(new[] { tour.OrganizerId }, "Giải đấu đã tự hủy do thiếu người",
+                            $"Hệ thống đã hủy giải \"{tour.Name}\". Lý do: {reason} Lệ phí đã được hoàn cho người chơi"
+                            + (rentRefunded > 0 ? $", {rentRefunded:N0} Điểm tiền thuê sân đã được hoàn về ví của bạn." : "."), tour.Id);
+                    if (tour.Facility.OwnerId != tour.OrganizerId && (releasedSlots > 0 || ownerEarning > 0))
+                        await NotifyTournamentAsync(new[] { tour.Facility.OwnerId }, "Giải đấu tại cơ sở của bạn đã hủy do thiếu người",
+                            $"Giải \"{tour.Name}\" tại {tour.Facility.Name} đã hủy vì không đủ người đăng ký."
+                            + (releasedSlots > 0 ? $" {releasedSlots} ca sân đã giữ cho giải được mở lại để nhận khách đặt." : "")
+                            + (ownerEarning > 0 ? $" Bạn nhận {ownerEarning:N0} Điểm tiền thuê sân (đã trừ phí)." : ""), tour.Id);
+                }
                 if (isAdmin && tour.OrganizerId != actorId)
                     await NotifyTournamentAsync(new[] { tour.OrganizerId }, "Giải đấu của bạn đã bị hủy",
                         $"Quản trị viên đã hủy giải \"{tour.Name}\". Phần quỹ thưởng chưa dùng ({prizeReturned:N0} Điểm) đã được trả về ví. Lý do: {reason}", tour.Id);

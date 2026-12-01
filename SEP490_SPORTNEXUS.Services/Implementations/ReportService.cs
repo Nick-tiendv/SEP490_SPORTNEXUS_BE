@@ -1836,11 +1836,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 if (lockSlotForMaintenance)
                 {
-                    booking.CourtSlot.Status = CourtSlotStatus.Maintenance;
+                    await BookingSlotRelease.ReleaseAsync(_context, booking, CourtSlotStatus.Maintenance);
                 }
                 else if (booking.CourtSlot.Status == CourtSlotStatus.Booked)
                 {
-                    booking.CourtSlot.Status = CourtSlotStatus.Available;
+                    await BookingSlotRelease.ReleaseAsync(_context, booking, CourtSlotStatus.Available);
                 }
             }
 

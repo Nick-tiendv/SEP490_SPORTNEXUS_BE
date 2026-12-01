@@ -44,7 +44,7 @@ public class TournamentFullCheckInFillTests(DbFixture fx) : TeamBase(fx)
         var ticket = (TournamentQrTicketResponse)(await S.GetQrTicketAsync(player.Id, tour)).Data!;
         Assert.True(ticket.IsCheckedIn);
         await using var db = Db();
-        Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == player.Id && n.Title == "Đã điểm danh trận đấu"));
+        Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == player.Id && n.Title == "Đã điểm danh giải đấu"));
     }
 
     [Fact, UT("CheckInParticipantAsync", 'A', "Người chơi đã đăng ký giải", "Người không phải BTC / nhân sự điểm danh điểm danh", "403",

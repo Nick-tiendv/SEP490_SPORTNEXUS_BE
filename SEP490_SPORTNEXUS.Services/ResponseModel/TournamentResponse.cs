@@ -155,7 +155,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid MatchId { get; set; }
         public Guid TournamentId { get; set; }
         public string TournamentName { get; set; } = null!;
-        /// <summary>REFEREE</summary>
+        /// <summary>REFEREE | CHECKIN</summary>
         public string StaffRole { get; set; } = null!;
         /// <summary>Được phân công làm trọng tài của chính trận này</summary>
         public bool IsAssignedOfficial { get; set; }
@@ -167,6 +167,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? EndTime { get; set; }
         public string? CourtName { get; set; }
         public string? FacilityName { get; set; }
+        /// <summary>Có mặt của từng bên ở trận này: đấu thủ đơn đã điểm danh trận, hoặc ít nhất 1 thành viên đội đã điểm danh trận</summary>
+        public bool Participant1CheckedIn { get; set; }
+        public bool Participant2CheckedIn { get; set; }
     }
 
     /// <summary>Khiếu nại kết quả trận cho Ban tổ chức / Admin xử lý</summary>
@@ -204,6 +207,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? TeamName { get; set; }
         public string PaymentStatus { get; set; } = null!;
         public string QrCode { get; set; } = null!;
+        /// <summary>Đã điểm danh trận hiện tại (trận chưa xong sớm nhất đã xếp ca của đấu thủ / đội); điểm danh tính theo từng trận</summary>
         public bool IsCheckedIn { get; set; }
         public List<TeamMemberResponse> TeamMembers { get; set; } = new();
     }
@@ -220,11 +224,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid UserId { get; set; }
         public string FullName { get; set; } = null!;
         public string? TeamName { get; set; }
+        /// <summary>Mã của vé (TN-...): quét được cho trận hiện tại. Nên vẽ mã của từng trận trong Matches</summary>
         public string QrCode { get; set; } = null!;
-        /// <summary>Đã điểm danh: làm mờ mã QR (mã không dùng lại được)</summary>
+        /// <summary>Đã điểm danh trận hiện tại (trận chưa xong sớm nhất đã xếp ca): làm mờ mã; trận đó xong thì mã dùng lại cho trận sau</summary>
         public bool IsCheckedIn { get; set; }
         public string PaymentStatus { get; set; } = null!;
         public string TournamentStatus { get; set; } = null!;
+        /// <summary>Các trận của đấu thủ / đội, mỗi trận 1 mã QR riêng (TM-...) để điểm danh</summary>
+        public List<MyTicketMatchResponse> Matches { get; set; } = new();
     }
 
     public class MyTournamentRegistrationResponse
@@ -239,8 +246,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string PaymentStatus { get; set; } = null!;
         public string TournamentStatus { get; set; } = null!;
         public string QrCode { get; set; } = null!;
-        /// <summary>Đã điểm danh: làm mờ mã QR</summary>
+        /// <summary>Đã điểm danh trận hiện tại (trận chưa xong sớm nhất đã xếp ca): làm mờ mã; trận đó xong thì mã dùng lại cho trận sau</summary>
         public bool IsCheckedIn { get; set; }
+        /// <summary>Các trận, mỗi trận 1 mã QR riêng (TM-...); chỉ có ở vé của chính người đăng nhập, rỗng với vé của đồng đội</summary>
+        public List<MyTicketMatchResponse> Matches { get; set; } = new();
         public Guid? TeamId { get; set; }
         public string? TeamName { get; set; }
         /// <summary>Ngày giờ thi đấu, hạn đăng ký (null = giải cũ chưa khai báo)</summary>
@@ -360,6 +369,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? Participant2Name { get; set; }
         public string? Participant2Avatar { get; set; }
         public string? Participant2Phone { get; set; }
+        /// <summary>Có mặt của từng bên ở trận này: đấu thủ đơn đã điểm danh trận, hoặc ít nhất 1 thành viên đội đã điểm danh trận</summary>
+        public bool Participant1CheckedIn { get; set; }
+        public bool Participant2CheckedIn { get; set; }
 
         public Guid? WinnerId { get; set; }
         public string? WinnerName { get; set; }
@@ -391,6 +403,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? MySideName { get; set; }
         public string? OpponentName { get; set; }
         public string? WinnerName { get; set; }
+        /// <summary>Mã QR điểm danh trận này trên vé của tôi (TM-...); null khi trận đã xong / giải bị hủy / chưa có vé</summary>
+        public string? QrCode { get; set; }
+        /// <summary>Tôi đã được điểm danh trận này</summary>
+        public bool IsCheckedIn { get; set; }
     }
 
     public class MatchSetScoreResponse

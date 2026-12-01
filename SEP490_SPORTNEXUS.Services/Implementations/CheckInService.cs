@@ -327,6 +327,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         internal const int TournamentCheckInOpenBeforeMinutes = 45;
+        /// <summary>Tiêu đề thông báo đã điểm danh (giữ nguyên: FE dựa vào tiêu đề này để tải lại vé)</summary>
+        internal const string TournamentCheckedInTitle = "Đã điểm danh giải đấu";
 
         /// <summary>Id các dòng người tham gia cùng phía với vé: chính vé, hoặc mọi thành viên của đội (trận ghi 1 dòng đại diện của đội)</summary>
         internal static Task<List<Guid>> SideIdsAsync(ApplicationDbContext context, TournamentParticipant tp) =>
@@ -336,7 +338,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>
         /// Điều kiện điểm danh vé giải cho 1 trận (mỗi trận điểm danh riêng), dùng chung cho chủ sân là Ban tổ chức quét QR và
         /// Ban tổ chức / nhân sự điểm danh: đã thanh toán, giải chưa kết thúc / hủy, trận của đấu thủ / đội chưa xong và đã xếp ca,
-        /// từ 45 phút trước giờ trận, chưa điểm danh trận này. matchId = null (mã vé TN- / nhập participantId): trận chưa xong sớm nhất đã xếp ca.
+        /// từ 45 phút trước giờ trận, chưa điểm danh trận này. matchId = null (mã vé TN- / nhập participantId): trận chưa xong sớm nhất đã xếp ca
+        /// mà vé chưa điểm danh (vòng bảng đá liền nhau, trận trước chưa nhập kết quả vẫn điểm danh được trận sau).
         /// Trả về trận được điểm danh (null nếu không xác định được) và lỗi. Cần tp.Tournament đã nạp
         /// </summary>
         internal static async Task<(BracketMatch? Match, string? Error)> TournamentMatchCheckInAsync(ApplicationDbContext context, TournamentParticipant tp, Guid? matchId)
@@ -346,11 +349,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tp.Tournament.Status is TournamentStatus.FINISHED or TournamentStatus.CANCELLED) return (null, "Giải đấu đã kết thúc hoặc đã bị hủy, không thể điểm danh.");
 
             var sideIds = await SideIdsAsync(context, tp);
-            var sideMatches = context.BracketMatches.Include(m => m.CourtSlot).Where(m => m.TournamentId == tp.TournamentId && !m.IsDeleted
+            var sideMatches = context.BracketMatches.Include(m => m.CourtSlot).ThenInclude(s => s!.Court).Where(m => m.TournamentId == tp.TournamentId && !m.IsDeleted
                 && ((m.Participant1Id != null && sideIds.Contains(m.Participant1Id.Value)) || (m.Participant2Id != null && sideIds.Contains(m.Participant2Id.Value))));
             var match = matchId.HasValue
                 ? await sideMatches.FirstOrDefaultAsync(m => m.Id == matchId.Value)
-                : await sideMatches.Where(m => m.Status != "FINISHED" && m.CourtSlot != null).OrderBy(m => m.CourtSlot!.StartTime).FirstOrDefaultAsync();
+                : await sideMatches.Where(m => m.Status != "FINISHED" && m.CourtSlot != null)
+                    .OrderBy(m => context.CheckInLogs.Any(c => c.BracketMatchId == m.Id && c.TournamentParticipantId == tp.Id && !c.IsDeleted))
+                    .ThenBy(m => m.CourtSlot!.StartTime).FirstOrDefaultAsync();
             if (match == null)
                 return (null, matchId.HasValue ? "Người tham gia này không thi đấu trận đã chọn." : "Đấu thủ / đội chưa có trận nào được xếp lịch để điểm danh.");
             if (match.Status == "FINISHED") return (match, "Trận đấu đã kết thúc, không thể điểm danh.");
@@ -376,7 +381,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!tp.UserId.HasValue) return;
             try
             {
-                await notificationService.SendAndLogNotificationAsync(tp.UserId.Value, "Đã điểm danh trận đấu",
+                await notificationService.SendAndLogNotificationAsync(tp.UserId.Value, TournamentCheckedInTitle,
                     $"Bạn đã được điểm danh trận {match.RoundName} tại giải \"{tp.Tournament.Name}\". Mã QR của trận này không còn dùng được.",
                     NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tp.TournamentId);
             }
@@ -493,51 +498,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Select(p => new
                 {
                     p.Id, p.TeamId, p.PaymentStatus,
-                    p.TournamentId, p.QrCode, p.IsCheckedIn, p.Tournament.Name, p.Tournament.Status,
+                    p.TournamentId, p.QrCode, p.Tournament.Name, p.Tournament.Status,
                     Facility = p.Tournament.Facility.Name, p.Tournament.StartDate, p.Tournament.EndDate
                 }).ToListAsync();
 
             // Vé giải điểm danh theo trận: các trận đã đủ 2 bên của đấu thủ / đội, mỗi trận 1 mã QR (TM-...)
-            var tourIds = tours.Select(t => t.TournamentId).Distinct().ToList();
-            var tourRows = await _context.TournamentParticipants.AsNoTracking()
-                .Where(x => tourIds.Contains(x.TournamentId) && !x.IsDeleted).Select(x => new { x.Id, x.TournamentId, x.TeamId }).ToListAsync();
-            var tourMatches = await _context.BracketMatches.AsNoTracking()
-                .Where(m => tourIds.Contains(m.TournamentId) && !m.IsDeleted && m.Participant1Id != null && m.Participant2Id != null)
-                .Select(m => new
-                {
-                    m.Id, m.TournamentId, m.RoundName, m.GroupName, m.Status, P1 = m.Participant1Id!.Value, P2 = m.Participant2Id!.Value,
-                    P1Name = m.Participant1!.Team != null ? m.Participant1.Team.Name : m.Participant1.User!.FullName,
-                    P2Name = m.Participant2!.Team != null ? m.Participant2.Team.Name : m.Participant2.User!.FullName,
-                    Court = m.CourtSlot != null ? m.CourtSlot.Court.Name : null,
-                    Start = m.CourtSlot != null ? (DateTimeOffset?)m.CourtSlot.StartTime : null,
-                    End = m.CourtSlot != null ? (DateTimeOffset?)m.CourtSlot.EndTime : null
-                }).ToListAsync();
-            var myTourIds = tours.Select(t => t.Id).ToList();
-            var matchCheckIns = (await _context.CheckInLogs.AsNoTracking()
-                    .Where(c => !c.IsDeleted && c.BracketMatchId != null && c.TournamentParticipantId != null && myTourIds.Contains(c.TournamentParticipantId.Value))
-                    .Select(c => new { Pid = c.TournamentParticipantId!.Value, Mid = c.BracketMatchId!.Value }).ToListAsync())
-                .Select(x => (x.Pid, x.Mid)).ToHashSet();
-            var signingKey = BookingService.QrSigningKey(_configuration);
-            List<MyTicketMatchResponse> MatchesOf(Guid pid, Guid tournamentId, Guid? teamId, string? qrCode, PaymentStatus paymentStatus, TournamentStatus tourStatus)
-            {
-                var side = tourRows.Where(r => r.TournamentId == tournamentId && (r.Id == pid || (teamId != null && r.TeamId == teamId))).Select(r => r.Id).ToHashSet();
-                bool usable = qrCode != null && paymentStatus is PaymentStatus.PAID or PaymentStatus.CHECKED_IN;
-                return tourMatches.Where(m => m.TournamentId == tournamentId && (side.Contains(m.P1) || side.Contains(m.P2)))
-                    .OrderBy(m => m.Start ?? DateTimeOffset.MaxValue)
-                    .Select(m =>
-                    {
-                        bool checkedIn = matchCheckIns.Contains((pid, m.Id));
-                        var status = tourStatus == TournamentStatus.CANCELLED ? "CANCELLED" : m.Status == "FINISHED" ? "FINISHED" : checkedIn ? "CHECKED_IN" : "ACTIVE";
-                        return new MyTicketMatchResponse
-                        {
-                            MatchId = m.Id, RoundName = m.RoundName, GroupName = m.GroupName, OpponentName = side.Contains(m.P1) ? m.P2Name : m.P1Name,
-                            CourtName = m.Court, StartTime = m.Start == null ? null : VietnamTime.ToVietnam(m.Start.Value),
-                            EndTime = m.End == null ? null : VietnamTime.ToVietnam(m.End.Value),
-                            QrCode = usable && status is "ACTIVE" or "CHECKED_IN" ? QrTokens.MatchTicket(m.Id, pid, qrCode!, signingKey) : null,
-                            IsCheckedIn = checkedIn, Status = status
-                        };
-                    }).ToList();
-            }
+            var tourMatches = await TournamentMatchTickets.LoadAsync(_context,
+                tours.Select(t => new TournamentMatchTickets.TicketOwner(t.Id, t.TournamentId, t.TeamId, t.QrCode, t.PaymentStatus, t.Status)).ToList(),
+                BookingService.QrSigningKey(_configuration));
 
             var result = new List<MyTicketResponse>();
             result.AddRange(bookings.Select(b => new MyTicketResponse
@@ -560,11 +528,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 TicketType = "TOURNAMENT", RefId = t.TournamentId, Title = t.Name, FacilityName = t.Facility,
                 StartTime = t.StartDate == null ? null : VietnamTime.ToVietnam(t.StartDate.Value),
                 EndTime = t.EndDate == null ? null : VietnamTime.ToVietnam(t.EndDate.Value),
-                QrCode = t.QrCode, IsCheckedIn = t.IsCheckedIn,
-                // Điểm danh theo từng trận (Matches) nên vé giải không chuyển CHECKED_IN sau trận đầu
+                // Điểm danh theo từng trận (Matches): isCheckedIn = đã điểm danh trận hiện tại; vé không chuyển CHECKED_IN sau trận đầu
+                QrCode = t.QrCode, IsCheckedIn = TournamentMatchTickets.CurrentMatchCheckedIn(tourMatches[t.Id]),
                 Status = StatusOf(t.Status == TournamentStatus.CANCELLED, false,
                     t.Status == TournamentStatus.FINISHED || (t.EndDate != null && t.EndDate <= now), false),
-                Matches = MatchesOf(t.Id, t.TournamentId, t.TeamId, t.QrCode, t.PaymentStatus, t.Status)
+                Matches = tourMatches[t.Id]
             }));
 
             return new ApiResponse<List<MyTicketResponse>?>
@@ -616,6 +584,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     LfgSport = c.LfgParticipantId != null ? c.LfgParticipant!.LfgCard.Booking.CourtSlot.Court.Category.Name : null,
                     LfgStart = c.LfgParticipantId != null ? (DateTimeOffset?)c.LfgParticipant!.LfgCard.Booking.CourtSlot.StartTime : null,
                     LfgEnd = c.LfgParticipantId != null ? (DateTimeOffset?)c.LfgParticipant!.LfgCard.Booking.CourtSlot.EndTime : null,
+                    // Vé giải điểm danh theo trận: trận, ca của trận (lượt điểm danh cả giải cũ không có)
+                    c.BracketMatchId,
+                    RoundName = c.BracketMatchId != null ? c.BracketMatch!.RoundName : null,
+                    MatchCourt = c.BracketMatchId != null && c.BracketMatch!.CourtSlot != null ? c.BracketMatch.CourtSlot.Court.Name : null,
+                    MatchStart = c.BracketMatchId != null && c.BracketMatch!.CourtSlot != null ? (DateTimeOffset?)c.BracketMatch.CourtSlot.StartTime : null,
+                    MatchEnd = c.BracketMatchId != null && c.BracketMatch!.CourtSlot != null ? (DateTimeOffset?)c.BracketMatch.CourtSlot.EndTime : null,
                 }).ToListAsync();
 
             var categoryIds = rows.Where(r => r.TournamentCategoryId.HasValue).Select(r => r.TournamentCategoryId!.Value).Distinct().ToList();
@@ -623,8 +597,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var items = rows.Select(r =>
             {
-                var start = r.IsBooking ? r.BookingStart : r.IsLfg ? r.LfgStart : null;
-                var end = r.IsBooking ? r.BookingEnd : r.IsLfg ? r.LfgEnd : null;
+                var start = r.IsBooking ? r.BookingStart : r.IsLfg ? r.LfgStart : r.MatchStart;
+                var end = r.IsBooking ? r.BookingEnd : r.IsLfg ? r.LfgEnd : r.MatchEnd;
                 return new CheckInHistoryItemResponse
                 {
                     Id = r.Id,
@@ -632,10 +606,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     ReferenceId = r.IsBooking ? r.BookingId : r.IsLfg ? r.LfgCardId : r.TournamentId,
                     FacilityId = r.FacilityId,
                     FacilityName = r.FacilityName,
-                    CourtName = r.IsBooking ? r.BookingCourt : r.IsLfg ? r.LfgCourt : null,
+                    CourtName = r.IsBooking ? r.BookingCourt : r.IsLfg ? r.LfgCourt : r.MatchCourt,
                     SportName = r.IsBooking ? r.BookingSport : r.IsLfg ? r.LfgSport
                         : r.TournamentCategoryId.HasValue && sportNames.TryGetValue(r.TournamentCategoryId.Value, out var sport) ? sport : null,
                     TournamentName = r.TournamentName,
+                    MatchId = r.BracketMatchId,
+                    RoundName = r.RoundName,
                     StartTime = start.HasValue ? VietnamTime.ToVietnam(start.Value) : null,
                     EndTime = end.HasValue ? VietnamTime.ToVietnam(end.Value) : null,
                     CheckedInAt = VietnamTime.ToVietnam(r.CheckedInAt),

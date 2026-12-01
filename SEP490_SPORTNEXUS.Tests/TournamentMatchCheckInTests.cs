@@ -1,10 +1,13 @@
 using Microsoft.EntityFrameworkCore;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using Xunit;
 
 namespace SportNexus.ServiceTests;
@@ -165,5 +168,146 @@ public class TournamentMatchCheckInTests(DbFixture fx) : TeamBase(fx)
         var m = await db.BracketMatches.AsNoTracking().FirstAsync(x => x.Id == match);
         Assert.Equal("FINISHED", m.Status); Assert.Equal(MatchResultTypes.Walkover, m.ResultType);
         Assert.Equal(await Pid(tour, p1.Id), m.WinnerId);
+    }
+
+    /// <summary>Thêm 1 trận vòng bảng của 2 đấu thủ trận matchOf, xếp ca bắt đầu sau startMinutes phút</summary>
+    async Task<Guid> SecondMatch(Facility f, SportCategory s, Guid tour, Guid matchOf, double startMinutes)
+    {
+        var sl = await Slot(await Court(f, s), DateTimeOffset.UtcNow.AddMinutes(startMinutes), status: CourtSlotStatus.Reserved);
+        await using var db = Db();
+        var first = await db.BracketMatches.AsNoTracking().FirstAsync(x => x.Id == matchOf);
+        var m = new BracketMatch
+        {
+            Id = Guid.NewGuid(), TournamentId = tour, MatchIndex = 1001, Stage = BracketStages.Group, GroupName = "A", RoundName = "Vòng bảng",
+            Status = "SCHEDULED", Participant1Id = first.Participant1Id, Participant2Id = first.Participant2Id, CourtSlotId = sl.Id
+        };
+        db.BracketMatches.Add(m);
+        await db.SaveChangesAsync();
+        return m.Id;
+    }
+
+    static object? Prop(object? o, string name) => o!.GetType().GetProperty(name)!.GetValue(o);
+
+    [Fact, UT("CheckInParticipantAsync", 'N', "U có 2 trận đã xếp ca (sau 15 và 30 phút), đã điểm danh trận đầu, trận đầu chưa có kết quả", "BTC điểm danh lại bằng participantId",
+        "200; điểm danh trận thứ 2 (trận chưa điểm danh sớm nhất)", "Điểm danh thành công cho '...'.")]
+    public async Task Manual_picksNextUncheckedMatch()
+    {
+        var (o, f, s, tour, first, p1, _) = await ScheduledBracket();
+        var second = await SecondMatch(f, s, tour, first, 30);
+        var pid = await Pid(tour, p1.Id);
+        Is(await Tours.CheckInParticipantAsync(o.Id, tour, new() { ParticipantId = pid }), 200);
+        Is(await Tours.CheckInParticipantAsync(o.Id, tour, new() { ParticipantId = pid }), 200);
+        await using var db = Db();
+        Assert.True(await db.CheckInLogs.AnyAsync(l => l.TournamentParticipantId == pid && l.BracketMatchId == first));
+        Assert.True(await db.CheckInLogs.AnyAsync(l => l.TournamentParticipantId == pid && l.BracketMatchId == second));
+    }
+
+    [Fact, UT("GetQrTicketAsync + GetMyRegistrationsAsync", 'N', "U có 2 trận đã xếp ca", "Lấy vé trước / sau khi điểm danh trận đầu, rồi sau khi trận đầu có kết quả",
+        "Vé có 2 mã trận; isCheckedIn false → true (đã điểm danh trận hiện tại) → false (trận hiện tại chuyển sang trận sau)")]
+    public async Task QrTicket_matchesAndCurrentFlag()
+    {
+        var (o, f, s, tour, first, p1, _) = await ScheduledBracket();
+        await SecondMatch(f, s, tour, first, 30);
+        static TournamentQrTicketResponse Ticket(ApiResponse<object?> r) => (TournamentQrTicketResponse)r.Data!;
+        var before = Ticket(await Tours.GetQrTicketAsync(p1.Id, tour));
+        Assert.Equal(2, before.Matches.Count); Assert.False(before.IsCheckedIn);
+        Assert.All(before.Matches, m => Assert.StartsWith(QrTokens.TournamentMatchPrefix + "-", m.QrCode));
+        Is(await Tours.CheckInParticipantAsync(o.Id, tour, new() { QrCode = before.Matches[0].QrCode }), 200);
+        var after = Ticket(await Tours.GetQrTicketAsync(p1.Id, tour));
+        Assert.True(after.IsCheckedIn); Assert.True(after.Matches[0].IsCheckedIn); Assert.False(after.Matches[1].IsCheckedIn);
+        await using (var db = Db()) { (await db.BracketMatches.FindAsync(first))!.Status = "FINISHED"; await db.SaveChangesAsync(); }
+        Assert.False(Ticket(await Tours.GetQrTicketAsync(p1.Id, tour)).IsCheckedIn);
+        var reg = Assert.Single((List<MyTournamentRegistrationResponse>)(await Tours.GetMyRegistrationsAsync(p1.Id)).Data!, x => x.TournamentId == tour);
+        Assert.Equal(2, reg.Matches.Count);
+    }
+
+    [Fact, UT("GetMyMatchesAsync", 'N', "Trận chung kết của U đã xếp ca sau 15 phút", "Lấy lịch thi đấu của tôi trước / sau khi điểm danh", "Trận có mã TM- riêng; isCheckedIn = true sau khi điểm danh")]
+    public async Task MyMatches_hasQr()
+    {
+        var (o, _, _, tour, match, p1, _) = await ScheduledBracket();
+        var m = Assert.Single((List<MyMatchResponse>)(await Tours.GetMyMatchesAsync(p1.Id, null, null)).Data!, x => x.MatchId == match);
+        Assert.StartsWith(QrTokens.TournamentMatchPrefix + "-", m.QrCode); Assert.False(m.IsCheckedIn);
+        Is(await Tours.CheckInParticipantAsync(o.Id, tour, new() { QrCode = m.QrCode }), 200);
+        Assert.True(Assert.Single((List<MyMatchResponse>)(await Tours.GetMyMatchesAsync(p1.Id, null, null)).Data!, x => x.MatchId == match).IsCheckedIn);
+    }
+
+    [Fact, UT("GetMatchDetailAsync + GetMyStaffMatchesAsync + GetTournamentParticipantsAsync", 'N', "Trận đã xếp ca; chỉ đấu thủ 1 đã điểm danh trận",
+        "BTC / nhân sự điểm danh xem trận và danh sách người tham gia", "participant1CheckedIn = true, participant2CheckedIn = false; danh sách: chỉ đấu thủ 1 isCheckedIn = true")]
+    public async Task Presence_perMatch()
+    {
+        var (o, _, _, tour, match, p1, p2) = await ScheduledBracket();
+        var staff = await CheckInStaff(o.Id, tour);
+        Is(await Tours.CheckInParticipantAsync(staff.Id, tour, new() { QrCode = await MatchQr(p1.Id, tour) }), 200);
+        var d = (MatchDetailResponse)(await Tours.GetMatchDetailAsync(match, o.Id)).Data!;
+        Assert.True(d.Participant1CheckedIn); Assert.False(d.Participant2CheckedIn);
+        var sm = Assert.Single((List<StaffMatchResponse>)(await Tours.GetMyStaffMatchesAsync(staff.Id)).Data!, x => x.MatchId == match);
+        Assert.Equal("CHECKIN", sm.StaffRole); Assert.True(sm.Participant1CheckedIn); Assert.False(sm.Participant2CheckedIn);
+        var ps = (List<TournamentParticipantResponse>)(await Tours.GetTournamentParticipantsAsync(tour, o.Id)).Data!;
+        Assert.True(ps.Single(x => x.UserId == p1.Id).IsCheckedIn); Assert.False(ps.Single(x => x.UserId == p2.Id).IsCheckedIn);
+    }
+
+    [Fact, UT("PreviewCheckInParticipantAsync", 'N', "Trận đã xếp ca; S là nhân sự điểm danh", "S kiểm tra mã TM- trước và sau khi điểm danh; người lạ kiểm tra",
+        "200 canCheckIn = true kèm họ tên, trận (không ghi log); sau khi điểm danh: 200 canCheckIn = false + lý do; người lạ 403", "Vé hợp lệ, bấm Điểm danh để xác nhận.")]
+    public async Task Preview_doesNotWrite()
+    {
+        var (o, _, _, tour, match, p1, _) = await ScheduledBracket();
+        var staff = await CheckInStaff(o.Id, tour);
+        var qr = await MatchQr(p1.Id, tour);
+        var r = await Tours.PreviewCheckInParticipantAsync(staff.Id, tour, new() { QrCode = qr });
+        Is(r, 200, "Vé hợp lệ");
+        Assert.Equal((object?)true, Prop(r.Data, "canCheckIn")); Assert.Equal((object?)match, Prop(r.Data, "matchId")); Assert.Equal((object?)p1.FullName, Prop(r.Data, "fullName"));
+        await using (var db = Db()) Assert.False(await db.CheckInLogs.AnyAsync(l => l.BracketMatchId == match));
+        Is(await Tours.CheckInParticipantAsync(staff.Id, tour, new() { QrCode = qr }), 200);
+        var again = await Tours.PreviewCheckInParticipantAsync(staff.Id, tour, new() { QrCode = qr });
+        Is(again, 200, "cho trận này"); Assert.Equal((object?)false, Prop(again.Data, "canCheckIn"));
+        Is(await Tours.PreviewCheckInParticipantAsync((await User()).Id, tour, new() { QrCode = qr }), 403);
+    }
+
+    [Fact, UT("ProcessDueAsync", 'N', "Trận đã xếp ca bắt đầu sau 30 phút, chưa nhắc", "Chạy job 2 lần", "Người thi đấu 2 bên nhận đúng 1 thông báo nhắc mở mã QR của trận")]
+    public async Task Reminder_oncePerMatch()
+    {
+        var (_, _, _, _, match, p1, p2) = await ScheduledBracket(startMinutes: 30);
+        await Tours.ProcessDueAsync(DateTimeOffset.UtcNow);
+        await Tours.ProcessDueAsync(DateTimeOffset.UtcNow);
+        await using var db = Db();
+        Assert.Equal(1, await db.NotificationLogs.CountAsync(n => n.UserId == p1.Id && n.Title == "Trận đấu sắp bắt đầu"));
+        Assert.Equal(1, await db.NotificationLogs.CountAsync(n => n.UserId == p2.Id && n.Title == "Trận đấu sắp bắt đầu"));
+        Assert.NotNull((await db.BracketMatches.AsNoTracking().FirstAsync(x => x.Id == match)).CheckInRemindedAt);
+    }
+
+    [Fact, UT("ProcessDueAsync", 'B', "Trận bắt đầu 20 phút trước; đấu thủ 1 điểm danh trận, đấu thủ 2 chỉ có lượt điểm danh cả giải kiểu cũ", "Chạy job",
+        "Không tự xử thua (Ban tổ chức tự xử lý)")]
+    public async Task NoShow_legacyCheckIn_notWalkover()
+    {
+        var (o, f, _, tour, match, p1, p2) = await ScheduledBracket(startMinutes: -20);
+        Is(await Tours.CheckInParticipantAsync(o.Id, tour, new() { QrCode = await MatchQr(p1.Id, tour) }), 200);
+        var p2Pid = await Pid(tour, p2.Id);
+        await using (var db = Db())
+        {
+            db.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = f.Id, TournamentParticipantId = p2Pid, CheckedInAt = DateTimeOffset.UtcNow.AddDays(-1) });
+            await db.SaveChangesAsync();
+        }
+        await Tours.ProcessDueAsync(DateTimeOffset.UtcNow);
+        await using var db2 = Db();
+        Assert.Equal("SCHEDULED", (await db2.BracketMatches.AsNoTracking().FirstAsync(x => x.Id == match)).Status);
+    }
+
+    [Fact, UT("GetMyHistoryAsync", 'N', "U đã được điểm danh trận chung kết", "Lấy lịch sử check-in loại TOURNAMENT", "1 dòng có matchId, tên vòng, giờ và sân của trận")]
+    public async Task History_hasMatchInfo()
+    {
+        var (o, _, _, tour, match, p1, _) = await ScheduledBracket();
+        Is(await Tours.CheckInParticipantAsync(o.Id, tour, new() { QrCode = await MatchQr(p1.Id, tour) }), 200);
+        var item = Assert.Single((await CheckIn.GetMyHistoryAsync(p1.Id, "TOURNAMENT", 1, 20)).Data!.Items);
+        Assert.Equal(match, item.MatchId); Assert.False(string.IsNullOrEmpty(item.RoundName)); Assert.NotNull(item.StartTime); Assert.NotNull(item.CourtName);
+    }
+
+    [Fact, UT("AddStaffAsync", 'N', "", "Thêm nhân sự OTHER có tài khoản", "201; thông báo không hứa quyền nhập tỉ số")]
+    public async Task OtherStaff_noticeHasNoScoring()
+    {
+        var (o, _, _, tour) = await Tour(); var u = await User();
+        Is(await Tours.AddStaffAsync(o.Id, tour, new() { FullName = "Hậu cần", Phone = "0912345678", Role = "OTHER", AccountId = u.Id }), 201);
+        await using var db = Db();
+        var n = await db.NotificationLogs.FirstAsync(x => x.UserId == u.Id && x.ReferenceId == tour);
+        Assert.DoesNotContain("nhập tỉ số", n.Body);
     }
 }

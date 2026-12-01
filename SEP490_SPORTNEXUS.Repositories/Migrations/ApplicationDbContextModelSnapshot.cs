@@ -2647,6 +2647,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("CheckInRemindedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid?>("CourtSlotId")
                         .HasColumnType("uuid");
 

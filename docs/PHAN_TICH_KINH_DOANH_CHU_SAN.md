@@ -253,7 +253,7 @@ Chủ sân có **2 vai trò** trong giải đấu:
 | Tiền thuê | Không có | **Tạm giữ trong ví BTC** = tổng giá các ca (`TOURNAMENT_RENT`), chủ sân được báo |
 | Duyệt | **Mọi giải chờ Admin** (`PENDING_ADMIN`), hạn **24h**. Quá hạn / bị từ chối / BTC rút form → trả ca, hoàn 100% tiền thuê | Như A |
 | Mở đăng ký | Người chơi trả lệ phí, **giữ trong ví người chơi** | Như A |
-| Hết hạn đăng ký thiếu người | BTC có 24h chọn `CANCEL` / `EXTEND` / `CONTINUE`; quá hạn tự hủy, hoàn lệ phí | Như A |
+| Hết hạn đăng ký thiếu người | BTC có 24h chọn `CANCEL` / `EXTEND` / `CONTINUE`; quá hạn tự hủy, hoàn lệ phí | Như A + tiền thuê ca chưa đá hoàn theo mốc hủy đặt sân, **tối thiểu 50%**; BTC (khi hệ thống tự hủy) và chủ sân được báo |
 | Thi đấu | Sinh sơ đồ, xếp lịch, phân sân, trọng tài, nhập tỉ số, vắng mặt 15 phút xử thua | Như A |
 | Mỗi ca đá xong | — | Job chuyển tiền thuê ca đó cho chủ sân, **trừ % hoa hồng** (`TOURNAMENT_RENT_EARNING`) |
 | Nhập chung kết | Lệ phí về ví BTC (= chủ sân), trừ hoa hồng (`TOURNAMENT_FEE`). Trả ca chưa đá | Lệ phí về BTC. Ca chưa đá: hoàn BTC **theo mốc hủy đặt sân**, phần còn lại về chủ sân (trừ hoa hồng) |

@@ -12,7 +12,8 @@
 | Admin duyệt | Vẫn giữ | Vẫn tạm giữ | Người chơi đăng ký: lệ phí tạm giữ trong ví người chơi |
 | Đá xong từng ca | Ca đã dùng | Chuyển cho chủ sân, trừ 5% phí nền tảng | Vẫn tạm giữ |
 | Nhập tỉ số chung kết | Trả các ca chưa đá | Ca chưa đá: hoàn BTC theo mốc hủy đặt sân | Chuyển cho BTC, trừ 5% phí nền tảng |
-| BTC hủy giải sau duyệt (kể cả thiếu người) | Trả ca chưa đá | Hoàn BTC theo mốc hủy đặt sân, phần còn lại về chủ sân (trừ 5%) | Hoàn 100% cho người chơi |
+| BTC tự hủy giải sau duyệt | Trả ca chưa đá | Hoàn BTC theo mốc hủy đặt sân, phần còn lại về chủ sân (trừ 5%) | Hoàn 100% cho người chơi |
+| Hủy vì thiếu người (BTC chọn `CANCEL` hoặc quá hạn quyết định, hệ thống tự hủy) | Trả ca chưa đá | Hoàn BTC theo mốc hủy đặt sân nhưng **tối thiểu 50%**, phần còn lại về chủ sân (trừ 5%) | Hoàn 100% cho người chơi |
 | Chủ sân tự trả ca (court-blocks/release) | Trả ca đó | Hoàn 100% tiền ca đó cho BTC | Không đổi |
 
 **Mốc hủy đặt sân** (tính tới giờ bắt đầu từng ca): từ 7 ngày hoàn 100%; 3 đến dưới 7 ngày hoàn 80%; 48 giờ đến dưới 3 ngày hoàn 50%; dưới 48 giờ không hoàn.
@@ -92,6 +93,8 @@ Thêm:
 | BTC | Yêu cầu tổ chức giải bị từ chối | Admin từ chối (kèm số ca trả, tiền hoàn) |
 | Chủ sân | Có giải đấu đăng ký tổ chức tại cơ sở của bạn | BTC gửi form (kèm tiền thuê tạm giữ) |
 | Admin | Có giải đấu chờ duyệt | BTC gửi form (kèm hạn duyệt) |
+| BTC | Giải đấu đã tự hủy do thiếu người | Hệ thống tự hủy khi BTC không quyết định trong 24h (kèm tiền thuê sân được hoàn) |
+| Chủ sân | Giải đấu tại cơ sở của bạn đã hủy do thiếu người | Hủy vì thiếu người, BTC không phải chủ sân (kèm số ca mở lại, tiền thuê nhận được) |
 | BTC | Giải đã quá ngày kết thúc | Quá ngày kết thúc 24h |
 | Admin, BTC | Giải quá hạn chưa kết thúc cần xử lý / Giải đã chuyển cho Quản trị viên xử lý | Quá ngày kết thúc 48h |
 | BTC hoặc người chơi | Giải đã được chốt / Giải đã bị hủy, hoàn lệ phí | Admin chốt giải quá hạn |

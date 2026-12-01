@@ -718,7 +718,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             });
             booking.Status = BookingStatus.CANCELLED;
             if (booking.CourtSlot.Status is CourtSlotStatus.Booked or CourtSlotStatus.Locking)
-                booking.CourtSlot.Status = CourtSlotStatus.Available;
+                await BookingSlotRelease.ReleaseAsync(_context, booking, CourtSlotStatus.Available);
             return refund;
         }
 

@@ -25,12 +25,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Hạn Ban tổ chức quyết định với bảng thiếu người (Tournament:DecisionWindowMinutes, mặc định 24 giờ)</summary>
         public static TimeSpan RegistrationDecisionWindow => TournamentRules.DecisionWindow;
         public static readonly TimeSpan MatchNoShowWait = TimeSpan.FromMinutes(15);
+        /// <summary>Nhắc người thi đấu mở mã QR của trận để điểm danh khi còn không quá khoảng này tới giờ trận</summary>
+        public static readonly TimeSpan MatchRemindBefore = TimeSpan.FromMinutes(60);
         public const int DefaultMinParticipants = 2;
 
         public async Task<int> ProcessDueAsync(DateTimeOffset now, CancellationToken ct = default)
         {
             int done = await ProcessExpiredApprovalsAsync(now);
             done += await ProcessRegistrationDeadlinesAsync(now);
+            done += await ProcessMatchRemindersAsync(now);
             done += await ProcessMatchNoShowsAsync(now);
             done += await ProcessPendingRatingsAsync(now);
             done += await ProcessRentalPayoutsAsync(now);
@@ -81,13 +84,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     t.CloseDecisionDueAt = now + RegistrationDecisionWindow;
                     await _context.SaveChangesAsync();
+                    bool hasRent = await _context.TournamentCourtRentals.AnyAsync(r => r.TournamentId == t.Id && !r.IsDeleted && r.Status == TournamentRentalStatuses.Held);
                     await NotifyTournamentAsync(new[] { t.OrganizerId }, "Bảng đấu chưa đủ người",
-                        $"Bảng \"{t.Name}\" hết hạn đăng ký với {count}/{t.MinParticipants ?? DefaultMinParticipants} đấu thủ. Hãy chọn hủy, gia hạn đăng ký hoặc vẫn thi đấu trong {TournamentRules.DecisionWindowLabel}; quá hạn hệ thống sẽ tự hủy và hoàn lệ phí.", t.Id);
+                        $"Bảng \"{t.Name}\" hết hạn đăng ký với {count}/{t.MinParticipants ?? DefaultMinParticipants} đấu thủ. Hãy chọn hủy, gia hạn đăng ký hoặc vẫn thi đấu trong {TournamentRules.DecisionWindowLabel}; quá hạn hệ thống sẽ tự hủy và hoàn lệ phí."
+                        + (hasRent ? $" Khi hủy, tiền thuê các ca chưa đá được hoàn theo mốc hủy đặt sân, tối thiểu {ShortOfPlayersMinRentRefundPercent:0}%." : ""), t.Id);
                 }
                 else
                 {
                     _context.ChangeTracker.Clear();
-                    await CancelTournamentCoreAsync(t.OrganizerId, t.Id, $"Không đủ số lượng đấu thủ và Ban tổ chức không quyết định trong {TournamentRules.DecisionWindowLabel}.", false, organizerFault: false);
+                    await CancelTournamentCoreAsync(t.OrganizerId, t.Id, $"Không đủ số lượng đấu thủ và Ban tổ chức không quyết định trong {TournamentRules.DecisionWindowLabel}.", false, organizerFault: false, bySystem: true);
                 }
                 done++;
             }
@@ -129,6 +134,33 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        /// <summary>
+        /// Job: trận đã xếp ca bắt đầu trong 60 phút tới, chưa nhắc: báo người thi đấu 2 bên (cả thành viên đội) mở mã QR của trận
+        /// để điểm danh (mỗi trận điểm danh riêng, vắng quá 15 phút sau giờ trận bị xử thua). Mỗi trận nhắc 1 lần
+        /// </summary>
+        private async Task<int> ProcessMatchRemindersAsync(DateTimeOffset now)
+        {
+            var until = now + MatchRemindBefore;
+            var due = await _context.BracketMatches
+                .Include(m => m.Tournament).Include(m => m.CourtSlot).ThenInclude(s => s!.Court)
+                .Where(m => !m.IsDeleted && m.Status == "SCHEDULED" && m.CheckInRemindedAt == null && m.Participant1Id != null && m.Participant2Id != null
+                    && m.CourtSlot != null && m.CourtSlot.StartTime > now && m.CourtSlot.StartTime <= until
+                    && !m.Tournament.IsDeleted && m.Tournament.Status == TournamentStatus.IN_PROGRESS)
+                .Take(50).ToListAsync();
+            foreach (var m in due)
+            {
+                m.CheckInRemindedAt = now;
+                await _context.SaveChangesAsync();
+                var userIds = await GetParticipantUserIdsAsync(new[] { m.Participant1Id!.Value, m.Participant2Id!.Value });
+                await NotifyTournamentAsync(userIds, "Trận đấu sắp bắt đầu",
+                    $"Trận {m.RoundName} giải \"{m.Tournament.Name}\" bắt đầu lúc {VietnamTime.Format(m.CourtSlot!.StartTime)}"
+                    + (m.CourtSlot.Court == null ? "" : $" tại {m.CourtSlot.Court.Name}")
+                    + $". Mở mã QR của trận trong vé giải để điểm danh (từ {CheckInService.TournamentCheckInOpenBeforeMinutes} phút trước giờ trận); "
+                    + $"vắng quá {MatchNoShowWait.TotalMinutes:0} phút sau giờ trận sẽ bị xử thua.", m.TournamentId);
+            }
+            return due.Count;
+        }
+
         private async Task<int> ProcessMatchNoShowsAsync(DateTimeOffset now)
         {
             var cutoff = now - MatchNoShowWait;
@@ -146,6 +178,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (p1 == p2) continue; // cả 2 cùng có mặt / cùng vắng: Ban tổ chức tự xử lý
                 var winner = p1 ? m.Participant1Id.Value : m.Participant2Id.Value;
                 var absent = p1 ? m.Participant2Id.Value : m.Participant1Id.Value;
+                // Bên vắng đã điểm danh kiểu cũ (cả giải, trước khi đổi sang điểm danh theo trận): không tự xử thua, Ban tổ chức tự xử lý
+                if (await LegacyCheckedInAsync(absent)) continue;
                 _context.ChangeTracker.Clear();
                 var res = await UpdateScoreAndAdvanceAsync(m.OrganizerId, m.Id, new UpdateMatchScoreRequest { ResultType = MatchResultTypes.Walkover, WinnerId = winner }, isAdmin: true);
                 if (res.StatusCode != 200) continue;
@@ -156,6 +190,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 done++;
             }
             return done;
+        }
+
+        /// <summary>Bên này có lượt điểm danh cả giải cũ (không gắn trận): chỉ có ở giải đang diễn ra lúc đổi sang điểm danh theo trận</summary>
+        private async Task<bool> LegacyCheckedInAsync(Guid participantId)
+        {
+            var p = await _context.TournamentParticipants.AsNoTracking().FirstOrDefaultAsync(x => x.Id == participantId);
+            if (p == null) return false;
+            var sideIds = await CheckInService.SideIdsAsync(_context, p);
+            return await _context.CheckInLogs.AnyAsync(c => !c.IsDeleted && c.BracketMatchId == null
+                && c.TournamentParticipantId != null && sideIds.Contains(c.TournamentParticipantId.Value));
         }
 
         /// <summary>1 bên đã điểm danh trận này: đấu thủ đơn đã quét mã của trận, hoặc ít nhất 1 thành viên của đội đã quét mã của trận</summary>

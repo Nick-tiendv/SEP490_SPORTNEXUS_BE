@@ -83,7 +83,7 @@
 | `paymentStatus` | `PENDING` · `PAID` (lệ phí đang được giữ) · `REFUNDED` · ... |
 | Trạng thái trận | `PENDING` · `FINISHED` |
 | `resultType` trận | `NORMAL` · `WALKOVER` (bên thua không ra sân) · `RETIRED` (bỏ cuộc giữa trận) · `DRAW` |
-| Vai trò nhân sự | `REFEREE` (trọng tài, gồm cả việc nhập điểm) · `OTHER` (`SCORER` đã gộp vào `REFEREE`) |
+| Vai trò nhân sự | `REFEREE` (trọng tài: nhập điểm trận được phân công) · `CHECKIN` (nhân sự điểm danh: quét mã QR từng trận, bắt buộc có tài khoản, tối đa số sân × 2) · `OTHER` (`SCORER` đã gộp vào `REFEREE`) |
 | Trạng thái lời mời | `PENDING` · `ACCEPTED` · `DECLINED` · `CANCELLED` |
 | `ratingType` | `SINGLES` · `DOUBLES` · `TEAM` |
 
@@ -280,7 +280,7 @@ Chỉ dùng khi bảng hết hạn đăng ký mà chưa đủ `minParticipants`.
 
 | `decision` | Ý nghĩa |
 |---|---|
-| `CANCEL` | Hủy bảng, hoàn 100% lệ phí (**không** tính vi phạm cho BTC). `reason` tùy chọn |
+| `CANCEL` | Hủy bảng, hoàn 100% lệ phí (**không** tính vi phạm cho BTC); tiền thuê sân ca chưa đá hoàn theo mốc hủy đặt sân, tối thiểu 50%. `reason` tùy chọn |
 | `EXTEND` | Gia hạn đăng ký tới `newDeadline` (sau hiện tại, không sau giờ bắt đầu) |
 | `CONTINUE` | Vẫn thi đấu với số người hiện có (cần ≥ 2) |
 
@@ -359,13 +359,16 @@ Chỉ khi chưa có ai đăng ký còn hiệu lực, hoặc giải đã bị h�
 ---
 
 ### 2.10 Điểm danh người tham gia
-`POST /tournaments/{id}/check-in` · Quyền: BTC · `{id}` = bảng con
+`POST /tournaments/{id}/check-in` · Quyền: BTC, Admin, nhân sự điểm danh (`CHECKIN`) · `{id}` = bảng con
+
+> Cập nhật 01/12/2026: điểm danh **theo từng trận**, mỗi trận 1 mã QR (`TM-...`). Trọng tài không còn điểm danh. Chi tiết: `docs/FE_DIEM_DANH_THEO_TRAN.md`.
 
 ```json
-{ "participantId": null, "qrCode": "TOUR|..." }
+{ "participantId": null, "qrCode": "TM-...", "matchId": null }
 ```
 
-Truyền `participantId` **hoặc** `qrCode` (quét vé ở 3.6).
+Truyền `qrCode` (mã của trận trên vé, xem 3.6 `matches[].qrCode`) **hoặc** `participantId` (+ `matchId` tùy chọn; bỏ trống = trận chưa xong sớm nhất đã xếp ca mà người đó chưa điểm danh).
+Kiểm tra mã trước khi điểm danh (không ghi gì): `POST /tournaments/{id}/check-in/preview`, cùng body.
 
 **Response `200`**
 
@@ -379,6 +382,11 @@ Truyền `participantId` **hoặc** `qrCode` (quét vé ở 3.6).
   "teamName": null,
   "tournamentId": "d8e3...01",
   "tournamentName": "Đơn nữ",
+  "avatarUrl": "https://...",
+  "matchId": "f0a1...",
+  "roundName": "Bán kết",
+  "startTime": "2026-12-20T08:00:00+07:00",
+  "courtName": "Sân 2",
   "isCheckedIn": true,
   "checkedInAt": "2026-12-20T01:05:00Z"
 }
@@ -623,10 +631,17 @@ Danh sách giải chờ duyệt tại cơ sở của mình: `GET /tournaments/my
   "fullName": "Trần Thị B",
   "teamName": null,
   "qrCode": "TOUR|...",
+  "isCheckedIn": false,
   "paymentStatus": "PAID",
-  "tournamentStatus": "OPEN"
+  "tournamentStatus": "OPEN",
+  "matches": [
+    { "matchId": "f0a1...", "roundName": "Bán kết", "groupName": null, "opponentName": "Lê Văn C", "courtName": "Sân 2",
+      "startTime": "2026-12-20T08:00:00+07:00", "endTime": "2026-12-20T09:00:00+07:00", "qrCode": "TM-...", "isCheckedIn": false, "status": "ACTIVE" }
+  ]
 }
 ```
+
+`matches`: mỗi trận 1 mã QR riêng để điểm danh trận đó (cập nhật 01/12/2026). `isCheckedIn` = đã điểm danh trận hiện tại (trận chưa xong sớm nhất đã xếp ca). Chi tiết: `docs/FE_DIEM_DANH_THEO_TRAN.md`.
 
 ---
 
@@ -921,7 +936,7 @@ Nhân sự gắn với **giải mẹ** (truyền id bảng con cũng được, h
 
 | Trường | Ghi chú |
 |---|---|
-| `role` | Bắt buộc: `REFEREE` \| `OTHER` |
+| `role` | Bắt buộc: `REFEREE` \| `CHECKIN` \| `OTHER`. `CHECKIN` bắt buộc có tài khoản, tối đa số sân × 2 mỗi giải |
 | `accountId` / `usernameOrEmail` | Tùy chọn: gắn tài khoản SportNexus (tìm theo id, hoặc theo username / email). Không tìm thấy → 404 (nhân sự cần tự tạo tài khoản trước) |
 | `fullName`, `phone` | Bắt buộc khi **không** gắn tài khoản; có tài khoản thì bỏ trống = lấy theo tài khoản |
 
@@ -1458,7 +1473,7 @@ Elo tính sau khi hết hạn khiếu nại của trận và không còn khiếu
 
 **Mốc thời gian**
 - Hạn đăng ký mặc định: 48 giờ trước `startDate`.
-- Bảng hết hạn đăng ký mà thiếu người: BTC có 24 giờ để quyết định (2.6); quá hạn hệ thống tự hủy, hoàn 100%.
+- Bảng hết hạn đăng ký mà thiếu người: BTC có 24 giờ để quyết định (2.6); quá hạn hệ thống tự hủy, hoàn 100% lệ phí, tiền thuê sân ca chưa đá hoàn tối thiểu 50%; BTC và chủ sân nhận thông báo.
 - Khiếu nại trận: trong 15 phút (cấu hình theo giải) sau khi trận kết thúc; chuyển Admin trong 24 giờ sau quyết định của BTC, hoặc khi BTC quá 24 giờ chưa xử lý.
 
 **Tiền**
