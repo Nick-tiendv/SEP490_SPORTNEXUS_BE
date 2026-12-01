@@ -96,12 +96,12 @@ public class TournamentRequestedSlotTests(DbFixture fx) : TeamBase(fx)
         Assert.Equal(new[] { 150_000m, 0m }, await WalletOf(u.Id));
     }
 
-    [Fact, UT("CreateTournamentAsync", 'A', "Ca trống 10:00 ngày mai (chưa tới 48 giờ nữa)", "Gửi form chọn ca đó", "400", "ca thi đấu phải cách lúc gửi ít nhất 48 giờ")]
+    [Fact, UT("CreateTournamentAsync", 'A', "Ca trống 10:00 sau 3 ngày (58–82 giờ nữa, chưa tới 96 giờ)", "Gửi form chọn ca đó", "400", "ca thi đấu phải cách lúc gửi ít nhất 96 giờ")]
     public async Task Create_slotTooSoon_rejected()
     {
         var (o, court, _, _) = await Setup();
-        var soon = await Slot(court, At(DayAt(1), 10));
-        Is(await Tours.CreateTournamentAsync(o.Id, Req(court, soon, "MORNING", soon.Id)), 400, "ít nhất 48 giờ");
+        var soon = await Slot(court, At(DayAt(3), 10));
+        Is(await Tours.CreateTournamentAsync(o.Id, Req(court, soon, "MORNING", soon.Id)), 400, "ít nhất 96 giờ");
     }
 
     [Fact, UT("CreateTournamentAsync", 'A', "Ban tổ chức đang có 2 giải chờ duyệt", "Gửi giải thứ 3", "400", "tối đa 2")]

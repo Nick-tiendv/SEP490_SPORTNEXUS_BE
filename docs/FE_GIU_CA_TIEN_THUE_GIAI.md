@@ -21,7 +21,7 @@
 
 ## 2. Quy tắc khi gửi form
 
-- Ca đầu tiên được chọn phải cách lúc gửi **ít nhất 48 giờ** (24h chờ duyệt + 24h nhận đăng ký).
+- Ca đầu tiên được chọn phải cách lúc gửi **ít nhất 96 giờ (4 ngày)**: 24h chờ duyệt + ít nhất 24h nhận đăng ký + 24h BTC quyết định khi thiếu người + 24h chuẩn bị. FE chặn ngày trước hôm nay + 4; trong ngày hôm nay + 4, ca nào chưa đủ 96 giờ thì API `court-availability` trả `reason` "Quá gần" (cập nhật 01/12/2026, trước đây 48 giờ).
 - Mỗi BTC có **tối đa 2 giải đang chờ duyệt**.
 - Ví BTC phải đủ tiền thuê các ca đã chọn (BTC không phải chủ sân).
 - Admin phải duyệt trong **24 giờ**; quá hạn giải tự bị từ chối, trả ca, hoàn tiền.
@@ -44,7 +44,7 @@ Response 201 `data` có thêm:
 
 | Status | Message (rút gọn) | FE nên làm |
 |---|---|---|
-| 400 | Ca ... quá gần: ca thi đấu phải cách lúc gửi ít nhất 48 giờ | Không cho chọn ca trong 48 giờ tới |
+| 400 | Ca ... quá gần: ca thi đấu phải cách lúc gửi ít nhất 96 giờ | Không cho chọn ca trong 96 giờ tới |
 | 400 | Bạn đang có N giải chờ duyệt (tối đa 2)... | Dẫn tới danh sách giải chờ duyệt để rút bớt |
 | 400 | Số dư không đủ để giữ tiền thuê N ca sân (cần ..., số dư ...) | Dẫn tới nạp Điểm |
 | 409 | N ca vừa có người đặt hoặc đang được giữ, chưa gửi giải... | Tải lại lịch, chọn ca khác; `data.conflicts` có danh sách ca |
@@ -109,7 +109,7 @@ Giao dịch tiền thuê sân có `referenceId` = id giải và `status` riêng 
 
 ## 9. Checklist FE
 
-- Form tạo giải: chặn ca trong 48 giờ tới; hiện tổng tiền thuê sẽ tạm giữ và số dư; xử lý lỗi 400 / 409 ở mục 3.
+- Form tạo giải: chặn ca trong 96 giờ tới; hiện tổng tiền thuê sẽ tạm giữ và số dư; xử lý lỗi 400 / 409 ở mục 3.
 - Màn giải của tôi (BTC): đồng hồ hạn duyệt, nút "Rút yêu cầu", hiện `courtRentHeld`.
 - Màn Admin: đồng hồ 24h, sắp xếp theo hạn; tab "Giải chờ chốt" với 2 nút chốt.
 - Lịch sử ví: nhãn cho các `status` ở mục 8.

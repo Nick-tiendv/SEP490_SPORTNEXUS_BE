@@ -527,8 +527,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         private const int MaxRequestedSlots = 500;
-        /// <summary>Ca đầu tiên Ban tổ chức chọn phải cách lúc gửi form ít nhất chừng này (24h chờ duyệt + 24h nhận đăng ký)</summary>
-        internal static readonly TimeSpan MinSlotLead = TimeSpan.FromHours(48);
+        /// <summary>
+        /// Ca đầu tiên Ban tổ chức chọn phải cách lúc gửi form ít nhất chừng này (mặc định 96 giờ = 4 ngày): 24h chờ duyệt
+        /// + ít nhất 24h nhận đăng ký + hạn đăng ký trước giờ bắt đầu (Tournament:RegistrationLeadMinutes, mặc định 48h
+        /// = 24h Ban tổ chức quyết định khi thiếu người + 24h chuẩn bị thi đấu)
+        /// </summary>
+        internal static TimeSpan MinSlotLead => ApprovalWindow + MinRegistrationOpen + DefaultRegistrationLead;
+        /// <summary>Thời gian nhận đăng ký tối thiểu khi Admin duyệt sát hạn duyệt</summary>
+        private static readonly TimeSpan MinRegistrationOpen = TimeSpan.FromHours(24);
         /// <summary>Admin phải duyệt trong chừng này kể từ lúc gửi form; quá hạn tự từ chối, trả ca, hoàn tiền thuê sân</summary>
         internal static readonly TimeSpan ApprovalWindow = TimeSpan.FromHours(24);
         /// <summary>Số giải đang chờ duyệt tối đa của 1 Ban tổ chức (chống gửi form ảo chiếm sân)</summary>
@@ -588,7 +594,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 if (s.StartTime <= now) return (null, $"Ca {VietnamTime.Format(s.StartTime)} đã qua giờ, vui lòng chọn ca khác.");
                 if (s.StartTime - now < MinSlotLead)
-                    return (null, $"Ca {VietnamTime.Format(s.StartTime)} quá gần: ca thi đấu phải cách lúc gửi ít nhất {MinSlotLead.TotalHours:0} giờ (24 giờ chờ duyệt + 24 giờ nhận đăng ký).");
+                    return (null, $"Ca {VietnamTime.Format(s.StartTime)} quá gần: ca thi đấu phải cách lúc gửi ít nhất {TournamentRules.Label((int)MinSlotLead.TotalMinutes)} (đủ thời gian duyệt giải, nhận đăng ký và xử lý khi thiếu người).");
                 if (s.Status != CourtSlotStatus.Available || s.HasBooking)
                     return (null, $"Ca {VietnamTime.Format(s.StartTime)} không còn trống (đã có khách đặt / đang được giữ), vui lòng chọn ca khác.");
             }
@@ -626,7 +632,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>
         /// Cửa sổ chọn sân khi tạo giải: các sân con cùng môn đang hoạt động của cơ sở, mỗi sân kèm các ca trong ngày / buổi.
-        /// Sân chọn được (available) khi có ca trong buổi và mọi ca đều trống, chưa có khách đặt, cách lúc gửi ít nhất 48 giờ
+        /// Sân chọn được (available) khi có ca trong buổi và mọi ca đều trống, chưa có khách đặt, cách lúc gửi ít nhất MinSlotLead (mặc định 96 giờ)
         /// </summary>
         public async Task<ApiResponse<object?>> GetCourtAvailabilityAsync(Guid facilityId, Guid categoryId, DateTime date, string? session)
         {
@@ -658,7 +664,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var cs = slots.Where(sl => sl.CourtId == c.Id).Select(sl =>
                 {
-                    var reason = sl.StartTime - now < MinSlotLead ? $"Quá gần: phải cách lúc gửi ít nhất {MinSlotLead.TotalHours:0} giờ" : BusyReason(sl.Status, sl.HasBooking);
+                    var reason = sl.StartTime - now < MinSlotLead ? $"Quá gần: phải cách lúc gửi ít nhất {TournamentRules.Label((int)MinSlotLead.TotalMinutes)}" : BusyReason(sl.Status, sl.HasBooking);
                     return new CourtAvailabilitySlotResponse
                     {
                         SlotId = sl.Id, StartTime = VietnamTime.ToVietnam(sl.StartTime), EndTime = VietnamTime.ToVietnam(sl.EndTime),

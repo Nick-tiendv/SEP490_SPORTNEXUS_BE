@@ -5,7 +5,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     /// <summary>
     /// Mốc thời gian của giải đấu, đổi được bằng cấu hình (đọc 1 lần lúc khởi động, giống Lfg:LockMinutes):
     /// - Tournament:RegistrationLeadMinutes (mặc định 48 giờ): không nhập hạn đăng ký thì hạn = giờ bắt đầu − mốc này.
-    ///   Giải chờ duyệt quá hạn đăng ký thì tự bị từ chối.
+    ///   Giải chờ duyệt quá hạn đăng ký thì tự bị từ chối. Ca sớm nhất được chọn khi gửi form giải = lúc gửi + 24h duyệt + 24h nhận đăng ký + mốc này.
     /// - Tournament:DecisionWindowMinutes (mặc định 24 giờ): hết hạn đăng ký mà thiếu người thì Ban tổ chức có ngần này thời gian
     ///   để hủy / gia hạn / vẫn thi đấu; quá hạn thì tự hủy, hoàn 100% lệ phí.
     /// </summary>
