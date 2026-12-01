@@ -89,6 +89,7 @@ Lỗi đã gặp: hết ca bấm chấm không có phản ứng. BE chạy đún
 ### 10. Điểm danh giải (Vừa)
 
 - `POST /api/v1/tournaments/{id}/check-in` nay cho trọng tài và Admin gọi (trước chỉ BTC). Hiện màn điểm danh cho trọng tài trong tab giải đấu.
+  **Đã thay (01/12/2026):** trọng tài không còn điểm danh; nhân sự `CHECKIN` điểm danh theo từng trận. Xem `docs/FE_DIEM_DANH_THEO_TRAN.md`.
 - Điểm danh thủ công: gửi `participantId`; quét mã: gửi `qrCode`. Sau khi thành công, cập nhật `isCheckedIn` trong danh sách.
 
 ### 11. Dashboard (Vừa)

@@ -34,6 +34,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> CancelInvitationAsync(Guid organizerId, Guid invitationId);
         Task<ApiResponse<object?>> RemoveParticipantAsync(Guid ownerId, Guid tournamentId, Guid participantId, string? reason, bool isAdmin = false);
         Task<ApiResponse<object?>> CheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request, bool isAdmin = false);
+        /// <summary>Kiểm tra mã điểm danh (không ghi): chủ vé (họ tên, ảnh), trận sẽ điểm danh, canCheckIn / reason</summary>
+        Task<ApiResponse<object?>> PreviewCheckInParticipantAsync(Guid ownerId, Guid tournamentId, CheckInTournamentRequest request, bool isAdmin = false);
 
         /// <summary>Trận người đăng nhập được nhập tỉ số với tư cách trọng tài / người nhập điểm</summary>
         Task<ApiResponse<object?>> GetMyStaffMatchesAsync(Guid userId);

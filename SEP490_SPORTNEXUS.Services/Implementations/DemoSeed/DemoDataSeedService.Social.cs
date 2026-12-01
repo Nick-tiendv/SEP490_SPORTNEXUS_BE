@@ -203,6 +203,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
             return m;
         }
 
+        /// <summary>Lượt điểm danh 1 trận của vé giải (điểm danh theo từng trận); check-out khi trận có kết quả</summary>
+        private void MatchCheckIn(BracketMatch m, TournamentParticipant p, Guid facilityId, DateTimeOffset at, DateTimeOffset? outAt, Guid? scannedById)
+        {
+            _context.CheckInLogs.Add(new CheckInLog
+            {
+                Id = Guid.NewGuid(), FacilityId = facilityId, TournamentParticipantId = p.Id, BracketMatchId = m.Id, ScannedById = scannedById,
+                CheckedInAt = at, CheckedOutAt = outAt, CheckOutType = outAt == null ? null : CheckOutType.MATCH_END
+            });
+        }
+
         private void Score(BracketMatch m, params (int A, int B)[] sets)
         {
             for (int i = 0; i < sets.Length; i++)
@@ -254,6 +264,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
                     m.FinishedAt = t;
                     m.RatingAppliedAt = t.AddMinutes(16);
                     winners[idx] = aWins ? a : b;
+                    // Chủ sân tự tổ chức nên tự quét mã của từng trận, khoảng 10 phút trước trận
+                    MatchCheckIn(m, a, f.Entity.Id, t.AddMinutes(-60), t, child.OrganizerId);
+                    MatchCheckIn(m, b, f.Entity.Id, t.AddMinutes(-58), t, child.OrganizerId);
                 }
                 for (int i = 0; i < 4; i++) Play(4 + i, ps[2 * i], ps[2 * i + 1]);
                 Play(2, winners[4], winners[5]);
@@ -295,6 +308,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
                         Id = Guid.NewGuid(), TournamentId = child.Id, FullName = "Nguyễn Thị Bích", Phone = "0938999002", Role = TournamentStaffRoles.Referee,
                         Note = "Ghi biên bản, nhập tỉ số", CreatedAt = start.AddDays(-5)
                     });
+                    // Nhân sự điểm danh (có tài khoản, quét mã QR của từng trận ở bàn BTC)
+                    var checkInAcc = PlayersIn("79").FirstOrDefault(p => !inTeams.Contains(p.Id) && p.Id != refAcc?.Id);
+                    if (checkInAcc != null)
+                        _context.TournamentStaffs.Add(new TournamentStaff
+                        {
+                            Id = Guid.NewGuid(), TournamentId = child.Id, FullName = checkInAcc.FullName, Phone = checkInAcc.Phone ?? "0938999003",
+                            Role = TournamentStaffRoles.CheckIn, AccountId = checkInAcc.Id, Note = "Bàn điểm danh", CreatedAt = start.AddDays(-5)
+                        });
 
                     var semiCourt = finalCourt;
                     TournamentParticipant PlaySemi(int idx, int a, int b, int day, (int, int) score)
@@ -307,6 +328,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
                         var winner = score.Item1 > score.Item2 ? ps[a] : ps[b];
                         m.WinnerId = winner.Id;
                         m.FinishedAt = (slot?.EndTime ?? VietnamTime.ToUtc(vnDay, TimeSpan.FromHours(21)));
+                        // 2 đội được điểm danh trận này ở bàn BTC khoảng 20 phút trước giờ đá
+                        var checkInAt = (slot?.StartTime ?? m.FinishedAt.Value.AddHours(-1)).AddMinutes(-20);
+                        MatchCheckIn(m, ps[a], f.Entity.Id, checkInAt, m.FinishedAt, checkInAcc?.Id ?? child.OrganizerId);
+                        MatchCheckIn(m, ps[b], f.Entity.Id, checkInAt.AddMinutes(3), m.FinishedAt, checkInAcc?.Id ?? child.OrganizerId);
                         _context.MatchOfficials.Add(new MatchOfficial { Id = Guid.NewGuid(), BracketMatchId = m.Id, TournamentStaffId = _t2Referee.Id });
                         _t2Semis.Add(new MatchInfo { Match = m, P1 = ps[a], P2 = ps[b], Loser = footballTeams[score.Item1 > score.Item2 ? b : a] });
                         return winner;

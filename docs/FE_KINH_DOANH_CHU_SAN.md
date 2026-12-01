@@ -201,7 +201,8 @@ Body thêm `rentRefundPercent` (0–100, tùy chọn):
 
 - Bỏ trống = **100%**: tiền thuê các ca chưa đá hoàn đủ cho Ban tổ chức (trước đây hoàn theo mốc hủy đặt sân). Ca đã qua giờ vẫn về chủ sân.
 - Ngoài 0–100 → 400 *"Phần trăm hoàn tiền thuê sân phải từ 0 đến 100."*
-- Ban tổ chức tự hủy (`/tournaments/{id}/cancel-tournament`) và hệ thống hủy do thiếu người: **không đổi**, vẫn theo mốc hủy đặt sân.
+- Ban tổ chức tự hủy (`/tournaments/{id}/cancel-tournament`): **không đổi**, vẫn theo mốc hủy đặt sân.
+- Hủy do thiếu người (BTC chọn `CANCEL` hoặc hệ thống tự hủy): theo mốc hủy đặt sân nhưng tối thiểu 50% (cập nhật 01/12/2026).
 
 **FE Admin:** hộp xác nhận hủy giải thêm ô *"% hoàn tiền thuê sân cho Ban tổ chức"* (mặc định 100), chỉ hiện khi giải do người ngoài tổ chức.
 

@@ -1,5 +1,7 @@
 # Hướng dẫn FE: Giải đủ người, điểm danh giải, lấp người demo
 
+> **Cập nhật 01/12/2026:** phần điểm danh (mục 3, 4) đã đổi sang điểm danh theo từng trận, trọng tài không còn điểm danh (thay bằng nhân sự `CHECKIN`). Xem `docs/FE_DIEM_DANH_THEO_TRAN.md`.
+
 > Cập nhật BE ngày 25/11/2026. Không đổi URL cũ, chỉ thêm trường và 1 API demo.
 
 ## 1. Tóm tắt các việc

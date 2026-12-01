@@ -146,10 +146,10 @@ public class TournamentCheckInFixTests(DbFixture fx) : TeamBase(fx)
         Assert.StartsWith(QrTokens.TournamentPrefix + "-", t.QrCode); Assert.False(string.IsNullOrEmpty(t.Title));
     }
 
-    [Fact, UT("CheckInParticipantAsync", 'N', "U đã đăng ký giải", "BTC quét mã tĩnh TN- trên vé của U", "200; log ghi người điểm danh", "Điểm danh thành công cho '...'.")]
+    [Fact, UT("CheckInParticipantAsync", 'N', "Trận của U đã xếp ca sau 15 phút", "BTC quét mã tĩnh TN- trên vé của U", "200; log ghi người điểm danh", "Điểm danh thành công cho '...'.")]
     public async Task Organizer_ticketQr_ok()
     {
-        var (o, _, _, c) = await Tour(); var u = await User(); await Tours.RegisterTournamentAsync(u.Id, c, null);
+        var (o, _, _, c, _, u, _) = await ScheduledBracket();
         var qr = await TicketQr(u.Id, c);
         Assert.StartsWith(QrTokens.TournamentPrefix + "-", qr);
         Is(await Tours.CheckInParticipantAsync(o.Id, c, new() { QrCode = qr }), 200, "Điểm danh thành công");

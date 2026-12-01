@@ -187,6 +187,8 @@ Code: `AuthService.cs`, `AuthService.Social.cs`, `AccountService.cs`, `UserProfi
 
 **Đăng nhập** bằng username, email hoặc SĐT. Mỗi lần đăng nhập là một phiên (`RefreshTokens.SessionId`). Access token ngắn hạn, client gọi refresh khi gặp 401; refresh token xoay vòng (cấp mới thì thu hồi cũ). Đăng xuất một máy hoặc mọi máy.
 
+**Mật khẩu** băm bằng PBKDF2 (HMAC-SHA512, 100.000 vòng, salt ngẫu nhiên; `Helpers/PasswordHashing.cs`). Mật khẩu cũ băm SHA-256 không salt vẫn đăng nhập được và được băm lại bằng PBKDF2 ngay lần đăng nhập đúng đầu tiên.
+
 **Đăng nhập Google / Facebook**: backend xác minh token với nhà cung cấp → tìm theo `GoogleId`/`FacebookId` → rồi theo email (chỉ tự liên kết nếu tài khoản có sẵn đã xác thực email, chống chiếm tài khoản) → chưa có thì trả hồ sơ để FE hỏi, gọi lại với `confirmCreate = true` mới tạo. Tài khoản mạng xã hội chưa có SĐT / mật khẩu thì bổ sung sau.
 
 **Quên mật khẩu**: OTP (`OtpVerifications`, type `FORGOT_PASSWORD`) → verification token 15 phút → đặt mật khẩu mới → thu hồi mọi refresh token. OTP cách nhau tối thiểu 60 giây. Câu trả lời luôn giống nhau dù tài khoản có tồn tại hay không (chống dò tài khoản).
@@ -257,7 +259,8 @@ Code: `BookingService.cs`, `BookingPayoutHelper.cs`, `BookingSettlementService.c
 
 ### 7.1 Luồng chuẩn (đặt một mình)
 
-1. Người chơi chọn 1 ca (hoặc 1 ca + `NumberOfSlots` ca liên tiếp, tối đa 24 ca; mỗi ca tạo **1 Booking riêng**).
+1. Người chơi chọn 1 ca (hoặc 1 ca + `NumberOfSlots` ca liên tiếp, tối đa 24 ca). Các ca liền nhau cùng sân con được gộp thành **1 ca dài, 1 Booking** (ca đầu kéo dài, các ca sau xóa mềm và đánh dấu `Booked`); ca rời nhau hoặc khác sân là các Booking riêng. Hủy đơn thì ca dài được tách lại đúng các ca ban đầu (`Helpers/BookingSlotRelease.cs`), đơn đã hủy vẫn giữ giờ chơi đầy đủ.
+   - Trang thanh toán giữ chỗ tạm 5 phút (`POST /bookings/hold`, gọi lại để gia hạn): tối đa 24 ca mỗi lần, và số dư phải đủ trả phần của người giữ (tính như đặt sân: giảm giá gói định kỳ, voucher, phần của người tạo đơn khi chia tiền), thiếu thì 400 `INSUFFICIENT_BALANCE`.
 2. Server khóa các ca (`FOR UPDATE`, theo thứ tự Guid), kiểm tra: ca chưa bắt đầu, `Available`, giá hợp lệ, sân đang nhận đặt.
 3. **Giá tính lại từ DB** (`CourtSlot.Price`), bỏ qua giá client gửi.
 4. Kiểm tra `Balance` đủ → giữ tiền (`FREEZE BOOKING_HOLD`, participant `HELD`).
@@ -480,7 +483,7 @@ Trận vòng bảng: `Stage = GROUP`, `GroupName`, `MatchIndex` từ 1000. Bốc
 2. Giữ sân: chủ sân giữ khung giờ ca của cơ sở cho giải (`TournamentCourtService`, ca → `Reserved`). BTC không phải chủ sân thì **đặt ca qua luồng đặt sân** (tiền thuê sân đi qua hệ thống) và chỉ xếp trận vào ca mình đã đặt.
 3. Khai nhân sự (`/tournaments/{id}/staff`): trọng tài / khác. Trọng tài có tài khoản (REFEREE) được nhập tỉ số tới khi giải kết thúc.
 4. Người chơi / đội đăng ký: kiểm tra khảo sát người chơi, **mọi người thi đấu đã có Elo cá nhân của môn** (khảo sát toàn diện), đúng môn, điều kiện Elo (cá nhân: Elo cá nhân; đội: Elo đội); lệ phí giữ trong ví người đăng ký (`FREEZE`), vé QR `TN-`.
-5. Hết hạn đăng ký: thiếu người → Ban tổ chức chọn trong 24 giờ `CANCEL` / `EXTEND` / `CONTINUE` (`/registration-decision`), quá hạn hệ thống tự hủy, hoàn 100%.
+5. Hết hạn đăng ký: thiếu người → Ban tổ chức chọn trong 24 giờ `CANCEL` / `EXTEND` / `CONTINUE` (`/registration-decision`), quá hạn hệ thống tự hủy, hoàn 100% lệ phí. Hủy vì thiếu người thì tiền thuê sân ca chưa đá hoàn theo mốc hủy đặt sân, tối thiểu 50%.
 6. Sinh sơ đồ theo thể thức (bảng → `IN_PROGRESS`), xếp lịch tự động (`/auto-schedule`: ca của giải, đấu thủ nghỉ ≥ 20 phút, đề xuất trọng tài rảnh ít trận nhất; BTC sửa ca / trọng tài, `PUT /matches/{id}/officials`).
 7. Check-in bằng QR từ 45 phút trước trận. Quá giờ 15 phút mà chỉ 1 bên có mặt: xử thua bên vắng, trừ 10 Fair Play.
 8. Nhập tỉ số theo luật môn (`SportScoringRules`); `resultType`: `NORMAL` / `WALKOVER` (không ra sân, không cần tỉ số) / `RETIRED` (bỏ cuộc, tỉ số dở dang). Người thắng lên vòng sau ngay. Người thi đấu khiếu nại kết quả trong 15 phút (`TargetType = MATCH`). **Elo chỉ tính khi hết hạn khiếu nại và không còn khiếu nại đang mở** (job `ProcessPendingRatingsAsync`, mục 22.2); sửa tỉ số thì Elo lần cũ được hoàn ngay và chờ hết hạn khiếu nại mới tính lại.
@@ -494,6 +497,7 @@ Trận vòng bảng: `Stage = GROUP`, `GroupName`, `MatchIndex` từ 1000. Bốc
 | **Rút sau hạn đăng ký (chưa sinh nhánh)** | Được rút nhưng không hoàn; lệ phí chuyển cho Ban tổ chức khi giải kết thúc. |
 | **Rút sau khi đã sinh nhánh** | Không cho rút. |
 | **Bảng đầy** | Từ chối đăng ký. |
+| **Một người ở nhiều đội** (bảng `PREMADE_TEAMS`) | Mỗi người chỉ thi đấu cho 1 đội trong một bảng: đội có thành viên đã ở trong bảng (qua đội khác) thì không đăng ký được (400, nêu tên người và đội). |
 | **Số đấu thủ lẻ / không phải lũy thừa 2** | Hạt giống cao được miễn đấu vòng 1. |
 | **Đấu thủ không tới** | Job xử thua bên vắng nếu bên kia đã check-in; cả 2 cùng vắng / cùng có mặt thì Ban tổ chức tự xử lý. |
 | **Nhập sai tỉ số** | Nhập lại được khi trận sau chưa đá; Elo lần cũ được hoàn lại rồi tính lại. |

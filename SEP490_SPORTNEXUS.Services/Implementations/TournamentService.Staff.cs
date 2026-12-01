@@ -18,7 +18,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// </summary>
     public partial class TournamentService
     {
-        private static readonly string[] StaffRoles = { TournamentStaffRoles.Referee, TournamentStaffRoles.Other };
+        private static readonly string[] StaffRoles = { TournamentStaffRoles.Referee, TournamentStaffRoles.CheckIn, TournamentStaffRoles.Other };
         private static readonly Regex StaffPhoneRegex = new(@"^0[0-9]{9,10}$");
         /// <summary>Thời gian nghỉ tối thiểu của 1 đấu thủ giữa 2 trận khi xếp lịch tự động</summary>
         private static readonly TimeSpan MinRestBetweenMatches = TimeSpan.FromMinutes(20);
@@ -36,30 +36,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null) return Res(404, "Giải đấu không tồn tại.");
             if (tour.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
             if (IsClosed(tour)) return Res(400, "Giải đấu đã kết thúc hoặc bị hủy.");
-            if (request == null) return Res(400, "Dữ liệu không hợp lệ.");
 
-            var (account, accountError) = await ResolveStaffAccountAsync(request);
-            if (accountError != null) return accountError;
-            var name = request.FullName?.Trim() is { Length: > 0 } n ? n : account?.FullName;
-            var phone = request.Phone?.Trim() is { Length: > 0 } p ? p : account?.Phone;
-            var role = request.Role?.Trim().ToUpperInvariant();
-            if (string.IsNullOrEmpty(name) || name.Length > 100) return Res(400, "Vui lòng nhập họ tên nhân sự (tối đa 100 ký tự).");
-            if (phone == null || !StaffPhoneRegex.IsMatch(phone)) return Res(400, "Số điện thoại nhân sự không hợp lệ.");
-            if (role == null || !StaffRoles.Contains(role)) return Res(400, "Vai trò chỉ nhận: REFEREE, OTHER.");
-            if (request.Note?.Length > 500) return Res(400, "Ghi chú tối đa 500 ký tự.");
-            if (account != null && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == tour.Id && s.AccountId == account.Id && !s.IsDeleted))
+            var (input, inputError) = await ValidateStaffAsync(request);
+            if (inputError != null) return inputError;
+            if (input!.AccountId.HasValue && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == tour.Id && s.AccountId == input.AccountId && !s.IsDeleted))
                 return Res(400, "Tài khoản này đã có trong danh sách nhân sự của giải.");
+            if (input.Role == TournamentStaffRoles.CheckIn)
+            {
+                var limitError = await CheckInStaffLimitErrorAsync(tour, 1);
+                if (limitError != null) return Res(400, limitError);
+            }
 
             var staff = new TournamentStaff
             {
-                Id = Guid.NewGuid(), TournamentId = tour.Id, FullName = name, Phone = phone, Role = role,
-                AccountId = account?.Id, Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim()
+                Id = Guid.NewGuid(), TournamentId = tour.Id, FullName = input.FullName, Phone = input.Phone, Role = input.Role,
+                AccountId = input.AccountId, Note = input.Note
             };
             _context.TournamentStaffs.Add(staff);
             await _context.SaveChangesAsync();
             if (staff.AccountId.HasValue)
-                await NotifyTournamentAsync(new[] { staff.AccountId.Value }, "Bạn được thêm vào Ban tổ chức giải",
-                    $"Bạn là {RoleLabel(role)} của giải \"{tour.Name}\" và có thể nhập tỉ số các trận tới khi giải kết thúc.", tour.Id);
+                await NotifyTournamentAsync(new[] { staff.AccountId.Value }, "Bạn được thêm vào Ban tổ chức giải", StaffNotice(staff.Role, tour.Name), tour.Id);
             return Res(201, "Đã thêm nhân sự giải.", new { staff.Id, staff.FullName, staff.Phone, staff.Role, staff.AccountId, staff.Note });
         }
 
@@ -89,33 +85,30 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (IsClosed(tour)) return Res(400, "Giải đấu đã kết thúc hoặc bị hủy.");
             var staff = await _context.TournamentStaffs.FirstOrDefaultAsync(s => s.Id == staffId && s.TournamentId == tour.Id && !s.IsDeleted);
             if (staff == null) return Res(404, "Không tìm thấy nhân sự.");
-            if (request == null) return Res(400, "Dữ liệu không hợp lệ.");
 
-            var (account, accountError) = await ResolveStaffAccountAsync(request);
-            if (accountError != null) return accountError;
-            var name = request.FullName?.Trim() is { Length: > 0 } n ? n : account?.FullName;
-            var phone = request.Phone?.Trim() is { Length: > 0 } p ? p : account?.Phone;
-            var role = request.Role?.Trim().ToUpperInvariant();
-            if (string.IsNullOrEmpty(name) || name.Length > 100) return Res(400, "Vui lòng nhập họ tên nhân sự (tối đa 100 ký tự).");
-            if (phone == null || !StaffPhoneRegex.IsMatch(phone)) return Res(400, "Số điện thoại nhân sự không hợp lệ.");
-            if (role == null || !StaffRoles.Contains(role)) return Res(400, "Vai trò chỉ nhận: REFEREE, OTHER.");
-            if (request.Note?.Length > 500) return Res(400, "Ghi chú tối đa 500 ký tự.");
-            bool newAccount = account != null && account.Id != staff.AccountId;
-            if (newAccount && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == tour.Id && s.AccountId == account!.Id && s.Id != staffId && !s.IsDeleted))
+            var (input, inputError) = await ValidateStaffAsync(request);
+            if (inputError != null) return inputError;
+            var role = input!.Role;
+            bool newAccount = input.AccountId.HasValue && input.AccountId != staff.AccountId;
+            if (newAccount && await _context.TournamentStaffs.AnyAsync(s => s.TournamentId == tour.Id && s.AccountId == input.AccountId && s.Id != staffId && !s.IsDeleted))
                 return Res(400, "Tài khoản này đã có trong danh sách nhân sự của giải.");
+            if (role == TournamentStaffRoles.CheckIn && staff.Role != TournamentStaffRoles.CheckIn)
+            {
+                var limitError = await CheckInStaffLimitErrorAsync(tour, 1);
+                if (limitError != null) return Res(400, limitError);
+            }
 
             if (staff.Role == TournamentStaffRoles.Referee && role != TournamentStaffRoles.Referee)
                 _context.MatchOfficials.RemoveRange(await _context.MatchOfficials
                     .Where(o => o.TournamentStaffId == staffId && o.BracketMatch.Status != "FINISHED").ToListAsync());
-            staff.FullName = name;
-            staff.Phone = phone;
+            staff.FullName = input.FullName;
+            staff.Phone = input.Phone;
             staff.Role = role;
-            staff.AccountId = account?.Id;
-            staff.Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
+            staff.AccountId = input.AccountId;
+            staff.Note = input.Note;
             await _context.SaveChangesAsync();
             if (newAccount)
-                await NotifyTournamentAsync(new[] { account!.Id }, "Bạn được thêm vào Ban tổ chức giải",
-                    $"Bạn là {RoleLabel(role)} của giải \"{tour.Name}\" và có thể nhập tỉ số các trận tới khi giải kết thúc.", tour.Id);
+                await NotifyTournamentAsync(new[] { input.AccountId!.Value }, "Bạn được thêm vào Ban tổ chức giải", StaffNotice(role, tour.Name), tour.Id);
             return Res(200, "Đã cập nhật nhân sự giải.", new { staff.Id, staff.FullName, staff.Phone, staff.Role, staff.AccountId, staff.Note });
         }
 
@@ -285,10 +278,54 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return byId == null ? (null, Res(404, "Tài khoản nhân sự không tồn tại.")) : (byId, null);
         }
 
-        private static string RoleLabel(string role) => role switch
+        /// <summary>Thông báo khi được thêm vào nhân sự giải: nói đúng quyền của từng vai trò</summary>
+        private static string StaffNotice(string role, string tourName) => role switch
         {
-            TournamentStaffRoles.Referee => "trọng tài",
-            _ => "nhân sự"
+            TournamentStaffRoles.CheckIn => $"Bạn là nhân sự điểm danh của giải \"{tourName}\" và có thể quét mã QR điểm danh người thi đấu tới khi giải kết thúc.",
+            TournamentStaffRoles.Referee => $"Bạn là trọng tài của giải \"{tourName}\" và có thể nhập tỉ số các trận được phân công tới khi giải kết thúc.",
+            _ => $"Bạn được Ban tổ chức thêm vào danh sách nhân sự của giải \"{tourName}\"."
         };
+
+        private sealed record StaffInput(string FullName, string Phone, string Role, Guid? AccountId, string? Note);
+
+        /// <summary>Kiểm tra 1 nhân sự (thêm / sửa / form tạo giải). Nhân sự điểm danh (CHECKIN) bắt buộc có tài khoản để quét mã</summary>
+        private async Task<(StaffInput? Input, ApiResponse<object?>? Error)> ValidateStaffAsync(AddTournamentStaffRequest? request)
+        {
+            if (request == null) return (null, Res(400, "Dữ liệu không hợp lệ."));
+            var (account, accountError) = await ResolveStaffAccountAsync(request);
+            if (accountError != null) return (null, accountError);
+            var name = request.FullName?.Trim() is { Length: > 0 } n ? n : account?.FullName;
+            var phone = request.Phone?.Trim() is { Length: > 0 } p ? p : account?.Phone;
+            var role = request.Role?.Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(name) || name.Length > 100) return (null, Res(400, "Vui lòng nhập họ tên nhân sự (tối đa 100 ký tự)."));
+            if (phone == null || !StaffPhoneRegex.IsMatch(phone)) return (null, Res(400, "Số điện thoại nhân sự không hợp lệ."));
+            if (role == null || !StaffRoles.Contains(role)) return (null, Res(400, "Vai trò chỉ nhận: REFEREE, CHECKIN, OTHER."));
+            if (request.Note?.Length > 500) return (null, Res(400, "Ghi chú tối đa 500 ký tự."));
+            if (role == TournamentStaffRoles.CheckIn && account == null)
+                return (null, Res(400, "Nhân sự điểm danh cần có tài khoản SportNexus (accountId hoặc usernameOrEmail) để quét mã QR."));
+            return (new StaffInput(name, phone, role, account?.Id, string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim()), null);
+        }
+
+        /// <summary>
+        /// Số nhân sự điểm danh tối đa = số sân × 2. Số sân = số sân nhiều nhất trong 1 buổi của lịch sân yêu cầu;
+        /// giải không có lịch sân thì lấy số sân con cùng môn đang hoạt động của cơ sở
+        /// </summary>
+        private async Task<int> MaxCheckInStaffAsync(string? requestedScheduleJson, Guid facilityId, Guid categoryId)
+        {
+            int courts = ParseRequestedSchedule(requestedScheduleJson).Select(r => r.CourtCount).DefaultIfEmpty(0).Max();
+            if (courts <= 0)
+                courts = await _context.Courts.CountAsync(c => c.FacilityId == facilityId && c.CategoryId == categoryId && !c.IsDeleted && c.Status == CourtStatuses.Active);
+            return courts * 2;
+        }
+
+        private static string CheckInStaffLimitMessage(int max) => $"Tối đa {max} nhân sự điểm danh (số sân × 2).";
+
+        /// <summary>Lỗi nếu thêm adding nhân sự điểm danh thì vượt giới hạn số sân × 2 của giải</summary>
+        private async Task<string?> CheckInStaffLimitErrorAsync(Tournament tour, int adding)
+        {
+            int max = await MaxCheckInStaffAsync(tour.RequestedScheduleJson, tour.FacilityId, tour.CategoryId);
+            int current = await _context.TournamentStaffs.CountAsync(s => s.TournamentId == tour.Id && !s.IsDeleted && s.Role == TournamentStaffRoles.CheckIn);
+            return current + adding > max ? CheckInStaffLimitMessage(max) : null;
+        }
     }
 }

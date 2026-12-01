@@ -11,8 +11,6 @@ using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using static SEP490_SPORTNEXUS_BE.Services.RequestModel.AccountRequest;
@@ -461,12 +459,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             catch (Exception ex) { _logger.LogWarning(ex, "Notify account {UserId} failed", userId); }
         }
 
-        private string HashPassword(string password)
-        {
-            using var sha256 = SHA256.Create();
-            var hashedBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(password));
-            return BitConverter.ToString(hashedBytes).Replace("-", "").ToLowerInvariant();
-        }
+        private static string HashPassword(string password) => PasswordHashing.Hash(password);
 
         private static ApiResponse<AccountReponse?> Bad(string message) => new() { StatusCode = 400, Message = message, Data = null };
         private static ApiResponse<object?> Fail(int statusCode, string message) => new() { StatusCode = statusCode, Message = message, Data = null };

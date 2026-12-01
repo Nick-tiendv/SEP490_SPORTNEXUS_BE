@@ -87,18 +87,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Trận mà người đăng nhập được nhập tỉ số với tư cách nhân sự có tài khoản (trọng tài) của giải chưa kết thúc;
+        /// Trận của các giải chưa kết thúc mà người đăng nhập là trọng tài (nhập tỉ số) hoặc nhân sự điểm danh (staffRole = CHECKIN, quét mã);
         /// isAssignedOfficial = được phân công trọng tài đúng trận đó
         /// </summary>
         public async Task<ApiResponse<object?>> GetMyStaffMatchesAsync(Guid userId)
         {
             var staff = await _context.TournamentStaffs.AsNoTracking()
                 .Where(s => s.AccountId == userId && !s.IsDeleted && !s.Tournament.IsDeleted
-                    && s.Role == TournamentStaffRoles.Referee
+                    && (s.Role == TournamentStaffRoles.Referee || s.Role == TournamentStaffRoles.CheckIn)
                     && s.Tournament.Status != TournamentStatus.FINISHED && s.Tournament.Status != TournamentStatus.CANCELLED)
                 .Select(s => new { s.Id, s.TournamentId, s.Role })
                 .ToListAsync();
-            if (staff.Count == 0) return Res(200, "Bạn chưa là trọng tài của giải nào", new List<StaffMatchResponse>());
+            if (staff.Count == 0) return Res(200, "Bạn chưa là trọng tài / nhân sự điểm danh của giải nào", new List<StaffMatchResponse>());
 
             var tournamentIds = staff.Select(s => s.TournamentId).Distinct().ToList();
             var staffIds = staff.Select(s => s.Id).ToList();
@@ -116,6 +116,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Include(m => m.Participant2).ThenInclude(p => p!.Team)
                 .Take(500).ToListAsync();
 
+            var presence = await TournamentMatchTickets.PresenceAsync(_context, matches
+                .Select(m => new TournamentMatchTickets.MatchSides(m.Id, m.Participant1Id, m.Participant1?.TeamId, m.Participant2Id, m.Participant2?.TeamId)).ToList());
             var data = matches
                 .Select(m =>
                 {
@@ -126,7 +128,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         IsAssignedOfficial = assigned.Contains(m.Id), RoundName = m.RoundName, Status = m.Status,
                         Participant1Name = mParticipantDisplayName(m.Participant1), Participant2Name = mParticipantDisplayName(m.Participant2),
                         StartTime = m.CourtSlot?.StartTime, EndTime = m.CourtSlot?.EndTime, CourtName = m.CourtSlot?.Court?.Name,
-                        FacilityName = m.Tournament.Facility?.Name
+                        FacilityName = m.Tournament.Facility?.Name,
+                        Participant1CheckedIn = presence.GetValueOrDefault(m.Id).P1,
+                        Participant2CheckedIn = presence.GetValueOrDefault(m.Id).P2
                     };
                 })
                 .OrderByDescending(x => x.IsAssignedOfficial).ThenBy(x => x.Status == "FINISHED")

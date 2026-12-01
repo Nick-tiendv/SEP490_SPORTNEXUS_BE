@@ -7,7 +7,7 @@ using Xunit;
 
 namespace SportNexus.ServiceTests;
 
-/// <summary>Giải đủ người (isFull), trọng tài điểm danh (vé có isCheckedIn), lấp người demo cho giải</summary>
+/// <summary>Giải đủ người (isFull), nhân sự điểm danh (vé có isCheckedIn), lấp người demo cho giải</summary>
 public class TournamentFullCheckInFillTests(DbFixture fx) : TeamBase(fx)
 {
     ITournamentService S => Tours;
@@ -33,28 +33,27 @@ public class TournamentFullCheckInFillTests(DbFixture fx) : TeamBase(fx)
         Assert.True(Assert.Single(all.Items, i => i.Id == tour).IsFull);
     }
 
-    [Fact, UT("CheckInParticipantAsync", 'N', "Người chơi đã đăng ký giải; 1 tài khoản là trọng tài của giải", "Trọng tài điểm danh người chơi",
+    [Fact, UT("CheckInParticipantAsync", 'N', "Trận của người chơi đã xếp ca sau 15 phút; 1 tài khoản là nhân sự điểm danh (CHECKIN) của giải", "Nhân sự điểm danh người chơi",
         "200; vé QR của người chơi có isCheckedIn = true; người chơi nhận thông báo", "Điểm danh thành công")]
-    public async Task Referee_canCheckIn_ticketShowsCheckedIn()
+    public async Task CheckInStaff_canCheckIn_ticketShowsCheckedIn()
     {
-        var (o, _, _, tour) = await Tour(); var player = await User(); var referee = await User();
-        Is(await S.RegisterTournamentAsync(player.Id, tour, null), 200);
-        Is(await S.AddStaffAsync(o.Id, tour, new() { FullName = "Trọng tài", Phone = "0912345678", Role = "REFEREE", AccountId = referee.Id }), 201);
+        var (o, _, _, tour, _, player, _) = await ScheduledBracket(); var staff = await User();
+        Is(await S.AddStaffAsync(o.Id, tour, new() { FullName = "Điểm danh", Phone = "0912345678", Role = "CHECKIN", AccountId = staff.Id }), 201);
 
-        Is(await S.CheckInParticipantAsync(referee.Id, tour, new CheckInTournamentRequest { ParticipantId = await Pid(tour, player.Id) }), 200, "Điểm danh thành công");
+        Is(await S.CheckInParticipantAsync(staff.Id, tour, new CheckInTournamentRequest { ParticipantId = await Pid(tour, player.Id) }), 200, "Điểm danh thành công");
         var ticket = (TournamentQrTicketResponse)(await S.GetQrTicketAsync(player.Id, tour)).Data!;
         Assert.True(ticket.IsCheckedIn);
         await using var db = Db();
         Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == player.Id && n.Title == "Đã điểm danh giải đấu"));
     }
 
-    [Fact, UT("CheckInParticipantAsync", 'A', "Người chơi đã đăng ký giải", "Người không phải BTC / trọng tài điểm danh", "403",
-        "Chỉ Ban tổ chức, Quản trị viên hoặc trọng tài của giải mới được điểm danh.")]
+    [Fact, UT("CheckInParticipantAsync", 'A', "Người chơi đã đăng ký giải", "Người không phải BTC / nhân sự điểm danh điểm danh", "403",
+        "Chỉ Ban tổ chức, Quản trị viên hoặc nhân sự điểm danh của giải mới được điểm danh.")]
     public async Task Stranger_cannotCheckIn()
     {
         var (_, _, _, tour) = await Tour(); var player = await User();
         Is(await S.RegisterTournamentAsync(player.Id, tour, null), 200);
-        Is(await S.CheckInParticipantAsync((await User()).Id, tour, new CheckInTournamentRequest { ParticipantId = await Pid(tour, player.Id) }), 403, "trọng tài");
+        Is(await S.CheckInParticipantAsync((await User()).Id, tour, new CheckInTournamentRequest { ParticipantId = await Pid(tour, player.Id) }), 403, "nhân sự điểm danh");
     }
 
     [Fact, UT("FillAsync", 'N', "Giải đơn tối đa 4 người, đã có 1 người", "Lấp người (không truyền count)",

@@ -269,7 +269,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                                          a.Email.ToLower() == identifier.ToLower() ||
                                          a.Phone == cleanPhone));
 
-            if (account == null || account.IsDeleted || account.PasswordHash != HashPassword(request.Password))
+            if (account == null || account.IsDeleted || !PasswordHashing.Verify(request.Password, account.PasswordHash, out var needsRehash))
             {
                 return new ApiResponse<LoginResponse?>
                 {
@@ -289,6 +289,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Data = null
                 };
             }
+
+            // Mật khẩu còn băm kiểu cũ (SHA-256 không salt): băm lại bằng PBKDF2, lưu cùng lần SaveChanges bên dưới
+            if (needsRehash) account.PasswordHash = HashPassword(request.Password);
 
             // Mỗi lần đăng nhập là một phiên mới (một máy)
             var (token, expiresInSeconds, refreshTokenString) = IssueTokens(account, Guid.NewGuid());
@@ -663,7 +666,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Tài khoản đăng nhập bằng Google/Facebook chưa có mật khẩu. Vui lòng dùng chức năng đặt mật khẩu.", Data = null };
             }
 
-            if (account.PasswordHash != HashPassword(request.OldPassword))
+            if (!PasswordHashing.Verify(request.OldPassword, account.PasswordHash))
             {
                 return new ApiResponse<object?>
                 {
@@ -1035,7 +1038,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Tài khoản Quản trị viên không thể tự xóa.", Data = null };
             }
 
-            if (account.HasPassword && (string.IsNullOrEmpty(request.Password) || account.PasswordHash != HashPassword(request.Password)))
+            if (account.HasPassword && (string.IsNullOrEmpty(request.Password) || !PasswordHashing.Verify(request.Password, account.PasswordHash)))
             {
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Mật khẩu xác nhận không chính xác.", Data = null };
             }
@@ -1156,12 +1159,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return result.Phone == cleanPhone ? null : "Số điện thoại đã xác thực qua Firebase không khớp với số điện thoại đã nhập.";
         }
 
-        private string HashPassword(string password)
-        {
-            using var sha256 = SHA256.Create();
-            var hashedBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(password));
-            return BitConverter.ToString(hashedBytes).Replace("-", "").ToLowerInvariant();
-        }
+        /// <summary>Băm mật khẩu mới bằng PBKDF2 (xem PasswordHashing); so mật khẩu dùng PasswordHashing.Verify</summary>
+        private static string HashPassword(string password) => PasswordHashing.Hash(password);
 
         private static string StandardizePhone(string? phone) => AccountRules.NormalizePhone(phone);
 

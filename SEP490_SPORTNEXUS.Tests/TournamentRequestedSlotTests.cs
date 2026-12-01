@@ -96,12 +96,12 @@ public class TournamentRequestedSlotTests(DbFixture fx) : TeamBase(fx)
         Assert.Equal(new[] { 150_000m, 0m }, await WalletOf(u.Id));
     }
 
-    [Fact, UT("CreateTournamentAsync", 'A', "Ca trống 10:00 ngày mai (chưa tới 48 giờ nữa)", "Gửi form chọn ca đó", "400", "ca thi đấu phải cách lúc gửi ít nhất 48 giờ")]
+    [Fact, UT("CreateTournamentAsync", 'A', "Ca trống 10:00 sau 3 ngày (58–82 giờ nữa, chưa tới 96 giờ)", "Gửi form chọn ca đó", "400", "ca thi đấu phải cách lúc gửi ít nhất 96 giờ")]
     public async Task Create_slotTooSoon_rejected()
     {
         var (o, court, _, _) = await Setup();
-        var soon = await Slot(court, At(DayAt(1), 10));
-        Is(await Tours.CreateTournamentAsync(o.Id, Req(court, soon, "MORNING", soon.Id)), 400, "ít nhất 48 giờ");
+        var soon = await Slot(court, At(DayAt(3), 10));
+        Is(await Tours.CreateTournamentAsync(o.Id, Req(court, soon, "MORNING", soon.Id)), 400, "ít nhất 96 giờ");
     }
 
     [Fact, UT("CreateTournamentAsync", 'A', "Ban tổ chức đang có 2 giải chờ duyệt", "Gửi giải thứ 3", "400", "tối đa 2")]
@@ -305,6 +305,62 @@ public class TournamentRequestedSlotTests(DbFixture fx) : TeamBase(fx)
         Is(await Tours.CancelTournamentAsync(u.Id, id, "Đổi kế hoạch"), 200);
         Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(u.Id));
         Assert.Equal(new[] { 0m, 0m }, await WalletOf(owner.Id));
+    }
+
+    // ---------------- Hủy vì thiếu người
+
+    /// <summary>
+    /// Giải người ngoài đã duyệt, 2 ca giá 100.000 dời về còn 30-31 giờ nữa (dưới 48h: mốc hủy đặt sân hoàn 0%), 1/2 người đăng ký,
+    /// hết hạn đăng ký và job đã báo Ban tổ chức chọn trong 24 giờ
+    /// </summary>
+    async Task<(Account owner, Account organizer, Account player, Guid tour, CourtSlot s1)> ShortOfPlayers()
+    {
+        var (owner, court, s1, s2) = await Setup(); var u = await Organizer();
+        var id = await Submit(u, court, s1, s2);
+        Is(await Svc<IAdminTournamentService>().ReviewRequestAsync(await Admin(), id, true, null), 200);
+        var p = await User();
+        Is(await Tours.RegisterTournamentAsync(p.Id, id, null), 200);
+        await using (var db = Db())
+        {
+            foreach (var (slotId, h) in new[] { (s1.Id, 30), (s2.Id, 31) })
+                await db.CourtSlots.Where(s => s.Id == slotId)
+                    .ExecuteUpdateAsync(x => x.SetProperty(s => s.StartTime, DateTimeOffset.UtcNow.AddHours(h)).SetProperty(s => s.EndTime, DateTimeOffset.UtcNow.AddHours(h + 1)));
+            await db.Tournaments.Where(t => t.Id == id).ExecuteUpdateAsync(x => x.SetProperty(t => t.RegistrationDeadline, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        }
+        await Tours.ProcessDueAsync(DateTimeOffset.UtcNow);
+        Assert.NotNull((await TourOf(id)).CloseDecisionDueAt);
+        await using var db2 = Db();
+        Assert.True(await db2.NotificationLogs.AnyAsync(n => n.UserId == u.Id && n.Title == "Bảng đấu chưa đủ người" && n.Body.Contains("tối thiểu 50%")));
+        return (owner, u, p, id, s1);
+    }
+
+    [Fact, UT("DecideRegistrationAsync", 'N', "Giải người ngoài đã duyệt, 2 ca giá 100.000 còn 30 giờ nữa, hết hạn đăng ký mà thiếu người", "Ban tổ chức chọn CANCEL",
+        "200; tiền thuê hoàn 50% (100.000) thay vì 0% theo mốc dưới 48h; chủ sân nhận 50% trừ 5% (95.000); ca trống lại; chủ sân nhận thông báo")]
+    public async Task ShortOfPlayers_organizerCancels_refundsHalfRent()
+    {
+        var (owner, u, _, id, s1) = await ShortOfPlayers();
+        Is(await Tours.DecideRegistrationAsync(u.Id, id, new() { Decision = "CANCEL" }), 200);
+        Assert.Equal(new[] { 400_000m, 0m }, await WalletOf(u.Id));
+        Assert.Equal(new[] { 95_000m, 0m }, await WalletOf(owner.Id));
+        Assert.Equal(CourtSlotStatus.Available, (await SlotOf(s1.Id)).Status);
+        await using var db = Db();
+        Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == owner.Id && n.Title == "Giải đấu tại cơ sở của bạn đã hủy do thiếu người"
+            && n.Body.Contains("2 ca sân") && n.Body.Contains("95,000")));
+    }
+
+    [Fact, UT("ProcessDueAsync", 'N', "Như trên, Ban tổ chức không quyết định trong 24 giờ", "Job chạy sau hạn quyết định",
+        "Giải CANCELLED; tiền thuê hoàn 50%; Ban tổ chức và chủ sân nhận thông báo; người chơi được báo hệ thống hủy")]
+    public async Task ShortOfPlayers_autoCancel_notifiesOrganizerAndOwner()
+    {
+        var (owner, u, p, id, _) = await ShortOfPlayers();
+        await using (var db = Db()) await db.Tournaments.Where(t => t.Id == id).ExecuteUpdateAsync(x => x.SetProperty(t => t.CloseDecisionDueAt, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        await Tours.ProcessDueAsync(DateTimeOffset.UtcNow);
+        Assert.Equal(TournamentStatus.CANCELLED, (await TourOf(id)).Status);
+        Assert.Equal(new[] { 400_000m, 0m }, await WalletOf(u.Id));
+        await using var db2 = Db();
+        Assert.True(await db2.NotificationLogs.AnyAsync(n => n.UserId == u.Id && n.Title == "Giải đấu đã tự hủy do thiếu người" && n.Body.Contains("100,000")));
+        Assert.True(await db2.NotificationLogs.AnyAsync(n => n.UserId == owner.Id && n.Title == "Giải đấu tại cơ sở của bạn đã hủy do thiếu người"));
+        Assert.True(await db2.NotificationLogs.AnyAsync(n => n.UserId == p.Id && n.Title == "Giải đấu đã bị hủy" && n.Body.StartsWith("Hệ thống đã hủy")));
     }
 
     [Fact, UT("ReleaseAsync (court-blocks/release)", 'N', "Giải đã duyệt của người chơi, 2 ca đã giữ", "Chủ sân tự trả 1 ca (bị chặn); Admin trả 1 ca", "Chủ sân 400; Admin trả được, hoàn 100% tiền thuê ca đó cho Ban tổ chức")]

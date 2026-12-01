@@ -20,7 +20,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         public string FullName { get; set; } = null!;
         [Required, MaxLength(20)]
         public string Phone { get; set; } = null!;
-        /// <summary>REFEREE (trọng tài: nhập tỉ số, được phân công trận, gửi biên bản khiếu nại) | OTHER</summary>
+        /// <summary>REFEREE (trọng tài: nhập tỉ số, được phân công trận, gửi biên bản khiếu nại) | CHECKIN (quét mã QR điểm danh người thi đấu) | OTHER</summary>
         [Required, MaxLength(20)]
         public string Role { get; set; } = null!;
 
@@ -49,6 +49,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
     public static class TournamentStaffRoles
     {
         public const string Referee = "REFEREE";
+        /// <summary>Nhân sự điểm danh: bắt buộc có tài khoản, tối đa số sân × 2 mỗi giải</summary>
+        public const string CheckIn = "CHECKIN";
         public const string Other = "OTHER";
     }
 }

@@ -256,7 +256,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Điểm danh VĐV / Đội vào ngày thi đấu (quét QR code hoặc nhập participantId). Được gọi: Ban tổ chức, Admin, trọng tài của giải
+        /// Điểm danh VĐV / Đội cho 1 trận (quét mã QR của trận TM-..., hoặc nhập participantId + matchId). Được gọi: Ban tổ chức, Admin, nhân sự điểm danh (CHECKIN) của giải
         /// </summary>
         [HttpPost("{id:guid}/check-in")]
         [Authorize(Roles = "Owner,Player,Admin")]
@@ -267,6 +267,22 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
                 return Unauthorized();
 
             var res = await _service.CheckInParticipantAsync(ownerId, id, request, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Kiểm tra mã trước khi điểm danh (cùng body với check-in, không ghi gì). Được gọi: Ban tổ chức, Admin, nhân sự điểm danh (CHECKIN).
+        /// Nhận ra vé: 200 kèm chủ vé (fullName, avatarUrl để đối chiếu), trận sẽ điểm danh (matchId, roundName, startTime, courtName) và canCheckIn / reason
+        /// </summary>
+        [HttpPost("{id:guid}/check-in/preview")]
+        [Authorize(Roles = "Owner,Player,Admin")]
+        public async Task<IActionResult> PreviewCheckInParticipant(Guid id, [FromBody] CheckInTournamentRequest request)
+        {
+            var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(userIdStr, out Guid userId))
+                return Unauthorized();
+
+            var res = await _service.PreviewCheckInParticipantAsync(userId, id, request, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
 

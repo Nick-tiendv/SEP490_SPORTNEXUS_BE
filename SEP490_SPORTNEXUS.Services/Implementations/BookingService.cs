@@ -311,6 +311,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>Thời gian giữ chỗ tạm 1 ca khi người dùng ở trang thanh toán</summary>
         public static readonly TimeSpan SlotHoldDuration = TimeSpan.FromMinutes(5);
+        /// <summary>Số ca tối đa trong 1 lần giữ chỗ tạm</summary>
+        internal const int MaxHoldSlots = 24;
+
+        /// <summary>
+        /// Số tiền người giữ chỗ phải trả nếu đặt đúng lựa chọn này, tính như CreateBookingAsync: gộp ca liền nhau, giảm giá gói định kỳ,
+        /// voucher (1 ca), phần của người tạo đơn khi chia tiền. Chỉ dùng để chặn giữ chỗ khi số dư không đủ
+        /// </summary>
+        private async Task<decimal> EstimateHoldAmountAsync(Guid userId, List<CourtSlot> targets, CreateBookingRequest request)
+        {
+            // Bản sao: MergeConsecutiveSlots sửa trực tiếp các ca truyền vào
+            var sessions = MergeConsecutiveSlots(targets
+                .Select(s => new CourtSlot { Id = s.Id, CourtId = s.CourtId, StartTime = s.StartTime, EndTime = s.EndTime, Price = s.Price }).ToList());
+            int discount = WeeklyPackageError(sessions) == null
+                ? await _context.Courts.Where(c => c.Id == sessions[0].CourtId).Select(c => c.Facility.RecurringDiscountPercent).FirstOrDefaultAsync()
+                : 0;
+            decimal total = sessions.Sum(s => discount > 0 ? Math.Round(s.Price * (100 - discount) / 100m, 0) : s.Price);
+
+            if (request.VoucherId.HasValue && targets.Count == 1)
+            {
+                var now = DateTimeOffset.UtcNow;
+                var percent = await _context.Vouchers.AsNoTracking()
+                    .Where(v => v.Id == request.VoucherId.Value && v.UserId == userId && !v.IsDeleted && v.Status == VoucherStatuses.Active && v.ExpiredDate > now)
+                    .Select(v => (int?)v.DiscountPercent).FirstOrDefaultAsync();
+                if (percent.HasValue) total -= Math.Min(total, Math.Round(total * percent.Value / 100m, 0));
+            }
+
+            int friends = request.ParticipantIds?.Where(id => id != Guid.Empty && id != userId).Distinct().Count() ?? 0;
+            if (friends > 0 && sessions.Count == 1) total -= Math.Floor(total / (friends + 1)) * friends;
+            return total;
+        }
 
         /// <summary>
         /// Ca còn đặt / giữ được bởi người này: Available, hoặc đang được chính họ giữ chỗ tạm, hoặc giữ chỗ tạm đã quá hạn.
@@ -333,6 +363,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var (slotIds, resolveError) = await ResolveTargetSlotIdsAsync(request.CourtSlotId, request.CourtSlotIds, request.NumberOfSlots);
             if (resolveError != null) return resolveError;
+            if (slotIds!.Count > MaxHoldSlots)
+                return new ApiResponse<object?> { StatusCode = 400, Message = $"Mỗi lần giữ chỗ tối đa {MaxHoldSlots} ca (bạn đang chọn {slotIds.Count} ca).", Data = null };
 
             var now = DateTimeOffset.UtcNow;
             var heldUntil = now + SlotHoldDuration;
@@ -363,6 +395,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     };
                 }
                 targets.Add(slot);
+            }
+
+            // Chỉ giữ được lượt mình trả nổi: tránh 1 tài khoản không có tiền giữ (và gia hạn) mãi các ca của người khác
+            decimal required = await EstimateHoldAmountAsync(userId, targets, request);
+            var wallet = await _walletRepo.GetOrCreateWalletAsync(userId);
+            if (wallet.Balance < required)
+            {
+                await transaction.RollbackAsync();
+                return new InsufficientBalance(required, wallet.Balance,
+                    $"Số dư không đủ để giữ chỗ (cần {required:N0} Điểm, hiện có {wallet.Balance:N0} Điểm). Vui lòng nạp thêm rồi chọn lại ca.").ToResponse<object?>();
             }
 
             // Mỗi người chỉ giữ 1 lượt chọn: nhả các ca đang giữ trước đó không nằm trong lượt này
@@ -1021,7 +1063,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         await BookingPayoutHelper.RefundAsync(_context, _walletRepo, _configuration, booking, held, "SPLIT_EXPIRED");
                         booking.Status = BookingStatus.CANCELLED;
                         booking.PaymentDeadline = null;
-                        if (booking.CourtSlot.Status == CourtSlotStatus.Locking) booking.CourtSlot.Status = CourtSlotStatus.Available;
+                        if (booking.CourtSlot.Status == CourtSlotStatus.Locking) await BookingSlotRelease.ReleaseAsync(_context, booking, CourtSlotStatus.Available);
                         await _context.SaveChangesAsync();
                         await tx.CommitAsync();
                     }
@@ -1287,7 +1329,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 booking.Status = BookingStatus.CANCELLED;
                 booking.PaymentDeadline = null;
-                booking.CourtSlot.Status = CourtSlotStatus.Available;
+                await BookingSlotRelease.ReleaseAsync(_context, booking, CourtSlotStatus.Available);
 
                 await _context.SaveChangesAsync();
                 if (tx != null) await tx.CommitAsync();
@@ -1376,7 +1418,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 refunded += log.RefundAmount;
                 penalty += log.PenaltyAmount;
                 s.Status = BookingStatus.CANCELLED;
-                s.CourtSlot.Status = CourtSlotStatus.Available;
+                await BookingSlotRelease.ReleaseAsync(_context, s, CourtSlotStatus.Available);
             }
             var ban = await ApplyCancelBanAsync(userId, policyTier, now);
             await _context.SaveChangesAsync();
@@ -2089,7 +2131,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     last.EndTime = slot.EndTime;
                     last.Price += slot.Price;
-                    slot.IsDeleted = true;
+                    // Đánh dấu ca con để hủy đơn thì tách lại được (BookingSlotRelease)
+                    BookingSlotRelease.MarkMergedPiece(slot);
                 }
                 else heads.Add(slot);
             }
@@ -2402,7 +2445,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 booking.Status = BookingStatus.CANCELLED;
                 bool lockSlot = request?.LockSlotAfterCancel == true;
-                booking.CourtSlot.Status = lockSlot ? CourtSlotStatus.Maintenance : CourtSlotStatus.Available;
+                await BookingSlotRelease.ReleaseAsync(_context, booking, lockSlot ? CourtSlotStatus.Maintenance : CourtSlotStatus.Available);
 
                 // Booking của kèo LFG: hủy kèo và hoàn tiền cho người tham gia (sau khi đã hoàn tiền sân cho chủ kèo)
                 var lfg = await CancelLinkedLfgAsync(booking.Id, $"Chủ sân hủy đặt sân: {finalReason}");
@@ -3115,10 +3158,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 booking.Status = BookingStatus.CANCELLED;
                 bool lockSlot = request?.LockSlotAfterCancel == true;
-                if (booking.CourtSlot != null)
-                {
-                    booking.CourtSlot.Status = lockSlot ? CourtSlotStatus.Maintenance : CourtSlotStatus.Available;
-                }
+                await BookingSlotRelease.ReleaseAsync(_context, booking, lockSlot ? CourtSlotStatus.Maintenance : CourtSlotStatus.Available);
 
                 // Booking của kèo LFG: người tham gia luôn được hoàn 100% (tỷ lệ hoàn của Admin chỉ áp dụng cho tiền sân)
                 var lfg = await CancelLinkedLfgAsync(booking.Id, reasonText);

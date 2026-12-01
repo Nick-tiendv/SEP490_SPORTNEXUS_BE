@@ -248,12 +248,12 @@ Chủ sân có **2 vai trò** trong giải đấu:
 
 | Bước | Chủ sân tự tổ chức (A) | Người ngoài tổ chức (B) |
 |---|---|---|
-| Gửi form `POST /tournaments` | Kiểm tra: không bị cấm tạo giải, Fair Play ≥ ngưỡng, tối đa **2 giải chờ duyệt**, cơ sở đã duyệt + không khóa, luật môn / số người / Elo / lịch / điều lệ. Ca chọn phải cách **≥ 48h** | Thêm: BTC đã eKYC + Fair Play ≥ ngưỡng, **bắt buộc hợp đồng thuê sân** (`contractFileUrl`) |
+| Gửi form `POST /tournaments` | Kiểm tra: không bị cấm tạo giải, Fair Play ≥ ngưỡng, tối đa **2 giải chờ duyệt**, cơ sở đã duyệt + không khóa, luật môn / số người / Elo / lịch / điều lệ. Ca chọn phải cách **≥ 96h** | Thêm: BTC đã eKYC + Fair Play ≥ ngưỡng, **bắt buộc hợp đồng thuê sân** (`contractFileUrl`) |
 | Giữ ca | Giữ ngay các ca đã chọn (`Reserved`, gắn `TournamentId`) | Như A |
 | Tiền thuê | Không có | **Tạm giữ trong ví BTC** = tổng giá các ca (`TOURNAMENT_RENT`), chủ sân được báo |
 | Duyệt | **Mọi giải chờ Admin** (`PENDING_ADMIN`), hạn **24h**. Quá hạn / bị từ chối / BTC rút form → trả ca, hoàn 100% tiền thuê | Như A |
 | Mở đăng ký | Người chơi trả lệ phí, **giữ trong ví người chơi** | Như A |
-| Hết hạn đăng ký thiếu người | BTC có 24h chọn `CANCEL` / `EXTEND` / `CONTINUE`; quá hạn tự hủy, hoàn lệ phí | Như A |
+| Hết hạn đăng ký thiếu người | BTC có 24h chọn `CANCEL` / `EXTEND` / `CONTINUE`; quá hạn tự hủy, hoàn lệ phí | Như A + tiền thuê ca chưa đá hoàn theo mốc hủy đặt sân, **tối thiểu 50%**; BTC (khi hệ thống tự hủy) và chủ sân được báo |
 | Thi đấu | Sinh sơ đồ, xếp lịch, phân sân, trọng tài, nhập tỉ số, vắng mặt 15 phút xử thua | Như A |
 | Mỗi ca đá xong | — | Job chuyển tiền thuê ca đó cho chủ sân, **trừ % hoa hồng** (`TOURNAMENT_RENT_EARNING`) |
 | Nhập chung kết | Lệ phí về ví BTC (= chủ sân), trừ hoa hồng (`TOURNAMENT_FEE`). Trả ca chưa đá | Lệ phí về BTC. Ca chưa đá: hoàn BTC **theo mốc hủy đặt sân**, phần còn lại về chủ sân (trừ hoa hồng) |
@@ -284,7 +284,7 @@ Chủ sân có **2 vai trò** trong giải đấu:
 | U2 | Người ngoài chưa eKYC / Fair Play thấp / thiếu hợp đồng | 403 / 400 |
 | U3 | Bị cấm tạo giải do hủy nhiều lần | 403 + `tournamentBannedUntil` |
 | U4 | Đã có 2 giải chờ duyệt | 400 |
-| U5 | Ca cách lúc gửi < 48h / ca không trống | 400 |
+| U5 | Ca cách lúc gửi < 96h / ca không trống | 400 |
 | U6 | Ca vừa bị người khác đặt | 409 + `data.conflicts` |
 | U7 | Ví BTC không đủ tiền thuê | 400 |
 | U8 | Admin duyệt sau 24h | 400 |

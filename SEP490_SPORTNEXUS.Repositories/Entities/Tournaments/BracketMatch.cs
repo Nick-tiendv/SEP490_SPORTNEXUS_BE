@@ -39,6 +39,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         /// <summary>Đã cộng / trừ Elo cho kết quả hiện tại (null = chưa, chờ hết hạn khiếu nại và không còn khiếu nại đang mở)</summary>
         public DateTimeOffset? RatingAppliedAt { get; set; }
 
+        /// <summary>Đã nhắc người thi đấu mở mã QR của trận để điểm danh (job nhắc trước giờ trận); null = chưa nhắc</summary>
+        public DateTimeOffset? CheckInRemindedAt { get; set; }
+
         public Guid? Participant1Id { get; set; }
         [ForeignKey(nameof(Participant1Id))]
         public TournamentParticipant? Participant1 { get; set; }

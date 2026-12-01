@@ -12,7 +12,8 @@
 | Admin duyệt | Vẫn giữ | Vẫn tạm giữ | Người chơi đăng ký: lệ phí tạm giữ trong ví người chơi |
 | Đá xong từng ca | Ca đã dùng | Chuyển cho chủ sân, trừ 5% phí nền tảng | Vẫn tạm giữ |
 | Nhập tỉ số chung kết | Trả các ca chưa đá | Ca chưa đá: hoàn BTC theo mốc hủy đặt sân | Chuyển cho BTC, trừ 5% phí nền tảng |
-| BTC hủy giải sau duyệt (kể cả thiếu người) | Trả ca chưa đá | Hoàn BTC theo mốc hủy đặt sân, phần còn lại về chủ sân (trừ 5%) | Hoàn 100% cho người chơi |
+| BTC tự hủy giải sau duyệt | Trả ca chưa đá | Hoàn BTC theo mốc hủy đặt sân, phần còn lại về chủ sân (trừ 5%) | Hoàn 100% cho người chơi |
+| Hủy vì thiếu người (BTC chọn `CANCEL` hoặc quá hạn quyết định, hệ thống tự hủy) | Trả ca chưa đá | Hoàn BTC theo mốc hủy đặt sân nhưng **tối thiểu 50%**, phần còn lại về chủ sân (trừ 5%) | Hoàn 100% cho người chơi |
 | Chủ sân tự trả ca (court-blocks/release) | Trả ca đó | Hoàn 100% tiền ca đó cho BTC | Không đổi |
 
 **Mốc hủy đặt sân** (tính tới giờ bắt đầu từng ca): từ 7 ngày hoàn 100%; 3 đến dưới 7 ngày hoàn 80%; 48 giờ đến dưới 3 ngày hoàn 50%; dưới 48 giờ không hoàn.
@@ -21,7 +22,7 @@
 
 ## 2. Quy tắc khi gửi form
 
-- Ca đầu tiên được chọn phải cách lúc gửi **ít nhất 48 giờ** (24h chờ duyệt + 24h nhận đăng ký).
+- Ca đầu tiên được chọn phải cách lúc gửi **ít nhất 96 giờ (4 ngày)**: 24h chờ duyệt + ít nhất 24h nhận đăng ký + 24h BTC quyết định khi thiếu người + 24h chuẩn bị. FE chặn ngày trước hôm nay + 4; trong ngày hôm nay + 4, ca nào chưa đủ 96 giờ thì API `court-availability` trả `reason` "Quá gần" (cập nhật 01/12/2026, trước đây 48 giờ).
 - Mỗi BTC có **tối đa 2 giải đang chờ duyệt**.
 - Ví BTC phải đủ tiền thuê các ca đã chọn (BTC không phải chủ sân).
 - Admin phải duyệt trong **24 giờ**; quá hạn giải tự bị từ chối, trả ca, hoàn tiền.
@@ -44,7 +45,7 @@ Response 201 `data` có thêm:
 
 | Status | Message (rút gọn) | FE nên làm |
 |---|---|---|
-| 400 | Ca ... quá gần: ca thi đấu phải cách lúc gửi ít nhất 48 giờ | Không cho chọn ca trong 48 giờ tới |
+| 400 | Ca ... quá gần: ca thi đấu phải cách lúc gửi ít nhất 96 giờ | Không cho chọn ca trong 96 giờ tới |
 | 400 | Bạn đang có N giải chờ duyệt (tối đa 2)... | Dẫn tới danh sách giải chờ duyệt để rút bớt |
 | 400 | Số dư không đủ để giữ tiền thuê N ca sân (cần ..., số dư ...) | Dẫn tới nạp Điểm |
 | 409 | N ca vừa có người đặt hoặc đang được giữ, chưa gửi giải... | Tải lại lịch, chọn ca khác; `data.conflicts` có danh sách ca |
@@ -92,6 +93,8 @@ Thêm:
 | BTC | Yêu cầu tổ chức giải bị từ chối | Admin từ chối (kèm số ca trả, tiền hoàn) |
 | Chủ sân | Có giải đấu đăng ký tổ chức tại cơ sở của bạn | BTC gửi form (kèm tiền thuê tạm giữ) |
 | Admin | Có giải đấu chờ duyệt | BTC gửi form (kèm hạn duyệt) |
+| BTC | Giải đấu đã tự hủy do thiếu người | Hệ thống tự hủy khi BTC không quyết định trong 24h (kèm tiền thuê sân được hoàn) |
+| Chủ sân | Giải đấu tại cơ sở của bạn đã hủy do thiếu người | Hủy vì thiếu người, BTC không phải chủ sân (kèm số ca mở lại, tiền thuê nhận được) |
 | BTC | Giải đã quá ngày kết thúc | Quá ngày kết thúc 24h |
 | Admin, BTC | Giải quá hạn chưa kết thúc cần xử lý / Giải đã chuyển cho Quản trị viên xử lý | Quá ngày kết thúc 48h |
 | BTC hoặc người chơi | Giải đã được chốt / Giải đã bị hủy, hoàn lệ phí | Admin chốt giải quá hạn |
@@ -109,7 +112,7 @@ Giao dịch tiền thuê sân có `referenceId` = id giải và `status` riêng 
 
 ## 9. Checklist FE
 
-- Form tạo giải: chặn ca trong 48 giờ tới; hiện tổng tiền thuê sẽ tạm giữ và số dư; xử lý lỗi 400 / 409 ở mục 3.
+- Form tạo giải: chặn ca trong 96 giờ tới; hiện tổng tiền thuê sẽ tạm giữ và số dư; xử lý lỗi 400 / 409 ở mục 3.
 - Màn giải của tôi (BTC): đồng hồ hạn duyệt, nút "Rút yêu cầu", hiện `courtRentHeld`.
 - Màn Admin: đồng hồ 24h, sắp xếp theo hạn; tab "Giải chờ chốt" với 2 nút chốt.
 - Lịch sử ví: nhãn cho các `status` ở mục 8.
