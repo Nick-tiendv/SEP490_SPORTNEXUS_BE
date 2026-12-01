@@ -3,6 +3,7 @@ using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Repositories.Interceptors;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -27,10 +28,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private const string ConflictMessage = "Đơn vừa được cập nhật bởi người khác, hãy tải lại để xem trạng thái mới.";
         private readonly ApplicationDbContext _context;
         private readonly INotificationService _notificationService;
-        public ShopService(ApplicationDbContext context, INotificationService notificationService)
+        private readonly IEntityStatusChangeSink? _statusSink;
+
+        public ShopService(ApplicationDbContext context, INotificationService notificationService, IEntityStatusChangeSink? statusSink = null)
         {
             _context = context;
             _notificationService = notificationService;
+            _statusSink = statusSink;
         }
 
         /// <summary>Báo chủ sân có đơn mới / báo khách đơn đổi trạng thái (lỗi gửi không ảnh hưởng đơn)</summary>
@@ -250,6 +254,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (next == ProductOrderStatuses.Cancelled)
                 await _context.Products.Where(x => x.Id == o.ProductId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Stock, x => x.Stock + o.Quantity));
             await tx.CommitAsync();
+            // ExecuteUpdate không qua interceptor nên báo "statusChanged" trực tiếp
+            _statusSink?.Publish(new[] { new EntityStatusChange(nameof(ProductOrder), o.Id, next) });
             return true;
         }
     }

@@ -15,6 +15,9 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
     /// - "notificationRemoved" (NotificationRemovedResponse { id, broadcastId, unreadCount }): Admin thu hồi thông báo, xóa khỏi danh sách
     /// - "courtSlotsChanged" ({ facilityId, courtIds, dates }): ca sân của cơ sở đang theo dõi vừa được đặt / trả lại / bảo trì / thêm / xóa.
     ///   Client gọi WatchFacility(facilityId) khi mở lịch sân của 1 cơ sở (vd màn tạo kèo LFG sau khi bấm Áp dụng bộ lọc), UnwatchFacility khi rời
+    /// - "statusChanged" ({ type, id, status }): bản ghi đang theo dõi vừa đổi trạng thái (Booking, BookingParticipant, LfgCard, LfgParticipant,
+    ///   Tournament, TournamentParticipant, ProductOrder, Transaction...). status = null khi chỉ bản ghi con đổi (vd 1 người góp tiền xong).
+    ///   Client gọi WatchEntity(type, id) khi mở trang chi tiết / danh sách, UnwatchEntity khi rời; nhận sự kiện thì tải lại bản ghi đó
     /// Người dùng được xác định bằng claim NameIdentifier, nên server gửi theo userId (mọi thiết bị đang mở đều nhận).
     /// </summary>
     [Authorize]
@@ -24,8 +27,10 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
         public const string UnreadCountChanged = "unreadCountChanged";
         public const string NotificationRemoved = "notificationRemoved";
         public const string CourtSlotsChanged = "courtSlotsChanged";
+        public const string StatusChanged = "statusChanged";
 
         public static string FacilityGroup(Guid facilityId) => $"facility-slots:{facilityId:N}";
+        public static string EntityGroup(string type, Guid id) => $"entity:{type.ToLowerInvariant()}:{id:N}";
 
         private readonly INotificationService _notificationService;
 
@@ -51,5 +56,11 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
 
         /// <summary>Thôi theo dõi lịch sân của cơ sở (đổi bộ lọc / rời màn)</summary>
         public Task UnwatchFacility(Guid facilityId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, FacilityGroup(facilityId));
+
+        /// <summary>Theo dõi trạng thái 1 bản ghi (type: Booking, LfgCard, Tournament, ProductOrder..., không phân biệt hoa thường): nhận "statusChanged" khi nó đổi</summary>
+        public Task WatchEntity(string type, Guid id) => Groups.AddToGroupAsync(Context.ConnectionId, EntityGroup(type, id));
+
+        /// <summary>Thôi theo dõi bản ghi</summary>
+        public Task UnwatchEntity(string type, Guid id) => Groups.RemoveFromGroupAsync(Context.ConnectionId, EntityGroup(type, id));
     }
 }

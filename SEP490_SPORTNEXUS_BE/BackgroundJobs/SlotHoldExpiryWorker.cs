@@ -33,8 +33,12 @@ namespace SEP490_SPORTNEXUS_BE.API.BackgroundJobs
                 {
                     using var scope = _scopeFactory.CreateScope();
                     var service = scope.ServiceProvider.GetRequiredService<IBookingService>();
-                    int released = await service.ExpireSlotHoldsAsync(DateTimeOffset.UtcNow);
+                    var now = DateTimeOffset.UtcNow;
+                    int released = await service.ExpireSlotHoldsAsync(now);
                     if (released > 0) _logger.LogInformation("Slot hold expiry: released {Count} slots", released);
+                    // Đơn chia tiền quá hạn góp: hủy sát giờ để màn đếm ngược nhận "statusChanged" ngay khi hết giờ
+                    int expiredSplit = await service.ExpireUnpaidSplitBookingsAsync(now);
+                    if (expiredSplit > 0) _logger.LogInformation("Split booking expiry: cancelled {Count} bookings", expiredSplit);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
