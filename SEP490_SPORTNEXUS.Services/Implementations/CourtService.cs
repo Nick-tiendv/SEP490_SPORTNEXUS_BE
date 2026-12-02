@@ -36,9 +36,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             PriceRules = SlotPriceRules.Parse(c.PriceRulesJson)
         };
 
-        /// <summary>Thời lượng ca chủ sân chọn: bội số 15 phút, 15 - 480</summary>
+        /// <summary>Thời lượng ca chủ sân chọn: bội số 30 phút, 30 - 120</summary>
         private static string? ValidateSlotMinutes(int minutes) =>
-            minutes < CourtSlotMerger.MinSlotMinutes || minutes > CourtSlotMerger.MaxSlotMinutes || minutes % CourtSlotMerger.SlotStepMinutes != 0
+            !CourtSlotMerger.IsValidMinutes(minutes)
                 ? $"Thời lượng mỗi ca phải là bội số {CourtSlotMerger.SlotStepMinutes} phút, từ {CourtSlotMerger.MinSlotMinutes} đến {CourtSlotMerger.MaxSlotMinutes} phút"
                 : null;
 
