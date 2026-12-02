@@ -265,6 +265,7 @@ builder.Services.AddSwaggerGen(c =>
 // Đọc chuỗi kết nối và khai báo dùng PostgreSQL
 builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.AuditInterceptor>();
 // Ca sân đổi (đặt / trả / bảo trì...) → SignalR "courtSlotsChanged" cho người đang xem lịch sân của cơ sở
+builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.ICourtSlotChangeSink, SEP490_SPORTNEXUS_BE.API.Hubs.SignalRCourtSlotNotifier>();
 builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.Repositories.Interceptors.CourtSlotChangeTracker>();
 // Bản ghi đổi trạng thái (đơn, chia tiền, LFG, giải, đơn hàng...) → SignalR "statusChanged" cho người đang xem bản ghi đó
