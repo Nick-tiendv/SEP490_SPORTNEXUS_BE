@@ -534,6 +534,26 @@ public class GeminiClientTests
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"Mất {watch.Elapsed}");
     }
 
+    /// <summary>Model có tên chứa "quota" trả 429, model khác trả 503 (quá tải)</summary>
+    sealed class QuotaThenBusyHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(request.RequestUri!.AbsolutePath.Contains("quota") ? HttpStatusCode.TooManyRequests : HttpStatusCode.ServiceUnavailable)
+            { Content = new StringContent("{\"error\":{}}", Encoding.UTF8, "application/json") });
+    }
+
+    [Fact, UT("GenerateJsonAsync", 'A', "Model đầu hết lượt (429), model thử sau cùng quá tải (503)", "Gọi Gemini", "GeminiException 429 (trước đây 503 → người dùng thấy 502 \"không phản hồi\")")]
+    public async Task GenerateJsonAsync_quotaWinsOverLastError()
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var c = new GeminiClient(new HttpClient(new QuotaThenBusyHandler()), new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Gemini:ApiKey"] = "ut", ["Gemini:BaseUrl"] = "http://gemini.test", ["Gemini:Models"] = $"quota-{id},busy-{id}"
+        }).Build(), NullLogger<GeminiClient>.Instance);
+        var ex = await Assert.ThrowsAsync<GeminiException>(() => Call(c));
+        Assert.Equal(429, ex.StatusCode);
+    }
+
     [Fact, UT("GenerateJsonAsync", 'N', "Gemini trả nội dung bình thường", "Gọi Gemini", "Trả về text của candidate")]
     public async Task GenerateJsonAsync_ok() =>
         Assert.Equal("{\"intent\":\"OTHER\"}", await Call(Client("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"intent\\\":\\\"OTHER\\\"}\"}]}}]}")));

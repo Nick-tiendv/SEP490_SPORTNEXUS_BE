@@ -106,7 +106,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Model đang nghỉ xếp cuối: vẫn thử khi mọi model đều đang nghỉ, phòng trường hợp quota hồi sớm
             var ordered = models.Where(m => !IsCoolingDown(m, now)).Concat(models.Where(m => IsCoolingDown(m, now))).ToList();
 
-            GeminiException? last = null;
+            GeminiException? last = null, quota = null;
             var started = DateTimeOffset.UtcNow;
             var modelTimeout = Seconds("Gemini:ModelTimeoutSeconds", DefaultModelTimeout);
             var totalTimeout = Seconds("Gemini:TotalTimeoutSeconds", DefaultTotalTimeout);
@@ -126,6 +126,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 catch (GeminiException ex) when (ShouldTryNextModel(ex.StatusCode))
                 {
                     last = ex;
+                    if (ex.StatusCode == 429) quota = ex;
                     _logger.LogWarning("Gemini model {Model} lỗi {Status}, chuyển model khác: {Message}", model, ex.StatusCode, ex.Message);
                 }
                 catch (HttpRequestException ex)
@@ -141,7 +142,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     _logger.LogWarning("Gemini model {Model} quá thời gian chờ, chuyển model khác", model);
                 }
             }
-            throw last ?? new GeminiException((int)HttpStatusCode.ServiceUnavailable, models.Count == 0 ? "Chưa cấu hình model Gemini nào" : "Gemini trả lời quá thời gian chờ");
+            // Có model hết lượt (429) thì báo hết lượt, dù model thử sau cùng lỗi khác (vd 503 quá tải)
+            throw quota ?? last ?? new GeminiException((int)HttpStatusCode.ServiceUnavailable, models.Count == 0 ? "Chưa cấu hình model Gemini nào" : "Gemini trả lời quá thời gian chờ");
         }
 
         private async Task<string> CallAsync(string baseUrl, string model, string body, System.Threading.CancellationToken ct)
