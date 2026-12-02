@@ -17,14 +17,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     {
         /// <summary>Thời lượng 1 ca mặc định (phút) khi môn chưa cài</summary>
         public const int DefaultSlotMinutes = 120;
-        public const int MinSlotMinutes = 15;
-        public const int MaxSlotMinutes = 480;
-        public const int SlotStepMinutes = 15;
+        public const int MinSlotMinutes = 30;
+        public const int MaxSlotMinutes = 120;
+        public const int SlotStepMinutes = 30;
 
-        /// <summary>Thời lượng ca đang áp dụng: chủ sân chọn cho sân, chưa chọn thì theo môn, môn chưa cài thì 120 phút</summary>
+        /// <summary>Thời lượng ca hợp lệ: bội số 30 phút, từ 30 đến 120 phút (30 / 60 / 90 / 120)</summary>
+        public static bool IsValidMinutes(int minutes) =>
+            minutes >= MinSlotMinutes && minutes <= MaxSlotMinutes && minutes % SlotStepMinutes == 0;
+
+        /// <summary>Thời lượng ca đang áp dụng: chủ sân chọn cho sân, chưa chọn thì theo môn, môn chưa cài (hoặc giá trị cũ không còn hợp lệ) thì 120 phút</summary>
         public static int EffectiveMinutes(int? courtMinutes, int? sportMinutes) =>
-            courtMinutes is int c && c >= MinSlotMinutes && c <= MaxSlotMinutes ? c
-            : sportMinutes is int s && s >= MinSlotMinutes && s <= MaxSlotMinutes ? s : DefaultSlotMinutes;
+            courtMinutes is int c && IsValidMinutes(c) ? c
+            : sportMinutes is int s && IsValidMinutes(s) ? s : DefaultSlotMinutes;
 
         /// <summary>
         /// Đổi các ca trống sắp tới ngắn hơn thời lượng của môn (vd ca 60 phút cũ) thành ca đúng thời lượng bằng cách gộp các ca trống

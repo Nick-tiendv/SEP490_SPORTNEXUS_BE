@@ -25,8 +25,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private const int MaxRangeDays = 92;
         private const int MaxSlotsPerRequest = 5000;
-        private const int MinDurationMinutes = 15;
-        private const int MaxDurationMinutes = 480;
         private const decimal MaxPrice = 100_000_000m;
         private const int MaxCalendarDays = 31;
 
@@ -65,8 +63,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var rangeError = ValidateDateRange(request.DateFrom, request.DateTo, allowPast: false);
             if (rangeError != null) return Bad(rangeError);
-            if (request.DurationMinutes.HasValue && (request.DurationMinutes < MinDurationMinutes || request.DurationMinutes > MaxDurationMinutes))
-                return Bad($"Thời lượng mỗi ca phải từ {MinDurationMinutes} đến {MaxDurationMinutes} phút");
+            if (request.DurationMinutes.HasValue && !CourtSlotMerger.IsValidMinutes(request.DurationMinutes.Value))
+                return Bad($"Thời lượng mỗi ca phải là bội số {CourtSlotMerger.SlotStepMinutes} phút, từ {CourtSlotMerger.MinSlotMinutes} đến {CourtSlotMerger.MaxSlotMinutes} phút");
             if (request.Price.HasValue && (request.Price <= 0 || request.Price > MaxPrice))
                 return Bad($"Giá ca phải lớn hơn 0 và không vượt quá {MaxPrice:N0} Điểm");
 
@@ -90,7 +88,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (openTime >= closeTime)
                 return Bad("OpenTime phải nhỏ hơn CloseTime");
 
-            int slotsPerDay = (int)((closeTime.Value - openTime.Value).TotalMinutes / duration);
+            var lastEnd = CloseOrMidnight(closeTime)!.Value;
+            int slotsPerDay = (int)((lastEnd - openTime.Value).TotalMinutes / duration);
             if (slotsPerDay == 0)
                 return Bad("Khoảng giờ mở cửa ngắn hơn thời lượng 1 ca");
             int days = (int)(request.DateTo.Date - request.DateFrom.Date).TotalDays + 1;
@@ -118,7 +117,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             for (var currentDate = request.DateFrom.Date; currentDate <= request.DateTo.Date; currentDate = currentDate.AddDays(1))
             {
                 for (var currentTime = openTime.Value;
-                     currentTime.Add(TimeSpan.FromMinutes(duration)) <= closeTime.Value;
+                     currentTime.Add(TimeSpan.FromMinutes(duration)) <= lastEnd;
                      currentTime = currentTime.Add(TimeSpan.FromMinutes(duration)))
                 {
                     var startTime = VietnamTime.ToUtc(currentDate, currentTime);
@@ -245,7 +244,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     var day = today.AddDays(i);
                     if (daysWithSlots.Contains(day)) continue;
 
-                    for (var t = court.OpenTime.Value; t.Add(TimeSpan.FromMinutes(duration)) <= court.CloseTime.Value; t = t.Add(TimeSpan.FromMinutes(duration)))
+                    var close = CloseOrMidnight(court.CloseTime)!.Value;
+                    for (var t = court.OpenTime.Value; t.Add(TimeSpan.FromMinutes(duration)) <= close; t = t.Add(TimeSpan.FromMinutes(duration)))
                     {
                         var start = VietnamTime.ToUtc(day, t);
                         decimal price = PricePeriodRules.PriceFor(periods.Where(p => p.FacilityId == court.FacilityId), court.Id, day, t)
@@ -273,6 +273,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             return total;
         }
+
+        /// <summary>
+        /// Giờ đóng cửa 23:59 trở đi coi là 24:00 (hết ngày): API không nhận "24:00" nên FE gửi 23:59 cho sân mở tới nửa đêm,
+        /// nếu giữ 23:59 thì ca cuối (vd 22:30 - 24:00) không lọt khung và không được sinh
+        /// </summary>
+        private static TimeSpan? CloseOrMidnight(TimeSpan? close) =>
+            close >= new TimeSpan(23, 59, 0) ? TimeSpan.FromHours(24) : close;
 
         /// <summary>
         /// Áp dụng lại cấu hình sân con (thời lượng ca, bảng giá, giá mặc định, giờ mở cửa của cơ sở) từ ngày fromDate (giờ Việt Nam,

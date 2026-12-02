@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.System;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
@@ -143,8 +143,8 @@ public class CourtSlotLengthTests(DbFixture fx) : TestBase(fx)
         Assert.All(await db.CourtSlots.Where(s => s.CourtId == c.Id && !s.IsDeleted).ToListAsync(), s => Assert.Equal(90, (s.EndTime - s.StartTime).TotalMinutes));
     }
 
-    [Fact, UT("UpdateCourtAsync", 'A', "", "SlotMinutes = 50 (không phải bội số 15)", "400", "Thời lượng mỗi ca phải là bội số 15 phút, từ 15 đến 480 phút")]
-    public async Task SlotMinutes_invalid() { var (o, f, c, _) = await Venue(); Is(await Courts.UpdateCourtAsync(f.Id, c.Id, o.Id, new UpdateCourtRequest { SlotMinutes = 50 }), 400, "bội số 15"); }
+    [Fact, UT("UpdateCourtAsync", 'A', "", "SlotMinutes = 45 (không phải bội số 30)", "400", "Thời lượng mỗi ca phải là bội số 30 phút, từ 30 đến 120 phút")]
+    public async Task SlotMinutes_invalid() { var (o, f, c, _) = await Venue(); Is(await Courts.UpdateCourtAsync(f.Id, c.Id, o.Id, new UpdateCourtRequest { SlotMinutes = 45 }), 400, "bội số 30"); }
 
     [Fact, UT("UpdateCourtAsync", 'B', "Sân đang chọn ca 90 phút", "SlotMinutes = 0", "200; về thời lượng của môn")]
     public async Task SlotMinutes_reset()

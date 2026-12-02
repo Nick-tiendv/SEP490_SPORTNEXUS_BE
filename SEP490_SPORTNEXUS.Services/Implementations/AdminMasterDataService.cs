@@ -160,7 +160,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private static string? ValidateSportConfig(int slotMinutes, int? minTeam, int? maxTeam)
         {
-            if (slotMinutes < 15 || slotMinutes > 480) return "Thời lượng ca mặc định phải từ 15 đến 480 phút";
+            if (!CourtSlotMerger.IsValidMinutes(slotMinutes))
+                return $"Thời lượng ca mặc định phải là bội số {CourtSlotMerger.SlotStepMinutes} phút, từ {CourtSlotMerger.MinSlotMinutes} đến {CourtSlotMerger.MaxSlotMinutes} phút";
             if (minTeam.HasValue && (minTeam < 1 || minTeam > 50)) return "Số người tối thiểu mỗi đội phải từ 1 đến 50";
             if (maxTeam.HasValue && (maxTeam < 1 || maxTeam > 50)) return "Số người tối đa mỗi đội phải từ 1 đến 50";
             if (minTeam.HasValue && maxTeam.HasValue && minTeam > maxTeam) return "Số người tối thiểu không được lớn hơn số người tối đa mỗi đội";

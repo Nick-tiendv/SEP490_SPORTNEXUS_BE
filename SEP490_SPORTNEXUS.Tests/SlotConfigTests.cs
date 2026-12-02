@@ -54,7 +54,28 @@ public class SlotConfigTests(DbFixture fx) : TestBase(fx)
         Assert.Equal(new[] { 100_000m, 100_000m, 150_000m, 150_000m, 150_000m, 150_000m }, slots.Select(s => s.Price));
     }
 
+    [Fact, UT("GenerateCourtSlotsAsync", 'B', "Sân con ca 90 phút, mở cửa tới nửa đêm (FE gửi 23:59 vì API không nhận 24:00)", "Giờ 00:00 - 23:59", "201; 16 ca, ca cuối 22:30 - 24:00")]
+    public async Task Generate_closeAt2359_includesLastSlotUntilMidnight()
+    {
+        var (o, _, c, _) = await Venue(); await SetCourt(c.Id, 90);
+        Is(await S.GenerateCourtSlotsAsync(c.Id, o.Id, new() { DateFrom = VnDay(1), DateTo = VnDay(1), OpenTime = TimeSpan.Zero, CloseTime = new TimeSpan(23, 59, 0) }), 201);
+        var slots = await SlotsOn(c.Id, 1);
+        Assert.Equal(16, slots.Count);
+        Assert.Equal(VnAt(2, 0), slots[^1].EndTime);
+    }
+
     // ---------------- Job tự sinh ca
+    [Fact, UT("AutoGenerateUpcomingSlotsAsync", 'B', "Cơ sở mở cửa 00:00 - 23:59, sân con ca 90 phút", "days = 2", "Ngày mai 16 ca, ca cuối 22:30 - 24:00")]
+    public async Task AutoGenerate_closeAt2359_includesLastSlotUntilMidnight()
+    {
+        var (_, f, c, _) = await Venue(); await SetCourt(c.Id, 90);
+        await using (var db = Db()) { var fa = (await db.Facilities.FindAsync(f.Id))!; fa.OpenTime = TimeSpan.Zero; fa.CloseTime = new TimeSpan(23, 59, 0); await db.SaveChangesAsync(); }
+        await S.AutoGenerateUpcomingSlotsAsync(Now, 2, default, c.Id);
+        var day1 = await SlotsOn(c.Id, 1);
+        Assert.Equal(16, day1.Count);
+        Assert.Equal(VnAt(2, 0), day1[^1].EndTime);
+    }
+
     [Fact, UT("AutoGenerateUpcomingSlotsAsync", 'N', "Ngày mai có ca 120 phút (cấu hình cũ), sân con đổi sang ca 60 phút", "days = 9", "Ngày +8 sinh ca 60 phút từ 05:00 (không chép ca 120 phút của tuần trước)")]
     public async Task AutoGenerate_doesNotCopyPreviousWeek()
     {

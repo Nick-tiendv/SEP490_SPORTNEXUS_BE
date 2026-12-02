@@ -77,11 +77,11 @@ public class AdminMasterDataServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("CreateSportAsync", 'A', "", "ScoringRule = \"CHESS\"", "400", "Luật tính điểm chỉ nhận: ...")]
     public async Task CreateSportAsync_05() { var r = Sp(); r.ScoringRule = "CHESS"; Is(await S.CreateSportAsync(r), 400, "Luật tính điểm"); }
 
-    [Fact, UT("CreateSportAsync", 'B', "", "DefaultSlotMinutes = 14", "400", "Thời lượng ca mặc định phải từ 15 đến 480 phút")]
-    public async Task CreateSportAsync_06() { var r = Sp(); r.DefaultSlotMinutes = 14; Is(await S.CreateSportAsync(r), 400, "15 đến 480"); }
+    [Fact, UT("CreateSportAsync", 'B', "", "DefaultSlotMinutes = 29", "400", "Thời lượng ca mặc định phải là bội số 30 phút, từ 30 đến 120 phút")]
+    public async Task CreateSportAsync_06() { var r = Sp(); r.DefaultSlotMinutes = 29; Is(await S.CreateSportAsync(r), 400, "từ 30 đến 120"); }
 
-    [Fact, UT("CreateSportAsync", 'B', "", "DefaultSlotMinutes = 481", "400", "Thời lượng ca mặc định phải từ 15 đến 480 phút")]
-    public async Task CreateSportAsync_07() { var r = Sp(); r.DefaultSlotMinutes = 481; Is(await S.CreateSportAsync(r), 400); }
+    [Fact, UT("CreateSportAsync", 'B', "", "DefaultSlotMinutes = 150", "400", "Thời lượng ca mặc định phải là bội số 30 phút, từ 30 đến 120 phút")]
+    public async Task CreateSportAsync_07() { var r = Sp(); r.DefaultSlotMinutes = 150; Is(await S.CreateSportAsync(r), 400); }
 
     [Fact, UT("CreateSportAsync", 'B', "", "MaxTeamSize = 51", "400", "Số người tối đa mỗi đội phải từ 1 đến 50")]
     public async Task CreateSportAsync_08() { var r = Sp(); r.MaxTeamSize = 51; Is(await S.CreateSportAsync(r), 400, "tối đa"); }
@@ -104,8 +104,8 @@ public class AdminMasterDataServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("UpdateSportAsync", 'A', "Môn tồn tại", "Name rỗng", "400", "Vui lòng nhập tên môn thể thao")]
     public async Task UpdateSportAsync_04() { var s = await Sport(); Is(await S.UpdateSportAsync(s.Id, Sp("")), 400); }
 
-    [Fact, UT("UpdateSportAsync", 'B', "Môn tồn tại", "DefaultSlotMinutes = 480", "200 (biên trên hợp lệ)", "Đã cập nhật môn thể thao")]
-    public async Task UpdateSportAsync_05() { var s = await Sport(); var r = Sp(); r.DefaultSlotMinutes = 480; Is(await S.UpdateSportAsync(s.Id, r), 200); }
+    [Fact, UT("UpdateSportAsync", 'B', "Môn tồn tại", "DefaultSlotMinutes = 120", "200 (biên trên hợp lệ)", "Đã cập nhật môn thể thao")]
+    public async Task UpdateSportAsync_05() { var s = await Sport(); var r = Sp(); r.DefaultSlotMinutes = 120; Is(await S.UpdateSportAsync(s.Id, r), 200); }
 
     [Fact, UT("DeleteSportAsync", 'N', "Môn không có sân con hay giải đấu dùng", "id", "200", "Đã xóa môn thể thao")]
     public async Task DeleteSportAsync_01() { var s = await Sport(); Is(await S.DeleteSportAsync(s.Id), 200); }
