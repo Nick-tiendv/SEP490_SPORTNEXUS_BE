@@ -13,7 +13,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
     /// - "notificationReceived" (NotificationResponse): có thông báo mới
     /// - "unreadCountChanged" (int): số thông báo chưa đọc thay đổi
     /// - "notificationRemoved" (NotificationRemovedResponse { id, broadcastId, unreadCount }): Admin thu hồi thông báo, xóa khỏi danh sách
-    /// - "courtSlotsChanged" ({ facilityId, courtIds, dates }): ca sân của cơ sở đang theo dõi vừa được đặt / trả lại / bảo trì / thêm / xóa.
+    /// - "courtSlotsChanged" ({ facilityId, courtIds, dates, byUserId }): ca sân của cơ sở đang theo dõi vừa được đặt / trả lại / bảo trì / thêm / xóa.
+    ///   byUserId = người gây ra thay đổi (null nếu do job nền): trùng userId của mình thì chỉ tải lại, không báo "ca đã có người đặt".
     ///   Client gọi WatchFacility(facilityId) khi mở lịch sân của 1 cơ sở (vd màn tạo kèo LFG sau khi bấm Áp dụng bộ lọc), UnwatchFacility khi rời
     /// - "statusChanged" ({ type, id, status }): bản ghi đang theo dõi vừa đổi trạng thái (Booking, BookingParticipant, LfgCard, LfgParticipant,
     ///   Tournament, TournamentParticipant, ProductOrder, Transaction...). status = null khi chỉ bản ghi con đổi (vd 1 người góp tiền xong).

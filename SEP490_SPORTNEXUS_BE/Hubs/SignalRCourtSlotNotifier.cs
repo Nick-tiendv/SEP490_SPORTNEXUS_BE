@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,6 +9,7 @@ using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.API.Hubs
@@ -22,16 +24,22 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
         private readonly IServiceScopeFactory _scopes;
         private readonly ILogger<SignalRCourtSlotNotifier> _logger;
 
-        public SignalRCourtSlotNotifier(IHubContext<NotificationHub> hub, IServiceScopeFactory scopes, ILogger<SignalRCourtSlotNotifier> logger)
+        private readonly IHttpContextAccessor _http;
+
+        public SignalRCourtSlotNotifier(IHubContext<NotificationHub> hub, IServiceScopeFactory scopes, ILogger<SignalRCourtSlotNotifier> logger, IHttpContextAccessor http)
         {
             _hub = hub;
             _scopes = scopes;
             _logger = logger;
+            _http = http;
         }
 
         public void Publish(IReadOnlyCollection<CourtSlotChange> changes)
         {
             if (changes.Count == 0) return;
+            // Người gây ra thay đổi (null khi do job nền): FE so với userId của mình để không báo "ca đã có người đặt" cho chính người vừa đặt.
+            // Lấy ngay tại đây vì trong Task.Run không còn HttpContext của request
+            Guid? byUserId = Guid.TryParse(_http.HttpContext?.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid) ? uid : null;
             _ = Task.Run(async () =>
             {
                 try
@@ -51,7 +59,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
                             facilityId = g.Key,
                             courtIds = g.Select(c => c.CourtId).Distinct().ToList(),
                             // Ngày chơi (giờ VN) có ca thay đổi: FE đang xem ngày nào trong danh sách thì tải lại ca của ngày đó
-                            dates = g.Select(c => VietnamTime.ToVietnam(c.StartTime).ToString("yyyy-MM-dd")).Distinct().OrderBy(d => d).ToList()
+                            dates = g.Select(c => VietnamTime.ToVietnam(c.StartTime).ToString("yyyy-MM-dd")).Distinct().OrderBy(d => d).ToList(),
+                            byUserId
                         });
                     }
                 }
