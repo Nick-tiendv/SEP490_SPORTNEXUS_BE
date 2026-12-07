@@ -289,4 +289,19 @@ public class AdminSystemFixTests(DbFixture fx) : TeamBase(fx)
         Assert.True(r.Data.Daily[^1].Sent >= 1);
         Assert.Equal(r.Data.TotalSent, r.Data.Daily.Sum(d => d.Sent));
     }
+
+    [Fact, UT("GetStatisticsAsync", 'B', "1 thông báo gửi lúc 18:00 hôm qua (giờ VN, sau 12h trưa)", "days = 7",
+        "200; thông báo tính vào ngày hôm qua, không bị đẩy sang hôm nay")]
+    public async Task Statistics_afternoonCountsSameDay()
+    {
+        var admin = await User("Admin"); var u = await User();
+        Is(await Nt.CreateBroadcastAsync(admin.Id, new() { Title = "T", Body = "B", Target = "USERS", UserIds = new() { u.Id } }), 201);
+        var yesterday18h = new DateTimeOffset(VietnamTime.Today.AddDays(-1).AddHours(18), TimeSpan.FromHours(7)).ToUniversalTime();
+        await using (var db = Db())
+            await db.NotificationLogs.Where(n => n.UserId == u.Id).ExecuteUpdateAsync(x => x.SetProperty(n => n.CreatedAt, yesterday18h));
+        var before = (await Nt.GetStatisticsAsync(7)).Data!;
+        Assert.Equal(VietnamTime.Today.AddDays(-1).ToString("yyyy-MM-dd"), before.Daily[^2].Date);
+        Assert.True(before.Daily[^2].Sent >= 1);
+        Assert.Equal(before.TotalSent, before.Daily.Sum(d => d.Sent));
+    }
 }

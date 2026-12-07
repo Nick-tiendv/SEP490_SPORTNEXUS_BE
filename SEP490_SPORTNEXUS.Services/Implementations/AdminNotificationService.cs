@@ -356,9 +356,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var byType = await logs.GroupBy(n => n.Type)
                 .Select(g => new { Type = g.Key, Total = g.Count(), Read = g.Count(n => n.IsRead) })
                 .ToListAsync();
-            // Đếm theo ngày Việt Nam ngay trên DB (sinceUtc là 0h ngày đầu kỳ giờ VN nên ngày thứ i = số giờ kể từ sinceUtc / 24)
+            // Đếm theo ngày Việt Nam ngay trên DB (sinceUtc là 0h ngày đầu kỳ giờ VN nên ngày thứ i = số giờ kể từ sinceUtc / 24).
+            // Phải Floor: PostgreSQL làm tròn khi ép double sang int, thông báo gửi sau 12h trưa sẽ bị tính sang ngày hôm sau
             var daily = await logs
-                .GroupBy(n => (int)((n.CreatedAt - sinceUtc).TotalHours / 24))
+                .GroupBy(n => (int)Math.Floor((n.CreatedAt - sinceUtc).TotalHours / 24))
                 .Select(g => new { Day = g.Key, Sent = g.Count(), Read = g.Count(n => n.IsRead) })
                 .ToListAsync();
 

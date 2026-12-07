@@ -24,6 +24,19 @@ outcome = {}
 for r in ET.parse(TRX).getroot().iter('{%s}UnitTestResult' % ns['t']):
     outcome[r.get('testName')] = r.get('outcome')
 
+# [Theory]: mỗi bộ InlineData là một test case riêng (tên trong trx có kèm tham số "Ten(a: 1, b: 2)")
+expanded = []
+for t in meta:
+    rows = [k for k in outcome if k.startswith(t['Test'] + '(')] if t['Test'] not in outcome else []
+    if not rows:
+        expanded.append(t)
+        continue
+    for k in rows:
+        args = k[len(t['Test']) + 1:-1]
+        args = args if len(args) <= 120 else args[:117] + '...'
+        expanded.append(dict(t, Test=k, Input=(t['Input'] + ' | ' if t['Input'] else '') + args))
+meta = expanded
+
 # ---------------- số dòng code của từng hàm (để điền "Lines of code")
 loc = {}
 for root, _, files in os.walk(SRC):
@@ -73,7 +86,7 @@ used_names = set()
 
 
 def sheet_name(cls, fn):
-    base = f'{short_class(cls)}-{fn.replace("Async", "")}'
+    base = re.sub(r'[\\/*?:\[\]]', '_', f'{short_class(cls)}-{fn.replace("Async", "")}')
     name = base[:31]
     k = 2
     while name.lower() in used_names:
@@ -236,7 +249,7 @@ for idx, cls, fn, code, name, tests in rows:
         cell._style = copy.copy(ref_row[c - 1])
     F.cell(r, 6).hyperlink = f"#'{name}'!A1"
     F.cell(r, 4).value = f'=HYPERLINK("#\'{name}\'!A1","{fn}")'
-F['E7'] = ('1. Server: .NET 10 (xUnit 2.9.2), Windows 11\n2. Database: PostgreSQL 18.6 + PostGIS (database test riêng cho mỗi lớp test, sao chép từ template đã chạy đủ 46 migration)\n'
+F['E7'] = ('1. Server: .NET 10 (xUnit 2.9.2), Windows 11\n2. Database: PostgreSQL 18.6 + PostGIS (database test riêng cho mỗi lớp test, sao chép từ template đã chạy đủ migration)\n'
            '3. Dịch vụ ngoài (PayOS, Firebase, Gemini, Cloudinary, SMTP, FCM, SignalR) thay bằng bản giả')
 F['E6'] = 100
 
