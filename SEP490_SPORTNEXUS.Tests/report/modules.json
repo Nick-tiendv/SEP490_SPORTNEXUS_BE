@@ -1679,5 +1679,676 @@
  "WithdrawalService.UpdateBankAccountAsync": {
   "module": "Ví & Thanh toán",
   "desc": "Cập nhật tài khoản ngân hàng nhận tiền"
+ },
+ "AdminCommunityService.SetCommentHiddenAsync": {
+  "module": "Khác",
+  "desc": "Admin ẩn / hiện bình luận cộng đồng (ẩn bắt buộc lý do)"
+ },
+ "AdminCommunityService": {
+  "module": "Khác"
+ },
+ "AdminCommunityService.SetPostHiddenAsync": {
+  "module": "Khác",
+  "desc": "Admin ẩn / hiện bài viết cộng đồng (ẩn bắt buộc lý do)"
+ },
+ "AdminFacilityService.GetCourtStatisticsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Thống kê từng sân con của cơ sở trong kỳ: dùng lại đúng cách tính của dashboard chủ sân (đơn tính theo ngày chơi, giờ Việt Nam; doanh thu = đơn đã thanh toán / check-in + phí hủy giữ lại) để số liệu Admin và chủ sân khớp nhau"
+ },
+ "PromotionService.ActiveTargetIds": {
+  "module": "Ví & Thanh toán",
+  "desc": "Id các cơ sở / giải đang được đẩy tin tại thời điểm hiện tại"
+ },
+ "VoucherService.CreateAsync": {
+  "module": "Khác",
+  "desc": "Admin tạo voucher (mã, mức giảm, hạn dùng)"
+ },
+ "VoucherService": {
+  "module": "Khác"
+ },
+ "PromotionService.EndPromotionAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin gỡ 1 lượt đẩy tin: kết thúc ngay, hoàn phần ngày chưa dùng, báo chủ sân"
+ },
+ "AdminMasterDataService.MergeCourtSlotsToSportLengthAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Gộp các ca trống sắp tới ngắn hơn thời lượng của môn (vd ca 60 phút cũ) thành ca đúng thời lượng (120 phút)"
+ },
+ "SkillRatingService.GetAssessmentsAsync": {
+  "module": "Khác",
+  "desc": "Admin xem danh sách bài tự đánh giá"
+ },
+ "SkillRatingService": {
+  "module": "Khác"
+ },
+ "SkillRatingService.ReviewAssessmentAsync": {
+  "module": "Khác",
+  "desc": "Admin duyệt / điều chỉnh kết quả bài tự đánh giá"
+ },
+ "SkillRatingService.RevokePenaltyAsync": {
+  "module": "Khác",
+  "desc": "Admin thu hồi hình phạt trình độ"
+ },
+ "AdminNotificationService.UpdateBroadcastAsync": {
+  "module": "Thông báo",
+  "desc": "Sửa đợt đang hẹn giờ: khóa dòng (FOR UPDATE) để job nền không gửi giữa chừng; đợt đã gửi / hủy → 400. scheduledAt bỏ trống = gửi ngay sau khi sửa"
+ },
+ "AdminTournamentService.ReviewRequestAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Duyệt / từ chối yêu cầu tổ chức giải của người chơi. Duyệt (public): giải đang chờ Admin (PENDING_ADMIN); giải hiện công khai và nhận đăng ký. Các ca cụ thể Ban tổ chức đã chọn (requestedSchedule.courtSlotIds) còn trống thì tự khóa cho giải ngay lúc duyệt; ca đã có khách đặt / bị giữ thì bỏ qua và trả trong courtReservation.conflicts. Từ chối: giải đang chờ duyệt bất kỳ cấp nào, bắt buộc lý do, giải không mở đăng ký"
+ },
+ "AccountService.GetPagedAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Admin xem danh sách tài khoản có phân trang, lọc theo vai trò / trạng thái / từ khóa"
+ },
+ "UserProfileService.RevokeVerificationAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Thu hồi xác minh đã duyệt (phát hiện gian lận...): hồ sơ chuyển REVOKED kèm lý do. Hết quyền như chưa xác minh (chủ sân không tạo cơ sở mới, người chơi không rút tiền / tổ chức giải ngoài); cơ sở đang có Admin khóa riêng nếu cần. Người dùng gửi lại hồ sơ mới được"
+ },
+ "AiAssistantService.ConfirmBookingAsync": {
+  "module": "Trợ lý AI",
+  "desc": "Người dùng xác nhận đặt 1 ca trong danh sách AI vừa gợi ý (AI không tự đặt / trừ tiền)"
+ },
+ "AiAssistantService.ConfirmLfgAsync": {
+  "module": "Trợ lý AI",
+  "desc": "Xác nhận tạo kèo ghép (LFG) từ đề xuất của trợ lý AI"
+ },
+ "SkillRatingService.GetMyAssessmentsAsync": {
+  "module": "Khác",
+  "desc": "Xem lịch sử bài tự đánh giá của mình"
+ },
+ "SkillRatingService.SubmitAsync": {
+  "module": "Khác",
+  "desc": "Nộp bài tự đánh giá trình độ"
+ },
+ "AuthService.CheckPhoneAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Form đăng ký: SĐT đã được dùng chưa (cùng luật trùng như đăng ký: bỏ qua tài khoản đã xóa, tính cả tài khoản bị khóa). Chỉ trả có / không, không trả thông tin tài khoản"
+ },
+ "BookingService.GetCancelPreviewAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Xem trước mức hoàn tiền nếu người đặt hủy đơn ngay lúc này"
+ },
+ "BookingService.GetOwnerCancellationReasons": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Lý do chủ sân hủy đơn (CancelReasonId) kèm cờ chính đáng / tự nhập"
+ },
+ "BookingService.RemindUnpaidSplitBookingsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Đơn chia tiền còn <= 15 phút trước khi tự hủy mà vẫn có người chưa góp: nhắc người đặt trả bù (thông báo trong app, SignalR + push). Mỗi đơn chỉ nhắc 1 lần. Trả về số đơn đã nhắc"
+ },
+ "BookingSettlementService.RemindUnfilledLfgHostsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Kèo còn thiếu người khi còn <= 6 giờ trước mốc chốt (mặc định 54 giờ trước giờ chơi): nhắc chủ kèo rằng tới mốc chốt kèo sẽ tự hủy và chủ kèo chỉ được hoàn 50% tiền sân, hoặc có thể tự gánh suất trống (POST /api/v1/lfgs/{id}/confirm-absorb). Mỗi kèo nhắc 1 lần"
+ },
+ "CheckInService.GetMyTicketsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Lịch sử check-in của chính người chơi (mới nhất trước): vé đặt sân, vé kèo LFG và vé giải đấu (giải đấu đội: lượt check-in của đội mà người chơi đang là thành viên). type lọc theo một loại vé"
+ },
+ "CheckInService.CheckTimeWindowAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Được check-in từ trước giờ chơi X phút (cài đặt CheckInOpenBeforeMinutes, mặc định 30) tới khi hết ca"
+ },
+ "CloudinaryStorageService.ResolveUrl": {
+  "module": "Cơ sở & Sân",
+  "desc": "Tạo đường dẫn truy cập file đã lưu (ảnh công khai / file riêng tư có chữ ký)"
+ },
+ "AdminDashboardService.GetQuarterComparisonAsync": {
+  "module": "Thống kê Admin",
+  "desc": "Doanh thu nền tảng Quý này (đầu quý tới hôm nay) so với cùng số ngày của Quý trước"
+ },
+ "OwnerDashboardService.GetRevenueByCourtAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Doanh thu từng sân con (cùng cách tính với RevenueByCourt của dashboard) để vẽ biểu đồ"
+ },
+ "EloRules.Delta": {
+  "module": "Khác",
+  "desc": "Số điểm bên thắng được cộng (bên thua bị trừ cùng số, mỗi bên dùng hệ số K của mình)"
+ },
+ "EloRules": {
+  "module": "Khác"
+ },
+ "EloRules.Expected": {
+  "module": "Khác",
+  "desc": "Xác suất thắng kỳ vọng của bên có Elo ratingA"
+ },
+ "EloRules.KFactor": {
+  "module": "Khác",
+  "desc": "Hệ số K của Elo theo loại trận (chung kết / vòng bảng) và số trận đã đấu"
+ },
+ "EloRules.Rank": {
+  "module": "Khác",
+  "desc": "Hạng hiển thị theo Elo"
+ },
+ "EloRules.StartingRating": {
+  "module": "Khác",
+  "desc": "Điểm Elo khởi đầu theo trình độ tự đánh giá"
+ },
+ "ReportService.SuspendOverdueFacilitiesAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Job hằng giờ: tạm ngưng cơ sở có khiếu nại BOOKING / FACILITY mở quá 48 giờ mà chủ sân chưa phản hồi; trả về số cơ sở vừa bị tạm ngưng"
+ },
+ "Database (Migration).SeedSystemAccount": {
+  "module": "Khác",
+  "desc": "Migration tạo sẵn tài khoản Hệ thống SportNexus (ẩn khỏi danh sách)"
+ },
+ "Database (Migration)": {
+  "module": "Khác"
+ },
+ "FairPlayRules.VoteDelta": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Điểm cộng / trừ của 1 phiếu đánh giá theo số sao",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "FairPlayRules.VoteWeight": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Trọng số phiếu theo số trận người đánh giá đã chơi",
+  "pre": "Hàm thuần, không cần dữ liệu trước"
+ },
+ "BookingService.CheckScheduleConflictsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Các lịch chơi (đơn đặt sân / kèo) của người dùng trùng giờ với các ca sắp đặt, để FE hỏi \"có muốn tiếp tục đặt không\""
+ },
+ "OwnerDashboardService.ClassifyCancelReason": {
+  "module": "Cơ sở & Sân",
+  "desc": "Gom lý do hủy về nhóm để thống kê: lý do chọn sẵn của người đặt / chủ sân (bỏ phần ghi chú), lý do hệ thống ghi (kèo LFG, hết hạn góp tiền, Admin xử lý khiếu nại), còn lại (tự nhập) gom vào \"Khác\""
+ },
+ "InsufficientBalance.InsufficientBalance": {
+  "module": "Khác",
+  "desc": "Thông tin thiếu số dư ví: số tiền thiếu, số tiền cần nạp (không dưới mức nạp tối thiểu)"
+ },
+ "InsufficientBalance": {
+  "module": "Khác"
+ },
+ "CheckInService.PreviewQrCodeAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Kiểm tra mã QR (không check-in): trả chủ vé, thông tin vé và có check-in được không (canCheckIn, reason)"
+ },
+ "SportScoringRules.Limits": {
+  "module": "Đội & Giải đấu",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Giới hạn điểm / số set hợp lệ theo luật tính điểm từng môn"
+ },
+ "TournamentDocuments.Read": {
+  "module": "Khác",
+  "desc": "Đọc danh sách file điều lệ giải (hỗ trợ định dạng cũ)"
+ },
+ "TournamentDocuments": {
+  "module": "Khác"
+ },
+ "TournamentDocuments.Validate": {
+  "module": "Khác",
+  "desc": "Kiểm tra file điều lệ giải (loại file, số lượng)"
+ },
+ "GeminiClient.GenerateJsonAsync": {
+  "module": "Khác",
+  "desc": "Gọi generateContent, ép kết quả là JSON theo responseSchema. history: (role \"user\" | \"model\", nội dung)"
+ },
+ "GeminiClient": {
+  "module": "Khác"
+ },
+ "LfgMatchScore.FitsFreeTime": {
+  "module": "Khác",
+  "desc": "Ca (giờ UTC) nằm trọn trong khung rảnh (thứ + giờ Việt Nam). Ca kết thúc sang ngày hôm sau (vd 23:00 - 00:00) thì khung rảnh phải kéo tới cuối ngày (từ 23:59; Postgres lưu giờ tới micro giây nên 23:59:59.9999999 bị làm tròn)"
+ },
+ "LfgMatchScore": {
+  "module": "Khác"
+ },
+ "LfgMatchScore.Score": {
+  "module": "Khác",
+  "desc": "Chấm điểm mức phù hợp giữa kèo và người chơi (môn, trình độ, khoảng cách, giờ rảnh) kèm lý do"
+ },
+ "LfgService.GetRecommendedAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Kèo đang mở phù hợp nhất với người chơi (theo môn, trình độ, lịch rảnh, khoảng cách...), kèm lý do gợi ý"
+ },
+ "LfgService.ConfirmAbsorbAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Chủ kèo chốt kèo sớm khi còn thiếu người (chỉ trước mốc chốt): tự gánh phần tiền các suất trống (không thu thêm của ai), giữ nguyên người đã vào / đang được giữ chỗ, từ chối các yêu cầu đang chờ duyệt, đóng nhận suất mới. Kèo chuyển FILLED nên không bị hủy (và phạt 50% tiền sân) ở mốc chốt"
+ },
+ "LfgService.MaxLfgPlayers": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Số người tối đa của 1 kèo = sức chứa sân (Court.MaxPlayers) x 1.5, làm tròn xuống. null = sân chưa khai báo sức chứa"
+ },
+ "AdminDashboardService.GetLowRevenueFacilitiesAsync": {
+  "module": "Thống kê Admin",
+  "desc": "Các cơ sở đang hoạt động (đã duyệt, không khóa, đang mở cửa) có doanh thu thấp nhất trong 'days' ngày gần nhất (tính cả hôm nay), cùng doanh thu thì xếp theo tỷ lệ lấp đầy thấp hơn. Doanh thu theo định nghĩa chung RevenueStats (chủ sân thực nhận, ghi nhận lúc tiền chốt); tỷ lệ lấp đầy = ca đã đặt / ca mở bán đã qua giờ bắt đầu trong kỳ. Kèm cờ đang chạy gói đẩy tin và lần gợi ý gần nhất"
+ },
+ "PromotionService.RecommendAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin gợi ý chủ sân mua gói đẩy tin (loại FACILITY, đang mở bán) cho 1 cơ sở đang hoạt động: lưu gợi ý và gửi thông báo (ReferenceType = PROMOTION_RECOMMENDATION, ReferenceId = id gợi ý để FE mở màn mua gói đã chọn sẵn gói + cơ sở)"
+ },
+ "ReportService.DecideMatchComplaintAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Ban tổ chức chốt quyết định khiếu nại trận: ACCEPT (chấp nhận, đơn RESOLVED_NO_REFUND; Ban tổ chức tự sửa tỉ số nếu cần) hoặc REJECT (bác, giữ nguyên kết quả). Người khiếu nại được chuyển Admin trong 24 giờ sau quyết định"
+ },
+ "ReportService.EscalateMatchComplaintAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Người khiếu nại chuyển khiếu nại trận lên Admin: trong 24 giờ sau khi Ban tổ chức ra quyết định, hoặc khi Ban tổ chức không xử lý quá 24 giờ. Đơn mở lại chờ Admin (OWNER_RESPONDED nếu Ban tổ chức đã quyết định, PENDING nếu chưa); Elo của trận chờ tới khi Admin đóng"
+ },
+ "TournamentService.GetMatchComplaintsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Khiếu nại kết quả trận của giải. status: OPEN (mặc định, đang mở) | ALL"
+ },
+ "TournamentService.ResolveMatchComplaintAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Đóng khiếu nại kết quả trận: KEEP_SCORE giữ tỉ số (khiếu nại bị bác, REJECTED); UPDATE_SCORE sửa tỉ số theo luật như nhập điểm (khiếu nại được chấp nhận, RESOLVED_NO_REFUND). Sửa tỉ số đặt lại mốc khiếu nại, Elo tính lại khi hết hạn và không còn khiếu nại mở"
+ },
+ "ReportService.SubmitRefereeNoteAsync": {
+  "module": "Báo cáo & Khiếu nại",
+  "desc": "Trọng tài được phân công cho trận (MatchOfficial, vai trò REFEREE, có tài khoản) gửi / cập nhật biên bản xác nhận sự việc, thẻ phạt. Chỉ khi khiếu nại đang mở hoặc đang chờ Admin phân xử"
+ },
+ "SportRatingHelper.ApplyMatchAsync": {
+  "module": "Khác",
+  "desc": "Tính Elo cho kết quả hiện tại của trận (WinnerId = null là hòa); trận đã tính trước đó thì hoàn lại lần tính cũ trước. Gọi khi hết hạn khiếu nại kết quả (TournamentService.ProcessPendingRatingsAsync)"
+ },
+ "SportRatingHelper": {
+  "module": "Khác"
+ },
+ "TournamentService.ProcessPendingRatingsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Tính Elo cho các trận đã hết hạn khiếu nại kết quả mà không có khiếu nại đang mở (khiếu nại được xử lý xong thì lần chạy sau tính). Sửa tỉ số đặt lại mốc hết hạn và chờ tính lại. Giải đã hủy không tính Elo"
+ },
+ "FairPlayService.GetMyGivenRatingsAsync": {
+  "module": "Ghép kèo (LFG) & Fair Play",
+  "desc": "Các đánh giá Fair Play mình đã chấm cho người khác (mới nhất trước), kèm thông tin trận"
+ },
+ "WithdrawalService.GetConfigAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Cấu hình rút tiền của người đang đăng nhập: số tối thiểu, phí, và lý do hiện chưa rút được (null = rút được)"
+ },
+ "OwnerDashboardService.GetRevenueStatsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Doanh thu thực nhận theo kỳ, có so sánh kỳ liền trước / cùng kỳ năm trước"
+ },
+ "TournamentService.ProcessDueAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Job định kỳ: bảng đấu hết hạn đăng ký mà thiếu người, trận quá giờ mà 1 bên vắng"
+ },
+ "TournamentRentalHelper.SettleAsync": {
+  "module": "Khác",
+  "desc": "Chốt tiền thuê: refundPercent = null thì hoàn theo mốc hủy đặt sân tính tới giờ bắt đầu ca (ca đã bắt đầu = 0%), không thấp hơn minRefundPercent với ca chưa tới giờ. Phần không hoàn chuyển cho chủ sân, trừ phí nền tảng. Trả về (đã hoàn Ban tổ chức, chủ sân thực nhận)"
+ },
+ "TournamentRentalHelper": {
+  "module": "Khác"
+ },
+ "PasswordHashing.Hash": {
+  "module": "Khác",
+  "desc": "Băm mật khẩu trước khi lưu"
+ },
+ "PasswordHashing": {
+  "module": "Khác"
+ },
+ "PasswordHashing.Verify": {
+  "module": "Khác",
+  "desc": "Mật khẩu đúng thì true; needsRehash = true khi chuỗi lưu là dạng cũ (SHA-256) hoặc ít vòng hơn hiện tại"
+ },
+ "Database (Migration).FacilityLocationGeographyGist": {
+  "module": "Khác",
+  "desc": "Cột vị trí cơ sở kiểu geography có chỉ mục GiST (PostGIS) để tính khoảng cách"
+ },
+ "RecommendationService.GetCourtSuggestionsAsync": {
+  "module": "Khác",
+  "desc": "Gợi ý sân phù hợp cho người chơi (môn yêu thích, khoảng cách)"
+ },
+ "RecommendationService": {
+  "module": "Khác"
+ },
+ "PricePeriodService.CreateAsync": {
+  "module": "Khác",
+  "desc": "Chủ sân tạo khung giá (không chồng giờ, giá hợp lệ)"
+ },
+ "PricePeriodService": {
+  "module": "Khác"
+ },
+ "PricePeriodService.DeleteAsync": {
+  "module": "Khác",
+  "desc": "Chủ sân xóa khung giá"
+ },
+ "PricePeriodService.GetAsync": {
+  "module": "Khác",
+  "desc": "Xem các khung giá theo giờ của sân"
+ },
+ "CourtSlotService.RegenerateFromAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Áp dụng lại cấu hình sân con (thời lượng ca, bảng giá, giá mặc định, giờ mở cửa của cơ sở) từ ngày fromDate (giờ Việt Nam, mặc định ngày mai): xóa mềm mọi ca còn trống (Available, không giữ cho giải / trận) chưa tới giờ từ ngày đó, rồi sinh lại tới hết khoảng tự sinh ca (hôm nay + days - 1). Ca đã đặt / đang giữ chỗ / đang khóa / giữ cho giải giữ nguyên, ca mới trùng giờ với các ca đó được bỏ qua."
+ },
+ "PricePeriodService.UpdateAsync": {
+  "module": "Khác",
+  "desc": "Chủ sân sửa khung giá, cập nhật giá các ca chưa đặt"
+ },
+ "RatingService.GetLeaderboardAsync": {
+  "module": "Khác",
+  "desc": "Bảng xếp hạng điểm trình độ theo môn, có phân trang"
+ },
+ "RatingService": {
+  "module": "Khác"
+ },
+ "RatingService.GetMyRatingsAsync": {
+  "module": "Khác",
+  "desc": "Elo cá nhân của tôi theo môn và Elo các đội tôi đang là thành viên"
+ },
+ "RecommendationService.GetTournamentSuggestionsAsync": {
+  "module": "Khác",
+  "desc": "Gợi ý giải đấu đang mở đăng ký phù hợp cho người chơi"
+ },
+ "AdminDashboardService.GetRevenueStatsAsync": {
+  "module": "Thống kê Admin",
+  "desc": "Doanh thu nền tảng theo ngày / tháng / quý / năm, so với kỳ liền trước hoặc cùng kỳ năm trước (định nghĩa chung RevenueStats)"
+ },
+ "AdminDashboardService.SeedAsync": {
+  "module": "Thống kê Admin",
+  "desc": "Sinh dữ liệu doanh thu mẫu để demo biểu đồ thống kê"
+ },
+ "BookingService.HoldSlotsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Giữ chỗ tạm các ca (Locking, HeldUntil) khi sang trang thanh toán; nhả các ca đang giữ trước đó"
+ },
+ "ShopService.CancelMyOrderAsync": {
+  "module": "Khác",
+  "desc": "Người chơi hủy đơn hàng chưa xử lý, hoàn tiền"
+ },
+ "ShopService": {
+  "module": "Khác"
+ },
+ "ShopService.CreateOrderAsync": {
+  "module": "Khác",
+  "desc": "Người chơi đặt mua sản phẩm (trừ ví, giữ tồn kho)"
+ },
+ "ShopService.DeleteProductAsync": {
+  "module": "Khác",
+  "desc": "Chủ sân xóa sản phẩm"
+ },
+ "ShopService.ExpireStaleOrdersAsync": {
+  "module": "Khác",
+  "desc": "Tự hủy đơn PENDING / READY quá hạn giữ hàng, trả tồn kho và báo khách. Trả về số đơn đã hủy"
+ },
+ "ShopService.GetMyOrdersAsync": {
+  "module": "Khác",
+  "desc": "Xem đơn mua hàng của mình"
+ },
+ "ShopService.GetProductsAsync": {
+  "module": "Khác",
+  "desc": "Xem danh sách sản phẩm của cơ sở"
+ },
+ "ShopService.UpdateOrderStatusAsync": {
+  "module": "Khác",
+  "desc": "Chủ sân cập nhật trạng thái đơn hàng (xác nhận / giao / hủy)"
+ },
+ "ShopService.UpdateProductAsync": {
+  "module": "Khác",
+  "desc": "Chủ sân sửa sản phẩm"
+ },
+ "ShopService.CreateProductAsync": {
+  "module": "Khác",
+  "desc": "Chủ sân thêm sản phẩm bán tại cơ sở"
+ },
+ "SignalRNotificationPusher.NotificationRemovedAsync": {
+  "module": "Thông báo",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật",
+  "desc": "Đẩy sự kiện xóa thông báo tới người dùng qua SignalR"
+ },
+ "EloRules.LevelOf": {
+  "module": "Khác",
+  "desc": "Trình độ hiển thị theo Elo (dùng cho gợi ý kèo, hồ sơ môn)"
+ },
+ "SkillAssessmentRules.Score": {
+  "module": "Khác",
+  "desc": "Tính điểm trình độ từ bài tự đánh giá"
+ },
+ "SkillAssessmentRules": {
+  "module": "Khác"
+ },
+ "SkillAssessmentRules.TechniquesOf": {
+  "module": "Khác",
+  "desc": "5 kỹ thuật của môn (mã TECH_1 .. TECH_5)"
+ },
+ "SkillAssessmentRules.Validate": {
+  "module": "Khác",
+  "desc": "Kiểm tra bài tự đánh giá đầy đủ và không mâu thuẫn"
+ },
+ "SkillRatingService.CreateQuestionAsync": {
+  "module": "Khác",
+  "desc": "Admin thêm câu hỏi tự đánh giá"
+ },
+ "SkillRatingService.UpdateQuestionAsync": {
+  "module": "Khác",
+  "desc": "Admin sửa câu hỏi tự đánh giá"
+ },
+ "SkillRatingService.ClearFlagAsync": {
+  "module": "Khác",
+  "desc": "Admin gỡ cờ nghi vấn khai khống trình độ"
+ },
+ "SkillRatingService.GetFormAsync": {
+  "module": "Khác",
+  "desc": "Lấy bộ câu hỏi tự đánh giá trình độ theo môn"
+ },
+ "SkillRatingService.PenalizeAsync": {
+  "module": "Khác",
+  "desc": "Admin phạt người khai khống trình độ"
+ },
+ "SkillRatingService.SubmitFeedbackAsync": {
+  "module": "Khác",
+  "desc": "Người chơi đánh giá trình độ đối thủ sau trận"
+ },
+ "BookingService.ExpireSlotHoldsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Trả về Available các ca giữ chỗ tạm đã quá hạn (job định kỳ)"
+ },
+ "BookingService.ReleaseHoldsAsync": {
+  "module": "Đặt sân & Check-in",
+  "desc": "Nhả mọi ca người dùng đang giữ chỗ tạm"
+ },
+ "Database (Migration).DB": {
+  "module": "Khác",
+  "desc": "Ràng buộc dữ liệu ở database (unique index thành viên đội đang hoạt động)"
+ },
+ "DemoTournamentFillService.FillAsync": {
+  "module": "Khác",
+  "desc": "Điền người tham gia mẫu vào giải để demo (đủ số lượng, đã check-in)"
+ },
+ "DemoTournamentFillService": {
+  "module": "Khác"
+ },
+ "TournamentService.DecideRegistrationAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Ban tổ chức quyết định với bảng đấu thiếu người: CANCEL (hủy, hoàn 100%) | EXTEND (gia hạn đăng ký) | CONTINUE (vẫn thi đấu, cần ≥ 2)"
+ },
+ "TournamentService.AddStaffAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Ban tổ chức thêm trọng tài / nhân sự cho giải"
+ },
+ "TournamentService.PreviewCheckInParticipantAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Kiểm tra mã điểm danh (không ghi): chủ vé (họ tên, ảnh), trận sẽ điểm danh, canCheckIn / reason"
+ },
+ "TournamentService.GetCourtAvailabilityAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xem sân con còn trống theo cơ sở, môn, ngày, buổi để chọn sân khi tạo giải"
+ },
+ "TournamentService.SettleOverdueAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Admin chốt giải quá hạn chưa kết thúc: PAY_ORGANIZER = chuyển lệ phí cho Ban tổ chức (trừ phí nền tảng), giải FINISHED; REFUND_PLAYERS = hoàn 100% lệ phí cho người chơi, giải CANCELLED. Trả các ca còn giữ và chốt tiền thuê sân"
+ },
+ "TournamentService.WithdrawRequestAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Ban tổ chức rút yêu cầu tổ chức giải đang chờ duyệt: trả ca đang giữ, hoàn 100% tiền thuê sân"
+ },
+ "TournamentRules.Label": {
+  "module": "Khác",
+  "desc": "Tên hiển thị của luật thi đấu"
+ },
+ "TournamentRules": {
+  "module": "Khác"
+ },
+ "TournamentRules.Parse": {
+  "module": "Khác",
+  "desc": "Số phút từ cấu hình; không phải số hoặc nhỏ hơn  thì lấy"
+ },
+ "TournamentRules.TournamentRules": {
+  "module": "Khác",
+  "desc": "Các luật thi đấu của giải"
+ },
+ "TournamentService.CancelInvitationAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Ban tổ chức hủy lời mời tham gia giải"
+ },
+ "TournamentService.RespondInvitationAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Người được mời chấp nhận / từ chối lời mời tham gia giải"
+ },
+ "TournamentService.AutoScheduleAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Xếp lịch tự động các trận chưa có ca của 1 giải: dùng ca sân đã giữ cho giải (hoặc ca Ban tổ chức đã đặt), sớm nhất trước, mỗi ca 1 trận, đấu thủ không trùng giờ và nghỉ tối thiểu 20 phút; rồi đề xuất trọng tài rảnh, ít trận nhất"
+ },
+ "TournamentService.GetMyStaffMatchesAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Trận của các giải chưa kết thúc mà người đăng nhập là trọng tài (nhập tỉ số) hoặc nhân sự điểm danh (staffRole = CHECKIN, quét mã); isAssignedOfficial = được phân công trọng tài đúng trận đó"
+ },
+ "TournamentService.SetMatchOfficialsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Phân công trọng tài cho trận đấu"
+ },
+ "TournamentService.UpdateStaffAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Sửa thông tin 1 nhân sự (ghi đè họ tên, SĐT, vai trò, tài khoản, ghi chú). Bỏ vai trò trọng tài thì gỡ phân công ở trận chưa đá"
+ },
+ "UploadController": {
+  "module": "Khác"
+ },
+ "UploadFiles": {
+  "module": "Khác"
+ },
+ "UserProfileService.GetOnboardingAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Xem thông tin khởi tạo hồ sơ (môn, trình độ, giờ rảnh)"
+ },
+ "UserProfileService.SaveOnboardingAsync": {
+  "module": "Xác thực & Tài khoản",
+  "desc": "Lưu thông tin khởi tạo hồ sơ sau đăng ký"
+ },
+ "ValidationErrorResponse.Build": {
+  "module": "Khác",
+  "desc": "Tạo phản hồi 400 thống nhất từ lỗi kiểm tra dữ liệu đầu vào"
+ },
+ "ValidationErrorResponse": {
+  "module": "Khác"
+ },
+ "VoucherService.DeleteAsync": {
+  "module": "Khác",
+  "desc": "Admin xóa voucher"
+ },
+ "VoucherService.GetAllAsync": {
+  "module": "Khác",
+  "desc": "Admin xem danh sách voucher"
+ },
+ "VoucherService.GetMyVouchersAsync": {
+  "module": "Khác",
+  "desc": "Người chơi xem voucher của mình còn dùng được"
+ },
+ "VoucherService.UpdateAsync": {
+  "module": "Khác",
+  "desc": "Admin sửa voucher"
+ },
+ "BookingPayoutHelper.RefundAsync": {
+  "module": "Khác",
+  "desc": "Hoàn \"amount\" cho người đã trả (chia theo tỷ lệ góp). Nếu tiền còn đang giữ thì phần còn lại chuyển luôn cho chủ sân (đơn được chốt tiền). Đơn của kèo LFG: người nhận suất (phần đã gắn vào đơn khi check-in) luôn được hoàn đủ, phần thiếu trừ vào phần hoàn của chủ kèo, không đủ thì chủ sân chịu. Gọi khi hủy đơn / xử lý khiếu nại. Trả về số tiền đã hoàn thực tế. Voucher của đơn được trả lại cho khách khi đơn được hoàn hết, hoặc khi hủy đơn có hoàn tiền (releaseVoucher = true); khiếu nại hoàn một phần (releaseVoucher = false) thì khách vẫn dùng voucher và chủ sân giữ tiền bù. refundPercent: mức hoàn theo chính sách, dùng cho đơn 0đ (voucher 100%) vì không có tiền để so; null = giữ voucher của đơn 0đ"
+ },
+ "BookingPayoutHelper": {
+  "module": "Khác"
+ },
+ "CloudinaryStorageService.UploadDocumentAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Tải tài liệu (PDF điều lệ, hợp đồng) lên Cloudinary dạng raw"
+ },
+ "CloudinaryStorageService.UploadPrivateImageAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Tải ảnh riêng tư (giấy tờ xác minh) lên Cloudinary, chỉ xem được bằng link có chữ ký"
+ },
+ "CommunityService.GetEditHistoryAsync": {
+  "module": "Cộng đồng & Đánh giá",
+  "desc": "Lịch sử sửa bài viết / bình luận (mới nhất trước): ai xem được bài / bình luận thì xem được lịch sử; tác giả xem được cả khi đã xóa"
+ },
+ "AdminCommunityService.GetHiddenContentAsync": {
+  "module": "Khác",
+  "desc": "Admin xem danh sách bài viết và bình luận đang bị ẩn kèm lý do"
+ },
+ "DemoDataSeedService.SeedAsync": {
+  "module": "Khác",
+  "desc": "Sinh bộ dữ liệu mẫu đầy đủ (tài khoản, cơ sở, sân, ca, đặt sân, kèo, đội, giải, cộng đồng, ví...). Chạy lại không tạo trùng. dryRun = chạy rồi rollback"
+ },
+ "DemoDataSeedService": {
+  "module": "Khác"
+ },
+ "MasterDataService.GetProvincesAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Danh sách tỉnh / thành phố"
+ },
+ "MasterDataService.GetWardsAsync": {
+  "module": "Cơ sở & Sân",
+  "desc": "Danh sách phường / xã theo tỉnh"
+ },
+ "PromotionService.GetRecommendationAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Chủ sân mở gợi ý từ thông báo: gói + cơ sở được gợi ý để vào thẳng màn mua gói"
+ },
+ "DemoRevenueSeedService.SeedAsync": {
+  "module": "Khác",
+  "desc": "Sinh lịch sử doanh thu mẫu theo tháng cho cơ sở demo (chạy lại không tạo trùng)"
+ },
+ "DemoRevenueSeedService": {
+  "module": "Khác"
+ },
+ "ShopService.GetFacilityOrdersAsync": {
+  "module": "Khác",
+  "desc": "Chủ sân xem đơn mua hàng của cơ sở, lọc theo trạng thái, phân trang"
+ },
+ "SkillRatingService.DeleteQuestionAsync": {
+  "module": "Khác",
+  "desc": "Admin xóa câu hỏi tự đánh giá (khảo sát đã làm giữ nguyên)"
+ },
+ "SkillRatingService.GetFlaggedAsync": {
+  "module": "Khác",
+  "desc": "Admin xem hồ sơ Elo bị gắn cờ nghi vấn, lọc theo môn"
+ },
+ "SkillRatingService.GetQuestionsAsync": {
+  "module": "Khác",
+  "desc": "Admin xem bộ câu hỏi tự đánh giá (câu chung / theo luật tính điểm)"
+ },
+ "TournamentService.GetInvitationsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Ban tổ chức xem lời mời đã gửi của giải"
+ },
+ "TournamentService.GetMyInvitationsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Người chơi xem lời mời giải đấu của mình, lọc theo trạng thái"
+ },
+ "TournamentService.GetStaffAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Ban tổ chức xem nhân sự của giải"
+ },
+ "TournamentService.GetStandingsAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Bảng xếp hạng vòng bảng của giải"
+ },
+ "TournamentService.InviteAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Ban tổ chức mời người / đội tham gia giải nội bộ"
+ },
+ "TournamentService.RemoveStaffAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Ban tổ chức xóa nhân sự khỏi giải (bỏ phân công ở trận chưa đá)"
+ },
+ "VoucherService.GetByIdAsync": {
+  "module": "Khác",
+  "desc": "Admin xem chi tiết 1 voucher"
+ },
+ "VoucherService.IssueOwnerCancellationVouchersAsync": {
+  "module": "Khác",
+  "desc": "Phát voucher đền bù cho người đã trả tiền khi chủ sân hủy đơn (chỉ dùng lại ở cơ sở đó)"
+ },
+ "VoucherService.ValidateAndUseVoucherAsync": {
+  "module": "Khác",
+  "desc": "Kiểm tra voucher khi đặt sân (chủ sở hữu, còn hạn, đúng cơ sở) và đánh dấu đã dùng trong transaction đặt sân"
  }
 }

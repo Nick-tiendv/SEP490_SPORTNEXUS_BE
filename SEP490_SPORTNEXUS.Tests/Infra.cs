@@ -147,6 +147,7 @@ public static class TestHost
         s.AddScoped<IAdminMasterDataService, AdminMasterDataService>();
         s.AddScoped<IOwnerDashboardService, OwnerDashboardService>();
         s.AddScoped<IDemoRevenueSeedService, DemoRevenueSeedService>();
+        s.AddScoped<IDemoDataSeedService, SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed.DemoDataSeedService>();
         s.AddScoped<IDemoTournamentFillService, DemoTournamentFillService>();
         s.AddScoped<IBookingRepository, BookingRepository>();
         s.AddScoped<IWalletRepository, WalletRepository>();
