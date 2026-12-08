@@ -18,7 +18,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     ///    giải trả thẳng từ Balance chủ sân khi quỹ thưởng đã giữ không đủ (RELEASE PRIZE_PAYOUT vượt FREEZE PRIZE_FUND).
     /// 2. FrozenBalance = tiền đang giữ thật: phần góp đặt sân HELD của đơn chưa chốt + suất kèo HELD
     ///    + lệ phí giải (FREEZE - REFUND trạng thái SUCCESS) của bảng chưa quyết toán + quỹ thưởng còn lại của bảng chưa quyết toán
-    ///    + yêu cầu rút tiền PENDING.
+    ///    + yêu cầu rút tiền PENDING / PROCESSING.
     /// 3. Không ví nào âm; Balance âm chỉ được phép (cảnh báo) với ví từng bị trừ lại tiền do hoàn tiền
     ///    (PAYOUT BOOKING_CLAWBACK / PAYOUT LFG_REFUND). FrozenBalance âm luôn là lỗi.
     /// </summary>
@@ -90,7 +90,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .ToListAsync();
 
             var pendingWithdrawals = await _context.WithdrawalRequests.AsNoTracking()
-                .Where(w => userIds.Contains(w.UserId) && w.Status == "PENDING")
+                .Where(w => userIds.Contains(w.UserId) && (w.Status == WithdrawalService.Pending || w.Status == WithdrawalService.Processing))
                 .GroupBy(w => w.UserId)
                 .Select(g => new { UserId = g.Key, Amount = g.Sum(w => w.Amount) })
                 .ToDictionaryAsync(x => x.UserId, x => x.Amount);

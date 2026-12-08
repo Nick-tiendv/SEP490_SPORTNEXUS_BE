@@ -970,6 +970,27 @@ public class LfgRecommendTests(DbFixture fx) : LfgBase(fx)
         await using var db2 = Db(); Assert.True(await db2.NotificationLogs.AnyAsync(n => n.UserId == u.Id && n.Title == "Có kèo phù hợp với bạn"));
     }
 
+    [Fact, UT("GetRecommendedAsync", 'B', "Kèo của host Elo 1000; người chơi khảo sát đúng môn, rảnh đúng thứ nhưng Elo 1301 (chênh 301)", "userId", "200 + không có kèo đó (không nhận được vì lệch Elo quá ±300)")]
+    public async Task GetRecommendedAsync_eloGap()
+    {
+        var (_, card, _) = await Card(); var (sport, day) = await CardSport(card); var u = await Surveyed(sport, day);
+        await SetElo(u.Id, sport, 1301);
+        var r = await S.GetRecommendedAsync(u.Id); Is(r, 200); Assert.DoesNotContain(r.Data!, x => x.Card.Id == card);
+        await SetElo(u.Id, sport, 1300);
+        r = await S.GetRecommendedAsync(u.Id); Assert.Contains(r.Data!, x => x.Card.Id == card);
+    }
+
+    [Fact, UT("CreateAsync", 'B', "Người chơi khảo sát cùng môn, rảnh đúng thứ của ca nhưng Elo 1400 (host 1000)", "Tạo kèo", "201; người đó không nhận thông báo \"Có kèo phù hợp với bạn\"")]
+    public async Task CreateAsync_notifySkipsEloGap()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72), price: 150_000);
+        int day = (int)SEP490_SPORTNEXUS_BE.Services.Helpers.VietnamTime.ToVietnam(sl.StartTime).DayOfWeek;
+        Guid sport; await using (var db = Db()) sport = (await db.Courts.FindAsync(c.Id))!.CategoryId;
+        var u = await Surveyed(sport, day); await SetElo(u.Id, sport, 1400);
+        Is(await S.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2 }), 201);
+        await using var db2 = Db(); Assert.False(await db2.NotificationLogs.AnyAsync(n => n.UserId == u.Id && n.Title == "Có kèo phù hợp với bạn"));
+    }
+
     [Fact, UT("CreateAsync", 'A', "", "SkillLevelTag = \"Trung bình khá\"", "400", "Trình độ kèo chỉ nhận: BEGINNER, INTERMEDIATE, ADVANCED, PROFESSIONAL.")]
     public async Task CreateAsync_badSkillTag()
     {

@@ -2502,11 +2502,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         $"Chủ sân đã hủy đơn tại {booking.CourtSlot.Court.Facility.Name} - {booking.CourtSlot.Court.Name} ({PlayTime(booking.CourtSlot.StartTime)}). Lý do: {finalReason}. Bạn được hoàn 100% ({refundAmount:N0} Điểm) vào ví."
                         + (voucherReturned ? " Voucher đã dùng cho đơn được trả lại vào ví voucher của bạn." : ""), booking.Id);
                 // Thông báo realtime (SignalR + push) cho từng người được đền bù
+                int voucherPercent = voucherUserIds.Count > 0 ? await VoucherService.GetOwnerCancelVoucherPercentAsync(_context) : 0;
                 foreach (var userId in voucherUserIds)
                     await NotifyBookingAsync(
                         userId,
                         "Nhận mã giảm giá đền bù",
-                        VoucherService.OwnerCancelVoucherMessage,
+                        VoucherService.OwnerCancelVoucherMessage(voucherPercent),
                         booking.Id);
 
                 string slotStateMsg = lockSlot ? "Ca sân đã chuyển sang trạng thái Bảo trì (Maintenance)." : "Ca sân đã được mở lại (Available).";
@@ -2514,7 +2515,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 string message = (isWalkIn
                     ? $"Đã hủy đơn khách vãng lai tại quầy. {slotStateMsg}"
                     : $"Chủ sân hủy đơn thành công. Đã hoàn 100% ({refundAmount:N0} Điểm) về ví của khách hàng. {slotStateMsg}") + lfgMsg
-                    + (voucherUserIds.Count > 0 ? $" Hệ thống đã cấp mã giảm {VoucherService.OwnerCancelVoucherPercent}% cho {voucherUserIds.Count} khách để đền bù." : "")
+                    + (voucherUserIds.Count > 0 ? $" Hệ thống đã cấp mã giảm {voucherPercent}% cho {voucherUserIds.Count} khách để đền bù." : "")
                     + (ownerFine > 0 ? $" Bạn bị phạt {ownerFine:N0} Điểm ({(lateCancel ? OwnerLateCancelFinePercent : OwnerCancelFinePercent):0.##}% giá trị đơn{(lateCancel ? ", hủy dưới 48 giờ trước giờ chơi" : "")}) trừ vào ví." : "")
                     + (ownerFairPlay != 0 ? $" Bạn bị trừ {Math.Abs(ownerFairPlay):0.##} điểm uy tín (Fair Play){(justifiedReason ? "" : " do lý do hủy không chính đáng")}." : "");
 

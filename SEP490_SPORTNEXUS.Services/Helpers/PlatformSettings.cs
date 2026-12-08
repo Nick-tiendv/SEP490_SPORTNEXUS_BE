@@ -50,6 +50,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
                 ? m : DefaultCheckInOpenBeforeMinutes;
         }
 
+        // % voucher hệ thống tự tặng (Admin chỉnh; mặc định lấy theo hằng số trong VoucherService)
+        public const string OwnerCancelVoucherPercentKey = "OwnerCancelVoucherPercent";
+        public const string ForceMajeureVoucherPercentKey = "ForceMajeureVoucherPercent";
+        public const string LfgHostCancelVoucherPercentKey = "LfgHostCancelVoucherPercent";
+
+        /// <summary>% voucher tự động theo key (1 - 100); chưa cấu hình hoặc sai thì dùng mặc định</summary>
+        public static async Task<int> GetVoucherPercentAsync(ApplicationDbContext context, string key, int defaultPercent)
+        {
+            var value = await context.SystemSettings.AsNoTracking().Where(s => s.Key == key).Select(s => s.Value).FirstOrDefaultAsync();
+            return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var p) && p >= 1 && p <= 100
+                ? p : defaultPercent;
+        }
+
         public const double DefaultBookingComplaintHours = 24;
 
         /// <summary>

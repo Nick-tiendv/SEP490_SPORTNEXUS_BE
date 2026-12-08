@@ -86,6 +86,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities
         public string? BankAccountNumber { get; set; }
         [MaxLength(100)]
         public string? BankAccountHolder { get; set; }
+        /// <summary>Mã BIN ngân hàng (theo danh sách VietQR), cần để chuyển tiền tự động qua PayOS</summary>
+        [MaxLength(10)]
+        public string? BankBin { get; set; }
 
         /// <summary>Giới thiệu bản thân (tối đa 500 ký tự)</summary>
         [MaxLength(500)]

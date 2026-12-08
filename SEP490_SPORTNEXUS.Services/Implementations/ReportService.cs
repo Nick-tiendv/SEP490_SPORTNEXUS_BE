@@ -1489,6 +1489,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 decimal deductedFairPlay = 0m;
                 bool postDeleted = false;
                 bool forceMajeureVoucher = false;
+                int forceMajeureVoucherPercent = 0;
 
                 if (decision == "FORCE_MAJEURE")
                 {
@@ -1502,15 +1503,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
 
                     // Bất khả kháng do thời tiết: chủ sân giữ đủ tiền (không hoàn), không ai bị trừ Fair Play;
-                    // hệ thống tặng người khiếu nại 1 mã giảm 5%, Ví Nền Tảng bù phần giảm khi mã được dùng
+                    // hệ thống tặng người khiếu nại 1 mã giảm (mặc định 5%, Admin cấu hình), Ví Nền Tảng bù phần giảm khi mã được dùng
                     report.Status = ReportStatus.RESOLVED_NO_REFUND;
                     report.AppliedRefundPercentage = 0;
                     report.RefundedAmount = 0m;
+                    forceMajeureVoucherPercent = await VoucherService.GetForceMajeureVoucherPercentAsync(_context);
                     _context.Vouchers.Add(new Voucher
                     {
                         Id = Guid.NewGuid(),
                         UserId = report.ReporterId,
-                        DiscountPercent = VoucherService.ForceMajeureVoucherPercent,
+                        DiscountPercent = forceMajeureVoucherPercent,
                         Status = VoucherStatuses.Active,
                         ExpiredDate = DateTimeOffset.UtcNow + VoucherService.OwnerCancelVoucherValidity,
                         Source = VoucherSources.ForceMajeure,
@@ -1688,7 +1690,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     "REFUND" => $"Admin đã ra phán quyết hoàn {appliedRefundPct}% ({refundedAmount:N0} Điểm) vào ví của bạn cho đơn khiếu nại #{report.Id}. Kết luận: {report.AdminNote}",
                     "RESOLVE_NO_REFUND" => $"Admin đã xác nhận và xử lý vi phạm cho báo cáo #{report.Id}. Kết luận: {report.AdminNote}",
-                    "FORCE_MAJEURE" => $"Admin xác định khiếu nại #{report.Id} là bất khả kháng do thời tiết nên đơn không được hoàn tiền. Hệ thống tặng bạn mã giảm {VoucherService.ForceMajeureVoucherPercent}% trong ví để bù đắp. Kết luận: {report.AdminNote}",
+                    "FORCE_MAJEURE" => $"Admin xác định khiếu nại #{report.Id} là bất khả kháng do thời tiết nên đơn không được hoàn tiền. Hệ thống tặng bạn mã giảm {forceMajeureVoucherPercent}% trong ví để bù đắp. Kết luận: {report.AdminNote}",
                     _ => $"Sau khi đối chiếu bằng chứng, Admin đã bác bỏ đơn khiếu nại #{report.Id}. Lý do: {report.AdminNote}"
                 };
 
@@ -1766,7 +1768,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         AppliedHeldFairPlayPoints = appliedHeldFairPlay,
                         CommunityPostDeleted = postDeleted,
                         FacilityUnsuspended = facilityUnsuspended,
-                        VoucherIssuedPercent = forceMajeureVoucher ? VoucherService.ForceMajeureVoucherPercent : 0,
+                        VoucherIssuedPercent = forceMajeureVoucher ? forceMajeureVoucherPercent : 0,
                         AdminNote = report.AdminNote,
                         ResolvedByAdminId = adminId,
                         ResolvedAt = report.ResolvedAt

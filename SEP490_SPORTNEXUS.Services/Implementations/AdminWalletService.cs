@@ -357,7 +357,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 OwnerCancelPenaltyRevenue = Sum(TransactionType.PAYOUT, WalletTransactionDisplay.OwnerCancelPenaltyStatus),
                 WithdrawalFeeRevenue = Sum(TransactionType.RELEASE, WithdrawalService.FeeStatus),
                 WithdrawalsCompleted = Sum(TransactionType.RELEASE, "WITHDRAWN"),
-                WithdrawalsPending = await _context.WithdrawalRequests.AsNoTracking().Where(w => !w.IsDeleted && w.Status == WithdrawalService.Pending).SumAsync(w => (decimal?)w.Amount) ?? 0,
+                WithdrawalsPending = await _context.WithdrawalRequests.AsNoTracking().Where(w => !w.IsDeleted && (w.Status == WithdrawalService.Pending || w.Status == WithdrawalService.Processing)).SumAsync(w => (decimal?)w.Amount) ?? 0,
                 PendingDeposits = await _context.Transactions.AsNoTracking().Where(t => t.Type == TransactionType.DEPOSIT && t.Status == PaymentService.PendingStatus).SumAsync(t => (decimal?)t.Amount) ?? 0,
                 CurrentBookingFeePercent = await PlatformSettings.GetBookingFeePercentAsync(_context, _configuration),
                 TournamentFeesToOwners = Sum(TransactionType.DEPOSIT, "TOURNAMENT_FEE"),
