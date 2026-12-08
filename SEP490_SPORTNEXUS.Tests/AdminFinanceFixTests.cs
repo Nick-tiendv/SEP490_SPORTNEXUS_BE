@@ -253,6 +253,30 @@ public class AdminFinanceFixTests(DbFixture fx) : ReviewBase(fx)
         Is(await Vc.GetAllAsync(null, 1, 20, source: "abc"), 400, "source chỉ nhận");
     }
 
+    // Ghi đúng giá trị mặc định để không làm lệch các test chạy song song đang kiểm tra mã 10% / 5%
+    [Fact, UT("UpdateSettingsAsync (voucher)", 'N', "% voucher tự động đang mặc định", "OwnerCancelPercent = 10, ForceMajeurePercent = 5, LfgHostCancelPercent = 5",
+        "200; GetSettingsAsync trả 10 / 5 / 5, hạn 30 ngày, có UpdatedAt; ghi AuditLog UPDATE_VOUCHER_SETTINGS")]
+    public async Task UpdateVoucherSettings_writesAudit()
+    {
+        var admin = await User("Admin");
+        Is(await Vc.UpdateSettingsAsync(admin.Id, new() { OwnerCancelPercent = 10, ForceMajeurePercent = 5, LfgHostCancelPercent = 5 }), 200, "mã đã cấp giữ % cũ");
+        var s = (await Vc.GetSettingsAsync()).Data!;
+        Assert.Equal(10, s.OwnerCancelPercent); Assert.Equal(5, s.ForceMajeurePercent); Assert.Equal(5, s.LfgHostCancelPercent);
+        Assert.Equal(30, s.ValidityDays);
+        Assert.NotNull(s.UpdatedAt);
+        await using var db = Db();
+        Assert.True(await db.AuditLogs.AnyAsync(a => a.UserId == admin.Id && a.Action == "UPDATE_VOUCHER_SETTINGS"));
+    }
+
+    [Fact, UT("UpdateSettingsAsync (voucher)", 'A', "", "Không truyền mức nào; OwnerCancelPercent = 0; LfgHostCancelPercent = 101", "400", "ít nhất một mức / phải từ 1 đến 100")]
+    public async Task UpdateVoucherSettings_invalid_400()
+    {
+        var admin = await User("Admin");
+        Is(await Vc.UpdateSettingsAsync(admin.Id, new()), 400, "ít nhất một mức");
+        Is(await Vc.UpdateSettingsAsync(admin.Id, new() { OwnerCancelPercent = 0 }), 400, "từ 1 đến 100");
+        Is(await Vc.UpdateSettingsAsync(admin.Id, new() { LfgHostCancelPercent = 101 }), 400, "từ 1 đến 100");
+    }
+
     // ---------------- RP: phân xử báo cáo
     [Fact, UT("AdminResolveReportAsync", 'A', "Khiếu nại trận vừa tạo, Ban tổ chức chưa xử lý, chưa chuyển Admin", "Admin REJECT", "400", "đang chờ Ban tổ chức xử lý")]
     public async Task ResolveMatch_notEscalated_400()

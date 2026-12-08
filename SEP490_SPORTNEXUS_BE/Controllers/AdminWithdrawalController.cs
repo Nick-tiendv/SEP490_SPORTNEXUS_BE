@@ -34,6 +34,15 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Chuyển tiền tự động qua PayOS chi hộ: 200 = đã có kết quả, 202 = đang chờ PayOS (yêu cầu ở trạng thái PROCESSING)</summary>
+        [HttpPost("{id:guid}/payout")]
+        public async Task<IActionResult> Payout(Guid id)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var adminId)) return Unauthorized();
+            var res = await _service.PayoutAsync(adminId, id);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Từ chối kèm lý do, tiền trả lại ví người rút</summary>
         [HttpPatch("{id:guid}/reject")]
         public async Task<IActionResult> Reject(Guid id, [FromBody] RejectWithdrawalRequest request)

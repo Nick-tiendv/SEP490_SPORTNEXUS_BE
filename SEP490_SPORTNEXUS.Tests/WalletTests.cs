@@ -157,7 +157,7 @@ public class PaymentServiceTests(DbFixture fx) : TestBase(fx)
 public class WithdrawalServiceTests(DbFixture fx) : TestBase(fx)
 {
     IWithdrawalService S => Svc<IWithdrawalService>();
-    static BankAccountRequest Bank => new() { BankName = "Vietcombank", BankAccountNumber = "0123456789", BankAccountHolder = "NGUYEN VAN A" };
+    static BankAccountRequest Bank => new() { BankName = "Vietcombank", BankBin = "970436", BankAccountNumber = "0123456789", BankAccountHolder = "NGUYEN VAN A" };
     async Task<Account> Ready(decimal balance = 500_000) { var u = await User("Owner", balance); Is(await S.UpdateBankAccountAsync(u.Id, Bank), 200); return u; }
     async Task<Guid> Requested(Account u, decimal amount = 100_000) => (await S.CreateAsync(u.Id, new() { Amount = amount })).Data!.Id;
     async Task<Account> PlayerReady(decimal balance = 500_000, string? kyc = UserProfileService.Approved)
@@ -312,6 +312,108 @@ public class WithdrawalServiceTests(DbFixture fx) : TestBase(fx)
 
     [Fact, UT("CompleteAsync", 'N', "Chủ sân yêu cầu rút 100.000 đang chờ", "BankTransactionRef = \"FT1\"", "200; chỉ 1 RELEASE WITHDRAWN 100.000, không có phí")]
     public async Task CompleteAsync_06() { var u = await Ready(); var id = await Requested(u); var a = await User("Admin"); Is(await S.CompleteAsync(a.Id, id, new() { BankTransactionRef = "FT1" }), 200); Assert.Equal(new Dictionary<string, decimal> { ["WITHDRAWN"] = 100_000m }, await ReleasesOf(id)); }
+
+    [Fact, UT("UpdateBankAccountAsync", 'A', "Tài khoản tồn tại", "BankBin = \"97043\" (5 chữ số)", "400", "Mã BIN ngân hàng gồm 6 chữ số")]
+    public async Task UpdateBankAccountAsync_06() { var u = await User(); var b = Bank; b.BankBin = "97043"; Is(await S.UpdateBankAccountAsync(u.Id, b), 400, "BIN"); }
+
+    [Fact, UT("PayoutAsync", 'N', "Người chơi đã eKYC nạp 300.000, yêu cầu rút 200.000 đang chờ; PayOS nhận lệnh (PROCESSING) rồi báo thành công", "withdrawalId; job ProcessPayoutsAsync", "202 PROCESSING, tiền vẫn giữ; sau job: COMPLETED, ví 100.000 + 0 giữ, RELEASE WITHDRAWN 195.000 + phí 5.000, mã GD ngân hàng của PayOS; đối soát khớp", "Đã gửi lệnh chuyển tiền, đang chờ PayOS xác nhận")]
+    public async Task PayoutAsync_01()
+    {
+        var u = await FundedPlayer(); var id = await Requested(u, 200_000); var a = await User("Admin");
+        var r = await S.PayoutAsync(a.Id, id); Is(r, 202, "đang chờ PayOS");
+        Assert.Equal(WithdrawalService.Processing, r.Data!.Status);
+        Assert.Equal(195_000m, r.Data.NetAmount);
+        Assert.Equal(new[] { 100_000m, 200_000m }, await WalletOf(u.Id));
+        await AssertReconciled(u.Id);
+
+        Fakes.Payout.Set(id, PayOsPayoutState.Succeeded, "FT999");
+        Assert.True(await S.ProcessPayoutsAsync(Now) >= 1);
+        var w = (await S.GetMineAsync(u.Id, 1, 20)).Data!.Items.Single();
+        Assert.Equal(WithdrawalService.Completed, w.Status); Assert.Equal("FT999", w.BankTransactionRef); Assert.Equal("po-" + FakePayOsPayout.Ref(id), w.PayoutId);
+        Assert.Equal(new[] { 100_000m, 0m }, await WalletOf(u.Id));
+        var releases = await ReleasesOf(id);
+        Assert.Equal(195_000m, releases["WITHDRAWN"]); Assert.Equal(5_000m, releases[WithdrawalService.FeeStatus]);
+        await AssertReconciled(u.Id);
+    }
+
+    [Fact, UT("PayoutAsync", 'N', "Chủ sân yêu cầu rút 100.000 đang chờ; PayOS chuyển xong ngay", "withdrawalId", "200 COMPLETED; ví 400.000 + 0 giữ", "Đã chuyển tiền thành công qua PayOS")]
+    public async Task PayoutAsync_02()
+    {
+        var u = await Ready(); var id = await Requested(u); var a = await User("Admin");
+        Fakes.Payout.OnCreate[FakePayOsPayout.Ref(id)] = PayOsPayoutState.Succeeded;
+        var r = await S.PayoutAsync(a.Id, id); Is(r, 200, "thành công");
+        Assert.Equal(WithdrawalService.Completed, r.Data!.Status);
+        Assert.Equal(new[] { 400_000m, 0m }, await WalletOf(u.Id));
+    }
+
+    [Fact, UT("ProcessPayoutsAsync", 'A', "Người chơi nạp 300.000, rút 200.000 đang chuyển qua PayOS", "PayOS báo FAILED \"Sai số tài khoản\"", "REJECTED kèm lý do; trả lại đủ 200.000: ví 300.000 + 0 giữ; không có RELEASE; đối soát khớp")]
+    public async Task ProcessPayoutsAsync_01()
+    {
+        var u = await FundedPlayer(); var id = await Requested(u, 200_000); var a = await User("Admin");
+        Is(await S.PayoutAsync(a.Id, id), 202);
+        Fakes.Payout.Set(id, PayOsPayoutState.Failed, error: "Sai số tài khoản");
+        Assert.True(await S.ProcessPayoutsAsync(Now) >= 1);
+        var w = (await S.GetMineAsync(u.Id, 1, 20)).Data!.Items.Single();
+        Assert.Equal(WithdrawalService.Rejected, w.Status); Assert.Contains("Sai số tài khoản", w.RejectReason);
+        Assert.Equal(new[] { 300_000m, 0m }, await WalletOf(u.Id));
+        Assert.Empty(await ReleasesOf(id));
+        await AssertReconciled(u.Id);
+    }
+
+    [Fact, UT("ProcessPayoutsAsync", 'B', "Gọi PayOS lỗi mạng (PayOS không nhận lệnh), yêu cầu ở PROCESSING", "Job chạy ngay và sau 16 phút", "Ngay: vẫn PROCESSING; sau 16 phút: trả về PENDING, tiền vẫn giữ")]
+    public async Task ProcessPayoutsAsync_02()
+    {
+        var u = await Ready(); var id = await Requested(u); var a = await User("Admin");
+        Fakes.Payout.CreateErrors[FakePayOsPayout.Ref(id)] = new HttpRequestException("timeout");
+        Is(await S.PayoutAsync(a.Id, id), 202);
+        await S.ProcessPayoutsAsync(Now);
+        Assert.Equal(WithdrawalService.Processing, (await S.GetMineAsync(u.Id, 1, 20)).Data!.Items.Single().Status);
+        await S.ProcessPayoutsAsync(Now.AddMinutes(16));
+        Assert.Equal(WithdrawalService.Pending, (await S.GetMineAsync(u.Id, 1, 20)).Data!.Items.Single().Status);
+        Assert.Equal(new[] { 400_000m, 100_000m }, await WalletOf(u.Id));
+    }
+
+    [Fact, UT("PayoutAsync", 'A', "Yêu cầu đang chờ; PayOS từ chối (số dư kênh chi không đủ)", "withdrawalId", "502; yêu cầu vẫn PENDING, có thể chuyển tay", "PayOS từ chối lệnh chuyển tiền: Số dư không đủ. Yêu cầu vẫn đang chờ xử lý")]
+    public async Task PayoutAsync_03()
+    {
+        var u = await Ready(); var id = await Requested(u); var a = await User("Admin");
+        Fakes.Payout.CreateErrors[FakePayOsPayout.Ref(id)] = new PayOsPayoutRejectedException("Số dư không đủ");
+        Is(await S.PayoutAsync(a.Id, id), 502, "Số dư không đủ");
+        Assert.Equal(WithdrawalService.Pending, (await S.GetMineAsync(u.Id, 1, 20)).Data!.Items.Single().Status);
+        Is(await S.CompleteAsync(a.Id, id, new() { BankTransactionRef = Uniq("FT") }), 200);
+    }
+
+    [Fact, UT("PayoutAsync", 'A', "Yêu cầu tạo khi tài khoản ngân hàng chưa có mã BIN", "withdrawalId", "400; không gọi PayOS", "Yêu cầu chưa có mã BIN ngân hàng nên không chuyển tự động được...")]
+    public async Task PayoutAsync_04()
+    {
+        var u = await User("Owner", 500_000); var b = Bank; b.BankBin = null; Is(await S.UpdateBankAccountAsync(u.Id, b), 200);
+        var id = await Requested(u); var a = await User("Admin");
+        Is(await S.PayoutAsync(a.Id, id), 400, "BIN");
+        Assert.False(Fakes.Payout.Payouts.ContainsKey(FakePayOsPayout.Ref(id)));
+    }
+
+    [Fact, UT("PayoutAsync", 'A', "Yêu cầu đang chuyển qua PayOS (PROCESSING)", "Gọi chuyển lần 2; người rút hủy; Admin từ chối", "400 cả 3, không tạo lệnh chi thứ 2", "Yêu cầu đã được xử lý trước đó")]
+    public async Task PayoutAsync_05()
+    {
+        var u = await Ready(); var id = await Requested(u); var a = await User("Admin");
+        Is(await S.PayoutAsync(a.Id, id), 202);
+        Is(await S.PayoutAsync(a.Id, id), 400, "đã được xử lý");
+        Is(await S.CancelAsync(u.Id, id), 400);
+        Is(await S.RejectAsync(a.Id, id, new() { Reason = "x" }), 400);
+        Is(await S.CreateAsync(u.Id, new() { Amount = 50_000 }), 400, "chờ xử lý");
+    }
+
+    [Fact, UT("PayoutAsync", 'A', "Chưa cấu hình PayOS chi hộ", "withdrawalId", "503", "Chưa cấu hình PayOS chi hộ, vui lòng chuyển khoản thủ công rồi xác nhận")]
+    public async Task PayoutAsync_06()
+    {
+        var u = await Ready(); var id = await Requested(u); var a = await User("Admin");
+        Fakes.Payout.IsConfigured = false;
+        try { Is(await S.PayoutAsync(a.Id, id), 503, "Chưa cấu hình"); }
+        finally { Fakes.Payout.IsConfigured = true; }
+    }
+
+    [Fact, UT("PayoutAsync", 'A', "", "withdrawalId không tồn tại", "404", "Không tìm thấy yêu cầu rút tiền")]
+    public async Task PayoutAsync_07() { var a = await User("Admin"); Is(await S.PayoutAsync(a.Id, Guid.NewGuid()), 404); }
 
     [Fact, UT("RejectAsync", 'N', "Người chơi đã eKYC nạp 300.000, yêu cầu rút 200.000 đang chờ", "Reason = \"Sai STK\"", "200; trả lại đủ 200.000 (gồm phí): ví 300.000 + 0 giữ; không có giao dịch phí; đối soát khớp", "Đã từ chối yêu cầu, tiền đã trả lại ví")]
     public async Task RejectAsync_05()
@@ -524,4 +626,83 @@ public class BookingReminderServiceTests(DbFixture fx) : TestBase(fx)
 
     [Fact, UT("SendDueRemindersAsync", 'B', "Đơn bắt đầu sau 5 giờ", "leadTime = 2 giờ", "Chưa nhắc đơn này")]
     public async Task SendDueRemindersAsync_03() { var p = await Booked(5); await S.SendDueRemindersAsync(Now, TimeSpan.FromHours(2)); await using var db = Db(); Assert.Null((await db.Bookings.FirstAsync(b => b.HostId == p)).ReminderSentAt); }
+}
+
+/// <summary>Client PayOS chi hộ thật, gọi qua HttpClient giả: kiểm tra header, chữ ký và cách đọc kết quả</summary>
+public class PayOsPayoutClientTests
+{
+    sealed class Stub(Func<HttpRequestMessage, HttpResponseMessage> f) : HttpMessageHandler
+    {
+        public HttpRequestMessage? Last;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) { Last = request; return Task.FromResult(f(request)); }
+    }
+
+    static (PayOsPayoutClient client, Stub stub) Client(object body, System.Net.HttpStatusCode status = System.Net.HttpStatusCode.OK)
+    {
+        var stub = new Stub(_ => new HttpResponseMessage(status) { Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json") });
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["PayOS:Payout:ClientId"] = "cid", ["PayOS:Payout:ApiKey"] = "key", ["PayOS:Payout:ChecksumKey"] = "checksum"
+        }).Build();
+        return (new PayOsPayoutClient(new HttpClient(stub), config), stub);
+    }
+
+    static object Payout(string approval, string txState, string? reference = null, string? error = null) => new
+    {
+        code = "00", desc = "success",
+        data = new { id = "po1", referenceId = "r1", approvalState = approval, transactions = new Dictionary<string, object?> { ["0"] = new { state = txState, reference, errorMessage = error } } }
+    };
+
+    [Fact, UT("PayOsPayoutClient.CreatePayoutAsync", 'N', "Đã cấu hình kênh chi", "referenceId r1, 195.000, BIN 970436, STK 0123456789", "POST /v1/payouts, x-idempotency-key = r1, x-signature = HMAC-SHA256 các trường sắp theo tên; PROCESSING")]
+    public async Task CreatePayoutAsync_01()
+    {
+        var (c, stub) = Client(Payout("PROCESSING", "PROCESSING"));
+        var r = await c.CreatePayoutAsync("r1", 195_000, "SPORTNEXUS RUT AB", "970436", "0123456789");
+        Assert.Equal(PayOsPayoutState.Processing, r.State); Assert.Equal("po1", r.PayoutId);
+        Assert.Equal("https://api-merchant.payos.vn/v1/payouts", stub.Last!.RequestUri!.ToString());
+        Assert.Equal("r1", stub.Last.Headers.GetValues("x-idempotency-key").Single());
+        using var hmac = new System.Security.Cryptography.HMACSHA256(System.Text.Encoding.UTF8.GetBytes("checksum"));
+        var expected = Convert.ToHexString(hmac.ComputeHash(System.Text.Encoding.UTF8.GetBytes(
+            "amount=195000&description=SPORTNEXUS%20RUT%20AB&referenceId=r1&toAccountNumber=0123456789&toBin=970436"))).ToLowerInvariant();
+        Assert.Equal(expected, stub.Last.Headers.GetValues("x-signature").Single());
+    }
+
+    [Fact, UT("PayOsPayoutClient.CreatePayoutAsync", 'A', "Kênh chi hết tiền", "code 400, desc \"Số dư không đủ\"", "Ném PayOsPayoutRejectedException")]
+    public async Task CreatePayoutAsync_02()
+    {
+        var (c, _) = Client(new { code = "231", desc = "Số dư không đủ" }, System.Net.HttpStatusCode.BadRequest);
+        var ex = await Assert.ThrowsAsync<PayOsPayoutRejectedException>(() => c.CreatePayoutAsync("r1", 1000, "x", "970436", "0123456789"));
+        Assert.Contains("Số dư không đủ", ex.Message);
+    }
+
+    [Fact, UT("PayOsPayoutClient.CreatePayoutAsync", 'B', "PayOS lỗi máy chủ", "HTTP 500", "Ném HttpRequestException (chưa rõ đã chuyển), không phải từ chối")]
+    public async Task CreatePayoutAsync_03()
+    {
+        var (c, _) = Client(new { code = "99", desc = "Lỗi hệ thống" }, System.Net.HttpStatusCode.InternalServerError);
+        await Assert.ThrowsAsync<HttpRequestException>(() => c.CreatePayoutAsync("r1", 1000, "x", "970436", "0123456789"));
+    }
+
+    [Fact, UT("PayOsPayoutClient.GetByReferenceAsync", 'N', "Lệnh chi đã chuyển xong", "referenceId r1", "SUCCEEDED + mã giao dịch ngân hàng")]
+    public async Task GetByReferenceAsync_01()
+    {
+        var (c, stub) = Client(new { code = "00", desc = "success", data = new { payouts = new[] { ((dynamic)Payout("COMPLETED", "SUCCEEDED", "FT123")).data } } });
+        var r = await c.GetByReferenceAsync("r1");
+        Assert.Equal(PayOsPayoutState.Succeeded, r!.State); Assert.Equal("FT123", r.BankReference);
+        Assert.Contains("referenceId=r1", stub.Last!.RequestUri!.Query);
+    }
+
+    [Fact, UT("PayOsPayoutClient.GetByReferenceAsync", 'B', "PayOS không có lệnh nào", "referenceId r1", "null")]
+    public async Task GetByReferenceAsync_02()
+    {
+        var (c, _) = Client(new { code = "00", desc = "success", data = new { payouts = Array.Empty<object>() } });
+        Assert.Null(await c.GetByReferenceAsync("r1"));
+    }
+
+    [Fact, UT("PayOsPayoutClient.Parse", 'A', "", "approvalState PROCESSING, giao dịch FAILED + errorMessage", "Failed kèm lỗi")]
+    public void Parse_01()
+    {
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(((dynamic)Payout("PROCESSING", "FAILED", error: "Sai STK")).data);
+        var r = PayOsPayoutClient.Parse(json);
+        Assert.Equal(PayOsPayoutState.Failed, r.State); Assert.Equal("Sai STK", r.Error);
+    }
 }

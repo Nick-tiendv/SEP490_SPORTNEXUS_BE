@@ -5,6 +5,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -28,19 +29,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _logger = logger;
         }
 
-        // Quy tắc voucher đền bù khi chủ sân hủy booking
-        public const int OwnerCancelVoucherPercent = 10;
+        // Quy tắc voucher đền bù khi chủ sân hủy booking (% mặc định, Admin đổi được qua api/v1/admin/vouchers/settings)
+        public const int DefaultOwnerCancelVoucherPercent = 10;
         public static readonly TimeSpan OwnerCancelVoucherValidity =
             TimeSpan.FromDays(30);
 
-        public const string OwnerCancelVoucherMessage =
-            "Chủ sân đã hủy ca. Hệ thống đền bù cho bạn mã giảm 10% trong ví";
+        public static string OwnerCancelVoucherMessage(int percent) =>
+            $"Chủ sân đã hủy ca. Hệ thống đền bù cho bạn mã giảm {percent}% trong ví";
 
         /// <summary>Mã xoa dịu hệ thống tặng khách khi Admin phân xử khiếu nại là bất khả kháng do thời tiết (FORCE_MAJEURE), cùng hạn 30 ngày</summary>
-        public const int ForceMajeureVoucherPercent = 5;
+        public const int DefaultForceMajeureVoucherPercent = 5;
 
         /// <summary>Mã bù đắp hệ thống tặng người tham gia khi chủ kèo LFG hủy kèo (đặt ca lẻ ở mọi cơ sở), cùng hạn 30 ngày</summary>
-        public const int LfgHostCancelVoucherPercent = 5;
+        public const int DefaultLfgHostCancelVoucherPercent = 5;
+
+        public static Task<int> GetOwnerCancelVoucherPercentAsync(ApplicationDbContext context) =>
+            PlatformSettings.GetVoucherPercentAsync(context, PlatformSettings.OwnerCancelVoucherPercentKey, DefaultOwnerCancelVoucherPercent);
+
+        public static Task<int> GetForceMajeureVoucherPercentAsync(ApplicationDbContext context) =>
+            PlatformSettings.GetVoucherPercentAsync(context, PlatformSettings.ForceMajeureVoucherPercentKey, DefaultForceMajeureVoucherPercent);
+
+        public static Task<int> GetLfgHostCancelVoucherPercentAsync(ApplicationDbContext context) =>
+            PlatformSettings.GetVoucherPercentAsync(context, PlatformSettings.LfgHostCancelVoucherPercentKey, DefaultLfgHostCancelVoucherPercent);
 
         /// <summary>Voucher chỉ áp dụng cho đơn 1 ca lẻ (không áp cho gói định kỳ, đặt nhiều ca, chia tiền)</summary>
         public const string SingleSlotOnlyMessage = "Voucher chỉ áp dụng khi đặt 1 ca lẻ (không áp dụng đặt định kỳ hoặc nhiều ca).";
@@ -130,6 +140,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var expiredDate = DateTimeOffset.UtcNow +
                               OwnerCancelVoucherValidity;
+            var percent = await GetOwnerCancelVoucherPercentAsync(_context);
 
             foreach (var userId in userIds)
             {
@@ -137,7 +148,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     Id = Guid.NewGuid(),
                     UserId = userId,
-                    DiscountPercent = OwnerCancelVoucherPercent,
+                    DiscountPercent = percent,
                     Status = VoucherStatuses.Active,
                     ExpiredDate = expiredDate,
                     Source = VoucherSources.OwnerCancel,
@@ -151,23 +162,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return userIds;
         }
 
-        /// <summary>Cấp mã 5% cho người tham gia khi chủ kèo hủy kèo LFG (không SaveChanges: gọi trong transaction hủy kèo)</summary>
-        public static void IssueLfgHostCancelVouchers(ApplicationDbContext context, Guid bookingId, IEnumerable<Guid> userIds)
+        /// <summary>Cấp mã (mặc định 5%) cho người tham gia khi chủ kèo hủy kèo LFG, trả về % đã cấp (không SaveChanges: gọi trong transaction hủy kèo)</summary>
+        public static async Task<int> IssueLfgHostCancelVouchersAsync(ApplicationDbContext context, Guid bookingId, IEnumerable<Guid> userIds)
         {
             var expiredDate = DateTimeOffset.UtcNow + OwnerCancelVoucherValidity;
+            var percent = await GetLfgHostCancelVoucherPercentAsync(context);
             foreach (var userId in userIds.Where(id => id != Guid.Empty).Distinct())
             {
                 context.Vouchers.Add(new Voucher
                 {
                     Id = Guid.NewGuid(),
                     UserId = userId,
-                    DiscountPercent = LfgHostCancelVoucherPercent,
+                    DiscountPercent = percent,
                     Status = VoucherStatuses.Active,
                     ExpiredDate = expiredDate,
                     Source = VoucherSources.LfgHostCancel,
                     SourceBookingId = bookingId
                 });
             }
+            return percent;
         }
 
         // =========================================================
@@ -497,6 +510,66 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return (null, "ExpiredDate phải nằm trong tương lai");
 
             return (status, null);
+        }
+
+        // =========================================================
+        // ADMIN: CẤU HÌNH % VOUCHER HỆ THỐNG TỰ TẶNG
+        // =========================================================
+
+        private static readonly string[] VoucherSettingKeys =
+        {
+            PlatformSettings.OwnerCancelVoucherPercentKey,
+            PlatformSettings.ForceMajeureVoucherPercentKey,
+            PlatformSettings.LfgHostCancelVoucherPercentKey
+        };
+
+        public async Task<ApiResponse<VoucherSettingsResponse?>> GetSettingsAsync()
+        {
+            var updatedAt = await _context.SystemSettings.AsNoTracking().Where(s => VoucherSettingKeys.Contains(s.Key))
+                .MaxAsync(s => (DateTimeOffset?)s.UpdatedAt);
+            return new ApiResponse<VoucherSettingsResponse?>
+            {
+                StatusCode = 200, Message = "Success",
+                Data = new VoucherSettingsResponse
+                {
+                    OwnerCancelPercent = await GetOwnerCancelVoucherPercentAsync(_context),
+                    ForceMajeurePercent = await GetForceMajeureVoucherPercentAsync(_context),
+                    LfgHostCancelPercent = await GetLfgHostCancelVoucherPercentAsync(_context),
+                    ValidityDays = (int)OwnerCancelVoucherValidity.TotalDays,
+                    UpdatedAt = updatedAt
+                }
+            };
+        }
+
+        /// <summary>Đổi % voucher tự động; chỉ áp cho mã cấp từ thời điểm này, mã đã cấp giữ nguyên %</summary>
+        public async Task<ApiResponse<VoucherSettingsResponse?>> UpdateSettingsAsync(Guid adminId, VoucherSettingsRequest request)
+        {
+            var changes = new (string Key, int? Value)[]
+            {
+                (PlatformSettings.OwnerCancelVoucherPercentKey, request?.OwnerCancelPercent),
+                (PlatformSettings.ForceMajeureVoucherPercentKey, request?.ForceMajeurePercent),
+                (PlatformSettings.LfgHostCancelVoucherPercentKey, request?.LfgHostCancelPercent)
+            }.Where(c => c.Value.HasValue).ToList();
+
+            if (changes.Count == 0)
+                return new ApiResponse<VoucherSettingsResponse?> { StatusCode = 400, Message = "Cần truyền ít nhất một mức % để cập nhật", Data = null };
+            if (changes.Any(c => c.Value < 1 || c.Value > 100))
+                return new ApiResponse<VoucherSettingsResponse?> { StatusCode = 400, Message = "% voucher phải từ 1 đến 100", Data = null };
+
+            var old = (await GetSettingsAsync()).Data!;
+            _context.AuditLogs.Add(new Repositories.Entities.System.AuditLog
+            {
+                Id = Guid.NewGuid(), UserId = adminId, Action = "UPDATE_VOUCHER_SETTINGS", TableName = "SystemSettings",
+                OldValues = System.Text.Json.JsonSerializer.Serialize(new { old.OwnerCancelPercent, old.ForceMajeurePercent, old.LfgHostCancelPercent }),
+                NewValues = System.Text.Json.JsonSerializer.Serialize(changes.ToDictionary(c => c.Key, c => c.Value))
+            });
+            // SetAsync lưu luôn AuditLog vừa thêm
+            foreach (var (key, value) in changes)
+                await PlatformSettings.SetAsync(_context, key, value!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), adminId);
+
+            var res = await GetSettingsAsync();
+            res.Message = "Đã cập nhật % voucher hệ thống (áp dụng cho mã cấp từ bây giờ; mã đã cấp giữ % cũ)";
+            return res;
         }
 
         private static ApiResponse<AdminVoucherResponse?> Fail(int statusCode, string message) =>

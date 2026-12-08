@@ -42,7 +42,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         [MaxLength(1000, ErrorMessage = "Mô tả tối đa 1000 ký tự.")]
         public string? Description { get; set; }
 
-        /// <summary>[Bỏ qua] Kèo luôn là Flash Claim (ai nhận trước được suất). Giữ trường để tương thích FE cũ</summary>
+        /// <summary>true: người nhận suất vào hàng chờ, chủ kèo duyệt mới giữ tiền. false (mặc định): ai nhận trước được suất. Kèo đội không hỗ trợ</summary>
         public bool RequireApproval { get; set; } = false;
 
         /// <summary>

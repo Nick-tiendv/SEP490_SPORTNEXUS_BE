@@ -5,6 +5,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     public class BankAccountResponse
     {
         public string? BankName { get; set; }
+        /// <summary>Mã BIN ngân hàng (null = chưa lưu, không chuyển tự động qua PayOS được)</summary>
+        public string? BankBin { get; set; }
         public string? BankAccountNumber { get; set; }
         public string? BankAccountHolder { get; set; }
         /// <summary>Tên chủ tài khoản có khớp tên eKYC đã duyệt (bỏ dấu); null = chưa có eKYC</summary>
@@ -36,12 +38,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Số tiền thực nhận về ngân hàng = Amount - Fee</summary>
         public decimal NetAmount { get; set; }
         public string BankName { get; set; } = null!;
+        public string? BankBin { get; set; }
         public string BankAccountNumber { get; set; } = null!;
         public string BankAccountHolder { get; set; } = null!;
-        /// <summary>PENDING | COMPLETED | REJECTED | CANCELLED</summary>
+        /// <summary>PENDING | PROCESSING (đang chuyển qua PayOS) | COMPLETED | REJECTED | CANCELLED</summary>
         public string Status { get; set; } = null!;
         public string? RejectReason { get; set; }
         public string? BankTransactionRef { get; set; }
+        /// <summary>Id lệnh chi PayOS (chỉ có khi chuyển tự động)</summary>
+        public string? PayoutId { get; set; }
         public DateTimeOffset? ProcessedAt { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
 

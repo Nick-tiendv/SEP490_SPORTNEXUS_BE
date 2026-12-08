@@ -126,6 +126,7 @@ public static class TestHost
         s.AddSingleton<IFileStorageService>(fakes.Storage);
         s.AddSingleton<IEmailSender>(fakes.Email);
         s.AddSingleton<IPayOsClient>(fakes.PayOs);
+        s.AddSingleton<IPayOsPayoutClient>(fakes.Payout);
         s.AddSingleton<IGeminiClient>(fakes.Gemini);
         s.AddSingleton<INotificationPusher>(fakes.Pusher);
         s.AddSingleton<IFcmClient>(fakes.Fcm);
@@ -216,6 +217,7 @@ public sealed class Fakes
     public FakeStorage Storage { get; } = new();
     public FakeEmail Email { get; } = new();
     public FakePayOs PayOs { get; } = new();
+    public FakePayOsPayout Payout { get; } = new();
     public FakeGemini Gemini { get; } = new();
     public FakePusher Pusher { get; } = new();
     public FakeFcm Fcm { get; } = new();
@@ -276,6 +278,32 @@ public sealed class FakePayOs : IPayOsClient
     public Task<bool> CancelPaymentLinkAsync(long orderCode, string reason) => Task.FromResult(true);
     public bool VerifyWebhook(JsonElement data, string? signature) => ValidSignature;
     public string Sign(string data) => "ut-signature";
+}
+
+/// <summary>PayOS chi hộ giả: lệnh chi lưu theo referenceId (= Id yêu cầu rút "N"); test đặt kết quả / lỗi theo từng yêu cầu</summary>
+public sealed class FakePayOsPayout : IPayOsPayoutClient
+{
+    public bool IsConfigured { get; set; } = true;
+    /// <summary>Lệnh chi PayOS đang có, theo referenceId</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, PayOsPayoutResult> Payouts { get; } = new();
+    /// <summary>Trạng thái trả về ngay khi tạo lệnh (mặc định PROCESSING)</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, PayOsPayoutState> OnCreate { get; } = new();
+    /// <summary>Lỗi ném ra khi tạo lệnh</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, Exception> CreateErrors { get; } = new();
+    public static string Ref(Guid withdrawalId) => withdrawalId.ToString("N");
+
+    public Task<PayOsPayoutResult> CreatePayoutAsync(string referenceId, int amount, string description, string toBin, string toAccountNumber)
+    {
+        if (CreateErrors.TryGetValue(referenceId, out var ex)) throw ex;
+        var state = OnCreate.GetValueOrDefault(referenceId, PayOsPayoutState.Processing);
+        var r = Payouts.GetOrAdd(referenceId, id => new PayOsPayoutResult("po-" + id, state, state == PayOsPayoutState.Succeeded ? "FT-" + id[..6] : null, null));
+        return Task.FromResult(r);
+    }
+    public Task<PayOsPayoutResult?> GetByReferenceAsync(string referenceId) => Task.FromResult(Payouts.TryGetValue(referenceId, out var r) ? r : null);
+
+    /// <summary>Giả lập PayOS đổi trạng thái lệnh chi</summary>
+    public void Set(Guid withdrawalId, PayOsPayoutState state, string? bankRef = null, string? error = null) =>
+        Payouts[Ref(withdrawalId)] = new PayOsPayoutResult("po-" + Ref(withdrawalId), state, bankRef, error);
 }
 
 public sealed class FakeGemini : IGeminiClient

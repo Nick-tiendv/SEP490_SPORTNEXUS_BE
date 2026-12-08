@@ -15,7 +15,7 @@ using System.Threading.Tasks;
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     /// <summary>
-    /// Gợi ý kèo theo khảo sát người chơi + hành vi (không phát cho toàn hệ thống, không dùng Elo):
+    /// Gợi ý kèo theo khảo sát người chơi + hành vi (không phát cho toàn hệ thống; Elo chỉ dùng để loại kèo người chơi không nhận được):
     /// - Người chơi xem danh sách kèo phù hợp nhất kèm lý do
     /// - Tạo kèo xong chỉ gửi thông báo cho tối đa 20 người phù hợp nhất
     /// </summary>
@@ -35,6 +35,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var played = (await _context.UserActivityLogs.AsNoTracking().Where(l => l.UserId == userId && l.FacilityId != null)
                 .Select(l => l.FacilityId!.Value).Distinct().ToListAsync()).ToHashSet();
             return new LfgMatchScore.PlayerInfo(sports, free, pref?.Latitude, pref?.Longitude, pref?.RadiusKm, played);
+        }
+
+        /// <summary>
+        /// Elo cá nhân theo (người, môn) cho nhiều người cùng lúc, cùng cách tính với SportRatingHelper.PersonalAsync:
+        /// chưa có Elo thì lấy theo trình độ khai trong hồ sơ môn, không có hồ sơ thì Elo khởi đầu thấp nhất
+        /// </summary>
+        private async Task<Func<Guid, Guid, int>> PersonalElosAsync(List<Guid> userIds, List<Guid> sportIds)
+        {
+            var map = new Dictionary<(Guid, Guid), int>();
+            var levels = await _context.UserSportProfiles.AsNoTracking()
+                .Where(p => userIds.Contains(p.UserId) && sportIds.Contains(p.SportCategoryId) && !p.IsDeleted)
+                .Select(p => new { p.UserId, p.SportCategoryId, p.SkillLevel }).ToListAsync();
+            foreach (var l in levels) map[(l.UserId, l.SportCategoryId)] = EloRules.StartingRating(l.SkillLevel);
+            var ratings = await _context.SportRatings.AsNoTracking()
+                .Where(r => r.OwnerType == EloRules.OwnerUser && r.RatingType == EloRules.Personal && userIds.Contains(r.OwnerId) && sportIds.Contains(r.SportCategoryId))
+                .Select(r => new { r.OwnerId, r.SportCategoryId, r.Rating }).ToListAsync();
+            foreach (var r in ratings) map[(r.OwnerId, r.SportCategoryId)] = r.Rating;
+            return (userId, sportId) => map.TryGetValue((userId, sportId), out var elo) ? elo : EloRules.StartingRating(null);
         }
 
         private IQueryable<LfgMatchScore.CardInfo> CardInfos(IQueryable<LfgCard> cards) => cards.Select(c => new LfgMatchScore.CardInfo(
@@ -61,12 +79,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var playerPoint = player.Latitude.HasValue && player.Longitude.HasValue
                 ? new Point(player.Longitude.Value, player.Latitude.Value) { SRID = 4326 } : null;
             var candidates = await open.OrderBy(c => c.Booking.CourtSlot.StartTime).Take(300)
-                .Select(c => new { c.Id, Info = new LfgMatchScore.CardInfo(
+                .Select(c => new { c.Id, c.HostId, IsTeamCard = c.HostTeamId != null, Info = new LfgMatchScore.CardInfo(
                     c.Booking.CourtSlot.Court.CategoryId, c.SkillLevelTag, c.Booking.CourtSlot.StartTime, c.Booking.CourtSlot.EndTime,
                     c.SideSize, c.Host.FairPlayScore, c.Booking.CourtSlot.Court.FacilityId,
                     playerPoint != null && c.Booking.CourtSlot.Court.Facility.Location != null
                         ? EF.Functions.Distance(c.Booking.CourtSlot.Court.Facility.Location, playerPoint, true) / 1000 : (double?)null) })
                 .ToListAsync();
+
+            // Kèo cá nhân mà Elo người chơi chênh quá ±LfgMaxGap so với chủ kèo thì không nhận được: không gợi ý.
+            // Kèo đội không lọc ở đây (người chơi nhận bằng đội nào thì mới biết Elo đội)
+            var elo = await PersonalElosAsync(candidates.Select(c => c.HostId).Append(userId).Distinct().ToList(), sportIds);
+            candidates = candidates.Where(c => c.IsTeamCard
+                || Math.Abs(elo(userId, c.Info.SportCategoryId) - elo(c.HostId, c.Info.SportCategoryId)) <= EloRules.LfgMaxGap).ToList();
 
             var top = candidates.Select(c => (c.Id, Result: LfgMatchScore.Score(c.Info, player)))
                 .Where(x => x.Result.Score > 0)
@@ -88,6 +112,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var card = await CardInfos(_context.LfgCards.AsNoTracking().Where(c => c.Id == cardId)).FirstOrDefaultAsync();
                 if (card == null) return;
+                var host = await _context.LfgCards.AsNoTracking().Where(c => c.Id == cardId).Select(c => new { c.HostId, IsTeamCard = c.HostTeamId != null }).FirstAsync();
                 var exclude = excludeUserIds.ToHashSet();
                 int day = (int)VietnamTime.ToVietnam(card.Start).DayOfWeek;
                 decimal minScore = await FairPlayRules.GetMinClaimScoreAsync(_context);
@@ -106,6 +131,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                                        select new { p.UserId, Meters = GeoSql.DistanceMeters(f.Location, p.Latitude, p.Longitude) })
                     .ToListAsync();
                 var kmByUser = distances.GroupBy(d => d.UserId).ToDictionary(g => g.Key, g => g.First().Meters / 1000);
+
+                // Kèo cá nhân: bỏ người có Elo chênh quá ±LfgMaxGap so với chủ kèo (không nhận được kèo)
+                if (!host.IsTeamCard)
+                {
+                    var elo = await PersonalElosAsync(userIds.Append(host.HostId).ToList(), new() { card.SportCategoryId });
+                    int hostElo = elo(host.HostId, card.SportCategoryId);
+                    userIds = userIds.Where(id => Math.Abs(elo(id, card.SportCategoryId) - hostElo) <= EloRules.LfgMaxGap).ToList();
+                }
 
                 var scored = new List<(Guid UserId, int Score, List<string> Reasons)>();
                 foreach (var id in userIds.Where(id => !exclude.Contains(id)))

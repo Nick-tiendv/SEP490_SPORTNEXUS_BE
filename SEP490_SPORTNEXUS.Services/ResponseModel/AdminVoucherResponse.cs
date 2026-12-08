@@ -41,4 +41,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int Used { get; set; }
         public int Expired { get; set; }
     }
+
+    /// <summary>% voucher hệ thống tự tặng hiện hành (hạn dùng cố định 30 ngày)</summary>
+    public class VoucherSettingsResponse
+    {
+        public int OwnerCancelPercent { get; set; }
+        public int ForceMajeurePercent { get; set; }
+        public int LfgHostCancelPercent { get; set; }
+        public int ValidityDays { get; set; }
+        /// <summary>Lần đổi gần nhất (null = chưa đổi, đang dùng mặc định)</summary>
+        public DateTimeOffset? UpdatedAt { get; set; }
+    }
 }

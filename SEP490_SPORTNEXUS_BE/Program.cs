@@ -199,6 +199,7 @@ builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.Notifi
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.BookingReminderWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.BookingSettlementWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.DepositExpiryWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.PayoutStatusWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.SlotAutoGenerateWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.FairPlayWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.TournamentWorker>();
@@ -223,6 +224,7 @@ builder.Services.AddScoped<IOwnerFacilityReviewService, OwnerFacilityReviewServi
 builder.Services.AddScoped<IAdminFacilityReviewService, AdminFacilityReviewService>();
 builder.Services.AddScoped<IAiAssistantService, AiAssistantService>();
 builder.Services.AddHttpClient<IPayOsClient, PayOsClient>();
+builder.Services.AddHttpClient<IPayOsPayoutClient, PayOsPayoutClient>(c => c.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddHttpClient<IGeminiClient, GeminiClient>(c => c.Timeout = TimeSpan.FromSeconds(40));
 builder.Services.AddHttpClient("social", c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddScoped<IPaymentService, PaymentService>();

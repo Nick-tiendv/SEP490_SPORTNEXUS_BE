@@ -82,6 +82,24 @@ public class LfgTeamTests(DbFixture fx) : LfgBase(fx)
         Is(await Lfg.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SideSize = 2, HostTeamId = team.Id }), 400, "5, 7, 11");
     }
 
+    [Fact, UT("ClaimSlotAsync", 'A', "Kèo đội 2v2, đội chủ kèo Elo 1000; đội thách đấu 2 người Elo 1400 (Elo đội = 1400)", "ChallengerTeamId", "400; không giữ tiền", "Elo đội bạn (1400) chênh 400 so với đội chủ kèo (1000), vượt mức cho phép ±300.")]
+    public async Task ClaimTeam_eloGap()
+    {
+        var (_, _, _, card) = await TeamCard(); var (cap, m, ch) = await Challenger();
+        Guid sport; await using (var db = Db()) sport = await db.LfgCards.Where(c => c.Id == card).Select(c => c.Booking.CourtSlot.Court.CategoryId).FirstAsync();
+        await SetElo(cap.Id, sport, 1400); await SetElo(m.Id, sport, 1400);
+        Is(await Lfg.ClaimSlotAsync(cap.Id, card, new() { ChallengerTeamId = ch.Id }), 400, "±300");
+        Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(cap.Id));
+    }
+
+    [Fact, UT("CreateAsync", 'A', "Host là đội trưởng đội 2 người", "SideSize = 2, HostTeamId, RequireApproval = true", "400; không trừ tiền", "Kèo đội không hỗ trợ duyệt thành viên: đội nhận kèo vào ngay.")]
+    public async Task CreateTeam_requireApproval()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var team = await Team(h, await User()); var sl = await Slot(c, Hour(72));
+        Is(await Lfg.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SideSize = 2, HostTeamId = team.Id, RequireApproval = true }), 400, "không hỗ trợ duyệt");
+        Assert.Equal(1_000_000m, (await WalletOf(h.Id))[0]);
+    }
+
     [Fact, UT("ClaimSlotAsync", 'N', "Kèo đội 2v2 đang mở; đội thách đấu 2 người, mọi người ví 500.000đ", "ChallengerTeamId (đội trưởng gọi)", "200; chỉ giữ 100.000đ (50.000đ x 2) của đội trưởng đội nhận, thành viên 2 đội không bị giữ tiền, phe A / B đúng đội, kèo FILLED", "Đội ... đã nhận kèo")]
     public async Task ClaimTeam_01()
     {

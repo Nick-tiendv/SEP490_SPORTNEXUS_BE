@@ -58,6 +58,24 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(result.StatusCode, result);
         }
 
+        // GET: api/v1/admin/vouchers/settings
+        // % voucher hệ thống tự tặng: chủ sân hủy ca (mặc định 10%), bất khả kháng (5%), chủ kèo LFG hủy kèo (5%)
+        [HttpGet("settings")]
+        public async Task<IActionResult> GetSettings()
+        {
+            var result = await _voucherService.GetSettingsAsync();
+            return StatusCode(result.StatusCode, result);
+        }
+
+        // PUT: api/v1/admin/vouchers/settings  (mỗi mức 1 - 100, bỏ trống = giữ nguyên; chỉ áp cho mã cấp từ bây giờ)
+        [HttpPut("settings")]
+        public async Task<IActionResult> UpdateSettings([FromBody] VoucherSettingsRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var adminId)) return Unauthorized();
+            var result = await _voucherService.UpdateSettingsAsync(adminId, request);
+            return StatusCode(result.StatusCode, result);
+        }
+
         // DELETE: api/v1/admin/vouchers/{id}
         [HttpDelete("{id:guid}")]
         public async Task<IActionResult> Delete(Guid id)

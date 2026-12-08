@@ -25,6 +25,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     public class WithdrawalService : IWithdrawalService
     {
         public const string Pending = "PENDING";
+        /// <summary>Admin đã gửi lệnh chi PayOS, chờ PayOS báo kết quả (tiền vẫn đang giữ)</summary>
+        public const string Processing = "PROCESSING";
         public const string Completed = "COMPLETED";
         public const string Rejected = "REJECTED";
         public const string Cancelled = "CANCELLED";
@@ -34,20 +36,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const decimal PlayerMinWithdrawal = 200_000m;
         public const decimal PlayerWithdrawalFee = 5_000m;
         private static readonly Regex AccountNumberRegex = new(@"^[0-9]{6,20}$");
+        private static readonly Regex BankBinRegex = new(@"^[0-9]{6}$");
+        /// <summary>Lệnh chi đã gửi mà quá thời gian này PayOS vẫn không có (gọi lỗi mạng trước khi PayOS nhận): trả về chờ xử lý</summary>
+        private static readonly TimeSpan PayoutNotFoundGrace = TimeSpan.FromMinutes(15);
 
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
         private readonly IConfiguration _configuration;
         private readonly INotificationService _notificationService;
+        private readonly IPayOsPayoutClient _payout;
         private readonly ILogger<WithdrawalService> _logger;
 
         public WithdrawalService(ApplicationDbContext context, IWalletRepository walletRepo, IConfiguration configuration,
-            INotificationService notificationService, ILogger<WithdrawalService> logger)
+            INotificationService notificationService, IPayOsPayoutClient payout, ILogger<WithdrawalService> logger)
         {
             _context = context;
             _walletRepo = walletRepo;
             _configuration = configuration;
             _notificationService = notificationService;
+            _payout = payout;
             _logger = logger;
         }
 
@@ -57,7 +64,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<BankAccountResponse?>> GetBankAccountAsync(Guid userId)
         {
             var acc = await _context.Accounts.AsNoTracking().Where(a => a.Id == userId)
-                .Select(a => new BankAccountResponse { BankName = a.BankName, BankAccountNumber = a.BankAccountNumber, BankAccountHolder = a.BankAccountHolder })
+                .Select(a => new BankAccountResponse { BankName = a.BankName, BankBin = a.BankBin, BankAccountNumber = a.BankAccountNumber, BankAccountHolder = a.BankAccountHolder })
                 .FirstOrDefaultAsync();
             if (acc == null) return Fail<BankAccountResponse?>(404, "Không tìm thấy tài khoản");
             if (acc.BankAccountHolder != null) acc.HolderMatchesKyc = await HolderMatchesKycAsync(userId, acc.BankAccountHolder);
@@ -72,11 +79,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (string.IsNullOrWhiteSpace(bankName) || bankName.Length > 100) return Fail<BankAccountResponse?>(400, "Vui lòng nhập tên ngân hàng (tối đa 100 ký tự)");
             if (number == null || !AccountNumberRegex.IsMatch(number)) return Fail<BankAccountResponse?>(400, "Số tài khoản chỉ gồm 6 đến 20 chữ số");
             if (string.IsNullOrWhiteSpace(holder) || holder.Length > 100) return Fail<BankAccountResponse?>(400, "Vui lòng nhập tên chủ tài khoản (tối đa 100 ký tự)");
+            var bin = string.IsNullOrWhiteSpace(request!.BankBin) ? null : request.BankBin.Trim();
+            if (bin != null && !BankBinRegex.IsMatch(bin)) return Fail<BankAccountResponse?>(400, "Mã BIN ngân hàng gồm 6 chữ số");
 
             var account = await _context.Accounts.FirstOrDefaultAsync(a => a.Id == userId);
             if (account == null) return Fail<BankAccountResponse?>(404, "Không tìm thấy tài khoản");
             bool changed = account.BankAccountNumber != null && (account.BankAccountNumber != number || account.BankName != bankName);
             account.BankName = bankName;
+            account.BankBin = bin;
             account.BankAccountNumber = number;
             account.BankAccountHolder = holder.ToUpperInvariant();
             await _context.SaveChangesAsync();
@@ -91,7 +101,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Message = matches == false
                     ? "Đã lưu tài khoản ngân hàng. Lưu ý: tên chủ tài khoản khác tên đã xác minh danh tính, Quản trị viên có thể từ chối chuyển tiền"
                     : "Đã lưu tài khoản ngân hàng",
-                Data = new BankAccountResponse { BankName = account.BankName, BankAccountNumber = account.BankAccountNumber, BankAccountHolder = account.BankAccountHolder, HolderMatchesKyc = matches }
+                Data = new BankAccountResponse { BankName = account.BankName, BankBin = account.BankBin, BankAccountNumber = account.BankAccountNumber, BankAccountHolder = account.BankAccountHolder, HolderMatchesKyc = matches }
             };
         }
 
@@ -124,7 +134,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             using var tx = await _context.Database.BeginTransactionAsync();
             var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(userId);
             // Kiểm tra sau khi khóa ví: 2 request rút cùng lúc không tạo được 2 yêu cầu chờ xử lý
-            if (await _context.WithdrawalRequests.AnyAsync(w => w.UserId == userId && w.Status == Pending && !w.IsDeleted))
+            if (await _context.WithdrawalRequests.AnyAsync(w => w.UserId == userId && (w.Status == Pending || w.Status == Processing) && !w.IsDeleted))
             {
                 await tx.RollbackAsync();
                 return Fail<WithdrawalResponse?>(400, "Bạn đang có 1 yêu cầu rút tiền chờ xử lý");
@@ -147,6 +157,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Amount = amount,
                 Fee = fee,
                 BankName = account.BankName!,
+                BankBin = account.BankBin,
                 BankAccountNumber = account.BankAccountNumber!,
                 BankAccountHolder = account.BankAccountHolder!,
                 Status = Pending
@@ -186,7 +197,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             { code = "NO_BANK_ACCOUNT"; reason = "Vui lòng lưu tài khoản ngân hàng trước khi rút tiền"; }
             else if (await _context.Facilities.AnyAsync(f => f.OwnerId == userId && !f.IsDeleted && f.IsSuspended))
             { code = "FACILITY_SUSPENDED"; reason = FacilitySuspensionRules.WithdrawalBlockedMessage; }
-            else if (await _context.WithdrawalRequests.AnyAsync(w => w.UserId == userId && w.Status == Pending && !w.IsDeleted))
+            else if (await _context.WithdrawalRequests.AnyAsync(w => w.UserId == userId && (w.Status == Pending || w.Status == Processing) && !w.IsDeleted))
             { code = "PENDING_REQUEST"; reason = "Bạn đang có 1 yêu cầu rút tiền chờ xử lý"; }
             else if (balance < 0)
             { code = "NEGATIVE_BALANCE"; reason = "Ví đang âm (còn nợ do hoàn tiền cho khách), chưa thể rút tiền"; }
@@ -254,17 +265,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var w = await LockAsync(withdrawalId);
             if (w == null) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(404, "Không tìm thấy yêu cầu rút tiền"); }
             if (w.Status != Pending) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(400, "Yêu cầu đã được xử lý trước đó"); }
-            // Tài khoản bị khóa / có cơ sở tạm ngưng do khiếu nại: không chuyển tiền, Admin từ chối để trả tiền lại ví
-            if (await _context.Accounts.AnyAsync(a => a.Id == w.UserId && !a.IsActive))
-            {
-                await tx.RollbackAsync();
-                return Fail<WithdrawalResponse?>(400, "Tài khoản người rút đang bị khóa, không thể xác nhận chuyển tiền. Vui lòng từ chối yêu cầu");
-            }
-            if (await _context.Facilities.AnyAsync(f => f.OwnerId == w.UserId && !f.IsDeleted && f.IsSuspended))
-            {
-                await tx.RollbackAsync();
-                return Fail<WithdrawalResponse?>(400, "Người rút có cơ sở đang tạm ngưng do khiếu nại chưa xử lý, không thể xác nhận chuyển tiền. Vui lòng từ chối yêu cầu hoặc xử lý khiếu nại trước");
-            }
+            var blocked = await TransferBlockedReasonAsync(w);
+            if (blocked != null) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(400, blocked); }
             // Mã giao dịch ngân hàng đã dùng cho yêu cầu khác: dễ là nhập nhầm, tránh xác nhận 1 lần chuyển khoản cho 2 yêu cầu
             if (await _context.WithdrawalRequests.AnyAsync(x => x.Id != w.Id && x.Status == Completed && x.BankTransactionRef == reference))
             {
@@ -272,13 +274,167 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return Fail<WithdrawalResponse?>(400, $"Mã giao dịch ngân hàng {reference} đã được dùng cho một yêu cầu rút tiền khác");
             }
 
+            await RecordCompletedAsync(w, reference);
+            w.ProcessedById = adminId;
+            w.ProcessedAt = DateTimeOffset.UtcNow;
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            await NotifyCompletedAsync(w);
+            return new ApiResponse<WithdrawalResponse?> { StatusCode = 200, Message = "Đã xác nhận chuyển tiền", Data = Map(w, null) };
+        }
+
+        /// <summary>
+        /// Admin duyệt và chuyển tiền tự động qua PayOS chi hộ (số chuyển = Amount - Fee). Yêu cầu sang PROCESSING, tiền vẫn giữ;
+        /// job PayoutStatusWorker hỏi PayOS rồi hoàn tất (ghi sổ như xác nhận tay) hoặc trả tiền lại ví nếu chuyển thất bại.
+        /// </summary>
+        public async Task<ApiResponse<WithdrawalResponse?>> PayoutAsync(Guid adminId, Guid withdrawalId)
+        {
+            if (!_payout.IsConfigured) return Fail<WithdrawalResponse?>(503, "Chưa cấu hình PayOS chi hộ, vui lòng chuyển khoản thủ công rồi xác nhận");
+
+            WithdrawalRequest? w;
+            using (var tx = await _context.Database.BeginTransactionAsync())
+            {
+                w = await LockAsync(withdrawalId);
+                if (w == null) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(404, "Không tìm thấy yêu cầu rút tiền"); }
+                if (w.Status != Pending) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(400, "Yêu cầu đã được xử lý trước đó"); }
+                var blocked = await TransferBlockedReasonAsync(w);
+                if (blocked != null) { await tx.RollbackAsync(); return Fail<WithdrawalResponse?>(400, blocked); }
+                if (string.IsNullOrWhiteSpace(w.BankBin))
+                {
+                    await tx.RollbackAsync();
+                    return Fail<WithdrawalResponse?>(400, "Yêu cầu chưa có mã BIN ngân hàng nên không chuyển tự động được. Vui lòng chuyển khoản thủ công hoặc từ chối để người rút cập nhật tài khoản ngân hàng");
+                }
+                // Chuyển trạng thái trước khi gọi PayOS: 2 Admin bấm cùng lúc không tạo được 2 lệnh chi
+                w.Status = Processing;
+                w.ProcessedById = adminId;
+                w.ProcessedAt = DateTimeOffset.UtcNow;
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+
+            PayOsPayoutResult result;
+            try
+            {
+                result = await _payout.CreatePayoutAsync(PayoutReference(w.Id), (int)(w.Amount - w.Fee),
+                    $"SPORTNEXUS RUT {w.Id.ToString("N")[..8].ToUpperInvariant()}", w.BankBin!, w.BankAccountNumber);
+            }
+            catch (PayOsPayoutRejectedException ex)
+            {
+                // PayOS chắc chắn chưa chuyển: trả yêu cầu về chờ xử lý
+                await _context.WithdrawalRequests.Where(x => x.Id == w.Id && x.Status == Processing)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, Pending).SetProperty(x => x.ProcessedById, (Guid?)null).SetProperty(x => x.ProcessedAt, (DateTimeOffset?)null));
+                return Fail<WithdrawalResponse?>(502, $"PayOS từ chối lệnh chuyển tiền: {ex.Message}. Yêu cầu vẫn đang chờ xử lý");
+            }
+            catch (Exception ex)
+            {
+                // Lỗi mạng / hết giờ: chưa rõ PayOS đã nhận chưa, job sẽ tra theo mã tham chiếu
+                _logger.LogWarning(ex, "Create PayOS payout for withdrawal {Id} failed, will check later", w.Id);
+                return new ApiResponse<WithdrawalResponse?> { StatusCode = 202, Message = "Đã gửi lệnh chuyển tiền, đang chờ PayOS xác nhận", Data = Map(w, null) };
+            }
+
+            await _context.WithdrawalRequests.Where(x => x.Id == w.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.PayoutId, result.PayoutId));
+            w.PayoutId = result.PayoutId;
+            if (result.State != PayOsPayoutState.Processing && await ApplyPayoutResultAsync(w.Id, result, DateTimeOffset.UtcNow))
+            {
+                var done = await _context.WithdrawalRequests.AsNoTracking().FirstAsync(x => x.Id == w.Id);
+                return new ApiResponse<WithdrawalResponse?>
+                {
+                    StatusCode = 200,
+                    Message = done.Status == Completed ? "Đã chuyển tiền thành công qua PayOS" : "PayOS chuyển tiền thất bại, tiền đã trả lại ví người rút",
+                    Data = Map(done, null)
+                };
+            }
+            return new ApiResponse<WithdrawalResponse?> { StatusCode = 202, Message = "Đã gửi lệnh chuyển tiền, đang chờ PayOS xác nhận", Data = Map(w, null) };
+        }
+
+        /// <summary>Job: hỏi PayOS kết quả các lệnh chi đang PROCESSING; trả về số yêu cầu đã chốt (hoàn tất / thất bại / trả về chờ)</summary>
+        public async Task<int> ProcessPayoutsAsync(DateTimeOffset now, System.Threading.CancellationToken ct = default)
+        {
+            if (!_payout.IsConfigured) return 0;
+            var ids = await _context.WithdrawalRequests.AsNoTracking()
+                .Where(w => w.Status == Processing && !w.IsDeleted)
+                .OrderBy(w => w.ProcessedAt).Select(w => w.Id).Take(50).ToListAsync(ct);
+            int count = 0;
+            foreach (var id in ids)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    var result = await _payout.GetByReferenceAsync(PayoutReference(id));
+                    if (await ApplyPayoutResultAsync(id, result, now)) count++;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Check PayOS payout for withdrawal {Id} failed", id);
+                }
+            }
+            return count;
+        }
+
+        private static string PayoutReference(Guid withdrawalId) => withdrawalId.ToString("N");
+
+        /// <summary>Chốt yêu cầu PROCESSING theo kết quả PayOS. result null = PayOS không có lệnh nào (quá hạn chờ thì trả về PENDING). true = đã chốt</summary>
+        private async Task<bool> ApplyPayoutResultAsync(Guid withdrawalId, PayOsPayoutResult? result, DateTimeOffset now)
+        {
+            if (result?.State == PayOsPayoutState.Processing) return false;
+            _context.ChangeTracker.Clear();
+            using var tx = await _context.Database.BeginTransactionAsync();
+            var w = await LockAsync(withdrawalId);
+            if (w == null || w.Status != Processing) { await tx.RollbackAsync(); return false; }
+
+            if (result == null)
+            {
+                if (w.ProcessedAt > now - PayoutNotFoundGrace) { await tx.RollbackAsync(); return false; }
+                w.Status = Pending;
+                w.ProcessedById = null;
+                w.ProcessedAt = null;
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+                _logger.LogWarning("PayOS has no payout for withdrawal {Id}, moved back to PENDING", w.Id);
+                return true;
+            }
+
+            w.PayoutId ??= result.PayoutId;
+            if (result.State == PayOsPayoutState.Succeeded)
+            {
+                await RecordCompletedAsync(w, result.BankReference ?? $"PAYOS-{result.PayoutId}");
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+                await NotifyCompletedAsync(w);
+                return true;
+            }
+
+            var reason = "Chuyển tiền tự động qua PayOS thất bại" + (string.IsNullOrWhiteSpace(result.Error) ? "" : $": {result.Error}");
+            if (reason.Length > 500) reason = reason[..500];
+            await ReturnToWalletAsync(w, "WITHDRAW_REJECTED");
+            w.Status = Rejected;
+            w.RejectReason = reason;
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+            await NotifyAsync(w.UserId, "Rút tiền không thành công",
+                $"Không chuyển được {w.Amount - w.Fee:N0} Điểm về tài khoản {w.BankName} - {w.BankAccountNumber}. {reason}. Tiền đã được trả lại ví, vui lòng kiểm tra lại tài khoản ngân hàng.", w.Id);
+            return true;
+        }
+
+        /// <summary>Tài khoản bị khóa / có cơ sở tạm ngưng do khiếu nại: không chuyển tiền, Admin từ chối để trả tiền lại ví. null = được chuyển</summary>
+        private async Task<string?> TransferBlockedReasonAsync(WithdrawalRequest w)
+        {
+            if (await _context.Accounts.AnyAsync(a => a.Id == w.UserId && !a.IsActive))
+                return "Tài khoản người rút đang bị khóa, không thể xác nhận chuyển tiền. Vui lòng từ chối yêu cầu";
+            if (await _context.Facilities.AnyAsync(f => f.OwnerId == w.UserId && !f.IsDeleted && f.IsSuspended))
+                return "Người rút có cơ sở đang tạm ngưng do khiếu nại chưa xử lý, không thể xác nhận chuyển tiền. Vui lòng từ chối yêu cầu hoặc xử lý khiếu nại trước";
+            return null;
+        }
+
+        /// <summary>Ghi sổ đã chuyển tiền: giải phóng tiền giữ, tách số thực chuyển khoản và phí rút tiền (doanh thu nền tảng) thành 2 giao dịch</summary>
+        private async Task RecordCompletedAsync(WithdrawalRequest w, string reference)
+        {
             var wallet = await _walletRepo.GetOrCreateWalletForUpdateAsync(w.UserId);
             wallet.FrozenBalance = Math.Max(0, wallet.FrozenBalance - w.Amount);
-            decimal net = w.Amount - w.Fee;
-            // Tách số thực chuyển khoản và phí rút tiền (doanh thu nền tảng) thành 2 giao dịch, cùng giải phóng tiền đang giữ
             _context.Transactions.Add(new Transaction
             {
-                Id = Guid.NewGuid(), WalletId = wallet.Id, Type = TransactionType.RELEASE, Amount = net,
+                Id = Guid.NewGuid(), WalletId = wallet.Id, Type = TransactionType.RELEASE, Amount = w.Amount - w.Fee,
                 Status = "WITHDRAWN", ReferenceId = w.Id, Note = $"Mã giao dịch ngân hàng: {reference}"
             });
             if (w.Fee > 0)
@@ -289,16 +445,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 });
             w.Status = Completed;
             w.BankTransactionRef = reference;
-            w.ProcessedById = adminId;
-            w.ProcessedAt = DateTimeOffset.UtcNow;
-            await _context.SaveChangesAsync();
-            await tx.CommitAsync();
-
-            await NotifyAsync(w.UserId, "Rút tiền thành công",
-                $"Đã chuyển {net:N0} Điểm về tài khoản {w.BankName} - {w.BankAccountNumber}" + (w.Fee > 0 ? $" (đã trừ phí rút tiền {w.Fee:N0} Điểm)" : "")
-                + $". Mã giao dịch: {reference}.", w.Id);
-            return new ApiResponse<WithdrawalResponse?> { StatusCode = 200, Message = "Đã xác nhận chuyển tiền", Data = Map(w, null) };
         }
+
+        private Task NotifyCompletedAsync(WithdrawalRequest w) => NotifyAsync(w.UserId, "Rút tiền thành công",
+            $"Đã chuyển {w.Amount - w.Fee:N0} Điểm về tài khoản {w.BankName} - {w.BankAccountNumber}" + (w.Fee > 0 ? $" (đã trừ phí rút tiền {w.Fee:N0} Điểm)" : "")
+            + $". Mã giao dịch: {w.BankTransactionRef}.", w.Id);
 
         public async Task<ApiResponse<WithdrawalResponse?>> RejectAsync(Guid adminId, Guid withdrawalId, RejectWithdrawalRequest request)
         {
@@ -350,8 +501,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!string.IsNullOrWhiteSpace(filter.Status))
             {
                 var status = filter.Status.Trim().ToUpperInvariant();
-                if (status is not (Pending or Completed or Rejected or Cancelled))
-                    return Fail<PagedResponse<WithdrawalResponse>?>(400, "status chỉ nhận: PENDING, COMPLETED, REJECTED, CANCELLED");
+                if (status is not (Pending or Processing or Completed or Rejected or Cancelled))
+                    return Fail<PagedResponse<WithdrawalResponse>?>(400, "status chỉ nhận: PENDING, PROCESSING, COMPLETED, REJECTED, CANCELLED");
                 query = query.Where(w => w.Status == status);
             }
             if (!string.IsNullOrWhiteSpace(filter.Keyword))
@@ -405,8 +556,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static WithdrawalResponse Map(WithdrawalRequest w, string? fullName) => new()
         {
             Id = w.Id, UserId = w.UserId, FullName = fullName, Amount = w.Amount, Fee = w.Fee, NetAmount = w.Amount - w.Fee,
-            BankName = w.BankName, BankAccountNumber = w.BankAccountNumber, BankAccountHolder = w.BankAccountHolder,
-            Status = w.Status, RejectReason = w.RejectReason, BankTransactionRef = w.BankTransactionRef,
+            BankName = w.BankName, BankBin = w.BankBin, BankAccountNumber = w.BankAccountNumber, BankAccountHolder = w.BankAccountHolder,
+            Status = w.Status, RejectReason = w.RejectReason, BankTransactionRef = w.BankTransactionRef, PayoutId = w.PayoutId,
             ProcessedAt = w.ProcessedAt, CreatedAt = w.CreatedAt
         };
 

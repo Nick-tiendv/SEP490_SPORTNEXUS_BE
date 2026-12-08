@@ -334,6 +334,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 if (friendIds.Count > 0) return Fail<LfgCardDetailResponse?>(400, "Kèo đội không kèm bạn bè lẻ (friendIds): thành viên 2 đội tự vào kèo khi có đội nhận.");
                 if (!request.SideSize.HasValue) return Fail<LfgCardDetailResponse?>(400, "Kèo đội cần sideSize (số người mỗi đội) đúng thể thức của môn.");
+                if (request.RequireApproval) return Fail<LfgCardDetailResponse?>(400, "Kèo đội không hỗ trợ duyệt thành viên: đội nhận kèo vào ngay.");
             }
 
             int strangers = teamCard ? 0 : request.SlotsNeeded;
@@ -439,7 +440,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 PricePerPerson = price,
                 SkillLevelTag = string.IsNullOrWhiteSpace(request.SkillLevelTag) ? null : request.SkillLevelTag.Trim().ToUpperInvariant(),
                 Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
-                RequireApproval = false,
+                RequireApproval = request.RequireApproval,
                 Status = strangers == 0 ? LfgCardStatus.FILLED : LfgCardStatus.PENDING,
                 CreatedAt = now
             };
@@ -558,7 +559,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var reason = string.IsNullOrWhiteSpace(request?.Reason) ? "Chủ kèo hủy kèo" : request!.Reason!.Trim();
                 var result = await LfgCancellationHelper.CancelAsync(_context, _walletRepo, _logger, card, reason);
                 decimal hostRefund = await CancelBookingAsync(booking, $"Hủy kèo LFG: {reason}", refundPercent > 0 ? "LFG_HOST_CANCEL" : "NO_REFUND_LATE_CANCEL", refundPercent);
-                VoucherService.IssueLfgHostCancelVouchers(_context, booking.Id, joinerIds);
+                var voucherPercent = await VoucherService.IssueLfgHostCancelVouchersAsync(_context, booking.Id, joinerIds);
                 var penalty = await FairPlayRules.ApplyAsync(_context, hostId, FairPlayRules.HostCancelPenalty, FairPlayRules.SourceCancel, $"Chủ kèo tự hủy kèo: {reason}", cardId);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
@@ -566,7 +567,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (result != null) await LfgCancellationHelper.NotifyAsync(_notificationService, _logger, result, "Chủ kèo", reason, bookingCancelled: false);
                 foreach (var id in joinerIds)
                     await NotifySafelyAsync(id, "Nhận mã giảm giá do chủ kèo hủy kèo",
-                        $"Chủ kèo đã hủy kèo. Bạn được hoàn 100% tiền của mình và nhận mã giảm {VoucherService.LfgHostCancelVoucherPercent}% (đặt 1 ca lẻ) trong ví.", NotificationReferenceTypes.LfgCard, cardId);
+                        $"Chủ kèo đã hủy kèo. Bạn được hoàn 100% tiền của mình và nhận mã giảm {voucherPercent}% (đặt 1 ca lẻ) trong ví.", NotificationReferenceTypes.LfgCard, cardId);
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
@@ -775,6 +776,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (await OnboardingRules.IsMissingAsync(_context, userId)) return Fail<object?>(403, OnboardingRules.NotCompletedMessage).WithError(ErrorCodes.OnboardingRequired);
                 var friendError = await ValidateFriendsAsync(friendIds);
                 if (friendError != null) return Fail<object?>(400, friendError);
+                var eloError = await EloGapErrorAsync(card.HostId, userId, friendIds, booking.CourtSlot.Court.CategoryId);
+                if (eloError != null) return Fail<object?>(400, eloError);
 
                 // Phe: kèo đối kháng thì cả nhóm vào cùng một phe còn đủ chỗ
                 if (card.SideSize.HasValue)
@@ -868,6 +871,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
+        /// <summary>Người nhận suất và từng bạn kéo theo phải có Elo cá nhân (môn của sân) chênh không quá ±LfgMaxGap so với chủ kèo</summary>
+        private async Task<string?> EloGapErrorAsync(Guid hostId, Guid userId, List<Guid> friendIds, Guid sportId)
+        {
+            var (hostElo, _) = await SportRatingHelper.PersonalAsync(_context, hostId, sportId);
+            foreach (var id in friendIds.Prepend(userId))
+            {
+                var (elo, _) = await SportRatingHelper.PersonalAsync(_context, id, sportId);
+                int gap = Math.Abs(elo - hostElo);
+                if (gap <= EloRules.LfgMaxGap) continue;
+                string who = id == userId ? "Elo của bạn" : $"Elo của người đi cùng {await NameAsync(id)}";
+                return $"{who} ({elo}) chênh {gap} so với chủ kèo ({hostElo}), vượt mức cho phép ±{EloRules.LfgMaxGap}.";
+            }
+            return null;
+        }
+
         /// <summary>Số người tối đa của 1 kèo = sức chứa sân (Court.MaxPlayers) x 1.5, làm tròn xuống. null = sân chưa khai báo sức chứa</summary>
         public static int? MaxLfgPlayers(int? courtMaxPlayers) => courtMaxPlayers is int m && m > 0 ? m * 3 / 2 : null;
 
@@ -944,6 +962,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var (hosts, hostError, hostCode) = await TeamLineupAsync(card.HostTeamId.Value, null, sideSize, categoryId);
                 if (hostError != null) return Fail<object?>(hostCode, hostError);
                 if (!hosts!.Contains(card.HostId)) return Fail<object?>(400, "Chủ kèo không còn trong đội của kèo, kèo không thể nhận.");
+                var (hostTeamElo, _) = await SportRatingHelper.TeamAsync(_context, card.HostTeamId.Value, categoryId);
+                var (challengerElo, _) = await SportRatingHelper.TeamAsync(_context, challengerTeamId, categoryId);
+                if (Math.Abs(challengerElo - hostTeamElo) > EloRules.LfgMaxGap)
+                    return Fail<object?>(400, $"Elo đội bạn ({challengerElo}) chênh {Math.Abs(challengerElo - hostTeamElo)} so với đội chủ kèo ({hostTeamElo}), vượt mức cho phép ±{EloRules.LfgMaxGap}.");
 
                 var both = hosts.Intersect(challengers!).ToList();
                 if (both.Count > 0)

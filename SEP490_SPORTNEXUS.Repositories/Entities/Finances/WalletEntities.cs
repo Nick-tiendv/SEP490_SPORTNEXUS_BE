@@ -42,8 +42,14 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances
         public string BankAccountNumber { get; set; } = null!;
         [Required, MaxLength(100)]
         public string BankAccountHolder { get; set; } = null!;
+        /// <summary>Mã BIN ngân hàng nhận (bắt buộc khi chuyển tiền tự động qua PayOS)</summary>
+        [MaxLength(10)]
+        public string? BankBin { get; set; }
+        /// <summary>Id lệnh chi PayOS khi Admin chuyển tiền tự động</summary>
+        [MaxLength(100)]
+        public string? PayoutId { get; set; }
 
-        /// <summary>PENDING | COMPLETED | REJECTED | CANCELLED</summary>
+        /// <summary>PENDING | PROCESSING (đang chuyển qua PayOS) | COMPLETED | REJECTED | CANCELLED</summary>
         [Required, MaxLength(20)]
         public string Status { get; set; } = "PENDING";
 

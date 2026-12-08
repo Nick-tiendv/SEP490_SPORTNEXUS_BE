@@ -29,5 +29,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<AdminVoucherResponse?>> CreateAsync(AdminCreateVoucherRequest request, Guid? adminId = null);
         Task<ApiResponse<AdminVoucherResponse?>> UpdateAsync(Guid id, AdminUpdateVoucherRequest request);
         Task<ApiResponse<object?>> DeleteAsync(Guid id);
+        Task<ApiResponse<VoucherSettingsResponse?>> GetSettingsAsync();
+        Task<ApiResponse<VoucherSettingsResponse?>> UpdateSettingsAsync(Guid adminId, VoucherSettingsRequest request);
     }
 }

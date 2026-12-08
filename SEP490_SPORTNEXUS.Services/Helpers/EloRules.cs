@@ -38,6 +38,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         /// <summary>Bên còn Elo tạm tính thắng đối thủ cao hơn từ mức này: tăng K × 1.5 và gắn cờ</summary>
         public const int UpsetGap = 300;
 
+        /// <summary>Chênh Elo tối đa giữa người nhận kèo LFG và chủ kèo (kèo đội: Elo đội nhận và Elo đội chủ kèo)</summary>
+        public const int LfgMaxGap = 300;
+
         public static int StartingRating(string? skillLevel) => (skillLevel ?? "").Trim().ToUpperInvariant() switch
         {
             "INTERMEDIATE" => 1200,

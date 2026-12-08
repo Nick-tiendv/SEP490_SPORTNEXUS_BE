@@ -5,6 +5,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     public class BankAccountRequest
     {
         public string BankName { get; set; } = null!;
+        /// <summary>Mã BIN 6 chữ số (danh sách ngân hàng VietQR); không gửi thì Admin chỉ chuyển khoản thủ công được</summary>
+        public string? BankBin { get; set; }
         public string BankAccountNumber { get; set; } = null!;
         public string BankAccountHolder { get; set; } = null!;
     }
@@ -17,7 +19,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
     public class AdminWithdrawalFilterRequest
     {
-        /// <summary>PENDING | COMPLETED | REJECTED | CANCELLED</summary>
+        /// <summary>PENDING | PROCESSING | COMPLETED | REJECTED | CANCELLED</summary>
         public string? Status { get; set; }
         /// <summary>Tên / email người rút, số tài khoản</summary>
         public string? Keyword { get; set; }
