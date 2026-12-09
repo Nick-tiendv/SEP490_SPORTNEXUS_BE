@@ -264,6 +264,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .WithMany()
                 .HasForeignKey(fr => fr.UserId)
                 .OnDelete(DeleteBehavior.Restrict);
+            // Mỗi lượt chơi chỉ được đánh giá 1 lần (tính cả đánh giá đã xóa)
+            modelBuilder.Entity<FacilityReview>().HasIndex(r => new { r.UserId, r.BookingId }).IsUnique().HasFilter("\"BookingId\" IS NOT NULL");
+            modelBuilder.Entity<FacilityReview>().HasIndex(r => new { r.UserId, r.LfgCardId }).IsUnique().HasFilter("\"LfgCardId\" IS NOT NULL");
+            modelBuilder.Entity<FacilityReview>().HasIndex(r => new { r.UserId, r.TournamentId }).IsUnique().HasFilter("\"TournamentId\" IS NOT NULL");
 
             modelBuilder.Entity<Court>()
                 .HasOne(c => c.Facility)

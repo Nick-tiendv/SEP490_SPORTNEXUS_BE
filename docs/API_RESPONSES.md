@@ -6011,10 +6011,11 @@ new { FacilityId = facilityId, RemovedCourts = removedCourts, RemovedFutureSlots
 
 _Đánh giá cơ sở thể thao (Player). Danh sách review công khai của 1 sân: GET /api/v1/facilities/{facilityId}/reviews_
 
-### GET `/api/v1/facility-reviews/eligibility/{facilityId:guid}`
+### GET `/api/v1/facility-reviews/eligibility`
 
 - Quyền: Đăng nhập
-- Mô tả: Kiểm tra user hiện tại có được đánh giá sân không (đã check-in, chưa đánh giá, không phải chủ sân)
+- Mô tả: Kiểm tra user hiện tại có được đánh giá 1 lượt chơi không (đã check-in và check-out, lượt chơi chưa đánh giá, không phải chủ sân)
+- Query: đúng 1 trong `bookingId` | `lfgCardId` | `tournamentId` (Guid)
 - Response `data` (`FacilityReviewEligibilityResponse`):
 
 ```json
@@ -6028,12 +6029,14 @@ _Đánh giá cơ sở thể thao (Player). Danh sách review công khai của 1 
 ### POST `/api/v1/facility-reviews`
 
 - Quyền: Đăng nhập
-- Mô tả: Tạo đánh giá sân (1-5 sao, nội dung tối đa 1000 ký tự). Mỗi user chỉ có 1 đánh giá cho mỗi sân
+- Mô tả: Tạo đánh giá sân cho 1 lượt chơi đã check-out (1-5 sao, nội dung tối đa 1000 ký tự). Truyền đúng 1 trong bookingId / lfgCardId / tournamentId; mỗi lượt chơi chỉ được đánh giá 1 lần
 - Body (`CreateFacilityReviewRequest`):
 
 ```json
 {
-  "facilityId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "bookingId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "lfgCardId": null,
+  "tournamentId": null,
   "rating": 0,
   "comment": "string"
 }
@@ -6056,7 +6059,16 @@ _Đánh giá cơ sở thể thao (Player). Danh sách review công khai của 1 
   "comment": "string",
   "createdAt": "2026-10-22T08:00:00Z",
   "ownerReply": "string",
-  "repliedAt": "2026-10-22T08:00:00Z"
+  "repliedAt": "2026-10-22T08:00:00Z",
+  "courtName": "string",
+  "tournamentName": null,
+  "playedAt": "2026-10-22T08:00:00Z",
+  "bookingId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "lfgCardId": null,
+  "tournamentId": null,
+  "courtId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "editedAt": null,
+  "editableUntil": "2026-10-24T08:00:00Z"
 }
 ```
 
@@ -6089,7 +6101,16 @@ _Đánh giá cơ sở thể thao (Player). Danh sách review công khai của 1 
       "comment": "string",
       "createdAt": "2026-10-22T08:00:00Z",
       "ownerReply": "string",
-      "repliedAt": "2026-10-22T08:00:00Z"
+      "repliedAt": "2026-10-22T08:00:00Z",
+      "courtName": "string",
+      "tournamentName": null,
+      "playedAt": "2026-10-22T08:00:00Z",
+      "bookingId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "lfgCardId": null,
+      "tournamentId": null,
+      "courtId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "editedAt": null,
+      "editableUntil": "2026-10-24T08:00:00Z"
     }
   ]
 }
@@ -6117,14 +6138,23 @@ _Đánh giá cơ sở thể thao (Player). Danh sách review công khai của 1 
   "comment": "string",
   "createdAt": "2026-10-22T08:00:00Z",
   "ownerReply": "string",
-  "repliedAt": "2026-10-22T08:00:00Z"
+  "repliedAt": "2026-10-22T08:00:00Z",
+  "courtName": "string",
+  "tournamentName": null,
+  "playedAt": "2026-10-22T08:00:00Z",
+  "bookingId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "lfgCardId": null,
+  "tournamentId": null,
+  "courtId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "editedAt": null,
+  "editableUntil": "2026-10-24T08:00:00Z"
 }
 ```
 
 ### PUT `/api/v1/facility-reviews/{reviewId:guid}`
 
 - Quyền: Đăng nhập
-- Mô tả: Sửa đánh giá của chính mình (gửi field nào thì sửa field đó)
+- Mô tả: Sửa đánh giá của chính mình (gửi field nào thì sửa field đó). Chỉ được sửa 1 lần, trong 48 giờ từ lúc đánh giá
 - Body (`UpdateFacilityReviewRequest`):
 
 ```json
@@ -6151,7 +6181,16 @@ _Đánh giá cơ sở thể thao (Player). Danh sách review công khai của 1 
   "comment": "string",
   "createdAt": "2026-10-22T08:00:00Z",
   "ownerReply": "string",
-  "repliedAt": "2026-10-22T08:00:00Z"
+  "repliedAt": "2026-10-22T08:00:00Z",
+  "courtName": "string",
+  "tournamentName": null,
+  "playedAt": "2026-10-22T08:00:00Z",
+  "bookingId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "lfgCardId": null,
+  "tournamentId": null,
+  "courtId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "editedAt": null,
+  "editableUntil": "2026-10-24T08:00:00Z"
 }
 ```
 

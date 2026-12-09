@@ -104,7 +104,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         });
 
         /// <summary>
-        /// [Giữ để tương thích] Tạo đánh giá sân. Nên dùng POST /api/v1/facility-reviews
+        /// [Giữ để tương thích] Tạo đánh giá sân. Nên dùng POST /api/v1/facility-reviews. Cần truyền 1 trong bookingId / lfgCardId / tournamentId (facilityId bỏ qua)
         /// </summary>
         [HttpPost("facility")]
         [Authorize]
@@ -113,12 +113,12 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid userId)) return Unauthorized();
 
-            var res = await _reviewService.CreateAsync(userId, new CreateFacilityReviewRequest { FacilityId = dto.FacilityId, Rating = dto.Rating, Comment = dto.Comment });
+            var res = await _reviewService.CreateAsync(userId, new CreateFacilityReviewRequest { BookingId = dto.BookingId, LfgCardId = dto.LfgCardId, TournamentId = dto.TournamentId, Rating = dto.Rating, Comment = dto.Comment });
             return StatusCode(res.StatusCode, res);
         }
     }
 
     public class RateFairPlayDto { public Guid RevieweeId { get; set; } public Guid ContextId { get; set; } public int Score { get; set; } public string? Comment { get; set; } /** Bắt buộc khi Score 1-2: 1 Bỏ về giữa chừng, 2 Chửi thề, 3 Cố ý phạm lỗi, 4 Khác */ public int? ReasonId { get; set; } }
     public class ScanQrRequest { public Guid FacilityId { get; set; } public string? QrCode { get; set; } }
-    public class RateFacilityDto { public Guid FacilityId { get; set; } public int Rating { get; set; } public string? Comment { get; set; } }
+    public class RateFacilityDto { public Guid FacilityId { get; set; } public Guid? BookingId { get; set; } public Guid? LfgCardId { get; set; } public Guid? TournamentId { get; set; } public int Rating { get; set; } public string? Comment { get; set; } }
 }

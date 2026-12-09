@@ -9,15 +9,24 @@ namespace SportNexus.ServiceTests;
 
 public abstract class ReviewBase(DbFixture fx) : TestBase(fx)
 {
-    /// <summary>Người chơi đã đặt sân và được chủ sân check-in tại cơ sở (đủ điều kiện đánh giá).</summary>
-    protected async Task<(Account owner, Facility fac, Account player)> Played()
+    /// <summary>Người chơi đã đặt sân, được chủ sân check-in và (mặc định) đã check-out (đủ điều kiện đánh giá đơn này).</summary>
+    protected async Task<(Account owner, Facility fac, Account player, Guid booking)> Played(bool checkOut = true)
     {
         var (o, f, c, _) = await Venue(); var p = await User(balance: 500_000); var sl = await Slot(c, Min(20));
         var bs = Svc<IBookingService>();
         Is(await bs.CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id }), 201);
         Guid b; await using (var db = Db()) b = await db.Bookings.Where(x => x.CourtSlotId == sl.Id).Select(x => x.Id).FirstAsync();
         Is(await bs.OwnerManualCheckInAsync(o.Id, b, new()), 200);
-        return (o, f, p);
+        if (checkOut) await CheckOut(c => c.BookingParticipant!.BookingId == b);
+        return (o, f, p, b);
+    }
+
+    /// <summary>Đóng các lượt check-in khớp điều kiện (như chủ sân kết thúc ca)</summary>
+    protected async Task CheckOut(System.Linq.Expressions.Expression<Func<CheckInLog, bool>> match)
+    {
+        await using var db = Db();
+        foreach (var l in await db.CheckInLogs.Where(match).ToListAsync()) { l.CheckedOutAt = DateTimeOffset.UtcNow; l.CheckOutType = CheckOutType.OWNER; }
+        await db.SaveChangesAsync();
     }
 
     /// <summary>Đánh giá 4 sao ghi thẳng vào DB cho cơ sở của chủ sân mới.</summary>
@@ -33,35 +42,84 @@ public class FacilityReviewServiceTests(DbFixture fx) : ReviewBase(fx)
 {
     IFacilityReviewService S => Svc<IFacilityReviewService>();
 
-    [Fact, UT("CheckEligibilityAsync", 'N', "Người chơi đã check-in tại sân", "facilityId", "200, CanReview = true", "Success")]
-    public async Task CheckEligibilityAsync_01() { var (_, f, p) = await Played(); var r = await S.CheckEligibilityAsync(p.Id, f.Id); Is(r, 200); Assert.True(r.Data!.CanReview); }
+    [Fact, UT("CheckEligibilityAsync", 'N', "Người chơi đã check-in và check-out ở đơn đặt sân", "bookingId", "200, CanReview = true", "Success")]
+    public async Task CheckEligibilityAsync_01() { var (_, _, p, b) = await Played(); var r = await S.CheckEligibilityAsync(p.Id, new() { BookingId = b }); Is(r, 200); Assert.True(r.Data!.CanReview); }
 
-    [Fact, UT("CheckEligibilityAsync", 'B', "Người chơi chưa từng chơi tại sân", "facilityId", "200, CanReview = false, lý do: cần check-in ít nhất 1 lần")]
-    public async Task CheckEligibilityAsync_02() { var (_, f, _, _) = await Venue(); var r = await S.CheckEligibilityAsync((await User()).Id, f.Id); Is(r, 200); Assert.False(r.Data!.CanReview); }
+    [Fact, UT("CheckEligibilityAsync", 'B', "Người chơi không có trong đơn đặt sân", "bookingId của người khác", "200, CanReview = false, lý do: cần check-in")]
+    public async Task CheckEligibilityAsync_02() { var (_, _, _, b) = await Played(); var r = await S.CheckEligibilityAsync((await User()).Id, new() { BookingId = b }); Is(r, 200); Assert.False(r.Data!.CanReview); Assert.Contains("check-in", r.Data.Reason); }
 
-    [Fact, UT("CreateAsync", 'N', "Người chơi đã check-in tại sân", "Rating = 5, Comment", "201", "Cảm ơn bạn đã đánh giá sân!")]
-    public async Task CreateAsync_01() { var (_, f, p) = await Played(); Is(await S.CreateAsync(p.Id, new() { FacilityId = f.Id, Rating = 5, Comment = "Sân tốt" }), 201, "Cảm ơn"); }
+    [Fact, UT("CheckEligibilityAsync", 'B', "Người chơi đã check-in, chưa check-out", "bookingId", "200, CanReview = false, lý do: cần check-out")]
+    public async Task CheckEligibilityAsync_03() { var (_, _, p, b) = await Played(checkOut: false); var r = await S.CheckEligibilityAsync(p.Id, new() { BookingId = b }); Is(r, 200); Assert.False(r.Data!.CanReview); Assert.Contains("check-out", r.Data.Reason); }
 
-    [Fact, UT("CreateAsync", 'A', "Người chơi chưa chơi tại sân", "Rating = 5", "403", "Bạn cần check-in chơi tại sân này ít nhất 1 lần trước khi đánh giá.")]
-    public async Task CreateAsync_02() { var (_, f, _, _) = await Venue(); Is(await S.CreateAsync((await User()).Id, new() { FacilityId = f.Id, Rating = 5 }), 403, "check-in"); }
+    [Fact, UT("CreateAsync", 'N', "Người chơi đã check-in và check-out", "BookingId, Rating = 5, Comment", "201 + tên sân con, giờ chơi", "Cảm ơn bạn đã đánh giá sân!")]
+    public async Task CreateAsync_01()
+    {
+        var (_, _, p, b) = await Played(); var r = await S.CreateAsync(p.Id, new() { BookingId = b, Rating = 5, Comment = "Sân tốt" });
+        Is(r, 201, "Cảm ơn"); Assert.Equal(b, r.Data!.BookingId); Assert.NotNull(r.Data.CourtName); Assert.NotNull(r.Data.PlayedAt); Assert.NotNull(r.Data.EditableUntil);
+    }
 
-    [Fact, UT("CreateAsync", 'A', "Đã đánh giá sân này", "Đánh giá lần 2", "409", "Bạn đã đánh giá sân này rồi. Bạn có thể sửa đánh giá cũ.")]
-    public async Task CreateAsync_03() { var (_, f, p) = await Played(); await S.CreateAsync(p.Id, new() { FacilityId = f.Id, Rating = 5 }); Is(await S.CreateAsync(p.Id, new() { FacilityId = f.Id, Rating = 4 }), 409); }
+    [Fact, UT("CreateAsync", 'A', "Người chơi không có trong đơn đặt sân", "BookingId của người khác, Rating = 5", "403", "Bạn cần check-in chơi lượt này trước khi đánh giá.")]
+    public async Task CreateAsync_02() { var (_, _, _, b) = await Played(); Is(await S.CreateAsync((await User()).Id, new() { BookingId = b, Rating = 5 }), 403, "check-in"); }
 
-    [Fact, UT("CreateAsync", 'A', "Chủ sân", "Đánh giá cơ sở của mình", "403", "Bạn không thể tự đánh giá cơ sở của mình.")]
-    public async Task CreateAsync_04() { var (o, f, _, _) = await Venue(); Is(await S.CreateAsync(o.Id, new() { FacilityId = f.Id, Rating = 5 }), 403, "tự đánh giá"); }
+    [Fact, UT("CreateAsync", 'A', "Đã đánh giá đơn này", "Đánh giá lần 2 cùng BookingId", "409", "Bạn đã đánh giá lượt chơi này rồi.")]
+    public async Task CreateAsync_03() { var (_, _, p, b) = await Played(); await S.CreateAsync(p.Id, new() { BookingId = b, Rating = 5 }); Is(await S.CreateAsync(p.Id, new() { BookingId = b, Rating = 4 }), 409); }
+
+    [Fact, UT("CreateAsync", 'A', "Chủ sân", "BookingId tại cơ sở của mình", "403", "Bạn không thể tự đánh giá cơ sở của mình.")]
+    public async Task CreateAsync_04() { var (o, _, _, b) = await Played(); Is(await S.CreateAsync(o.Id, new() { BookingId = b, Rating = 5 }), 403, "tự đánh giá"); }
 
     [Fact, UT("CreateAsync", 'B', "", "Rating = 0", "400", "Số sao phải từ 1 đến 5.")]
-    public async Task CreateAsync_05() { var (_, f, p) = await Played(); Is(await S.CreateAsync(p.Id, new() { FacilityId = f.Id, Rating = 0 }), 400, "1 đến 5"); }
+    public async Task CreateAsync_05() { var (_, _, p, b) = await Played(); Is(await S.CreateAsync(p.Id, new() { BookingId = b, Rating = 0 }), 400, "1 đến 5"); }
 
     [Fact, UT("CreateAsync", 'B', "", "Rating = 6", "400", "Số sao phải từ 1 đến 5.")]
-    public async Task CreateAsync_06() { var (_, f, p) = await Played(); Is(await S.CreateAsync(p.Id, new() { FacilityId = f.Id, Rating = 6 }), 400); }
+    public async Task CreateAsync_06() { var (_, _, p, b) = await Played(); Is(await S.CreateAsync(p.Id, new() { BookingId = b, Rating = 6 }), 400); }
 
     [Fact, UT("CreateAsync", 'B', "", "Comment 1001 ký tự", "400", "Nội dung đánh giá tối đa 1000 ký tự.")]
-    public async Task CreateAsync_07() { var (_, f, p) = await Played(); Is(await S.CreateAsync(p.Id, new() { FacilityId = f.Id, Rating = 5, Comment = new string('c', 1001) }), 400, "1000"); }
+    public async Task CreateAsync_07() { var (_, _, p, b) = await Played(); Is(await S.CreateAsync(p.Id, new() { BookingId = b, Rating = 5, Comment = new string('c', 1001) }), 400, "1000"); }
 
-    [Fact, UT("CreateAsync", 'A', "", "FacilityId không tồn tại", "404", "Không tìm thấy cơ sở thể thao.")]
-    public async Task CreateAsync_08() => Is(await S.CreateAsync((await User()).Id, new() { FacilityId = Guid.NewGuid(), Rating = 5 }), 404);
+    [Fact, UT("CreateAsync", 'A', "", "BookingId không tồn tại", "404", "Không tìm thấy đơn đặt sân.")]
+    public async Task CreateAsync_08() => Is(await S.CreateAsync((await User()).Id, new() { BookingId = Guid.NewGuid(), Rating = 5 }), 404);
+
+    [Fact, UT("CreateAsync", 'A', "Người chơi đã check-in, chưa check-out", "BookingId, Rating = 5", "403", "Bạn chỉ được đánh giá sau khi đã check-out (kết thúc lượt chơi).")]
+    public async Task CreateAsync_09() { var (_, _, p, b) = await Played(checkOut: false); Is(await S.CreateAsync(p.Id, new() { BookingId = b, Rating = 5 }), 403, "check-out"); }
+
+    [Fact, UT("CreateAsync", 'B', "", "Không truyền lượt chơi / truyền cả BookingId và LfgCardId", "400", "Vui lòng chọn đúng 1 lượt chơi cần đánh giá")]
+    public async Task CreateAsync_10()
+    {
+        var (_, _, p, b) = await Played();
+        Is(await S.CreateAsync(p.Id, new() { Rating = 5 }), 400, "đúng 1 lượt chơi");
+        Is(await S.CreateAsync(p.Id, new() { BookingId = b, LfgCardId = Guid.NewGuid(), Rating = 5 }), 400, "đúng 1 lượt chơi");
+    }
+
+    [Fact, UT("CreateAsync", 'N', "Người chơi đã chơi 2 đơn khác nhau tại cùng cơ sở", "Đánh giá từng đơn", "201 cả 2", "Cảm ơn bạn đã đánh giá sân!")]
+    public async Task CreateAsync_11()
+    {
+        var (o, f, p, b1) = await Played();
+        var c = await Court(f, await Sport());
+        var sl = await Slot(c, Min(30)); var bs = Svc<IBookingService>();
+        Is(await bs.CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id }), 201);
+        Guid b2; await using (var db = Db()) b2 = await db.Bookings.Where(x => x.CourtSlotId == sl.Id).Select(x => x.Id).FirstAsync();
+        Is(await bs.OwnerManualCheckInAsync(o.Id, b2, new()), 200);
+        await CheckOut(l => l.BookingParticipant!.BookingId == b2);
+        Is(await S.CreateAsync(p.Id, new() { BookingId = b1, Rating = 5 }), 201);
+        Is(await S.CreateAsync(p.Id, new() { BookingId = b2, Rating = 3 }), 201);
+    }
+
+    [Fact, UT("CreateAsync", 'N', "Người nhận suất kèo LFG đã check-in và check-out", "LfgCardId, Rating = 4", "201, gắn với kèo", "Cảm ơn bạn đã đánh giá sân!")]
+    public async Task CreateAsync_12()
+    {
+        var (_, _, c, _) = await Venue(); var h = await User(balance: 1_000_000); var sl = await Slot(c, Hour(72), price: 150_000);
+        var lfg = Svc<ILfgService>();
+        var card = await lfg.CreateAsync(h.Id, new() { CourtSlotId = sl.Id, SlotsNeeded = 2, Description = Uniq("Giao lưu ") }); Is(card, 201);
+        var p = await User(balance: 500_000); Is(await lfg.ClaimSlotAsync(p.Id, card.Data!.Id), 200);
+        await using (var db = Db())
+        {
+            var lp = await db.LfgParticipants.FirstAsync(x => x.LfgCardId == card.Data.Id && x.UserId == p.Id);
+            db.CheckInLogs.Add(new CheckInLog { Id = Guid.NewGuid(), FacilityId = c.FacilityId, LfgParticipantId = lp.Id, CheckedOutAt = DateTimeOffset.UtcNow, CheckOutType = CheckOutType.AUTO });
+            await db.SaveChangesAsync();
+        }
+        var r = await S.CreateAsync(p.Id, new() { LfgCardId = card.Data.Id, Rating = 4 });
+        Is(r, 201); Assert.Equal(card.Data.Id, r.Data!.LfgCardId); Assert.Null(r.Data.BookingId); Assert.Equal(c.Name, r.Data.CourtName);
+    }
 
     [Fact, UT("UpdateAsync", 'N', "Đánh giá của chính mình", "Rating = 3", "200", "Cập nhật đánh giá thành công.")]
     public async Task UpdateAsync_01() { var (_, _, p, r) = await Review(); Is(await S.UpdateAsync(p.Id, r, new() { Rating = 3 }), 200, "Cập nhật"); }
@@ -77,6 +135,30 @@ public class FacilityReviewServiceTests(DbFixture fx) : ReviewBase(fx)
 
     [Fact, UT("UpdateAsync", 'A', "", "reviewId không tồn tại", "404", "Không tìm thấy đánh giá.")]
     public async Task UpdateAsync_05() => Is(await S.UpdateAsync((await User()).Id, Guid.NewGuid(), new() { Rating = 3 }), 404);
+
+    [Fact, UT("UpdateAsync", 'A', "Đánh giá đã được sửa 1 lần", "Sửa lần 2", "400", "Bạn đã sửa đánh giá này 1 lần, không thể sửa thêm.")]
+    public async Task UpdateAsync_06()
+    {
+        var (_, _, p, r) = await Review();
+        Is(await S.UpdateAsync(p.Id, r, new() { Rating = 3 }), 200);
+        Is(await S.UpdateAsync(p.Id, r, new() { Rating = 2 }), 400, "1 lần");
+    }
+
+    [Fact, UT("UpdateAsync", 'A', "Đánh giá tạo cách đây 49 giờ, chưa sửa", "Rating = 3", "400", "Chỉ được sửa đánh giá trong 48 giờ kể từ lúc đánh giá.")]
+    public async Task UpdateAsync_07()
+    {
+        var (_, _, p, r) = await Review();
+        await using (var db = Db()) { (await db.FacilityReviews.FindAsync(r))!.CreatedAt = DateTimeOffset.UtcNow.AddHours(-49); await db.SaveChangesAsync(); }
+        Is(await S.UpdateAsync(p.Id, r, new() { Rating = 3 }), 400, "48 giờ");
+    }
+
+    [Fact, UT("UpdateAsync", 'N', "Đánh giá chưa sửa", "Gửi lại y nguyên số sao cũ, rồi sửa thật", "200 cả 2 (gửi y nguyên không tính lượt sửa)", "Cập nhật đánh giá thành công.")]
+    public async Task UpdateAsync_08()
+    {
+        var (_, _, p, r) = await Review(4);
+        Is(await S.UpdateAsync(p.Id, r, new() { Rating = 4 }), 200);
+        Is(await S.UpdateAsync(p.Id, r, new() { Rating = 5 }), 200);
+    }
 
     [Fact, UT("DeleteAsync", 'N', "Đánh giá của chính mình", "reviewId", "200", "Đã xóa đánh giá.")]
     public async Task DeleteAsync_01() { var (_, _, p, r) = await Review(); Is(await S.DeleteAsync(p.Id, r), 200, "Đã xóa"); }

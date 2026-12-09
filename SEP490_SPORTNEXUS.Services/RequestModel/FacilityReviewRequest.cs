@@ -3,11 +3,16 @@ using System.ComponentModel.DataAnnotations;
 
 namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 {
-    public class CreateFacilityReviewRequest
+    /// <summary>Lượt chơi cần đánh giá: truyền đúng 1 trong 3 (đơn đặt sân / kèo LFG đã nhận suất / giải đấu đã thi đấu)</summary>
+    public class FacilityReviewTargetRequest
     {
-        [Required(ErrorMessage = "Vui lòng chọn cơ sở cần đánh giá.")]
-        public Guid FacilityId { get; set; }
+        public Guid? BookingId { get; set; }
+        public Guid? LfgCardId { get; set; }
+        public Guid? TournamentId { get; set; }
+    }
 
+    public class CreateFacilityReviewRequest : FacilityReviewTargetRequest
+    {
         [Range(1, 5, ErrorMessage = "Số sao phải từ 1 đến 5.")]
         public int Rating { get; set; }
 

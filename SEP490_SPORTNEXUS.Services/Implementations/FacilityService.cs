@@ -342,7 +342,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Comment = r.Comment,
                     CreatedAt = r.CreatedAt,
                     OwnerReply = r.OwnerReply,
-                    RepliedAt = r.RepliedAt
+                    RepliedAt = r.RepliedAt,
+                    CourtName = r.Court != null ? r.Court.Name : null,
+                    TournamentName = r.Tournament != null ? r.Tournament.Name : null,
+                    PlayedAt = r.Booking != null ? r.Booking.CourtSlot.StartTime
+                        : r.LfgCard != null ? r.LfgCard.Booking.CourtSlot.StartTime
+                        : r.Tournament != null ? r.Tournament.StartDate : null
                 })
                 .ToListAsync();
 
