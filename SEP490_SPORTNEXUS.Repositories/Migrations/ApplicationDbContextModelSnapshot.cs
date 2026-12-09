@@ -622,10 +622,19 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("BookingId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Comment")
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("CourtId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("EditedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("FacilityId")
@@ -647,6 +656,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<bool>("IsHidden")
                         .HasColumnType("boolean");
 
+                    b.Property<Guid?>("LfgCardId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("OwnerReply")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
@@ -657,14 +669,35 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<DateTimeOffset?>("RepliedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("TournamentId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BookingId");
+
+                    b.HasIndex("CourtId");
+
                     b.HasIndex("FacilityId");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("LfgCardId");
+
+                    b.HasIndex("TournamentId");
+
+                    b.HasIndex("UserId", "BookingId")
+                        .IsUnique()
+                        .HasFilter("\"BookingId\" IS NOT NULL");
+
+                    b.HasIndex("UserId", "LfgCardId")
+                        .IsUnique()
+                        .HasFilter("\"LfgCardId\" IS NOT NULL");
+
+                    b.HasIndex("UserId", "TournamentId")
+                        .IsUnique()
+                        .HasFilter("\"TournamentId\" IS NOT NULL");
 
                     b.ToTable("FacilityReviews");
                 });
@@ -3709,11 +3742,27 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.FacilityReview", b =>
                 {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings.Booking", "Booking")
+                        .WithMany()
+                        .HasForeignKey("BookingId");
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.Court", "Court")
+                        .WithMany()
+                        .HasForeignKey("CourtId");
+
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.Facility", "Facility")
                         .WithMany("Reviews")
                         .HasForeignKey("FacilityId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.LfgCard", "LfgCard")
+                        .WithMany()
+                        .HasForeignKey("LfgCardId");
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.Tournament", "Tournament")
+                        .WithMany()
+                        .HasForeignKey("TournamentId");
 
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account", "User")
                         .WithMany()
@@ -3721,7 +3770,15 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("Booking");
+
+                    b.Navigation("Court");
+
                     b.Navigation("Facility");
+
+                    b.Navigation("LfgCard");
+
+                    b.Navigation("Tournament");
 
                     b.Navigation("User");
                 });

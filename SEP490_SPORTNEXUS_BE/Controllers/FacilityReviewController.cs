@@ -23,21 +23,23 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Kiểm tra user hiện tại có được đánh giá sân không (đã check-in, chưa đánh giá, không phải chủ sân)
+        /// Kiểm tra user hiện tại có được đánh giá 1 lượt chơi không (đã check-in và check-out, lượt chơi chưa đánh giá, không phải chủ sân).
+        /// Truyền đúng 1 trong 3: ?bookingId= | ?lfgCardId= | ?tournamentId=
         /// </summary>
-        [HttpGet("eligibility/{facilityId:guid}")]
+        [HttpGet("eligibility")]
         [Authorize]
-        public async Task<IActionResult> CheckEligibility(Guid facilityId)
+        public async Task<IActionResult> CheckEligibility([FromQuery] FacilityReviewTargetRequest request)
         {
             var userId = GetCurrentUserId();
             if (!userId.HasValue) return Unauthorized();
 
-            var res = await _service.CheckEligibilityAsync(userId.Value, facilityId);
+            var res = await _service.CheckEligibilityAsync(userId.Value, request);
             return StatusCode(res.StatusCode, res);
         }
 
         /// <summary>
-        /// Tạo đánh giá sân (1-5 sao, nội dung tối đa 1000 ký tự). Mỗi user chỉ có 1 đánh giá cho mỗi sân
+        /// Tạo đánh giá sân cho 1 lượt chơi đã check-out (1-5 sao, nội dung tối đa 1000 ký tự). Body truyền đúng 1 trong bookingId / lfgCardId / tournamentId;
+        /// mỗi lượt chơi chỉ được đánh giá 1 lần
         /// </summary>
         [HttpPost]
         [Authorize]
@@ -75,7 +77,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Sửa đánh giá của chính mình (gửi field nào thì sửa field đó)
+        /// Sửa đánh giá của chính mình (gửi field nào thì sửa field đó). Chỉ được sửa 1 lần, trong 48 giờ từ lúc đánh giá
         /// </summary>
         [HttpPut("{reviewId:guid}")]
         [Authorize]

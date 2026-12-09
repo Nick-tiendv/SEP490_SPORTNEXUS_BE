@@ -390,7 +390,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed
                     bool reply = _rnd.NextDouble() < 0.5;
                     _context.FacilityReviews.Add(new FacilityReview
                     {
-                        Id = Guid.NewGuid(), FacilityId = f.Entity.Id, UserId = sb.Booking.HostId, Rating = rating,
+                        Id = Guid.NewGuid(), FacilityId = f.Entity.Id, UserId = sb.Booking.HostId, BookingId = sb.Booking.Id, CourtId = sb.Court.Entity.Id, Rating = rating,
                         Comment = rating >= 4 ? Pick(ReviewGood) : Pick(ReviewMixed), CreatedAt = at,
                         OwnerReply = reply ? (rating >= 4 ? Pick(new[] { OwnerReplies[0], OwnerReplies[2] }) : OwnerReplies[1]) : null,
                         RepliedAt = reply ? at.AddHours(5) : null

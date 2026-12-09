@@ -156,10 +156,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset CreatedAt { get; set; }
         public string? OwnerReply { get; set; }
         public DateTimeOffset? RepliedAt { get; set; }
+        /// <summary>Sân con đã chơi (null với giải đấu và đánh giá cũ)</summary>
+        public string? CourtName { get; set; }
+        /// <summary>Tên giải khi đánh giá lượt thi đấu giải</summary>
+        public string? TournamentName { get; set; }
+        /// <summary>Giờ bắt đầu lượt chơi được đánh giá (ca sân / ngày khai mạc giải)</summary>
+        public DateTimeOffset? PlayedAt { get; set; }
     }
 
     public class MyFacilityReviewResponse : FacilityReviewResponse
     {
+        /// <summary>Lượt chơi được đánh giá: đúng 1 trong 3 có giá trị (cả 3 null = đánh giá cũ)</summary>
+        public Guid? BookingId { get; set; }
+        public Guid? LfgCardId { get; set; }
+        public Guid? TournamentId { get; set; }
+        public Guid? CourtId { get; set; }
+        /// <summary>Lần sửa duy nhất; null = chưa sửa</summary>
+        public DateTimeOffset? EditedAt { get; set; }
+        /// <summary>Hạn được sửa (48 giờ từ lúc đánh giá); null = đã dùng lượt sửa</summary>
+        public DateTimeOffset? EditableUntil => EditedAt == null ? CreatedAt + Implementations.FacilityReviewService.EditWindow : null;
         public Guid FacilityId { get; set; }
         public string FacilityName { get; set; } = null!;
         public string? FacilityAddress { get; set; }

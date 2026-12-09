@@ -644,17 +644,24 @@ Nhận cả 3 loại vé: đặt sân, kèo LFG, giải đấu.
 ## 10. Đánh giá cơ sở
 
 ### `POST /api/v1/facility-reviews` (và `POST /api/v1/checkin/facility`) - Đánh giá sân (Đăng nhập)
+Mỗi **lượt chơi** được đánh giá 1 lần (giống Shopee đánh giá theo đơn). Body truyền đúng 1 trong 3:
+`bookingId` (chủ đơn / người góp tiền đơn đặt sân, gồm cả chủ kèo LFG), `lfgCardId` (người nhận suất kèo), `tournamentId` (người thi đấu giải).
+Cơ sở và sân con lấy từ lượt chơi; đánh giá hiển thị kèm `courtName`, `playedAt` (giải: `tournamentName`).
+
 | Điều kiện | Mã | Thông báo |
 |---|---|---|
-| Thiếu `facilityId` | 400 | Vui lòng chọn cơ sở cần đánh giá. |
+| Không truyền / truyền nhiều hơn 1 lượt chơi | 400 | Vui lòng chọn đúng 1 lượt chơi cần đánh giá (bookingId, lfgCardId hoặc tournamentId). |
 | Số sao ngoài 1-5 | 400 | Số sao phải từ 1 đến 5. |
 | Nội dung > 1000 ký tự | 400 | Nội dung đánh giá tối đa 1000 ký tự. |
+| Lượt chơi không tồn tại | 404 | Không tìm thấy đơn đặt sân. / Không tìm thấy kèo. / Không tìm thấy giải đấu. |
 | Cơ sở không tồn tại | 404 | Không tìm thấy cơ sở thể thao. |
 | Là chủ cơ sở đó | 403 | Bạn không thể tự đánh giá cơ sở của mình. |
-| Đã đánh giá cơ sở này rồi (mỗi người 1 đánh giá / cơ sở) | 409 | Bạn đã đánh giá sân này rồi. Bạn có thể sửa đánh giá cũ. |
-| Chưa từng check-in chơi tại cơ sở | 403 | Bạn cần check-in chơi tại sân này ít nhất 1 lần trước khi đánh giá. |
+| Đã đánh giá lượt chơi này | 409 | Bạn đã đánh giá lượt chơi này rồi. |
+| Đã xóa đánh giá của lượt chơi này | 400 | Bạn đã xóa đánh giá của lượt chơi này nên không thể đánh giá lại. |
+| Chưa check-in ở lượt chơi này | 403 | Bạn cần check-in chơi lượt này trước khi đánh giá. |
+| Đã check-in nhưng chưa check-out (chủ sân kết thúc ca / tự động khi hết giờ / hết trận giải) | 403 | Bạn chỉ được đánh giá sau khi đã check-out (kết thúc lượt chơi). |
 
-- `GET /api/v1/facility-reviews/eligibility/{facilityId}` trả `canReview` + `reason` theo đúng các điều kiện trên (không báo lỗi).
+- `GET /api/v1/facility-reviews/eligibility?bookingId=|lfgCardId=|tournamentId=` trả `canReview` + `reason` theo đúng các điều kiện trên (không báo lỗi).
 
 ### Sửa / xóa đánh giá (Đăng nhập)
 | API | Điều kiện | Mã | Thông báo |
@@ -662,6 +669,8 @@ Nhận cả 3 loại vé: đặt sân, kèo LFG, giải đấu.
 | `PUT /{reviewId}` | Không gửi cả số sao lẫn nội dung | 400 | Vui lòng nhập số sao hoặc nội dung cần sửa. |
 | | Số sao / độ dài sai | 400 | (như khi tạo) |
 | | Không phải đánh giá của mình | 403 | Bạn chỉ có thể sửa đánh giá của chính mình. |
+| | Đã sửa 1 lần (chỉ được sửa 1 lần; gửi lại y nguyên không tính) | 400 | Bạn đã sửa đánh giá này 1 lần, không thể sửa thêm. |
+| | Quá 48 giờ từ lúc đánh giá | 400 | Chỉ được sửa đánh giá trong 48 giờ kể từ lúc đánh giá. |
 | `DELETE /{reviewId}` | Không phải của mình (Admin được xóa) | 403 | Bạn chỉ có thể xóa đánh giá của chính mình. |
 | Cả hai, `GET /{reviewId}` | Không tồn tại | 404 | Không tìm thấy đánh giá. |
 

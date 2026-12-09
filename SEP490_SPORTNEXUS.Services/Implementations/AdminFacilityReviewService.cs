@@ -51,7 +51,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             HiddenReason = r.HiddenReason,
             HiddenAt = r.HiddenAt,
             HiddenById = r.HiddenById,
-            HiddenByName = _context.Accounts.Where(a => a.Id == r.HiddenById).Select(a => a.FullName).FirstOrDefault()
+            HiddenByName = _context.Accounts.Where(a => a.Id == r.HiddenById).Select(a => a.FullName).FirstOrDefault(),
+            BookingId = r.BookingId,
+            LfgCardId = r.LfgCardId,
+            TournamentId = r.TournamentId,
+            CourtId = r.CourtId,
+            CourtName = r.Court != null ? r.Court.Name : null,
+            TournamentName = r.Tournament != null ? r.Tournament.Name : null,
+            PlayedAt = r.Booking != null ? r.Booking.CourtSlot.StartTime
+                : r.LfgCard != null ? r.LfgCard.Booking.CourtSlot.StartTime
+                : r.Tournament != null ? r.Tournament.StartDate : null,
+            EditedAt = r.EditedAt
         };
 
         public async Task<ApiResponse<PagedResponse<AdminFacilityReviewResponse>?>> GetReviewsAsync(AdminReviewFilterRequest filter)

@@ -319,22 +319,24 @@ public class OwnerBusinessFixTests(DbFixture fx) : TeamBase(fx)
         Assert.True(await db.NotificationLogs.AnyAsync(n => n.UserId == p.Id && n.Title == "Chủ sân đã phản hồi đánh giá của bạn"));
     }
 
-    [Fact, UT("CreateAsync (FacilityReview)", 'A', "Người chơi đã check-in, đã xóa đánh giá sân này 2 lần", "Đánh giá lại", "400", "không thể đánh giá lại")]
-    public async Task R4_deletedTwice_cannotReviewAgain()
+    [Fact, UT("CreateAsync (FacilityReview)", 'A', "Người chơi đã check-in, check-out và đã xóa đánh giá của đơn này", "Đánh giá lại cùng đơn", "400", "Bạn đã xóa đánh giá của lượt chơi này nên không thể đánh giá lại.")]
+    public async Task R4_deleted_cannotReviewSameBookingAgain()
     {
         var (o, f, c, _) = await Venue(); var p = await User(balance: 500_000); var sl = await Slot(c, Min(20));
         var bs = Svc<IBookingService>();
         Is(await bs.CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id }), 201);
         Guid b; await using (var db = Db()) b = await db.Bookings.Where(x => x.CourtSlotId == sl.Id).Select(x => x.Id).FirstAsync();
         Is(await bs.OwnerManualCheckInAsync(o.Id, b, new()), 200);
-        var rs = Svc<IFacilityReviewService>();
-        for (int i = 0; i < 2; i++)
+        await using (var db = Db())
         {
-            var created = await rs.CreateAsync(p.Id, new() { FacilityId = f.Id, Rating = 5 });
-            Is(created, 201);
-            Is(await rs.DeleteAsync(p.Id, created.Data!.Id), 200);
+            foreach (var l in await db.CheckInLogs.Where(l => l.BookingParticipant!.BookingId == b).ToListAsync()) l.CheckedOutAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
         }
-        Is(await rs.CreateAsync(p.Id, new() { FacilityId = f.Id, Rating = 1 }), 400, "không thể đánh giá lại");
+        var rs = Svc<IFacilityReviewService>();
+        var created = await rs.CreateAsync(p.Id, new() { BookingId = b, Rating = 5 });
+        Is(created, 201);
+        Is(await rs.DeleteAsync(p.Id, created.Data!.Id), 200);
+        Is(await rs.CreateAsync(p.Id, new() { BookingId = b, Rating = 1 }), 400, "không thể đánh giá lại");
     }
 
     // ---------------- Rút tiền
