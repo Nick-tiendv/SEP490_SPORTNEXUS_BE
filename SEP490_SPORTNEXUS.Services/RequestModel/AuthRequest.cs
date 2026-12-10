@@ -12,6 +12,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         /// </summary>
         [Required(ErrorMessage = "Loại yêu cầu OTP là bắt buộc.")]
         public string Type { get; set; } = "REGISTER";
+
+        /// <summary>
+        /// Có giá trị (chỉ với type REGISTER): mã xác thực SĐT được gửi về email này thay cho SMS.
+        /// Khi đăng ký phải dùng đúng email này; khi thêm / đổi SĐT phải là email của tài khoản đang đăng nhập
+        /// </summary>
+        public string? Email { get; set; }
     }
 
     public class VerifyOtpRequest

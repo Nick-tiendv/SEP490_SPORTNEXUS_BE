@@ -59,7 +59,8 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
-        /// Gửi mã OTP xác thực số điện thoại (cho REGISTER hoặc FORGOT_PASSWORD)
+        /// Gửi mã OTP xác thực số điện thoại (cho REGISTER hoặc FORGOT_PASSWORD).
+        /// Type REGISTER kèm email: mã được gửi về email đó (dùng khi đăng ký với cùng email, hoặc thêm / đổi SĐT với email của tài khoản)
         /// </summary>
         [HttpPost("send-otp")]
         [EnableRateLimiting(RateLimitPolicies.Otp)]

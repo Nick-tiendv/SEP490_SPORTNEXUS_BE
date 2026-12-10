@@ -18,6 +18,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public System.Collections.Generic.IReadOnlyList<int>? AllowedTeamSizes { get; set; }
         /// <summary>Môn đồng đội: giải chỉ thi đấu theo đội, minTeamSize = số đá chính (1 trong AllowedTeamSizes), tối đa = gấp đôi, không quá 15</summary>
         public bool IsTeamSport { get; set; }
+        /// <summary>Số thành viên tối đa của 1 đội (Team) môn này, tính cả đội trưởng: môn vợt 2, bóng đá 15, bóng rổ 10, môn khác 20</summary>
+        public int MaxTeamMembers { get; set; }
         /// <summary>Giới hạn nhập tỉ số của môn: FE đặt max / kiểm tra ô nhập điểm theo đây</summary>
         public SportScoringLimits Scoring { get; set; } = new();
     }
