@@ -239,10 +239,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             else
             {
-                if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage };
+                // Mã gửi qua email chỉ dùng được khi gửi tới email của chính tài khoản; mã kiểu cũ (không email) chỉ khi bật Auth:AllowLegacyOtp
+                var accountEmail = AccountRules.NormalizeEmail(account.Email);
+                var allowLegacy = AllowLegacyOtp;
                 var otp = await _context.OtpVerifications
-                    .Where(o => o.PhoneNumber == cleanPhone && o.Type == "REGISTER" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
+                    .Where(o => o.PhoneNumber == cleanPhone && o.Type == "REGISTER" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow
+                                && (o.Email == accountEmail || (o.Email == null && allowLegacy)))
                     .OrderByDescending(o => o.CreatedAt).FirstOrDefaultAsync();
+                if (otp == null && !allowLegacy) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage };
                 if (otp == null || otp.OtpCode != request.OtpCode!.Trim())
                     return new ApiResponse<object?> { StatusCode = 400, Message = "Mã OTP không chính xác hoặc đã hết hạn." };
                 otp.IsUsed = true;

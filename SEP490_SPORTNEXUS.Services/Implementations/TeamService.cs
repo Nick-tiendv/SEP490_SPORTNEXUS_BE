@@ -17,7 +17,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     public class TeamService : ITeamService
     {
-        private const int MaxTeamMembers = 20;
         private const int InvitationExpiryDays = 7;
         private const long MaxLogoBytes = 5 * 1024 * 1024;
         private static readonly string[] AllowedImageTypes = { "image/jpeg", "image/png", "image/webp" };
@@ -93,11 +92,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .ToListAsync();
                 var inviteeIds = found.Select(a => a.Id).ToList();
 
-                // Đội trưởng chiếm 1 suất
-                if (inviteeIds.Count + 1 > MaxTeamMembers)
+                // Đội trưởng chiếm 1 suất; tối đa theo môn (môn vợt 2 người, bóng đá 15, bóng rổ 10)
+                int maxMembers = await MaxMembersAsync(request.SportCategoryId);
+                if (inviteeIds.Count + 1 > maxMembers)
                 {
                     await tx.RollbackAsync();
-                    return new ApiResponse<TeamResponse> { StatusCode = 400, Message = $"Đội chỉ được tối đa {MaxTeamMembers} thành viên (bao gồm đội trưởng)." };
+                    return new ApiResponse<TeamResponse> { StatusCode = 400, Message = $"Đội môn này chỉ được tối đa {maxMembers} thành viên (bao gồm đội trưởng)." };
                 }
 
                 var now = DateTimeOffset.UtcNow;
@@ -353,6 +353,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         // =========================================================================
 
         /// <summary>Môn của đội phải tồn tại; trả về thông báo lỗi hoặc null</summary>
+        /// <summary>Số thành viên tối đa của đội theo môn của đội (SportTeamFormats.MaxTeamMembers)</summary>
+        private async Task<int> MaxMembersAsync(Guid? sportCategoryId)
+        {
+            var sport = sportCategoryId == null ? null : await _context.SportCategories.AsNoTracking().Where(c => c.Id == sportCategoryId)
+                .Select(c => new { c.ScoringRule, c.Name }).FirstOrDefaultAsync();
+            return sport == null ? Helpers.SportTeamFormats.DefaultMaxTeamMembers : Helpers.SportTeamFormats.MaxTeamMembers(sport.ScoringRule, sport.Name);
+        }
+
         private async Task<string?> ValidateTeamSportAsync(Guid sportCategoryId)
         {
             if (sportCategoryId == Guid.Empty || !await _context.SportCategories.AnyAsync(c => c.Id == sportCategoryId && !c.IsDeleted))
@@ -641,8 +649,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (await _context.TeamInvitations.AnyAsync(i => i.TeamId == teamId && i.InviteeId == target.Id && i.Status == TeamInvitationStatus.PENDING && i.ExpiresAt > now))
                 return Fail<TeamInvitationResponse?>(409, "Người dùng này đang có lời mời chờ phản hồi từ đội.");
 
-            if (await CountMembersAsync(teamId) >= MaxTeamMembers)
-                return Fail<TeamInvitationResponse?>(400, $"Đội đã đủ tối đa {MaxTeamMembers} thành viên.");
+            // Thành viên + lời mời đang chờ không vượt quá số người tối đa của môn
+            int maxMembers = await MaxMembersAsync(team.SportCategoryId);
+            int pending = await _context.TeamInvitations.CountAsync(i => i.TeamId == teamId && i.Status == TeamInvitationStatus.PENDING && i.ExpiresAt > now);
+            if (await CountMembersAsync(teamId) >= maxMembers)
+                return Fail<TeamInvitationResponse?>(400, $"Đội đã đủ tối đa {maxMembers} thành viên của môn.");
+            if (await CountMembersAsync(teamId) + pending >= maxMembers)
+                return Fail<TeamInvitationResponse?>(400, $"Đội môn này tối đa {maxMembers} thành viên và đang có {pending} lời mời chờ phản hồi. Hãy thu hồi bớt lời mời trước.");
 
             var invitation = new TeamInvitation
             {
@@ -739,10 +752,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 alreadyMember = await _context.TeamMembers.AnyAsync(m => m.TeamId == team.Id && m.AccountId == userId && !m.IsDeleted);
                 if (!alreadyMember)
                 {
-                    if (await CountMembersAsync(team.Id) >= MaxTeamMembers)
+                    int maxMembers = await MaxMembersAsync(team.SportCategoryId);
+                    if (await CountMembersAsync(team.Id) >= maxMembers)
                     {
                         await tx.RollbackAsync();
-                        return Fail<TeamResponse>(400, $"Đội đã đủ tối đa {MaxTeamMembers} thành viên.");
+                        return Fail<TeamResponse>(400, $"Đội đã đủ tối đa {maxMembers} thành viên của môn.");
                     }
                     // Đổi thành viên làm Elo đội tính lại: không cho vào đội khi đội đang thi đấu giải
                     if (await HasActiveTournamentAsync(team.Id))

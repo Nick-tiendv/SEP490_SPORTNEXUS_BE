@@ -77,6 +77,65 @@ public partial class AuthServiceTests
     [Fact, UT("SendOtpAsync", 'N', "SĐT không có tài khoản", "Type = FORGOT_PASSWORD", "200 (không tiết lộ tài khoản có tồn tại hay không)", "Nếu thông tin khớp với một tài khoản, mã OTP đặt lại mật khẩu đã được gửi")]
     public async Task SendOtpAsync_06() => Is(await S.SendOtpAsync(new() { Phone = Phone(), Type = "FORGOT_PASSWORD" }), 200, "Nếu thông tin khớp");
 
+    // ---------------- Xác thực SĐT bằng mã gửi qua email
+    async Task<string> PhoneEmailOtp(string phone, string email)
+    {
+        await using var db = Db();
+        return (await db.OtpVerifications.Where(o => o.PhoneNumber == phone && o.Email == email && o.Type == "REGISTER" && !o.IsUsed).OrderByDescending(o => o.CreatedAt).FirstAsync()).OtpCode;
+    }
+
+    [Fact, UT("SendOtpAsync", 'N', "SĐT chưa đăng ký, dịch vụ email sẵn sàng", "Phone hợp lệ, Type = REGISTER, Email hợp lệ", "200, mã được gửi qua email", "Mã xác thực số điện thoại đã được gửi đến email. Mã có hiệu lực trong 5 phút.")]
+    public async Task SendOtpAsync_email_01()
+    {
+        var p = Phone(); var email = Uniq("e") + "@gmail.com";
+        Is(await S.SendOtpAsync(new() { Phone = p, Type = "REGISTER", Email = email }), 200, "5 phút");
+        var code = await PhoneEmailOtp(p, email);
+        Assert.Contains(Fakes.Email.Sent, m => m.To == email && m.Body.Contains(code));
+    }
+
+    [Fact, UT("SendOtpAsync", 'A', "", "Type = FORGOT_PASSWORD, có Email", "400", "Gửi mã qua email chỉ dùng để xác thực số điện thoại (type REGISTER).")]
+    public async Task SendOtpAsync_email_02() => Is(await S.SendOtpAsync(new() { Phone = Phone(), Type = "FORGOT_PASSWORD", Email = Uniq("e") + "@gmail.com" }), 400, "type REGISTER");
+
+    [Fact, UT("SendOtpAsync", 'A', "", "Email = \"abc.gmail.com\"", "400", "Email không hợp lệ")]
+    public async Task SendOtpAsync_email_03() => Is(await S.SendOtpAsync(new() { Phone = Phone(), Type = "REGISTER", Email = "abc.gmail.com" }), 400);
+
+    [Fact, UT("RegisterAsync", 'N', "Đã gửi mã xác thực SĐT qua email", "OtpCode đúng, Email = email nhận mã", "200, IsPhoneVerified = true", "Đăng ký tài khoản thành công. Số điện thoại đã được xác thực.")]
+    public async Task RegisterAsync_emailOtp_01()
+    {
+        var req = Reg(); req.FirebaseIdToken = null;
+        Is(await S.SendOtpAsync(new() { Phone = req.Phone, Type = "REGISTER", Email = req.Email }), 200);
+        req.OtpCode = await PhoneEmailOtp(req.Phone, req.Email);
+        Is(await S.RegisterAsync(req), 200, "đã được xác thực");
+        await using var db = Db(); Assert.True((await db.Accounts.FirstAsync(a => a.Username == req.Username)).IsPhoneVerified);
+    }
+
+    [Fact, UT("RegisterAsync", 'A', "Đã gửi mã xác thực SĐT tới email khác", "OtpCode đúng nhưng Email đăng ký khác email nhận mã", "400", "Mã OTP xác thực số điện thoại không chính xác hoặc đã hết hạn.")]
+    public async Task RegisterAsync_emailOtp_02()
+    {
+        var req = Reg(); req.FirebaseIdToken = null; var other = Uniq("o") + "@gmail.com";
+        Is(await S.SendOtpAsync(new() { Phone = req.Phone, Type = "REGISTER", Email = other }), 200);
+        req.OtpCode = await PhoneEmailOtp(req.Phone, other);
+        Is(await S.RegisterAsync(req), 400, "Mã OTP");
+    }
+
+    [Fact, UT("AddPhoneAsync", 'N', "Đã gửi mã xác thực SĐT mới tới email của tài khoản", "Phone mới + OtpCode đúng", "200; SĐT đổi sang số mới, đã xác thực", "Đã đổi sang số điện thoại mới.")]
+    public async Task AddPhoneAsync_emailOtp_01()
+    {
+        var u = await User(); var p = Phone();
+        Is(await S.SendOtpAsync(new() { Phone = p, Type = "REGISTER", Email = u.Email }), 200);
+        Is(await S.AddPhoneAsync(u.Id, new() { Phone = p, OtpCode = await PhoneEmailOtp(p, u.Email) }), 200, "Đã đổi");
+        await using var db = Db(); var a = (await db.Accounts.FindAsync(u.Id))!; Assert.Equal(p, a.Phone); Assert.True(a.IsPhoneVerified);
+    }
+
+    [Fact, UT("AddPhoneAsync", 'A', "Mã xác thực SĐT được gửi tới email không phải của tài khoản", "Phone mới + OtpCode đúng", "400; SĐT giữ nguyên", "Mã OTP không chính xác hoặc đã hết hạn.")]
+    public async Task AddPhoneAsync_emailOtp_02()
+    {
+        var u = await User(); var p = Phone(); var other = Uniq("o") + "@gmail.com";
+        Is(await S.SendOtpAsync(new() { Phone = p, Type = "REGISTER", Email = other }), 200);
+        Is(await S.AddPhoneAsync(u.Id, new() { Phone = p, OtpCode = await PhoneEmailOtp(p, other) }), 400, "Mã OTP");
+        await using var db = Db(); Assert.Equal(u.Phone, (await db.Accounts.FindAsync(u.Id))!.Phone);
+    }
+
     // ---------------- VerifyOtpAsync
     [Fact, UT("VerifyOtpAsync", 'N', "", "FirebaseIdToken hợp lệ cho SĐT", "200", "Xác thực mã OTP thành công.")]
     public async Task VerifyOtpAsync_01() { var p = Phone(); Is(await S.VerifyOtpAsync(new() { Phone = p, FirebaseIdToken = "phone:" + p }), 200); }

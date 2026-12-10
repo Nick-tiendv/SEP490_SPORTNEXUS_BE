@@ -107,18 +107,20 @@ public class TeamFlowFixTests(DbFixture fx) : TeamBase(fx)
         Assert.Equal(1, await db.TeamMembers.CountAsync(m => m.TeamId == t && m.AccountId == x.Id && !m.IsDeleted));
     }
 
-    [Fact, UT("AcceptInvitationAsync", 'B', "Đội 19 người, 2 lời mời PENDING", "2 người chấp nhận cùng lúc", "Chỉ 1 người vào; đội đúng 20 người", "Đội đã đủ tối đa 20 thành viên.")]
+    [Fact, UT("AcceptInvitationAsync", 'B', "Đội 18 người gửi 2 lời mời, sau đó thêm 1 người (19 người, 2 lời mời PENDING)", "2 người chấp nhận cùng lúc", "Chỉ 1 người vào; đội đúng 20 người", "Đội đã đủ tối đa 20 thành viên của môn.")]
     public async Task Accept_concurrentAtLimit()
     {
         var cap = await User(); var t = await NewTeam(cap);
         await using (var db = Db())
         {
-            for (int i = 0; i < 18; i++) db.TeamMembers.Add(new TeamMember { Id = Guid.NewGuid(), TeamId = t, AccountId = (await User()).Id });
+            for (int i = 0; i < 17; i++) db.TeamMembers.Add(new TeamMember { Id = Guid.NewGuid(), TeamId = t, AccountId = (await User()).Id });
             await db.SaveChangesAsync();
         }
         var a = await User(); var b = await User();
         var ia = (await S.InviteMemberAsync(cap.Id, t, new() { AccountId = a.Id })).Data!.Id;
         var ib = (await S.InviteMemberAsync(cap.Id, t, new() { AccountId = b.Id })).Data!.Id;
+        // Lời mời đã gửi khi còn suất; sau đó đội có thêm người -> còn đúng 1 suất cho 2 lời mời
+        await using (var db = Db()) { db.TeamMembers.Add(new TeamMember { Id = Guid.NewGuid(), TeamId = t, AccountId = (await User()).Id }); await db.SaveChangesAsync(); }
         var rs = await Task.WhenAll(S.AcceptInvitationAsync(a.Id, ia), S.AcceptInvitationAsync(b.Id, ib));
         Assert.Single(rs, r => r.StatusCode == 200);
         Assert.Contains(rs, r => r.StatusCode == 400 && r.Message.Contains("tối đa 20"));

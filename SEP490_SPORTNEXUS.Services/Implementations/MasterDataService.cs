@@ -28,6 +28,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     ScoringRule = rule, ScoringMode = SportScoringRules.ModeName(SportScoringRules.Resolve(rule, x.Name)),
                     DefaultSlotMinutes = x.DefaultSlotMinutes, MinTeamSize = x.MinTeamSize, MaxTeamSize = x.MaxTeamSize,
                     AllowedTeamSizes = SportTeamFormats.AllowedTeamSizes(rule, x.Name), IsTeamSport = SportTeamFormats.IsTeamSport(rule, x.Name),
+                    MaxTeamMembers = SportTeamFormats.MaxTeamMembers(rule, x.Name),
                     Scoring = SportScoringRules.Limits(SportScoringRules.Resolve(rule, x.Name))
                 };
             });

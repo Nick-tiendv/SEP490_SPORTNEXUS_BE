@@ -31,6 +31,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
 
         public static int MaxSquadSize(int starters) => System.Math.Min(2 * starters, MaxTeamSize);
 
+        /// <summary>Số thành viên tối đa của đội (Team) khi môn không có thể thức số người</summary>
+        public const int DefaultMaxTeamMembers = 20;
+
+        /// <summary>
+        /// Số thành viên tối đa của 1 đội (tính cả đội trưởng) theo môn: môn vợt 2 (đôi); bóng đá / bóng rổ = gấp đôi số đá chính
+        /// lớn nhất (bóng đá 15, bóng rổ 10); môn khác DefaultMaxTeamMembers
+        /// </summary>
+        public static int MaxTeamMembers(string? scoringRule, string? sportName)
+        {
+            var allowed = AllowedTeamSizes(scoringRule, sportName);
+            if (allowed == null) return DefaultMaxTeamMembers;
+            return IsTeamSport(scoringRule, sportName) ? MaxSquadSize(allowed.Max()) : allowed.Max();
+        }
+
         /// <summary>
         /// Giới hạn số thành viên mỗi đội của giải: giải đặt thì theo giải, không thì theo cấu hình môn;
         /// môn đồng đội vẫn trống (giải cũ) thì tối thiểu = số đá chính nhỏ nhất của môn, tối đa = gấp đôi

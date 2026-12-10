@@ -99,11 +99,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             else if (!string.IsNullOrWhiteSpace(request.OtpCode))
             {
-                if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
+                // Mã gửi qua email chỉ dùng được với đúng email đăng ký; mã kiểu cũ (không email) chỉ khi bật Auth:AllowLegacyOtp
+                var regEmail = AccountRules.NormalizeEmail(request.Email);
+                var allowLegacy = AllowLegacyOtp;
                 var otp = await _context.OtpVerifications
-                    .Where(o => o.PhoneNumber == cleanPhone && o.Type == "REGISTER" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow)
+                    .Where(o => o.PhoneNumber == cleanPhone && o.Type == "REGISTER" && !o.IsUsed && o.ExpiredAt >= DateTimeOffset.UtcNow
+                                && (o.Email == regEmail || (o.Email == null && allowLegacy)))
                     .OrderByDescending(o => o.CreatedAt)
                     .FirstOrDefaultAsync();
+                if (otp == null && !allowLegacy) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
 
                 if (otp == null || otp.OtpCode != request.OtpCode.Trim())
                 {
@@ -346,7 +350,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public async Task<ApiResponse<object?>> SendOtpAsync(SendOtpRequest request)
         {
-            if (!AllowLegacyOtp) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
+            // Có email: mã xác thực SĐT được gửi qua email (có cổng gửi thật nên không phụ thuộc Auth:AllowLegacyOtp)
+            var viaEmail = !string.IsNullOrWhiteSpace(request.Email);
+            if (!AllowLegacyOtp && !viaEmail) return new ApiResponse<object?> { StatusCode = 400, Message = LegacyOtpDisabledMessage, Data = null };
             var cleanPhone = StandardizePhone(request.Phone);
             if (string.IsNullOrWhiteSpace(cleanPhone) || !Regex.IsMatch(cleanPhone, @"^0(3|5|7|8|9)[0-9]{8}$"))
             {
@@ -361,6 +367,18 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var type = (request.Type ?? "REGISTER").Trim().ToUpperInvariant();
             if (!AllowedPhoneOtpTypes.Contains(type))
                 return new ApiResponse<object?> { StatusCode = 400, Message = "type chỉ nhận: REGISTER, FORGOT_PASSWORD.", Data = null };
+
+            string? email = null;
+            if (viaEmail)
+            {
+                if (type != "REGISTER")
+                    return new ApiResponse<object?> { StatusCode = 400, Message = "Gửi mã qua email chỉ dùng để xác thực số điện thoại (type REGISTER).", Data = null };
+                email = AccountRules.NormalizeEmail(request.Email);
+                if (!AccountRules.IsValidEmail(email))
+                    return new ApiResponse<object?> { StatusCode = 400, Message = AccountRules.InvalidEmail, Data = null };
+                if (!_emailSender.IsConfigured && !ExposeDevOtp)
+                    return new ApiResponse<object?> { StatusCode = 503, Message = "Chức năng gửi email chưa được cấu hình, vui lòng thử lại sau.", Data = null };
+            }
 
             if (type == "REGISTER")
             {
@@ -413,6 +431,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 Id = Guid.NewGuid(),
                 PhoneNumber = cleanPhone,
+                Email = email,
                 OtpCode = otpCode,
                 Type = type,
                 ExpiredAt = DateTimeOffset.UtcNow.AddMinutes(5),
@@ -420,6 +439,30 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 CreatedAt = DateTimeOffset.UtcNow
             };
             _context.OtpVerifications.Add(otpEntity);
+
+            if (email != null)
+            {
+                if (_emailSender.IsConfigured)
+                {
+                    try
+                    {
+                        await _emailSender.SendAsync(email, "Mã xác thực số điện thoại Sport Nexus",
+                            $"<p>Mã xác thực số điện thoại {cleanPhone} của bạn là <b style=\"font-size:20px\">{otpCode}</b>.</p><p>Mã có hiệu lực trong 5 phút. Không chia sẻ mã này cho bất kỳ ai. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>");
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Send phone verification email failed for {Phone}", cleanPhone);
+                        return new ApiResponse<object?> { StatusCode = 502, Message = "Không gửi được email, vui lòng thử lại sau.", Data = null };
+                    }
+                }
+                await _context.SaveChangesAsync();
+                return new ApiResponse<object?>
+                {
+                    StatusCode = 200,
+                    Message = $"Mã xác thực số điện thoại đã được gửi đến {MaskEmail(email)}. Mã có hiệu lực trong 5 phút.",
+                    Data = new { phone = cleanPhone, email = MaskEmail(email), type, expiresInSeconds = 300, devOtp = ExposeDevOtp ? otpCode : null }
+                };
+            }
             await _context.SaveChangesAsync();
 
             // Chưa có cổng SMS: mã chỉ được ghi log và trả về (devOtp) khi bật Auth:ExposeDevOtp
