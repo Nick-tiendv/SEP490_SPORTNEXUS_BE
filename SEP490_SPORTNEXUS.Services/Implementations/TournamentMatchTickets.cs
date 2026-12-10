@@ -39,8 +39,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     P1Name = m.Participant1!.Team != null ? m.Participant1.Team.Name : m.Participant1.User!.FullName,
                     P2Name = m.Participant2!.Team != null ? m.Participant2.Team.Name : m.Participant2.User!.FullName,
                     Court = m.CourtSlot != null ? m.CourtSlot.Court.Name : null,
-                    Start = m.CourtSlot != null ? (DateTimeOffset?)m.CourtSlot.StartTime : null,
-                    End = m.CourtSlot != null ? (DateTimeOffset?)m.CourtSlot.EndTime : null
+                    Start = m.CourtSlot != null ? (DateTimeOffset?)(m.StartTime ?? m.CourtSlot.StartTime) : null,
+                    End = m.CourtSlot != null ? (DateTimeOffset?)(m.EndTime ?? m.CourtSlot.EndTime) : null
                 }).ToListAsync();
             var ownerIds = result.Keys.ToList();
             var checkIns = (await context.CheckInLogs.AsNoTracking()

@@ -356,13 +356,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 ? await sideMatches.FirstOrDefaultAsync(m => m.Id == matchId.Value)
                 : await sideMatches.Where(m => m.Status != "FINISHED" && m.CourtSlot != null)
                     .OrderBy(m => context.CheckInLogs.Any(c => c.BracketMatchId == m.Id && c.TournamentParticipantId == tp.Id && !c.IsDeleted))
-                    .ThenBy(m => m.CourtSlot!.StartTime).FirstOrDefaultAsync();
+                    .ThenBy(m => m.StartTime ?? m.CourtSlot!.StartTime).FirstOrDefaultAsync();
             if (match == null)
                 return (null, matchId.HasValue ? "Người tham gia này không thi đấu trận đã chọn." : "Đấu thủ / đội chưa có trận nào được xếp lịch để điểm danh.");
             if (match.Status == "FINISHED") return (match, "Trận đấu đã kết thúc, không thể điểm danh.");
             if (match.CourtSlot == null) return (match, "Trận đấu chưa được xếp lịch, chưa thể điểm danh.");
-            if (DateTimeOffset.UtcNow < match.CourtSlot.StartTime.AddMinutes(-TournamentCheckInOpenBeforeMinutes))
-                return (match, $"Chưa tới giờ check-in: mở từ {TournamentCheckInOpenBeforeMinutes} phút trước trận ({VietnamTime.Format(match.CourtSlot.StartTime)}).");
+            var matchStart = match.EffectiveStart!.Value;
+            if (DateTimeOffset.UtcNow < matchStart.AddMinutes(-TournamentCheckInOpenBeforeMinutes))
+                return (match, $"Chưa tới giờ check-in: mở từ {TournamentCheckInOpenBeforeMinutes} phút trước trận ({VietnamTime.Format(matchStart)}).");
             if (await context.CheckInLogs.AnyAsync(c => c.BracketMatchId == match.Id && c.TournamentParticipantId == tp.Id && !c.IsDeleted))
                 return (match, "Người tham gia này đã được điểm danh cho trận này trước đó.");
             return (match, null);
@@ -589,8 +590,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     c.BracketMatchId,
                     RoundName = c.BracketMatchId != null ? c.BracketMatch!.RoundName : null,
                     MatchCourt = c.BracketMatchId != null && c.BracketMatch!.CourtSlot != null ? c.BracketMatch.CourtSlot.Court.Name : null,
-                    MatchStart = c.BracketMatchId != null && c.BracketMatch!.CourtSlot != null ? (DateTimeOffset?)c.BracketMatch.CourtSlot.StartTime : null,
-                    MatchEnd = c.BracketMatchId != null && c.BracketMatch!.CourtSlot != null ? (DateTimeOffset?)c.BracketMatch.CourtSlot.EndTime : null,
+                    MatchStart = c.BracketMatchId != null && c.BracketMatch!.CourtSlot != null ? (DateTimeOffset?)(c.BracketMatch.StartTime ?? c.BracketMatch.CourtSlot.StartTime) : null,
+                    MatchEnd = c.BracketMatchId != null && c.BracketMatch!.CourtSlot != null ? (DateTimeOffset?)(c.BracketMatch.EndTime ?? c.BracketMatch.CourtSlot.EndTime) : null,
                 }).ToListAsync();
 
             var categoryIds = rows.Where(r => r.TournamentCategoryId.HasValue).Select(r => r.TournamentCategoryId!.Value).Distinct().ToList();

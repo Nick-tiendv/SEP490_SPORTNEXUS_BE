@@ -242,7 +242,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"Sân con đang có {upcoming} đơn đặt sắp tới. Vui lòng hủy và hoàn tiền các đơn này trước khi xóa", Data = null };
 
             var now = DateTimeOffset.UtcNow;
-            bool usedByMatch = await _context.BracketMatches.AnyAsync(m => m.CourtSlot != null && m.CourtSlot.CourtId == courtId && m.CourtSlot.EndTime > now);
+            bool usedByMatch = await _context.BracketMatches.AnyAsync(m => m.CourtSlot != null && m.CourtSlot.CourtId == courtId && (m.EndTime ?? m.CourtSlot.EndTime) > now);
             if (usedByMatch)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Sân con đang được xếp lịch cho trận đấu giải sắp tới, không thể xóa", Data = null };
 

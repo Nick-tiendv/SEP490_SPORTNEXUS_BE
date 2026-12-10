@@ -189,10 +189,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals, now, 100m);
             foreach (var slot in slots)
             {
-                slot.TournamentId = null;
-                // Ca đang có trận chưa đá thì vẫn giữ cho trận đó, chỉ bỏ khỏi khung giờ của giải
+                // Ca đang có trận chưa đá (kể cả trận đặt giờ riêng trải qua ca này) thì vẫn giữ nguyên cho giải
                 if (!await SlotHoldRules.IsHeldByMatchAsync(_context, slot.Id))
                 {
+                    slot.TournamentId = null;
                     slot.Status = CourtSlotStatus.Available;
                     result.BlockedSlots++;
                 }
@@ -258,8 +258,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var matches = await _context.BracketMatches.AsNoTracking()
                 .Where(m => m.TournamentId == tournamentId && !m.IsDeleted && m.CourtSlotId != null)
-                .OrderBy(m => m.CourtSlot!.StartTime)
-                .Select(m => new { m.Id, m.RoundName, m.Status, m.CourtSlot!.CourtId, CourtName = m.CourtSlot.Court.Name, m.CourtSlot.StartTime, m.CourtSlot.EndTime })
+                .OrderBy(m => m.StartTime ?? m.CourtSlot!.StartTime)
+                .Select(m => new { m.Id, m.RoundName, m.Status, m.CourtSlot!.CourtId, CourtName = m.CourtSlot.Court.Name, StartTime = m.StartTime ?? m.CourtSlot.StartTime, EndTime = m.EndTime ?? m.CourtSlot.EndTime })
                 .ToListAsync();
 
             var officials = await TournamentService.LoadOfficialsAsync(_context, matches.Select(m => m.Id).ToList());
