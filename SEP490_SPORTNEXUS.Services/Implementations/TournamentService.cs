@@ -2124,6 +2124,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 m.Stage,
                 m.GroupName,
                 m.ResultType,
+                m.ScoredByReferee,
                 m.RoundName,
                 m.Status,
                 m.CourtSlotId,
@@ -2185,6 +2186,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     MatchIndex = match.MatchIndex,
                     RoundName = match.RoundName,
                     Status = match.Status,
+                    ScoredByReferee = match.ScoredByReferee,
                     CourtSlotId = match.CourtSlotId,
                     StartTime = match.EffectiveStart,
                     EndTime = match.EffectiveEnd,
@@ -2377,7 +2379,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return p.User?.FullName;
         }
 
-        public async Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin = false)
+        public Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin = false)
+            => ScoreMatchAsync(ownerId, matchId, request, isAdmin, viaComplaint: false);
+
+        /// <summary>viaComplaint: sửa tỉ số khi xử lý khiếu nại kết quả trận (được sửa cả tỉ số trọng tài đã nhập)</summary>
+        private async Task<ApiResponse<object?>> ScoreMatchAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin, bool viaComplaint)
         {
             var match = await _context.BracketMatches
                 .Include(m => m.Tournament).ThenInclude(t => t.Facility)
@@ -2397,6 +2403,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy." };
             if (!isAdmin && match.Tournament.IsLocked)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Giải đấu đang bị Quản trị viên tạm khóa." };
+            // Trọng tài đã nhập tỉ số: Ban tổ chức và trọng tài không cập nhật / sửa được nữa; sai thì đấu thủ gửi khiếu nại kết quả
+            if (match.Status == "FINISHED" && match.ScoredByReferee && !isAdmin && !viaComplaint)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Tỉ số trận này do trọng tài nhập nên không thể cập nhật hay sửa. Nếu kết quả sai, đấu thủ gửi khiếu nại kết quả trận để Ban tổ chức / Quản trị viên xử lý." };
+            bool byReferee = !isAdmin && match.Tournament.OrganizerId != ownerId;
 
             // Kiểm tra hai đấu thủ đã sẵn sàng thi đấu chưa
             if (!match.Participant1Id.HasValue || !match.Participant2Id.HasValue)
@@ -2518,6 +2528,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 match.Status = "FINISHED";
                 match.ResultType = isDraw ? MatchResultTypes.Draw : resultType;
                 match.FinishedAt = DateTimeOffset.UtcNow;
+                if (byReferee) match.ScoredByReferee = true;
                 // Elo tính sau khi hết hạn khiếu nại kết quả (job ProcessPendingRatingsAsync); sửa tỉ số thì hoàn lại lần tính cũ và chờ lại
                 await SportRatingHelper.RevertMatchAsync(_context, match.Id);
                 match.RatingAppliedAt = null;

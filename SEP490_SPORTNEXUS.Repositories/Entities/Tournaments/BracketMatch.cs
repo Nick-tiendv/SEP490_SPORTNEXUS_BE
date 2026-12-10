@@ -44,6 +44,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [MaxLength(10)]
         public string ResultType { get; set; } = MatchResultTypes.Normal;
 
+        /// <summary>Tỉ số do trọng tài được phân công nhập: không ai sửa được nữa, trừ Admin hoặc khi xử lý khiếu nại kết quả</summary>
+        public bool ScoredByReferee { get; set; }
+
         /// <summary>Thời điểm nhập kết quả gần nhất (mốc tính hạn khiếu nại kết quả trận)</summary>
         public DateTimeOffset? FinishedAt { get; set; }
 

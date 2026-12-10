@@ -125,7 +125,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new StaffMatchResponse
                     {
                         MatchId = m.Id, TournamentId = m.TournamentId, TournamentName = m.Tournament.Name, StaffRole = s.Role,
-                        IsAssignedOfficial = assigned.Contains(m.Id), RoundName = m.RoundName, Status = m.Status,
+                        IsAssignedOfficial = assigned.Contains(m.Id), RoundName = m.RoundName, Status = m.Status, ScoredByReferee = m.ScoredByReferee,
                         Participant1Name = mParticipantDisplayName(m.Participant1), Participant2Name = mParticipantDisplayName(m.Participant2),
                         StartTime = m.EffectiveStart, EndTime = m.EffectiveEnd, CourtName = m.CourtSlot?.Court?.Name,
                         FacilityName = m.Tournament.Facility?.Name,
@@ -208,7 +208,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (action == "UPDATE_SCORE")
             {
-                var scoreRes = await UpdateScoreAndAdvanceAsync(actorId, match.Id, request.Score!, isAdmin);
+                var scoreRes = await ScoreMatchAsync(actorId, match.Id, request.Score!, isAdmin, viaComplaint: true);
                 if (scoreRes.StatusCode != 200) return scoreRes;
                 report = await _context.SystemReports.FirstAsync(r => r.Id == complaintId);
             }
