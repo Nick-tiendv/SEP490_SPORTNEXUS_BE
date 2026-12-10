@@ -144,7 +144,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var due = await _context.BracketMatches
                 .Include(m => m.Tournament).Include(m => m.CourtSlot).ThenInclude(s => s!.Court)
                 .Where(m => !m.IsDeleted && m.Status == "SCHEDULED" && m.CheckInRemindedAt == null && m.Participant1Id != null && m.Participant2Id != null
-                    && m.CourtSlot != null && m.CourtSlot.StartTime > now && m.CourtSlot.StartTime <= until
+                    && m.CourtSlot != null && (m.StartTime ?? m.CourtSlot.StartTime) > now && (m.StartTime ?? m.CourtSlot.StartTime) <= until
                     && !m.Tournament.IsDeleted && m.Tournament.Status == TournamentStatus.IN_PROGRESS)
                 .Take(50).ToListAsync();
             foreach (var m in due)
@@ -153,8 +153,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await _context.SaveChangesAsync();
                 var userIds = await GetParticipantUserIdsAsync(new[] { m.Participant1Id!.Value, m.Participant2Id!.Value });
                 await NotifyTournamentAsync(userIds, "Trận đấu sắp bắt đầu",
-                    $"Trận {m.RoundName} giải \"{m.Tournament.Name}\" bắt đầu lúc {VietnamTime.Format(m.CourtSlot!.StartTime)}"
-                    + (m.CourtSlot.Court == null ? "" : $" tại {m.CourtSlot.Court.Name}")
+                    $"Trận {m.RoundName} giải \"{m.Tournament.Name}\" bắt đầu lúc {VietnamTime.Format(m.EffectiveStart!.Value)}"
+                    + (m.CourtSlot!.Court == null ? "" : $" tại {m.CourtSlot.Court.Name}")
                     + $". Mở mã QR của trận trong vé giải để điểm danh (từ {CheckInService.TournamentCheckInOpenBeforeMinutes} phút trước giờ trận); "
                     + $"vắng quá {MatchNoShowWait.TotalMinutes:0} phút sau giờ trận sẽ bị xử thua.", m.TournamentId);
             }
@@ -166,7 +166,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var cutoff = now - MatchNoShowWait;
             var due = await _context.BracketMatches.AsNoTracking()
                 .Where(m => !m.IsDeleted && m.Status == "SCHEDULED" && m.Participant1Id != null && m.Participant2Id != null
-                    && m.CourtSlot != null && m.CourtSlot.StartTime <= cutoff && m.CourtSlot.EndTime > now.AddDays(-1)
+                    && m.CourtSlot != null && (m.StartTime ?? m.CourtSlot.StartTime) <= cutoff && (m.EndTime ?? m.CourtSlot.EndTime) > now.AddDays(-1)
                     && m.Tournament.Status == TournamentStatus.IN_PROGRESS)
                 .Select(m => new { m.Id, m.TournamentId, m.Participant1Id, m.Participant2Id, m.Tournament.OrganizerId, m.Tournament.Name })
                 .Take(50).ToListAsync();

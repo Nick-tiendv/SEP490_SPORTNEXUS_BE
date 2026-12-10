@@ -2698,6 +2698,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<Guid?>("CourtSlotId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("EndTime")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("FinishedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -2734,6 +2737,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .IsRequired()
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
+
+                    b.Property<DateTimeOffset?>("StartTime")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Status")
                         .IsRequired()

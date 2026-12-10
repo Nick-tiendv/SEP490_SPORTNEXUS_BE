@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
@@ -1306,7 +1307,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 tournamentName = participant.Tournament.Name,
                 matchId = checkInMatch?.Id,
                 roundName = checkInMatch?.RoundName,
-                startTime = checkInMatch?.CourtSlot == null ? (DateTimeOffset?)null : VietnamTime.ToVietnam(checkInMatch.CourtSlot.StartTime),
+                startTime = checkInMatch?.EffectiveStart == null ? (DateTimeOffset?)null : VietnamTime.ToVietnam(checkInMatch.EffectiveStart.Value),
                 courtName = checkInMatch?.CourtSlot?.Court?.Name,
                 isCheckedIn = canCheckIn == null,
                 checkedInAt = canCheckIn == null ? DateTimeOffset.UtcNow : (DateTimeOffset?)null
@@ -2126,8 +2127,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 m.RoundName,
                 m.Status,
                 m.CourtSlotId,
-                StartTime = m.CourtSlot?.StartTime,
-                EndTime = m.CourtSlot?.EndTime,
+                StartTime = m.EffectiveStart,
+                EndTime = m.EffectiveEnd,
                 CourtId = m.CourtSlot?.CourtId,
                 CourtName = m.CourtSlot?.Court?.Name,
                 P1 = m.Participant1?.Team?.Name ?? m.Participant1?.User?.FullName ?? "TBD",
@@ -2185,8 +2186,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     RoundName = match.RoundName,
                     Status = match.Status,
                     CourtSlotId = match.CourtSlotId,
-                    StartTime = match.CourtSlot?.StartTime,
-                    EndTime = match.CourtSlot?.EndTime,
+                    StartTime = match.EffectiveStart,
+                    EndTime = match.EffectiveEnd,
                     CourtId = match.CourtSlot?.CourtId,
                     CourtName = match.CourtSlot?.Court?.Name,
                     Participant1Id = match.Participant1Id,
@@ -2234,12 +2235,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (from.HasValue)
             {
                 var f = VietnamTime.StartOfDayUtc(from.Value);
-                query = query.Where(m => m.CourtSlot == null || m.CourtSlot.StartTime >= f);
+                query = query.Where(m => m.CourtSlot == null || (m.StartTime ?? m.CourtSlot.StartTime) >= f);
             }
             if (to.HasValue)
             {
                 var t = VietnamTime.StartOfDayUtc(to.Value.Date.AddDays(1));
-                query = query.Where(m => m.CourtSlot == null || m.CourtSlot.StartTime < t);
+                query = query.Where(m => m.CourtSlot == null || (m.StartTime ?? m.CourtSlot.StartTime) < t);
             }
 
             var rows = await query
@@ -2263,7 +2264,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var myMatchTickets = (await TournamentMatchTickets.LoadAsync(_context, myTickets, BookingService.QrSigningKey(_configuration)))
                 .SelectMany(x => x.Value).GroupBy(x => x.MatchId).ToDictionary(g => g.Key, g => g.First());
             var data = rows
-                .OrderBy(m => m.CourtSlot == null).ThenBy(m => m.CourtSlot?.StartTime).ThenBy(m => m.Tournament.StartDate)
+                .OrderBy(m => m.CourtSlot == null).ThenBy(m => m.EffectiveStart).ThenBy(m => m.Tournament.StartDate)
                 .Select(m =>
                 {
                     bool p1Mine = Mine(m.Participant1);
@@ -2274,8 +2275,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         TournamentName = m.Tournament.Name,
                         RoundName = m.RoundName,
                         Status = m.Status,
-                        StartTime = m.CourtSlot?.StartTime,
-                        EndTime = m.CourtSlot?.EndTime,
+                        StartTime = m.EffectiveStart,
+                        EndTime = m.EffectiveEnd,
                         CourtName = m.CourtSlot?.Court?.Name,
                         FacilityId = m.Tournament.FacilityId,
                         FacilityName = m.Tournament.Facility?.Name,
@@ -2632,8 +2633,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 // Trả lại các ca sân chưa tới giờ đang giữ cho trận vừa xong (đấu sớm),
                 // hoặc cho mọi trận của giải nếu đây là trận chung kết (giải đã kết thúc)
-                // Ca thuê chưa đá khi giải kết thúc sớm được trả lại cho khách đặt: hoàn Ban tổ chức theo mốc hủy, tối thiểu 50%
-                if (tournamentFinished) await ReleaseTournamentCourtTimeAsync(match.TournamentId, null, FinishedEarlyMinRentRefundPercent);
+                // Giải kết thúc sớm: Ban tổ chức (không phải chủ sân) đã chốt thuê thì không trả lại các ca thuê chưa đá - ca vẫn giữ cho giải,
+                // tiền thuê về chủ sân khi tới giờ như bình thường. Giải chủ sân tự tổ chức: các ca chưa đá mở lại cho khách đặt
+                if (tournamentFinished) await ReleaseTournamentCourtTimeAsync(match.TournamentId, finishedEarly: true);
                 else await ReleaseFutureReservedSlotsAsync(_context.BracketMatches.Where(m => m.Id == matchId));
                 await tx.CommitAsync();
 
@@ -2738,8 +2740,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         internal static readonly TimeSpan OrganizerBanDuration = TimeSpan.FromDays(90);
         /// <summary>Ban tổ chức không phải chủ sân hủy giải khi còn không quá khoảng này tới ngày bắt đầu: báo khẩn chủ sân + Admin</summary>
         internal static readonly TimeSpan UrgentCancelWindow = TimeSpan.FromDays(7);
-        /// <summary>Sàn % hoàn tiền thuê ca chưa đá khi giải kết thúc sớm</summary>
-        internal const decimal FinishedEarlyMinRentRefundPercent = 50m;
         /// <summary>
         /// Sàn % hoàn tiền thuê ca chưa đá khi giải hủy vì thiếu người: hạn quyết định nằm trong 48h trước ngày bắt đầu nên theo mốc hủy
         /// đặt sân ca ngày đầu luôn hoàn 0%, trong khi ca được mở lại cho khách khác đặt
@@ -3235,30 +3235,36 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>
         /// Giải kết thúc / bị hủy / bị xóa: trả mọi ca chưa tới giờ của giải - ca giữ cho từng trận và khung giờ đã giữ cho giải (court-blocks).
         /// Chốt luôn tiền thuê sân còn giữ: ca đã đá về chủ sân, ca chưa đá hoàn Ban tổ chức theo mốc hủy đặt sân
-        /// (giải chưa được duyệt thì hoàn 100%). Trả về số ca giữ chỗ đã được mở lại
+        /// (giải chưa được duyệt thì hoàn 100%). Trả về số ca giữ chỗ đã được mở lại.
+        /// finishedEarly: giải đã nhập chung kết. Ban tổ chức không phải chủ sân thì ca thuê chưa đá không được trả: vẫn giữ cho giải,
+        /// không hoàn tiền thuê, job chuyển tiền cho chủ sân khi ca qua giờ
         /// </summary>
-        private async Task<int> ReleaseTournamentCourtTimeAsync(Guid tournamentId, decimal? rentRefundPercent = null, decimal minRentRefundPercent = 0)
+        private async Task<int> ReleaseTournamentCourtTimeAsync(Guid tournamentId, decimal? rentRefundPercent = null, decimal minRentRefundPercent = 0, bool finishedEarly = false)
         {
             await ReleaseFutureReservedSlotsAsync(_context.BracketMatches.Where(m => m.TournamentId == tournamentId));
 
             var now = DateTimeOffset.UtcNow;
             var rentals = await TournamentRentalHelper.HeldAsync(_context, tournamentId);
+            bool keepRented = false;
             if (rentals.Count > 0)
             {
                 var info = await _context.Tournaments.Where(t => t.Id == tournamentId)
-                    .Select(t => new { t.ApprovalStatus, FacilityLocked = t.Facility.IsLocked }).FirstAsync();
+                    .Select(t => new { t.ApprovalStatus, FacilityLocked = t.Facility.IsLocked, ByOwner = t.OrganizerId == t.Facility.OwnerId }).FirstAsync();
                 if (info.ApprovalStatus == TournamentApprovalStatuses.Approved)
                 {
+                    keepRented = finishedEarly && !info.ByOwner;
                     // Ca đã qua giờ: về chủ sân như job chuyển tiền thuê (cơ sở đang bị khóa thì hoàn 100% Ban tổ chức); ca chưa tới giờ: theo tham số
                     var ended = rentals.Where(r => r.CourtSlot.EndTime <= now).ToList();
                     await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, ended, now, info.FacilityLocked ? 100m : 0m);
-                    await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals.Except(ended).ToList(), now, rentRefundPercent, minRentRefundPercent);
+                    if (!keepRented)
+                        await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals.Except(ended).ToList(), now, rentRefundPercent, minRentRefundPercent);
                 }
                 else await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals, now, 100m);
                 await _context.SaveChangesAsync();
             }
             return await _context.CourtSlots
                 .Where(s => s.TournamentId == tournamentId && s.Status == CourtSlotStatus.Reserved && s.StartTime > now
+                    && (!keepRented || !_context.TournamentCourtRentals.Any(r => r.CourtSlotId == s.Id && r.TournamentId == tournamentId && !r.IsDeleted && r.Status == TournamentRentalStatuses.Held))
                     && !_context.BracketMatches.Any(m => m.CourtSlotId == s.Id && !m.IsDeleted && m.Status != "FINISHED"
                         && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED && m.Tournament.Status != TournamentStatus.CANCELLED))
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Available).SetProperty(x => x.TournamentId, (Guid?)null));
@@ -3283,7 +3289,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (match.Status == "FINISHED")
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Trận đấu đã kết thúc, không thể phân sân." };
 
-            if (match.CourtSlotId == courtSlotId)
+            if (match.CourtSlotId == courtSlotId && match.StartTime == null)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Trận đấu đã được phân vào ca sân này." };
 
             var courtSlot = await _context.CourtSlots.Include(s => s.Court)
@@ -3303,6 +3309,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             bool heldByOtherMatch = await SlotHoldRules.IsHeldByMatchAsync(_context, courtSlotId, matchId);
             if (heldByOtherMatch)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã được giữ cho trận đấu khác." };
+            // Trận khác đặt giờ riêng chồng lên ca này trên cùng sân
+            var slotConflicts = await SlotHoldRules.CourtConflictsAsync(_context, courtSlot.CourtId, courtSlot.StartTime, courtSlot.EndTime, matchId);
+            if (slotConflicts.Count > 0)
+                return new ApiResponse<object?> { StatusCode = 400, Message = $"Ca sân trùng giờ với trận khác trên sân này: {string.Join(", ", slotConflicts)}." };
 
             // BTC không phải chủ sân: chỉ xếp trận vào ca chính BTC đã đặt và trả tiền thuê sân qua hệ thống
             bool bookedByOrganizer = courtSlot.Status == CourtSlotStatus.Booked && await _context.Bookings.AnyAsync(b => b.CourtSlotId == courtSlotId && !b.IsDeleted
@@ -3362,24 +3372,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             bool rescheduled = match.CourtSlotId.HasValue;
             match.CourtSlotId = courtSlotId;
+            // Phân theo ca: trận chiếm trọn ca, bỏ giờ tự đặt trước đó (nếu có)
+            match.StartTime = null;
+            match.EndTime = null;
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
 
-            // Báo lịch thi đấu cho 2 bên (đội: mọi thành viên đã đăng ký)
-            var sideIds = new[] { match.Participant1Id, match.Participant2Id }.Where(x => x.HasValue).Select(x => x!.Value).ToList();
-            if (sideIds.Count > 0)
-            {
-                var sides = await _context.TournamentParticipants.AsNoTracking().Where(p => sideIds.Contains(p.Id))
-                    .Select(p => new { p.UserId, p.TeamId }).ToListAsync();
-                var teamIds = sides.Where(s => s.TeamId.HasValue).Select(s => s.TeamId!.Value).ToList();
-                var userIds = sides.Where(s => s.UserId.HasValue).Select(s => s.UserId!.Value)
-                    .Concat(await _context.TournamentParticipants.AsNoTracking()
-                        .Where(p => p.TournamentId == match.TournamentId && !p.IsDeleted && p.TeamId != null && teamIds.Contains(p.TeamId.Value) && p.UserId != null)
-                        .Select(p => p.UserId!.Value).ToListAsync())
-                    .Distinct().ToList();
-                await NotifyTournamentAsync(userIds, rescheduled ? "Trận đấu đổi lịch" : "Có lịch thi đấu",
-                    $"{match.Tournament.Name} - {match.RoundName}: thi đấu lúc {VietnamTime.Format(courtSlot.StartTime)} tại {courtSlot.Court.Name}.", match.TournamentId);
-            }
+            await NotifyMatchScheduleAsync(match, rescheduled, courtSlot.StartTime, courtSlot.Court.Name);
 
             return new ApiResponse<object?>
             {
@@ -3394,6 +3393,138 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     endTime = courtSlot.EndTime
                 }
             };
+        }
+
+        /// <summary>Báo lịch thi đấu cho 2 bên của trận (đội: mọi thành viên đã đăng ký)</summary>
+        private async Task NotifyMatchScheduleAsync(BracketMatch match, bool rescheduled, DateTimeOffset start, string courtName)
+        {
+            var sideIds = new[] { match.Participant1Id, match.Participant2Id }.Where(x => x.HasValue).Select(x => x!.Value).ToList();
+            if (sideIds.Count > 0)
+            {
+                var sides = await _context.TournamentParticipants.AsNoTracking().Where(p => sideIds.Contains(p.Id))
+                    .Select(p => new { p.UserId, p.TeamId }).ToListAsync();
+                var teamIds = sides.Where(s => s.TeamId.HasValue).Select(s => s.TeamId!.Value).ToList();
+                var userIds = sides.Where(s => s.UserId.HasValue).Select(s => s.UserId!.Value)
+                    .Concat(await _context.TournamentParticipants.AsNoTracking()
+                        .Where(p => p.TournamentId == match.TournamentId && !p.IsDeleted && p.TeamId != null && teamIds.Contains(p.TeamId.Value) && p.UserId != null)
+                        .Select(p => p.UserId!.Value).ToListAsync())
+                    .Distinct().ToList();
+                await NotifyTournamentAsync(userIds, rescheduled ? "Trận đấu đổi lịch" : "Có lịch thi đấu",
+                    $"{match.Tournament.Name} - {match.RoundName}: thi đấu lúc {VietnamTime.Format(start)} tại {courtName}.", match.TournamentId);
+            }
+        }
+
+        /// <summary>Thời lượng 1 trận khi Ban tổ chức tự đặt giờ (phút)</summary>
+        public const int MinMatchMinutes = 5;
+        public const int MaxMatchMinutes = 720;
+
+        private static DateTimeOffset RoundUpMinutes(DateTimeOffset t, int step)
+        {
+            var ticks = TimeSpan.FromMinutes(step).Ticks;
+            return new DateTimeOffset((t.UtcTicks + ticks - 1) / ticks * ticks, TimeSpan.Zero);
+        }
+
+        /// <summary>
+        /// Ca sân trận của giải được dùng: ca giữ cho giải (Reserved, TournamentId = giải), ca đang giữ cho 1 trận của giải,
+        /// hoặc ca Ban tổ chức đã đặt và trả tiền tại cơ sở; sân con cùng cơ sở, cùng môn
+        /// </summary>
+        private IQueryable<CourtSlot> MatchUsableSlots(Tournament tour) =>
+            _context.CourtSlots.Where(s => !s.IsDeleted && !s.Court.IsDeleted && s.Court.FacilityId == tour.FacilityId && s.Court.CategoryId == tour.CategoryId
+                && ((s.Status == CourtSlotStatus.Reserved && (s.TournamentId == tour.Id
+                        || (s.TournamentId == null && _context.BracketMatches.Any(m => m.CourtSlotId == s.Id && m.TournamentId == tour.Id && !m.IsDeleted))))
+                    || (s.Status == CourtSlotStatus.Booked && _context.Bookings.Any(b => b.CourtSlotId == s.Id && !b.IsDeleted && b.HostId == tour.OrganizerId
+                        && (b.Status == BookingStatus.PAID || b.Status == BookingStatus.CHECKED_IN)))));
+
+        /// <summary>
+        /// Ca đang giữ riêng cho 1 trận (Reserved, chưa thuộc khung giờ giải) mà trận đặt giờ riêng trải qua: đưa vào khung giờ của giải
+        /// để giữ tới khi giải kết thúc và được trả cùng các ca khác của giải
+        /// </summary>
+        private Task<int> AdoptCoveredSlotsAsync(Guid tournamentId, Guid courtId, DateTimeOffset start, DateTimeOffset end) =>
+            _context.CourtSlots.Where(s => s.CourtId == courtId && !s.IsDeleted && s.Status == CourtSlotStatus.Reserved && s.TournamentId == null
+                    && s.StartTime < end && start < s.EndTime)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.TournamentId, (Guid?)tournamentId));
+
+        /// <summary>
+        /// Ban tổ chức tự đặt giờ trận trên 1 sân con: khung [startTime, endTime) phải nằm trọn trong các ca liền nhau của sân mà giải dùng được
+        /// (ca giữ cho giải / ca BTC đã đặt), không chồng giờ trận khác trên sân, đấu thủ và trọng tài của trận không bị trùng giờ.
+        /// Giờ trận không cần khớp giờ ca, 1 ca chứa được nhiều trận, 1 trận trải được qua nhiều ca. Tiền thuê sân vẫn tính theo ca
+        /// </summary>
+        public async Task<ApiResponse<object?>> ScheduleMatchTimeAsync(Guid actorId, Guid matchId, Guid courtId, DateTimeOffset startTime, DateTimeOffset endTime, bool isAdmin = false)
+        {
+            var match = await _context.BracketMatches.Include(m => m.Tournament).Include(m => m.CourtSlot)
+                .FirstOrDefaultAsync(m => m.Id == matchId && !m.IsDeleted);
+            if (match == null) return Res(404, "Trận đấu không tồn tại.");
+            var tour = match.Tournament;
+            if (tour.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền phân sân cho trận đấu của giải này.");
+            if (tour.Status == TournamentStatus.CANCELLED) return Res(400, "Giải đấu đã bị hủy.");
+            if (!isAdmin && tour.IsLocked) return Res(403, "Giải đấu đang bị Quản trị viên tạm khóa.");
+            if (match.Status == "FINISHED") return Res(400, "Trận đấu đã kết thúc, không thể phân sân.");
+            var minutes = (endTime - startTime).TotalMinutes;
+            if (minutes < MinMatchMinutes || minutes > MaxMatchMinutes)
+                return Res(400, $"Thời lượng trận phải từ {MinMatchMinutes} đến {MaxMatchMinutes} phút (giờ kết thúc sau giờ bắt đầu).");
+            if (startTime <= DateTimeOffset.UtcNow) return Res(400, "Giờ bắt đầu trận phải ở tương lai.");
+            var court = await _context.Courts.AsNoTracking().Where(c => c.Id == courtId && !c.IsDeleted)
+                .Select(c => new { c.Name, c.FacilityId, c.CategoryId }).FirstOrDefaultAsync();
+            if (court == null) return Res(404, "Sân đấu không tồn tại.");
+            if (court.FacilityId != tour.FacilityId) return Res(400, "Sân đấu được chọn không thuộc cơ sở tổ chức giải này.");
+            if (court.CategoryId != tour.CategoryId) return Res(400, "Sân đấu được chọn không cùng môn với giải này.");
+            string window = $"{VietnamTime.Format(startTime)} - {VietnamTime.ToVietnam(endTime):HH:mm}";
+
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            // Khóa dòng sân: 2 lượt xếp cùng lúc trên 1 sân không chồng giờ nhau
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Courts\" WHERE \"Id\" = {courtId} FOR UPDATE");
+
+            var slots = await MatchUsableSlots(tour).Where(s => s.CourtId == courtId && s.StartTime < endTime && s.EndTime > startTime)
+                .OrderBy(s => s.StartTime).Select(s => new { s.Id, s.StartTime, s.EndTime }).ToListAsync();
+            var covered = startTime;
+            foreach (var s in slots)
+            {
+                if (s.StartTime > covered) break;
+                if (s.EndTime > covered) covered = s.EndTime;
+            }
+            if (covered < endTime)
+                return Res(400, $"Khung {window} trên {court.Name} chưa nằm trọn trong các ca giải đã giữ / Ban tổ chức đã đặt. Hãy giữ thêm ca hoặc chọn giờ khác.");
+
+            var conflicts = await SlotHoldRules.CourtConflictsAsync(_context, courtId, startTime, endTime, matchId);
+            if (conflicts.Count > 0) return Res(400, $"Khung {window} trùng giờ với trận khác trên {court.Name}: {string.Join(", ", conflicts)}.");
+
+            var sides = new[] { match.Participant1Id, match.Participant2Id }.Where(x => x.HasValue).Select(x => x!.Value).ToList();
+            if (sides.Count > 0 && await _context.BracketMatches.AnyAsync(m => m.Id != matchId && m.TournamentId == match.TournamentId && !m.IsDeleted
+                    && m.Status != "FINISHED" && m.CourtSlot != null
+                    && ((m.Participant1Id != null && sides.Contains(m.Participant1Id.Value)) || (m.Participant2Id != null && sides.Contains(m.Participant2Id.Value)))
+                    && (m.StartTime ?? m.CourtSlot.StartTime) < endTime && startTime < (m.EndTime ?? m.CourtSlot.EndTime)))
+                return Res(400, $"Đấu thủ / đội của trận đã có trận khác trong khung {window}.");
+
+            var refereeIds = await _context.MatchOfficials.Where(o => o.BracketMatchId == matchId && !o.IsDeleted).Select(o => o.TournamentStaffId).ToListAsync();
+            if (refereeIds.Count > 0)
+            {
+                var refBusy = await _context.MatchOfficials.Where(o => refereeIds.Contains(o.TournamentStaffId) && !o.IsDeleted && o.BracketMatchId != matchId
+                        && o.BracketMatch.Status != "FINISHED" && o.BracketMatch.CourtSlot != null
+                        && (o.BracketMatch.StartTime ?? o.BracketMatch.CourtSlot.StartTime) < endTime && startTime < (o.BracketMatch.EndTime ?? o.BracketMatch.CourtSlot.EndTime))
+                    .Select(o => o.Staff.FullName).Distinct().ToListAsync();
+                if (refBusy.Count > 0) return Res(400, $"Trọng tài của trận đã có trận khác cùng giờ: {string.Join(", ", refBusy)}.");
+            }
+
+            // Ca cũ giữ riêng cho trận mà giờ mới không còn dùng tới: trả về trống khi không còn trận nào khác dùng
+            var oldSlot = match.CourtSlot;
+            if (oldSlot != null && !(oldSlot.CourtId == courtId && oldSlot.StartTime < endTime && startTime < oldSlot.EndTime)
+                && !await SlotHoldRules.IsHeldByMatchAsync(_context, oldSlot.Id, matchId))
+                await _context.CourtSlots.Where(s => s.Id == oldSlot.Id && s.Status == CourtSlotStatus.Reserved && s.TournamentId == null)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, CourtSlotStatus.Available));
+
+            await AdoptCoveredSlotsAsync(tour.Id, courtId, startTime, endTime);
+            bool rescheduled = match.CourtSlotId.HasValue;
+            match.CourtSlotId = slots.First(s => s.StartTime <= startTime && startTime < s.EndTime).Id;
+            match.StartTime = startTime;
+            match.EndTime = endTime;
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            await NotifyMatchScheduleAsync(match, rescheduled, startTime, court.Name);
+            return Res(200, "Đặt giờ thi đấu cho trận thành công.", new
+            {
+                matchId = match.Id, courtId, courtName = court.Name, courtSlotId = match.CourtSlotId, startTime, endTime
+            });
         }
 
 

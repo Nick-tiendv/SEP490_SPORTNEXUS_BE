@@ -198,9 +198,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public int ScoreP2 { get; set; }
     }
 
+    /// <summary>
+    /// Phân sân cho trận, 2 cách: gửi courtSlotId = trận chiếm trọn 1 ca (như cũ);
+    /// hoặc gửi courtId + startTime + endTime = Ban tổ chức tự đặt giờ trận trong phần sân đã giữ (giờ tự do, không cần khớp giờ ca)
+    /// </summary>
     public class AssignMatchCourtRequest
     {
-        public Guid CourtSlotId { get; set; }
+        public Guid? CourtSlotId { get; set; }
+        public Guid? CourtId { get; set; }
+        public DateTimeOffset? StartTime { get; set; }
+        public DateTimeOffset? EndTime { get; set; }
+    }
+
+    /// <summary>Tự xếp lịch: matchMinutes = thời lượng mỗi trận (bỏ trống = mỗi trận 1 ca); startFrom = chỉ xếp từ giờ này trở đi</summary>
+    public class AutoScheduleRequest
+    {
+        public int? MatchMinutes { get; set; }
+        public DateTimeOffset? StartFrom { get; set; }
     }
 
     /// <summary>Mời vào giải nội bộ: giải cá nhân gửi userId hoặc phone; giải đội gửi teamId (đội trưởng nhận lời mời)</summary>

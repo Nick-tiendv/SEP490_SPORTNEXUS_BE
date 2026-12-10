@@ -1,7 +1,9 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Linq;
 using System.Security.Claims;
@@ -510,13 +512,17 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
-        /// <summary>Xếp lịch tự động các trận chưa có ca của bảng đấu vào ca sân của giải, đề xuất trọng tài; BTC sửa lại được</summary>
+        /// <summary>
+        /// Xếp lịch tự động các trận chưa có ca của bảng đấu vào sân của giải, đề xuất trọng tài; BTC sửa lại được.
+        /// Body (không bắt buộc): matchMinutes = thời lượng mỗi trận, xếp liên tiếp theo phút trong phần sân đã giữ (bỏ trống = mỗi trận 1 ca);
+        /// startFrom = chỉ xếp từ giờ này trở đi
+        /// </summary>
         [HttpPost("{id:guid}/auto-schedule")]
         [Authorize(Roles = "Owner,Player")]
-        public async Task<IActionResult> AutoSchedule(Guid id)
+        public async Task<IActionResult> AutoSchedule(Guid id, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] AutoScheduleRequest? request = null)
         {
             if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
-            var res = await _service.AutoScheduleAsync(userId, id, User.IsInRole("Admin"));
+            var res = await _service.AutoScheduleAsync(userId, id, User.IsInRole("Admin"), request?.MatchMinutes, request?.StartFrom);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -643,7 +649,17 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (!Guid.TryParse(userIdStr, out Guid ownerId))
                 return Unauthorized();
 
-            var res = await _service.AssignMatchCourtAsync(ownerId, matchId, request.CourtSlotId, User.IsInRole("Admin"));
+            // Gửi giờ bắt đầu / kết thúc: Ban tổ chức tự đặt giờ trận trên sân con (courtId) trong phần sân đã giữ
+            if (request.StartTime.HasValue || request.EndTime.HasValue)
+            {
+                if (!request.CourtId.HasValue || !request.StartTime.HasValue || !request.EndTime.HasValue)
+                    return BadRequest(new ApiResponse<object?> { StatusCode = 400, Message = "Tự đặt giờ trận cần đủ courtId, startTime và endTime." });
+                var timed = await _service.ScheduleMatchTimeAsync(ownerId, matchId, request.CourtId.Value, request.StartTime.Value, request.EndTime.Value, User.IsInRole("Admin"));
+                return StatusCode(timed.StatusCode, timed);
+            }
+            if (!request.CourtSlotId.HasValue)
+                return BadRequest(new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn ca sân (courtSlotId) hoặc tự đặt giờ (courtId, startTime, endTime)." });
+            var res = await _service.AssignMatchCourtAsync(ownerId, matchId, request.CourtSlotId.Value, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
     }

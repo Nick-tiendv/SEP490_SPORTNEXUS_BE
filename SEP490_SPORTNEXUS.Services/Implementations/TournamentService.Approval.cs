@@ -127,7 +127,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         MatchId = m.Id, TournamentId = m.TournamentId, TournamentName = m.Tournament.Name, StaffRole = s.Role,
                         IsAssignedOfficial = assigned.Contains(m.Id), RoundName = m.RoundName, Status = m.Status,
                         Participant1Name = mParticipantDisplayName(m.Participant1), Participant2Name = mParticipantDisplayName(m.Participant2),
-                        StartTime = m.CourtSlot?.StartTime, EndTime = m.CourtSlot?.EndTime, CourtName = m.CourtSlot?.Court?.Name,
+                        StartTime = m.EffectiveStart, EndTime = m.EffectiveEnd, CourtName = m.CourtSlot?.Court?.Name,
                         FacilityName = m.Tournament.Facility?.Name,
                         Participant1CheckedIn = presence.GetValueOrDefault(m.Id).P1,
                         Participant2CheckedIn = presence.GetValueOrDefault(m.Id).P2

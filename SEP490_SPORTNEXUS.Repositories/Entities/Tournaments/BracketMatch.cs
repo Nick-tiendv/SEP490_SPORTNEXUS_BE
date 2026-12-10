@@ -17,6 +17,17 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [ForeignKey(nameof(CourtSlotId))]
         public CourtSlot? CourtSlot { get; set; }
 
+        /// <summary>
+        /// Giờ trận do Ban tổ chức tự đặt trong phần sân đã giữ (có thể lệch giờ ca, trải qua nhiều ca liền nhau của cùng sân);
+        /// CourtSlotId là ca chứa giờ bắt đầu. null = trận chiếm trọn ca CourtSlot (giờ trận = giờ ca)
+        /// </summary>
+        public DateTimeOffset? StartTime { get; set; }
+        public DateTimeOffset? EndTime { get; set; }
+
+        /// <summary>Giờ bắt đầu / kết thúc thực tế của trận (giờ tự đặt, không có thì theo ca); cần nạp CourtSlot. Chỉ dùng ngoài truy vấn DB</summary>
+        [NotMapped] public DateTimeOffset? EffectiveStart => StartTime ?? CourtSlot?.StartTime;
+        [NotMapped] public DateTimeOffset? EffectiveEnd => EndTime ?? CourtSlot?.EndTime;
+
         [MaxLength(50)]
         public string RoundName { get; set; } = null!;
 
