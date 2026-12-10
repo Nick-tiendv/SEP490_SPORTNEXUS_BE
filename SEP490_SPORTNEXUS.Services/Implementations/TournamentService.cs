@@ -3417,6 +3417,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Thời lượng 1 trận khi Ban tổ chức tự đặt giờ (phút)</summary>
         public const int MinMatchMinutes = 5;
         public const int MaxMatchMinutes = 720;
+        /// <summary>Giờ nghỉ tối đa giữa 2 trận liền nhau trên cùng sân khi tự xếp lịch (phút)</summary>
+        public const int MaxBreakMinutes = 240;
 
         private static DateTimeOffset RoundUpMinutes(DateTimeOffset t, int step)
         {
@@ -3445,12 +3447,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.TournamentId, (Guid?)tournamentId));
 
         /// <summary>
+        /// Ban tổ chức sửa giờ 1 trận đã xếp: endTime bỏ trống = giữ thời lượng hiện tại, courtId bỏ trống = giữ sân hiện tại.
+        /// Kiểm tra như tự đặt giờ (ScheduleMatchTimeAsync)
+        /// </summary>
+        public async Task<ApiResponse<object?>> RescheduleMatchAsync(Guid actorId, Guid matchId, DateTimeOffset startTime, DateTimeOffset? endTime, Guid? courtId, bool isAdmin = false)
+        {
+            var current = await _context.BracketMatches.AsNoTracking().Where(m => m.Id == matchId && !m.IsDeleted)
+                .Select(m => new { CourtId = (Guid?)m.CourtSlot!.CourtId, Start = m.StartTime ?? (DateTimeOffset?)m.CourtSlot!.StartTime, End = m.EndTime ?? (DateTimeOffset?)m.CourtSlot!.EndTime, HasSlot = m.CourtSlotId != null })
+                .FirstOrDefaultAsync();
+            if (current == null) return Res(404, "Trận đấu không tồn tại.");
+            if (!current.HasSlot && (courtId == null || endTime == null))
+                return Res(400, "Trận chưa được xếp sân: cần gửi đủ courtId, startTime và endTime.");
+            var end = endTime ?? startTime + (current.End!.Value - current.Start!.Value);
+            return await ScheduleMatchTimeAsync(actorId, matchId, courtId ?? current.CourtId!.Value, startTime, end, isAdmin);
+        }
+
+        /// <summary>
         /// Ban tổ chức tự đặt giờ trận trên 1 sân con: khung [startTime, endTime) phải nằm trọn trong các ca liền nhau của sân mà giải dùng được
         /// (ca giữ cho giải / ca BTC đã đặt), không chồng giờ trận khác trên sân, đấu thủ và trọng tài của trận không bị trùng giờ.
         /// Giờ trận không cần khớp giờ ca, 1 ca chứa được nhiều trận, 1 trận trải được qua nhiều ca. Tiền thuê sân vẫn tính theo ca
         /// </summary>
-        public async Task<ApiResponse<object?>> ScheduleMatchTimeAsync(Guid actorId, Guid matchId, Guid courtId, DateTimeOffset startTime, DateTimeOffset endTime, bool isAdmin = false)
-        {
+        public async Task<ApiResponse<object?>> ScheduleMatchTimeAsync(Guid actorId, Guid matchId, Guid courtId, DateTimeOffset startTime, DateTimeOffset endTime, bool isAdmin = false)        {
             var match = await _context.BracketMatches.Include(m => m.Tournament).Include(m => m.CourtSlot)
                 .FirstOrDefaultAsync(m => m.Id == matchId && !m.IsDeleted);
             if (match == null) return Res(404, "Trận đấu không tồn tại.");

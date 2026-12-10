@@ -161,9 +161,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// Xếp lịch tự động các trận chưa có ca vào phần sân dùng được của giải (ca giữ cho giải / ca Ban tổ chức đã đặt), đề xuất trọng tài.
         /// matchMinutes = null: mỗi trận chiếm trọn 1 ca. matchMinutes có giá trị: mỗi trận dài đúng ngần ấy phút, xếp liên tiếp trong
         /// các ca liền nhau của từng sân (không phụ thuộc giờ ca). startFrom: chỉ xếp từ giờ này trở đi.
+        /// breakMinutes (cần matchMinutes): khoảng nghỉ giữa 2 trận liền nhau trên cùng sân.
         /// Không trùng giờ với trận khác trên cùng sân; mỗi đấu thủ nghỉ tối thiểu MinRestBetweenMatches giữa 2 trận
         /// </summary>
-        public async Task<ApiResponse<object?>> AutoScheduleAsync(Guid actorId, Guid tournamentId, bool isAdmin = false, int? matchMinutes = null, DateTimeOffset? startFrom = null)
+        public async Task<ApiResponse<object?>> AutoScheduleAsync(Guid actorId, Guid tournamentId, bool isAdmin = false, int? matchMinutes = null, DateTimeOffset? startFrom = null, int? breakMinutes = null)
         {
             var tour = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
             if (tour == null) return Res(404, "Giải đấu không tồn tại.");
@@ -171,6 +172,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour.Status != TournamentStatus.IN_PROGRESS) return Res(400, "Chỉ xếp lịch khi bảng đấu đã sinh sơ đồ và đang diễn ra.");
             if (matchMinutes is < MinMatchMinutes or > MaxMatchMinutes)
                 return Res(400, $"Thời lượng mỗi trận (matchMinutes) phải từ {MinMatchMinutes} đến {MaxMatchMinutes} phút.");
+            if (breakMinutes is < 0 or > MaxBreakMinutes)
+                return Res(400, $"Giờ nghỉ giữa các trận (breakMinutes) phải từ 0 đến {MaxBreakMinutes} phút.");
+            if (breakMinutes is > 0 && matchMinutes == null)
+                return Res(400, "Giờ nghỉ giữa các trận chỉ dùng khi xếp theo số phút mỗi trận (matchMinutes).");
+            var gap = TimeSpan.FromMinutes(breakMinutes ?? 0);
             var now = DateTimeOffset.UtcNow;
             // Không nhập giờ bắt đầu: xếp từ bây giờ, làm tròn lên bội số 5 phút cho giờ trận gọn
             var from = startFrom.HasValue && startFrom > now ? startFrom.Value : RoundUpMinutes(now, 5);
@@ -253,7 +259,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                             while (t + duration <= seg.End && (best == null || t < best.Value.Start))
                             {
                                 var e = t + duration;
-                                var courtClash = BusyOf(courtId).Where(b => b.Start < e && t < b.End).Select(b => (DateTimeOffset?)b.End).Max();
+                                // Trận khác trên sân (tính cả giờ nghỉ trước / sau trận đó): dời tới sau giờ nghỉ
+                                var courtClash = BusyOf(courtId).Where(b => b.Start - gap < e && t < b.End + gap).Select(b => (DateTimeOffset?)(b.End + gap)).Max();
                                 var playerClash = new[] { PlayerBusyUntil(m.Participant1Id!.Value, t, e), PlayerBusyUntil(m.Participant2Id!.Value, t, e) }.Max();
                                 var next = new[] { courtClash, playerClash }.Max();
                                 if (next == null) { best = (courtId, t); break; }

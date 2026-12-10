@@ -522,7 +522,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         public async Task<IActionResult> AutoSchedule(Guid id, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] AutoScheduleRequest? request = null)
         {
             if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
-            var res = await _service.AutoScheduleAsync(userId, id, User.IsInRole("Admin"), request?.MatchMinutes, request?.StartFrom);
+            var res = await _service.AutoScheduleAsync(userId, id, User.IsInRole("Admin"), request?.MatchMinutes, request?.StartFrom, request?.BreakMinutes);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -660,6 +660,20 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             if (!request.CourtSlotId.HasValue)
                 return BadRequest(new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng chọn ca sân (courtSlotId) hoặc tự đặt giờ (courtId, startTime, endTime)." });
             var res = await _service.AssignMatchCourtAsync(ownerId, matchId, request.CourtSlotId.Value, User.IsInRole("Admin"));
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Ban tổ chức sửa giờ 1 trận đã xếp (sau khi tự xếp lịch): gửi startTime mới; endTime bỏ trống = giữ thời lượng cũ,
+        /// courtId bỏ trống = giữ sân cũ. Giờ mới phải nằm trong phần sân giải đã giữ / BTC đã đặt, không trùng trận khác trên sân,
+        /// đấu thủ và trọng tài không bị trùng giờ
+        /// </summary>
+        [HttpPut("{matchId:guid}/schedule")]
+        [Authorize(Roles = "Owner,Player")]
+        public async Task<IActionResult> Reschedule(Guid matchId, [FromBody] RescheduleMatchRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.RescheduleMatchAsync(userId, matchId, request.StartTime, request.EndTime, request.CourtId, User.IsInRole("Admin"));
             return StatusCode(res.StatusCode, res);
         }
     }
