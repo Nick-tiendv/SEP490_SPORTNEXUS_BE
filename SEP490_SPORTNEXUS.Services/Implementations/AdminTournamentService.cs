@@ -222,7 +222,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!approve && string.IsNullOrEmpty(reason)) return Fail<AdminTournamentItemResponse?>(400, "Vui lòng nhập lý do từ chối");
             if (reason?.Length > 500) return Fail<AdminTournamentItemResponse?>(400, "Lý do tối đa 500 ký tự");
             if (approve && tour.ApprovalDeadline.HasValue && tour.ApprovalDeadline <= DateTimeOffset.UtcNow)
-                return Fail<AdminTournamentItemResponse?>(400, "Đã quá hạn duyệt 24 giờ, giải sẽ tự bị từ chối và trả ca sân. Ban tổ chức cần gửi lại yêu cầu.");
+                return Fail<AdminTournamentItemResponse?>(400, $"Đã quá hạn duyệt {TournamentRules.Label(TournamentRules.ApprovalWindowMinutes)}, giải sẽ tự bị từ chối và trả ca sân. Ban tổ chức cần gửi lại yêu cầu.");
 
             TournamentCourtBlockResultResponse? reservation = null;
             int releasedSlots = 0;

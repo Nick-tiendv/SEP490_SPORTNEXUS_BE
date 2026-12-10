@@ -533,10 +533,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// = 24h Ban tổ chức quyết định khi thiếu người + 24h chuẩn bị thi đấu)
         /// </summary>
         internal static TimeSpan MinSlotLead => ApprovalWindow + MinRegistrationOpen + DefaultRegistrationLead;
-        /// <summary>Thời gian nhận đăng ký tối thiểu khi Admin duyệt sát hạn duyệt</summary>
-        private static readonly TimeSpan MinRegistrationOpen = TimeSpan.FromHours(24);
-        /// <summary>Admin phải duyệt trong chừng này kể từ lúc gửi form; quá hạn tự từ chối, trả ca, hoàn tiền thuê sân</summary>
-        internal static readonly TimeSpan ApprovalWindow = TimeSpan.FromHours(24);
+        /// <summary>Thời gian nhận đăng ký tối thiểu khi Admin duyệt sát hạn duyệt (Tournament:MinRegistrationOpenMinutes, mặc định 24 giờ)</summary>
+        private static TimeSpan MinRegistrationOpen => TournamentRules.MinRegistrationOpen;
+        /// <summary>Admin phải duyệt trong chừng này kể từ lúc gửi form; quá hạn tự từ chối, trả ca, hoàn tiền thuê sân (Tournament:ApprovalWindowMinutes, mặc định 24 giờ)</summary>
+        internal static TimeSpan ApprovalWindow => TournamentRules.ApprovalWindow;
         /// <summary>Số giải đang chờ duyệt tối đa của 1 Ban tổ chức (chống gửi form ảo chiếm sân)</summary>
         internal const int MaxPendingPerOrganizer = 2;
         private static readonly System.Text.Json.JsonSerializerOptions ScheduleJsonOptions = new() { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };

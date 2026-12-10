@@ -475,7 +475,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (!isPlayer)
                     return new ApiResponse<ReportDetailResponse?> { StatusCode = 403, Message = "Chỉ người thi đấu trận này mới được khiếu nại kết quả." };
 
-                int minutes = match.Tournament.MatchComplaintMinutes ?? 15;
+                int minutes = match.Tournament.MatchComplaintMinutes ?? TournamentRules.MatchComplaintMinutes;
                 if (match.FinishedAt.Value.AddMinutes(minutes) <= DateTimeOffset.UtcNow)
                     return new ApiResponse<ReportDetailResponse?> { StatusCode = 400, Message = $"Đã quá hạn khiếu nại kết quả trận ({minutes} phút sau khi trận kết thúc)." };
 

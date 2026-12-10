@@ -24,9 +24,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         /// <summary>Hạn Ban tổ chức quyết định với bảng thiếu người (Tournament:DecisionWindowMinutes, mặc định 24 giờ)</summary>
         public static TimeSpan RegistrationDecisionWindow => TournamentRules.DecisionWindow;
-        public static readonly TimeSpan MatchNoShowWait = TimeSpan.FromMinutes(15);
+        public static TimeSpan MatchNoShowWait => TournamentRules.MatchNoShowWait;
         /// <summary>Nhắc người thi đấu mở mã QR của trận để điểm danh khi còn không quá khoảng này tới giờ trận</summary>
-        public static readonly TimeSpan MatchRemindBefore = TimeSpan.FromMinutes(60);
+        public static TimeSpan MatchRemindBefore => TournamentRules.MatchRemindBefore;
         public const int DefaultMinParticipants = 2;
 
         public async Task<int> ProcessDueAsync(DateTimeOffset now, CancellationToken ct = default)
@@ -54,7 +54,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         && (r.Status == ReportStatus.PENDING || r.Status == ReportStatus.OWNER_RESPONDED || (r.IsEscalatedToAdmin && r.EscalationClosedAt == null))))
                 .OrderBy(m => m.FinishedAt).Take(200).ToListAsync();
             int done = 0;
-            foreach (var m in candidates.Where(m => m.FinishedAt!.Value.AddMinutes(m.Tournament.MatchComplaintMinutes ?? 15) <= now))
+            foreach (var m in candidates.Where(m => m.FinishedAt!.Value.AddMinutes(m.Tournament.MatchComplaintMinutes ?? TournamentRules.MatchComplaintMinutes) <= now))
             {
                 await SportRatingHelper.ApplyMatchAsync(_context, m);
                 m.RatingAppliedAt = now;

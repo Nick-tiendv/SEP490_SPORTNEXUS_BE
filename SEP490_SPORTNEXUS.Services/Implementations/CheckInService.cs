@@ -326,7 +326,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await context.Entry(tp).ReloadAsync();
         }
 
-        internal const int TournamentCheckInOpenBeforeMinutes = 45;
+        /// <summary>Mở điểm danh trận từ ngần này phút trước giờ trận (Tournament:CheckInOpenBeforeMinutes, mặc định 45)</summary>
+        internal static int TournamentCheckInOpenBeforeMinutes => TournamentRules.CheckInOpenBeforeMinutes;
         /// <summary>Tiêu đề thông báo đã điểm danh (giữ nguyên: FE dựa vào tiêu đề này để tải lại vé)</summary>
         internal const string TournamentCheckedInTitle = "Đã điểm danh giải đấu";
 
