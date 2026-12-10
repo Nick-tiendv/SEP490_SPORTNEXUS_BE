@@ -11,7 +11,7 @@
 | Admin từ chối / quá 24h / BTC rút form | Trả ca | Hoàn 100% cho BTC | Chưa có |
 | Admin duyệt | Vẫn giữ | Vẫn tạm giữ | Người chơi đăng ký: lệ phí tạm giữ trong ví người chơi |
 | Đá xong từng ca | Ca đã dùng | Chuyển cho chủ sân, trừ 5% phí nền tảng | Vẫn tạm giữ |
-| Nhập tỉ số chung kết | Trả các ca chưa đá | Ca chưa đá: hoàn BTC theo mốc hủy đặt sân | Chuyển cho BTC, trừ 5% phí nền tảng |
+| Nhập tỉ số chung kết (kết thúc sớm) | BTC không phải chủ sân: **không trả** ca thuê chưa đá, ca vẫn giữ cho giải. Giải chủ sân tự tổ chức: trả ca chưa đá cho khách đặt | Ca chưa đá: **không hoàn**, chuyển chủ sân khi ca qua giờ (trừ 5%) | Chuyển cho BTC, trừ 5% phí nền tảng |
 | BTC tự hủy giải sau duyệt | Trả ca chưa đá | Hoàn BTC theo mốc hủy đặt sân, phần còn lại về chủ sân (trừ 5%) | Hoàn 100% cho người chơi |
 | Hủy vì thiếu người (BTC chọn `CANCEL` hoặc quá hạn quyết định, hệ thống tự hủy) | Trả ca chưa đá | Hoàn BTC theo mốc hủy đặt sân nhưng **tối thiểu 50%**, phần còn lại về chủ sân (trừ 5%) | Hoàn 100% cho người chơi |
 | Chủ sân tự trả ca (court-blocks/release) | Trả ca đó | Hoàn 100% tiền ca đó cho BTC | Không đổi |

@@ -2350,5 +2350,43 @@
  "VoucherService.ValidateAndUseVoucherAsync": {
   "module": "Khác",
   "desc": "Kiểm tra voucher khi đặt sân (chủ sở hữu, còn hạn, đúng cơ sở) và đánh dấu đã dùng trong transaction đặt sân"
+ },
+ "VoucherService.GetSettingsAsync": {
+  "module": "Khác",
+  "desc": "Admin xem % voucher tự động (chủ sân hủy / bất khả kháng / chủ kèo hủy) và hạn dùng"
+ },
+ "VoucherService.UpdateSettingsAsync": {
+  "module": "Khác",
+  "desc": "Admin đổi % voucher tự động; chỉ áp cho mã cấp từ thời điểm này, mã đã cấp giữ nguyên %, ghi AuditLog"
+ },
+ "TournamentService.ScheduleMatchTimeAsync": {
+  "module": "Đội & Giải đấu",
+  "desc": "Ban tổ chức tự đặt giờ trận trên 1 sân con: khung giờ nằm trọn trong các ca liền nhau giải dùng được, không chồng trận khác, đấu thủ và trọng tài không trùng giờ"
+ },
+ "PayOsPayoutClient": {
+  "module": "Ví & Thanh toán"
+ },
+ "PayOsPayoutClient.CreatePayoutAsync": {
+  "module": "Ví & Thanh toán",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật",
+  "desc": "Tạo lệnh chi hộ PayOS chuyển tiền tới tài khoản ngân hàng (ký HMAC)"
+ },
+ "PayOsPayoutClient.GetByReferenceAsync": {
+  "module": "Ví & Thanh toán",
+  "pre": "Dịch vụ ngoài giả lập bằng HttpMessageHandler / máy chủ cục bộ, không gọi mạng thật",
+  "desc": "Tra cứu lệnh chi hộ PayOS theo mã tham chiếu"
+ },
+ "PayOsPayoutClient.Parse": {
+  "module": "Ví & Thanh toán",
+  "pre": "Hàm thuần, không cần dữ liệu trước",
+  "desc": "Đọc phản hồi PayOS chi hộ thành kết quả (thành công / thất bại / đang xử lý)"
+ },
+ "WithdrawalService.PayoutAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Admin duyệt và chuyển tiền tự động qua PayOS chi hộ"
+ },
+ "WithdrawalService.ProcessPayoutsAsync": {
+  "module": "Ví & Thanh toán",
+  "desc": "Job: hỏi PayOS kết quả lệnh chi đang PROCESSING và chốt yêu cầu rút tiền"
  }
 }

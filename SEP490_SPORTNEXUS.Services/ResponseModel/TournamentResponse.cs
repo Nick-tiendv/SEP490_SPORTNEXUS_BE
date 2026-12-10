@@ -70,7 +70,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int? MinTeamSize { get; set; }
         public int? MaxTeamSize { get; set; }
         public int CurrentParticipants { get; set; }
-        public int AvailableSlots => Math.Max(0, MaxParticipants - CurrentParticipants);
+        public int AvailableSlots => Math.Max(0, MaxParticipants - RegisteredCount);
         public decimal EntryFee { get; set; }
         /// <summary>Ngày giờ thi đấu, hạn đăng ký (null = giải cũ chưa khai báo)</summary>
         public DateTimeOffset? StartDate { get; set; }

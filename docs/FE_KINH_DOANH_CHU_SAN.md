@@ -260,7 +260,7 @@ Nếu FE dùng `description` BE trả trong lịch sử ví thì không cần s�
 | T4 | Admin duyệt / từ chối giải khóa dòng giải. Duyệt trùng lúc Ban tổ chức rút form / quá hạn → **409** *"Trạng thái giải vừa thay đổi..."* (FE Admin: tải lại danh sách khi gặp 409) |
 | T5 | Message thiếu hợp đồng thuê sân ghi rõ: tiền thuê chỉ thanh toán trong ứng dụng |
 | T6 | Không tạo giải được ở cơ sở đang tạm ngưng (400) |
-| T8 | Giải kết thúc sớm (nhập chung kết): ca thuê chưa đá hoàn Ban tổ chức theo mốc hủy nhưng **tối thiểu 50%** |
+| T8 | Giải kết thúc sớm (nhập chung kết), cập nhật 10/12/2026: BTC không phải chủ sân **không được trả** ca thuê chưa đá - ca vẫn giữ cho giải, không hoàn tiền thuê, tiền về chủ sân khi ca qua giờ. Giải chủ sân tự tổ chức: ca chưa đá mở lại cho khách đặt |
 | W1 | Rút tiền: kiểm tra "đang có yêu cầu chờ" sau khi khóa ví, 2 request cùng lúc không tạo được 2 yêu cầu |
 | K1 | Khóa dòng khiếu nại + đơn: không hoàn tiền 2 lần |
 

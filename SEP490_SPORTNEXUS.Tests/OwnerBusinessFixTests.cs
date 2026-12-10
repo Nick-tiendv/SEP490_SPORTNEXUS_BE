@@ -152,6 +152,42 @@ public class OwnerBusinessFixTests(DbFixture fx) : TeamBase(fx)
         Assert.Equal(new[] { 47_500m, 0m }, await WalletOf(owner.Id));
     }
 
+    async Task FinishFinal(Guid tour, Account organizer)
+    {
+        Is(await Tours.RegisterTournamentAsync((await User(balance: 500_000)).Id, tour, null), 200);
+        Is(await Tours.RegisterTournamentAsync((await User(balance: 500_000)).Id, tour, null), 200);
+        Is(await Tours.GenerateBracketAsync(tour, organizer.Id), 200);
+        Guid m; await using (var db = Db()) m = await db.BracketMatches.Where(x => x.TournamentId == tour).Select(x => x.Id).FirstAsync();
+        Is(await Tours.UpdateScoreAndAdvanceAsync(organizer.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Giải người ngoài đã duyệt, BTC thuê 2 ca 200.000 chưa tới giờ", "Nhập chung kết sớm",
+        "200; 2 ca vẫn giữ cho giải, không hoàn tiền thuê (tiền về chủ sân khi ca qua giờ)")]
+    public async Task FinishedEarly_externalOrganizer_keepsRentedSlots()
+    {
+        var (owner, _, court, s1, s2) = await RentSetup(); var u = await Organizer();
+        var id = await SubmitApproved(u, court, s1, s2);
+        await FinishFinal(id, u);
+        foreach (var sl in new[] { s1, s2 })
+        {
+            var after = await SlotOf(sl.Id);
+            Assert.Equal(CourtSlotStatus.Reserved, after.Status); Assert.Equal(id, after.TournamentId);
+        }
+        Assert.Equal(200_000m, (await WalletOf(u.Id))[1]);
+        Is(await Svc<ITournamentCourtService>().ReleaseAsync(owner.Id, id, new() { CourtIds = new() { court.Id } }), 400, "chủ sân không tự trả được");
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Giải chủ sân tự tổ chức, ca giữ cho giải chưa tới giờ", "Nhập chung kết sớm", "200; ca mở lại cho khách đặt")]
+    public async Task FinishedEarly_ownerTournament_releasesSlots()
+    {
+        var (o, f, s, c, m, _, _) = await Bracket();
+        var sl = await Slot(await Court(f, s), Hour(72), status: CourtSlotStatus.Reserved);
+        await using (var db = Db()) { (await db.CourtSlots.FindAsync(sl.Id))!.TournamentId = c; await db.SaveChangesAsync(); }
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        var after = await SlotOf(sl.Id);
+        Assert.Equal(CourtSlotStatus.Available, after.Status); Assert.Null(after.TournamentId);
+    }
+
     // ---------------- Doanh thu
 
     [Fact, UT("GetRevenueStatsAsync / GetDashboardAsync", 'N', "2 ca thuê giải 100.000 đã đá xong, chủ sân nhận 190.000", "Chủ sân xem thống kê",
