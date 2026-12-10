@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
@@ -21,7 +22,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static readonly string[] StaffRoles = { TournamentStaffRoles.Referee, TournamentStaffRoles.CheckIn, TournamentStaffRoles.Other };
         private static readonly Regex StaffPhoneRegex = new(@"^0[0-9]{9,10}$");
         /// <summary>Thời gian nghỉ tối thiểu của 1 đấu thủ giữa 2 trận khi xếp lịch tự động</summary>
-        private static readonly TimeSpan MinRestBetweenMatches = TimeSpan.FromMinutes(20);
+        private static TimeSpan MinRestBetweenMatches => TournamentRules.MinRestBetweenMatches;
 
         private static ApiResponse<object?> Res(int status, string message, object? data = null) => new() { StatusCode = status, Message = message, Data = data };
 

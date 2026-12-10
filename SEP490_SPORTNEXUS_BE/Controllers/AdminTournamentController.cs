@@ -105,5 +105,17 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             var res = await _tournamentService.CancelTournamentAsync(adminId, id, request?.Reason, true, request?.RentRefundPercent);
             return StatusCode(res.StatusCode, res);
         }
+
+        /// <summary>
+        /// Demo: lấp suất còn trống của giải bằng người chơi / đội đăng ký qua luồng thật (trừ lệ phí vào ví).
+        /// count bỏ trống = lấp đủ. createTeams = true: thiếu thì tự tạo tài khoản người chơi (ví nạp sẵn 2.000.000đ, mật khẩu Demo@123) và lập đội mới
+        /// </summary>
+        [HttpPost("{id:guid}/demo-fill")]
+        public async Task<IActionResult> DemoFill(Guid id, [FromQuery] int? count, [FromQuery] bool createTeams,
+            [FromServices] IDemoTournamentFillService filler)
+        {
+            var res = await filler.FillAsync(id, count, createTeams);
+            return StatusCode(res.StatusCode, res);
+        }
     }
 }
