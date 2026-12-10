@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
@@ -21,7 +22,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static readonly Regex CodeRegex = new("^[A-Z0-9_]{1,50}$");
 
         /// <summary>Bộ câu hỏi đang dùng của 1 luật môn: câu chung + câu kỹ thuật của môn (không có thì dùng bộ GENERIC)</summary>
-        private async Task<List<SkillAssessmentRules.FormQuestion>> LoadFormAsync(string ruleKey)
+        private Task<List<SkillAssessmentRules.FormQuestion>> LoadFormAsync(string ruleKey) => LoadFormAsync(_context, ruleKey);
+
+        /// <summary>Như trên, dùng chung cho seeder demo (làm khảo sát toàn diện thay người chơi demo)</summary>
+        internal static async Task<List<SkillAssessmentRules.FormQuestion>> LoadFormAsync(ApplicationDbContext _context, string ruleKey)
         {
             if (!await _context.SkillQuestions.AnyAsync(q => !q.IsDeleted)) return SkillAssessmentRules.DefaultForm(ruleKey);
             var rows = await _context.SkillQuestions.AsNoTracking().Include(q => q.Options)
