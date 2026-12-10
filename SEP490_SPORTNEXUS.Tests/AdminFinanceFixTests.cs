@@ -268,6 +268,15 @@ public class AdminFinanceFixTests(DbFixture fx) : ReviewBase(fx)
         Assert.True(await db.AuditLogs.AnyAsync(a => a.UserId == admin.Id && a.Action == "UPDATE_VOUCHER_SETTINGS"));
     }
 
+    [Fact, UT("GetSettingsAsync (voucher)", 'N', "", "(không có tham số)", "200; trả % voucher hủy sân / bất khả kháng / chủ kèo hủy (1 - 100), hạn 30 ngày", "Success")]
+    public async Task GetVoucherSettings_200()
+    {
+        var r = await Vc.GetSettingsAsync();
+        Is(r, 200);
+        Assert.InRange(r.Data!.OwnerCancelPercent, 1, 100); Assert.InRange(r.Data.ForceMajeurePercent, 1, 100);
+        Assert.InRange(r.Data.LfgHostCancelPercent, 1, 100); Assert.Equal(30, r.Data.ValidityDays);
+    }
+
     [Fact, UT("UpdateSettingsAsync (voucher)", 'A', "", "Không truyền mức nào; OwnerCancelPercent = 0; LfgHostCancelPercent = 101", "400", "ít nhất một mức / phải từ 1 đến 100")]
     public async Task UpdateVoucherSettings_invalid_400()
     {

@@ -26,6 +26,7 @@ OVERRIDES = {
     ('OwnerBusinessFix', 'ProcessDueAsync'): 'TournamentService', ('PostGisDistance', 'CreateAsync'): 'LfgService',
     ('FairPlayAntiBombing', 'SeedSystemAccount'): 'Database (Migration)', ('TeamFlowFix', 'DB'): 'Database (Migration)',
     ('PostGisDistance', 'FacilityLocationGeographyGist'): 'Database (Migration)',
+    ('FacilityReviewService', 'CreateAsync'): 'FacilityReviewService',  # CreateAsync_12 tạo kèo LFG trước khi đánh giá
 }
 KEYWORDS = {'static', 'async', 'override', 'virtual', 'new', 'public', 'internal', 'readonly', 'unsafe', 'extern', 'sealed', 'abstract'}
 
