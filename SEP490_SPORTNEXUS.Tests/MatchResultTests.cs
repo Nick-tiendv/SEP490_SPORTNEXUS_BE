@@ -16,13 +16,13 @@ public class MatchResultTests(DbFixture fx) : TeamBase(fx)
 
     async Task<SportRating?> TeamRating(Guid teamId) { await using var db = Db(); return await db.SportRatings.AsNoTracking().FirstOrDefaultAsync(r => r.OwnerId == teamId && r.RatingType == EloRules.Team); }
 
-    /// <summary>Giải bóng đá n đội 1 người (đăng ký theo đội), thể thức format. Trả về (BTC, bảng, các đội)</summary>
+    /// <summary>Giải bóng đá n đội 5 người (đăng ký theo đội, sân 5), thể thức format. Trả về (BTC, bảng, các đội)</summary>
     async Task<(Account o, Guid child, List<Guid> teams)> Football(int teams, string format)
     {
         UseSport(await Sport(scoring: "FOOTBALL"));
         var (o, _, _, child) = await Tour(TournamentCategoryType.PREMADE_TEAMS, max: 8);
         var ids = new List<Guid>();
-        for (int i = 0; i < teams; i++) { var (cap, t) = await Team(); Is(await Tours.RegisterTournamentAsync(cap.Id, child, t), 200); ids.Add(t); }
+        for (int i = 0; i < teams; i++) { var (cap, t) = await Team(await User(), await User(), await User(), await User()); Is(await Tours.RegisterTournamentAsync(cap.Id, child, t), 200); ids.Add(t); }
         Is(await Tours.GenerateBracketAsync(child, o.Id, false, format), 200);
         return (o, child, ids);
     }

@@ -247,6 +247,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             bool racketSport = sportRule is "BADMINTON" or "TENNIS" or "PICKLEBALL";
             if (teamSport && request.CategoryType != TournamentCategoryType.PREMADE_TEAMS)
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"{sport!.Name} là môn đồng đội, chỉ thi đấu theo đội (PREMADE_TEAMS)." };
+            if (teamSport)
+            {
+                // minTeamSize = số đá chính (bóng đá 5 / 7 / 11, bóng rổ 3 / 5), bỏ trống = nhỏ nhất; tối đa tự tính = gấp đôi (tính cả dự bị)
+                var allowed = SportTeamFormats.AllowedTeamSizes(sport!.ScoringRule, sport.Name)!;
+                int starters = request.MinTeamSize ?? allowed.Min();
+                if (!allowed.Contains(starters))
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"{sport.Name}: số người đá chính mỗi đội (minTeamSize) chỉ nhận {string.Join(", ", allowed)}." };
+                request.MinTeamSize = starters;
+                request.MaxTeamSize = SportTeamFormats.MaxSquadSize(starters);
+            }
             if (racketSport && request.CategoryType == TournamentCategoryType.PREMADE_TEAMS)
             {
                 if ((request.MinTeamSize.HasValue && request.MinTeamSize != 2) || (request.MaxTeamSize.HasValue && request.MaxTeamSize != 2))
@@ -1420,6 +1430,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
 
                 var category = await _context.SportCategories.FirstOrDefaultAsync(c => c.Id == tour.CategoryId);
+                var teamLimits = SportTeamFormats.TournamentLimits(tour.MinTeamSize, tour.MaxTeamSize, category?.MinTeamSize, category?.MaxTeamSize, category?.ScoringRule, category?.Name);
 
                 var currentParticipants = await _context.TournamentParticipants
                     .CountAsync(p => p.TournamentId == tour.Id && !p.IsDeleted);
@@ -1443,8 +1454,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     RegistrationGuide = GetRegistrationGuide(tour.CategoryType),
                     MaxParticipants = tour.MaxParticipants,
                     RegisteredCount = regCounts.GetValueOrDefault(tour.Id),
-                    MinTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? tour.MinTeamSize ?? category?.MinTeamSize : null,
-                    MaxTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? tour.MaxTeamSize ?? category?.MaxTeamSize : null,
+                    MinTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? teamLimits.Min : null,
+                    MaxTeamSize = tour.CategoryType == TournamentCategoryType.PREMADE_TEAMS ? teamLimits.Max : null,
                     CurrentParticipants = currentParticipants,
                     EntryFee = tour.EntryFee,
                     StartDate = tour.StartDate,
@@ -2697,9 +2708,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private async Task<string?> TeamSizeErrorAsync(Tournament tour, Team team)
         {
             var sport = await _context.SportCategories.AsNoTracking()
-                .Where(c => c.Id == tour.CategoryId).Select(c => new { c.Name, c.MinTeamSize, c.MaxTeamSize }).FirstOrDefaultAsync();
-            int? min = tour.MinTeamSize ?? sport?.MinTeamSize;
-            int? max = tour.MaxTeamSize ?? sport?.MaxTeamSize;
+                .Where(c => c.Id == tour.CategoryId).Select(c => new { c.Name, c.ScoringRule, c.MinTeamSize, c.MaxTeamSize }).FirstOrDefaultAsync();
+            var (min, max) = SportTeamFormats.TournamentLimits(tour.MinTeamSize, tour.MaxTeamSize, sport?.MinTeamSize, sport?.MaxTeamSize, sport?.ScoringRule, sport?.Name);
             if (min == null && max == null) return null;
 
             var memberIds = await _context.TeamMembers.AsNoTracking()

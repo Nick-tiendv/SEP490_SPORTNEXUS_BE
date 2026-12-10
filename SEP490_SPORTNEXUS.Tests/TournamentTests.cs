@@ -913,6 +913,41 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
         Is(await S.CreateTournamentAsync(o.Id, Req(f.Id, s.Id)), 400, "môn đồng đội");
     }
 
+    TournamentCategoryType Teams_ => TournamentCategoryType.PREMADE_TEAMS;
+
+    [Fact, UT("CreateTournamentAsync", 'N', "Môn bóng đá", "PREMADE_TEAMS, không nhập minTeamSize / minTeamSize = 7", "201; đội 5–10 người / 7–14 người")]
+    public async Task CreateTournamentAsync_teamSportSquad()
+    {
+        var s = await Sport(scoring: "FOOTBALL");
+        foreach (var (input, min, max) in new (int?, int, int)[] { (null, 5, 10), (7, 7, 14), (11, 11, 15) })
+        {
+            var o = await Owner(balance: 1_000_000); var f = await Facility(o);
+            var r = await S.CreateTournamentAsync(o.Id, new() { FacilityId = f.Id, CategoryId = s.Id, Name = Uniq("Giải "), StartDate = Now.AddDays(7),
+                CategoryType = Teams_, MaxParticipants = 4, MinTeamSize = input });
+            Is(r, 201);
+            await using var db = Db();
+            var t = (await db.Tournaments.FindAsync(TournamentIdOf(r)))!;
+            Assert.Equal((min, max), (t.MinTeamSize!.Value, t.MaxTeamSize!.Value));
+        }
+    }
+
+    [Fact, UT("CreateTournamentAsync", 'A', "Môn bóng đá", "PREMADE_TEAMS, minTeamSize = 6", "400", "... chỉ nhận 5, 7, 11.")]
+    public async Task CreateTournamentAsync_teamSportInvalidSize()
+    {
+        var o = await Owner(); var f = await Facility(o); var s = await Sport(scoring: "FOOTBALL");
+        Is(await S.CreateTournamentAsync(o.Id, new() { FacilityId = f.Id, CategoryId = s.Id, Name = Uniq("Giải "), StartDate = Now.AddDays(7),
+            CategoryType = Teams_, MaxParticipants = 4, MinTeamSize = 6 }), 400, "5, 7, 11");
+    }
+
+    [Fact, UT("RegisterTournamentAsync", 'A', "Giải bóng đá sân 5 đã duyệt", "Đội chỉ có đội trưởng (1 người)", "400", "... yêu cầu tối thiểu 5 thành viên mỗi đội.")]
+    public async Task RegisterTournamentAsync_footballTeamTooSmall()
+    {
+        UseSport(await Sport(scoring: "FOOTBALL"));
+        var (_, _, _, tour) = await Tour(Teams_);
+        var (cap, t) = await Team();
+        Is(await S.RegisterTournamentAsync(cap.Id, tour, t), 400, "tối thiểu 5");
+    }
+
     [Fact, UT("CreateTournamentAsync", 'A', "Môn cầu lông (ScoringRule BADMINTON)", "CategoryType = PREMADE_TEAMS, MaxTeamSize = 3", "400", "Nội dung đôi của ... mỗi đội đúng 2 người.")]
     public async Task CreateTournamentAsync_doubles()
     {
