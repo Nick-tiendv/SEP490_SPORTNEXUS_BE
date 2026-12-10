@@ -14,6 +14,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int DefaultSlotMinutes { get; set; } = 120;
         public int? MinTeamSize { get; set; }
         public int? MaxTeamSize { get; set; }
+        /// <summary>Số người mỗi đội hợp lệ của môn: bóng đá [5, 7, 11], bóng rổ [3, 5], môn vợt [1, 2] (đơn / đôi); null = không giới hạn theo thể thức</summary>
+        public System.Collections.Generic.IReadOnlyList<int>? AllowedTeamSizes { get; set; }
+        /// <summary>Môn đồng đội: giải chỉ thi đấu theo đội, minTeamSize = số đá chính (1 trong AllowedTeamSizes), tối đa = gấp đôi, không quá 15</summary>
+        public bool IsTeamSport { get; set; }
         /// <summary>Giới hạn nhập tỉ số của môn: FE đặt max / kiểm tra ô nhập điểm theo đây</summary>
         public SportScoringLimits Scoring { get; set; } = new();
     }

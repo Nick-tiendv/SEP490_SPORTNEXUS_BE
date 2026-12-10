@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace SEP490_SPORTNEXUS_BE.Services.Helpers
 {
@@ -23,6 +24,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
                 "BADMINTON" or "TENNIS" or "PICKLEBALL" => Racket,
                 _ => null
             };
+
+        /// <summary>Môn đồng đội (bóng đá, bóng rổ): đội đăng ký giải có tối thiểu = số đá chính, tối đa = gấp đôi (tính cả dự bị), không quá MaxTeamSize</summary>
+        public static bool IsTeamSport(string? scoringRule, string? sportName) =>
+            SportScoringRules.EffectiveRule(scoringRule, sportName) is "FOOTBALL" or "BASKETBALL";
+
+        public static int MaxSquadSize(int starters) => System.Math.Min(2 * starters, MaxTeamSize);
+
+        /// <summary>
+        /// Giới hạn số thành viên mỗi đội của giải: giải đặt thì theo giải, không thì theo cấu hình môn;
+        /// môn đồng đội vẫn trống (giải cũ) thì tối thiểu = số đá chính nhỏ nhất của môn, tối đa = gấp đôi
+        /// </summary>
+        public static (int? Min, int? Max) TournamentLimits(int? tourMin, int? tourMax, int? sportMin, int? sportMax, string? scoringRule, string? sportName)
+        {
+            int? min = tourMin ?? sportMin;
+            int? max = tourMax ?? sportMax;
+            if (min == null && IsTeamSport(scoringRule, sportName)) min = AllowedTeamSizes(scoringRule, sportName)!.Min();
+            if (max == null && min.HasValue && IsTeamSport(scoringRule, sportName)) max = MaxSquadSize(min.Value);
+            return (min, max);
+        }
 
         /// <summary>Lỗi nếu số người mỗi đội không hợp lệ với môn, null = hợp lệ</summary>
         public static string? Validate(int teamSize, string? scoringRule, string? sportName)
