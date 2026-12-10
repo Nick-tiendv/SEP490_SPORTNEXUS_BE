@@ -7,6 +7,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
+using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Collections.Generic;
@@ -22,7 +23,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// trừ lệ phí vào ví (giải đội: ví đội trưởng), kiểm tra Elo / hạn đăng ký / trùng người như người chơi tự bấm đăng ký; ai không qua thì bỏ qua.
     /// Lấy trước tài khoản người chơi có sẵn đủ điều kiện và đủ tiền (giải đội: đội có sẵn cùng môn, đủ số thành viên).
     /// createTeams = true: còn thiếu thì tự tạo tài khoản người chơi demo trông như thật (nạp sẵn 2.000.000đ) và lập đội mới
-    /// từ người chơi chưa thuộc đội nào của môn
+    /// từ người chơi chưa thuộc đội nào của môn.
+    /// Ai được kéo vào / tạo mới mà chưa làm khảo sát ban đầu hoặc khảo sát lấy Elo của môn thì làm thay qua đúng service người chơi dùng
+    /// (SaveOnboardingAsync, SubmitAsync), câu trả lời chọn sao cho Elo nằm trong khoảng giải yêu cầu
     /// </summary>
     public class DemoTournamentFillService : IDemoTournamentFillService
     {
@@ -31,18 +34,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const decimal DemoStartingBalance = 2_000_000m;
         private readonly ApplicationDbContext _context;
         private readonly ITournamentService _tournaments;
+        private readonly ISkillRatingService _skills;
+        private readonly IUserProfileService _profiles;
         private readonly Random _rnd = new();
+        /// <summary>Bộ câu hỏi khảo sát Elo của môn và vị trí cơ sở tổ chức giải (đọc 1 lần mỗi lượt lấp)</summary>
+        private List<SkillAssessmentRules.FormQuestion>? _form;
+        private (double Lat, double Lng)? _home;
 
-        public DemoTournamentFillService(ApplicationDbContext context, ITournamentService tournaments)
+        public DemoTournamentFillService(ApplicationDbContext context, ITournamentService tournaments, ISkillRatingService skills, IUserProfileService profiles)
         {
             _context = context;
             _tournaments = tournaments;
+            _skills = skills;
+            _profiles = profiles;
         }
 
         /// <summary>Kết quả của 1 lần lấp</summary>
         private sealed class FillRun
         {
-            public int Added, AddedUsers, CreatedTeams, CreatedAccounts, Skipped;
+            public int Added, AddedUsers, CreatedTeams, CreatedAccounts, Surveyed, Skipped;
             public List<string> SkipReasons { get; } = new();
         }
 
@@ -80,6 +90,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             string unit = isTeam ? "đội" : "người";
             string notes = (run.CreatedTeams > 0 ? $" Đã lập mới {run.CreatedTeams} đội." : "")
                 + (run.CreatedAccounts > 0 ? $" Đã tạo mới {run.CreatedAccounts} tài khoản người chơi (mật khẩu {DemoPassword}, ví nạp sẵn {DemoStartingBalance:N0}đ)." : "")
+                + (run.Surveyed > 0 ? $" Đã làm khảo sát ban đầu / khảo sát Elo cho {run.Surveyed} tài khoản." : "")
                 + (run.Skipped > 0 ? $" Bỏ qua {run.Skipped} lượt không đăng ký được: {string.Join(" | ", run.SkipReasons)}" : "");
             var message = run.Added == 0
                 ? $"Không thêm được {unit} nào." + (createTeams ? "" : $" Không còn {unit} có sẵn đủ điều kiện và đủ tiền lệ phí; bật tự tạo để tạo thêm.") + notes
@@ -87,7 +98,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return Res(run.Added == 0 ? 400 : 200, message, new
             {
                 added = run.Added, addedUsers = run.AddedUsers, requested = want, registeredBefore = registered, maxParticipants = tour.MaxParticipants,
-                createdTeams = run.CreatedTeams, createdAccounts = run.CreatedAccounts, skipped = run.Skipped, entryFee = tour.EntryFee
+                createdTeams = run.CreatedTeams, createdAccounts = run.CreatedAccounts, surveyed = run.Surveyed, skipped = run.Skipped, entryFee = tour.EntryFee
             });
         }
 
@@ -100,7 +111,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             foreach (var id in candidates)
             {
                 if (run.Added >= want) break;
-                await TryRegisterAsync(tour, id, null, 1, run);
+                if (await EnsureSurveysAsync(tour, id, run)) await TryRegisterAsync(tour, id, null, 1, run);
             }
             if (create && run.Added < want)
                 foreach (var id in await CreatePlayersAsync(tour, want - run.Added, run))
@@ -130,7 +141,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (run.Added >= want) break;
                 var members = team.Members.Append(team.CreatedById).Distinct().ToList();
                 if (members.Count < minSize || (maxSize is > 0 && members.Count > maxSize) || members.Any(used.Contains)) continue;
-                if (await TryRegisterAsync(tour, team.CreatedById, team.Id, members.Count, run)) used.UnionWith(members);
+                bool ready = true;
+                foreach (var m in members) ready = ready && await EnsureSurveysAsync(tour, m, run);
+                if (ready && await TryRegisterAsync(tour, team.CreatedById, team.Id, members.Count, run)) used.UnionWith(members);
             }
             if (!create || run.Added >= want) return;
 
@@ -146,13 +159,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var poor = new Queue<Guid>(pool.Where(p => !p.Rich).Select(p => p.Id));
             var takenNames = (await _context.Teams.Where(t => t.SportCategoryId == tour.CategoryId && !t.IsDeleted).Select(t => t.Name).ToListAsync()).ToHashSet();
 
+            // Lấy người kế tiếp trong hàng đã làm xong khảo sát (chưa làm thì làm thay); không ai thì null
+            async Task<Guid?> NextAsync(Queue<Guid> queue)
+            {
+                while (queue.Count > 0)
+                {
+                    var id = queue.Dequeue();
+                    if (await EnsureSurveysAsync(tour, id, run)) return id;
+                }
+                return null;
+            }
+
             for (int i = 0; i < teamsNeeded; i++)
             {
                 var members = new List<Guid>();
-                members.Add(rich.Count > 0 ? rich.Dequeue() : (await CreatePlayersAsync(tour, 1, run))[0]);
-                while (members.Count < minSize && (poor.Count > 0 || rich.Count > 0))
-                    members.Add(poor.Count > 0 ? poor.Dequeue() : rich.Dequeue());
+                var captain = await NextAsync(rich) ?? (await CreatePlayersAsync(tour, 1, run)).Cast<Guid?>().FirstOrDefault();
+                if (captain == null) break;
+                members.Add(captain.Value);
+                while (members.Count < minSize && (await NextAsync(poor) ?? await NextAsync(rich)) is Guid next) members.Add(next);
                 if (members.Count < minSize) members.AddRange(await CreatePlayersAsync(tour, minSize - members.Count, run));
+                if (members.Count < minSize) break;
 
                 var team = new Team
                 {
@@ -177,7 +203,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         // ================== Dùng chung ==================
 
-        /// <summary>Người chơi có sẵn đủ điều kiện đăng ký: đã làm khảo sát, có Elo môn của giải (đúng khoảng Elo nếu giải xét Elo), đủ tiền lệ phí nếu requireFee</summary>
+        /// <summary>
+        /// Người chơi có sẵn kéo vào được: chưa có Elo môn của giải (sẽ làm khảo sát thay) hoặc có Elo đúng khoảng giải xét,
+        /// đủ tiền lệ phí nếu requireFee
+        /// </summary>
         private IQueryable<Account> EligiblePlayers(Tournament tour, HashSet<Guid> excluded, bool requireFee)
         {
             var excludedIds = excluded.ToList();
@@ -186,9 +215,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             decimal fee = tour.EntryFee;
             var now = DateTimeOffset.UtcNow;
             return _context.Accounts.AsNoTracking()
-                .Where(a => a.RoleId == RoleIds.Player && a.IsActive && !a.IsDeleted && a.OnboardingCompletedAt != null && !excludedIds.Contains(a.Id)
+                .Where(a => a.RoleId == RoleIds.Player && a.IsActive && !a.IsDeleted && !excludedIds.Contains(a.Id)
                     && (a.TournamentBannedUntil == null || a.TournamentBannedUntil < now))
-                .Where(a => _context.SportRatings.Any(r => r.OwnerType == EloRules.OwnerUser && r.OwnerId == a.Id && r.SportCategoryId == tour.CategoryId
+                .Where(a => !_context.SportRatings.Any(r => r.OwnerType == EloRules.OwnerUser && r.OwnerId == a.Id && r.SportCategoryId == tour.CategoryId && r.RatingType == EloRules.Personal)
+                    || _context.SportRatings.Any(r => r.OwnerType == EloRules.OwnerUser && r.OwnerId == a.Id && r.SportCategoryId == tour.CategoryId
                     && r.RatingType == EloRules.Personal && (min == null || r.Rating >= min) && (max == null || r.Rating <= max)
                     && (matches == null || r.RatedMatches >= matches)))
                 .Where(a => !requireFee || fee <= 0 || _context.Wallets.Any(w => w.UserId == a.Id && w.Balance >= fee));
@@ -204,16 +234,145 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 run.AddedUsers += users;
                 return true;
             }
+            return Skip(run, r.Message);
+        }
+
+        private static bool Skip(FillRun run, string message)
+        {
             run.Skipped++;
-            if (run.SkipReasons.Count < 3 && !run.SkipReasons.Contains(r.Message)) run.SkipReasons.Add(r.Message);
+            if (run.SkipReasons.Count < 3 && !run.SkipReasons.Contains(message)) run.SkipReasons.Add(message);
             return false;
+        }
+
+        // ================== Khảo sát ban đầu + khảo sát lấy Elo ==================
+
+        /// <summary>
+        /// Người chơi chưa làm khảo sát ban đầu (môn, trình độ, lịch rảnh, khu vực...) hoặc khảo sát toàn diện lấy Elo của môn thì làm thay
+        /// qua đúng service người chơi dùng; đã làm rồi thì giữ nguyên. Giải yêu cầu số trận giải tối thiểu thì ghi sẵn số trận đó vào Elo mới
+        /// </summary>
+        private async Task<bool> EnsureSurveysAsync(Tournament tour, Guid userId, FillRun run)
+        {
+            var acc = await _context.Accounts.AsNoTracking().Where(a => a.Id == userId).Select(a => new { a.Gender, a.OnboardingCompletedAt }).FirstAsync();
+            bool hasElo = await _context.SportRatings.AnyAsync(r => r.OwnerType == EloRules.OwnerUser && r.OwnerId == userId
+                && r.SportCategoryId == tour.CategoryId && r.RatingType == EloRules.Personal);
+            if (acc.OnboardingCompletedAt != null && hasElo) return true;
+
+            var (answers, techniques, rating) = await PickAnswersAsync(tour);
+            if (acc.OnboardingCompletedAt == null)
+            {
+                var res = await _profiles.SaveOnboardingAsync(userId, await OnboardingFor(tour, acc.Gender, rating, answers));
+                if (res.StatusCode != 200) return Skip(run, "Khảo sát ban đầu: " + res.Message);
+            }
+            if (!hasElo)
+            {
+                var res = await _skills.SubmitAsync(userId, tour.CategoryId, new SubmitSkillAssessmentRequest { Answers = answers, Techniques = techniques });
+                if (res.StatusCode != 201) return Skip(run, "Khảo sát Elo: " + res.Message);
+                int matches = RatedMatchesFor(tour);
+                if (matches > 0)
+                {
+                    var elo = await _context.SportRatings.FirstAsync(r => r.OwnerType == EloRules.OwnerUser && r.OwnerId == userId
+                        && r.SportCategoryId == tour.CategoryId && r.RatingType == EloRules.Personal);
+                    elo.RatedMatches = matches;
+                    await _context.SaveChangesAsync();
+                }
+            }
+            run.Surveyed++;
+            return true;
+        }
+
+        /// <summary>
+        /// Câu trả lời khảo sát Elo trông như người thật (các câu cùng 1 mức trình độ, lệch nhẹ ngẫu nhiên, không mâu thuẫn),
+        /// chọn sao cho Elo khởi đầu rơi vào khoảng giải yêu cầu (tối đa 1400: trên mức này cần bằng chứng Admin duyệt)
+        /// </summary>
+        private async Task<(Dictionary<string, string> Answers, Dictionary<string, int> Techniques, int Rating)> PickAnswersAsync(Tournament tour)
+        {
+            if (_form == null)
+            {
+                var sport = await _context.SportCategories.AsNoTracking().Where(s => s.Id == tour.CategoryId).Select(s => new { s.ScoringRule, s.Name }).FirstAsync();
+                _form = await SkillRatingService.LoadFormAsync(_context, SportScoringRules.EffectiveRule(sport.ScoringRule, sport.Name));
+            }
+            bool rated = tour.Tier != TournamentTiers.Amateur;
+            int lo = Math.Max(EloRules.MinRating, rated ? tour.MinRating ?? EloRules.MinRating : EloRules.MinRating);
+            int hi = Math.Max(lo, Math.Min(EloRules.UnverifiedCap, rated ? tour.MaxRating ?? EloRules.UnverifiedCap : EloRules.UnverifiedCap));
+            int target = _rnd.Next(lo, hi + 1);
+
+            (Dictionary<string, string>, Dictionary<string, int>, int)? best = null;
+            int bestGap = int.MaxValue;
+            for (int i = 0; i < 200 && bestGap > 10; i++)
+            {
+                double level = Math.Clamp((target - EloRules.MinRating) / (double)(EloRules.MaxStartingRating - EloRules.MinRating) + (_rnd.NextDouble() - 0.5) * 0.3, 0, 1);
+                var answers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var techniques = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                foreach (var q in _form)
+                {
+                    if (q.IsScale) techniques[q.Code] = Math.Clamp((int)Math.Round(1 + level * 4) + _rnd.Next(-1, 2), 1, 5);
+                    else if (q.Options.Count > 0)
+                    {
+                        var options = q.Options.OrderBy(o => o.Points).ToList();
+                        answers[q.Code] = options[Math.Clamp((int)Math.Round(level * (options.Count - 1)) + _rnd.Next(-1, 2), 0, options.Count - 1)].Value;
+                    }
+                }
+                // Chưa từng đánh giải thì không có thành tích / giải gần đây; đã đánh giải thì có thành tích (như Validate yêu cầu)
+                if (answers.TryGetValue("TOURNAMENT_LEVEL", out var tournamentLevel))
+                {
+                    if (tournamentLevel == "NONE")
+                    {
+                        if (answers.ContainsKey("BEST_RESULT")) answers["BEST_RESULT"] = "NONE";
+                        if (answers.ContainsKey("RECENT_TOURNAMENTS")) answers["RECENT_TOURNAMENTS"] = "ZERO";
+                    }
+                    else if (answers.TryGetValue("BEST_RESULT", out var result) && result == "NONE")
+                        answers["BEST_RESULT"] = _form.First(q => q.Code == "BEST_RESULT").Options.OrderBy(o => o.Points).Select(o => o.Value).FirstOrDefault(v => v != "NONE") ?? result;
+                }
+                if (SkillAssessmentRules.Validate(answers, techniques, _form) != null) continue;
+                var score = SkillAssessmentRules.Score(answers, techniques, _form);
+                int assigned = Math.Min(score.ComputedRating, EloRules.UnverifiedCap);
+                int gap = Math.Abs(assigned - target) + (assigned < lo || assigned > hi ? 10_000 : 0) + (score.Flags.Count > 0 ? 100_000 : 0);
+                if (gap < bestGap) { best = (answers, techniques, assigned); bestGap = gap; }
+            }
+            return best ?? (new(), new(), lo);
+        }
+
+        /// <summary>Khảo sát ban đầu: môn của giải + trình độ theo Elo, lịch rảnh, khu vực quanh cơ sở tổ chức giải, mục tiêu, tần suất</summary>
+        private async Task<OnboardingRequest> OnboardingFor(Tournament tour, string? gender, int rating, Dictionary<string, string> answers)
+        {
+            if (_home == null)
+            {
+                var point = await _context.Facilities.AsNoTracking().Where(f => f.Id == tour.FacilityId).Select(f => f.Location).FirstOrDefaultAsync();
+                _home = point == null ? (10.7769, 106.7009) : (point.Y, point.X);
+            }
+            string? format = tour.CategoryType switch
+            {
+                TournamentCategoryType.PREMADE_TEAMS => tour.MinTeamSize is >= 1 and <= SportTeamFormats.MaxTeamSize ? tour.MinTeamSize.ToString() : null,
+                TournamentCategoryType.RANDOM_DOUBLES => "DOUBLES",
+                _ => "SINGLES"
+            };
+            var availability = new List<AvailabilityItem>
+            {
+                new() { DayOfWeek = _rnd.Next(1, 3), StartTime = "18:00", EndTime = "21:00" },
+                new() { DayOfWeek = _rnd.Next(3, 6), StartTime = "18:30", EndTime = "21:30" },
+                new() { DayOfWeek = _rnd.Next(2) == 0 ? 0 : 6, StartTime = "06:00", EndTime = "09:00" }
+            };
+            string[] frequencies = { "RARELY", "WEEKLY_1_2", "WEEKLY_3_PLUS" };
+            return new OnboardingRequest
+            {
+                Gender = gender,
+                Sports = new() { new() { SportCategoryId = tour.CategoryId, SkillLevel = EloRules.LevelOf(rating), PreferredFormats = format == null ? null : new() { format } } },
+                Availability = availability,
+                Latitude = Math.Round(_home.Value.Lat + (_rnd.NextDouble() - 0.5) * 0.06, 6),
+                Longitude = Math.Round(_home.Value.Lng + (_rnd.NextDouble() - 0.5) * 0.06, 6),
+                RadiusKm = _rnd.Next(3, 16),
+                MaxPricePerHour = Pick(new[] { 150_000m, 200_000m, 250_000m, 300_000m, 400_000m, 500_000m }),
+                Goal = Pick(new[] { "EXCHANGE", "TRAINING", "COMPETITION" }),
+                Frequency = answers.TryGetValue("FREQUENCY", out var f) && frequencies.Contains(f) ? f : Pick(frequencies)
+            };
         }
 
         private int RatedMatchesFor(Tournament tour) => tour.Tier != TournamentTiers.Amateur && tour.MinRatedMatches is > 0 ? tour.MinRatedMatches.Value : 0;
 
         /// <summary>
         /// Tạo tài khoản người chơi trông như thật: họ tên tiếng Việt, ảnh đại diện, số điện thoại / email / tên đăng nhập theo tên,
-        /// đã làm khảo sát (môn + trình độ + lịch rảnh), có Elo môn của giải (nằm trong khoảng Elo giải yêu cầu), ví nạp sẵn 2.000.000đ có giao dịch nạp tiền
+        /// ví nạp sẵn 2.000.000đ có giao dịch nạp tiền; sau đó làm khảo sát ban đầu + khảo sát Elo của môn (EnsureSurveysAsync).
+        /// Trả về những tài khoản đã làm xong khảo sát
         /// </summary>
         private async Task<List<Guid>> CreatePlayersAsync(Tournament tour, int count, FillRun run)
         {
@@ -239,9 +398,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
 
             string hash = PasswordHashing.Hash(DemoPassword);
-            bool rated = tour.Tier != TournamentTiers.Amateur;
-            int lo = Math.Max(EloRules.MinRating, rated ? tour.MinRating ?? EloRules.MinRating : EloRules.MinRating);
-            int hi = Math.Max(lo, rated ? tour.MaxRating ?? lo + 400 : 1450);
             var ids = new List<Guid>();
             foreach (var p in people)
             {
@@ -251,7 +407,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     Id = Guid.NewGuid(), Username = p.Username, Email = p.Username + "@gmail.com", Phone = p.Phone, FullName = p.FullName, Gender = p.Gender,
                     AvatarUrl = _rnd.Next(4) == 0 ? null : Pick(avatars), PasswordHash = hash, HasPassword = true, RoleId = RoleIds.Player,
-                    IsActive = true, IsPhoneVerified = true, IsEmailVerified = true, CreateAt = createdAt, OnboardingCompletedAt = createdAt.AddMinutes(_rnd.Next(5, 60)),
+                    IsActive = true, IsPhoneVerified = true, IsEmailVerified = true, CreateAt = createdAt,
                     FairPlayScore = _rnd.Next(85, 101)
                 };
                 _context.Accounts.Add(acc);
@@ -264,23 +420,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     ExternalRef = _rnd.NextInt64(100_000_000_000, 999_999_999_999).ToString(), Note = "Nạp tiền vào ví", CreatedAt = createdAt.AddDays(1)
                 });
 
-                int rating = (int)Math.Round(_rnd.Next(lo, hi + 1) / 5.0) * 5;
-                rating = Math.Clamp(rating, lo, hi);
-                _context.SportRatings.Add(new SportRating
-                {
-                    Id = Guid.NewGuid(), OwnerType = EloRules.OwnerUser, OwnerId = acc.Id, SportCategoryId = tour.CategoryId,
-                    RatingType = EloRules.Personal, Rating = rating, RatedMatches = RatedMatchesFor(tour), UpdatedAt = createdAt
-                });
-                _context.UserSportProfiles.Add(new UserSportProfile { Id = Guid.NewGuid(), UserId = acc.Id, SportCategoryId = tour.CategoryId, SkillLevel = EloRules.LevelOf(rating) });
-                // Lịch rảnh: 2 buổi tối trong tuần + 1 buổi sáng cuối tuần
-                foreach (var day in new[] { _rnd.Next(1, 4), _rnd.Next(4, 6) })
-                    _context.UserAvailabilities.Add(new UserAvailability { Id = Guid.NewGuid(), UserId = acc.Id, DayOfWeek = day, StartTime = new TimeOnly(18, 0), EndTime = new TimeOnly(21, 0) });
-                _context.UserAvailabilities.Add(new UserAvailability { Id = Guid.NewGuid(), UserId = acc.Id, DayOfWeek = _rnd.Next(2) == 0 ? 0 : 6, StartTime = new TimeOnly(6, 0), EndTime = new TimeOnly(9, 0) });
                 ids.Add(acc.Id);
             }
             await _context.SaveChangesAsync();
             run.CreatedAccounts += ids.Count;
-            return ids;
+            var ready = new List<Guid>();
+            foreach (var id in ids)
+                if (await EnsureSurveysAsync(tour, id, run)) ready.Add(id);
+            return ready;
         }
 
         private (string FullName, string Gender, string Given, string Family) RandomName()
