@@ -159,6 +159,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string StaffRole { get; set; } = null!;
         /// <summary>Được phân công làm trọng tài của chính trận này</summary>
         public bool IsAssignedOfficial { get; set; }
+        /// <summary>Tỉ số do trọng tài nhập: đã khóa, không nhập / sửa lại được (chỉ sửa qua khiếu nại)</summary>
+        public bool ScoredByReferee { get; set; }
         public string RoundName { get; set; } = null!;
         public string Status { get; set; } = null!;
         public string? Participant1Name { get; set; }
@@ -347,6 +349,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     public class MatchDetailResponse
     {
         public Guid Id { get; set; }
+        /// <summary>Tỉ số do trọng tài nhập: FE ẩn nút nhập / sửa tỉ số (chỉ sửa qua khiếu nại kết quả)</summary>
+        public bool ScoredByReferee { get; set; }
         public Guid TournamentId { get; set; }
         public string TournamentName { get; set; } = null!;
         public string? SportName { get; set; }

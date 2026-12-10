@@ -2124,6 +2124,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 m.Stage,
                 m.GroupName,
                 m.ResultType,
+                m.ScoredByReferee,
                 m.RoundName,
                 m.Status,
                 m.CourtSlotId,
@@ -2185,6 +2186,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     MatchIndex = match.MatchIndex,
                     RoundName = match.RoundName,
                     Status = match.Status,
+                    ScoredByReferee = match.ScoredByReferee,
                     CourtSlotId = match.CourtSlotId,
                     StartTime = match.EffectiveStart,
                     EndTime = match.EffectiveEnd,
@@ -2377,7 +2379,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return p.User?.FullName;
         }
 
-        public async Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin = false)
+        public Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin = false)
+            => ScoreMatchAsync(ownerId, matchId, request, isAdmin, viaComplaint: false);
+
+        /// <summary>viaComplaint: sửa tỉ số khi xử lý khiếu nại kết quả trận (được sửa cả tỉ số trọng tài đã nhập)</summary>
+        private async Task<ApiResponse<object?>> ScoreMatchAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin, bool viaComplaint)
         {
             var match = await _context.BracketMatches
                 .Include(m => m.Tournament).ThenInclude(t => t.Facility)
@@ -2397,6 +2403,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Giải đấu đã bị hủy." };
             if (!isAdmin && match.Tournament.IsLocked)
                 return new ApiResponse<object?> { StatusCode = 403, Message = "Giải đấu đang bị Quản trị viên tạm khóa." };
+            // Trọng tài đã nhập tỉ số: Ban tổ chức và trọng tài không cập nhật / sửa được nữa; sai thì đấu thủ gửi khiếu nại kết quả
+            if (match.Status == "FINISHED" && match.ScoredByReferee && !isAdmin && !viaComplaint)
+                return new ApiResponse<object?> { StatusCode = 400, Message = "Tỉ số trận này do trọng tài nhập nên không thể cập nhật hay sửa. Nếu kết quả sai, đấu thủ gửi khiếu nại kết quả trận để Ban tổ chức / Quản trị viên xử lý." };
+            bool byReferee = !isAdmin && match.Tournament.OrganizerId != ownerId;
 
             // Kiểm tra hai đấu thủ đã sẵn sàng thi đấu chưa
             if (!match.Participant1Id.HasValue || !match.Participant2Id.HasValue)
@@ -2518,6 +2528,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 match.Status = "FINISHED";
                 match.ResultType = isDraw ? MatchResultTypes.Draw : resultType;
                 match.FinishedAt = DateTimeOffset.UtcNow;
+                if (byReferee) match.ScoredByReferee = true;
                 // Elo tính sau khi hết hạn khiếu nại kết quả (job ProcessPendingRatingsAsync); sửa tỉ số thì hoàn lại lần tính cũ và chờ lại
                 await SportRatingHelper.RevertMatchAsync(_context, match.Id);
                 match.RatingAppliedAt = null;
@@ -3417,6 +3428,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Thời lượng 1 trận khi Ban tổ chức tự đặt giờ (phút)</summary>
         public const int MinMatchMinutes = 5;
         public const int MaxMatchMinutes = 720;
+        /// <summary>Giờ nghỉ tối đa giữa 2 trận liền nhau trên cùng sân khi tự xếp lịch (phút)</summary>
+        public const int MaxBreakMinutes = 240;
 
         private static DateTimeOffset RoundUpMinutes(DateTimeOffset t, int step)
         {
@@ -3445,12 +3458,27 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.TournamentId, (Guid?)tournamentId));
 
         /// <summary>
+        /// Ban tổ chức sửa giờ 1 trận đã xếp: endTime bỏ trống = giữ thời lượng hiện tại, courtId bỏ trống = giữ sân hiện tại.
+        /// Kiểm tra như tự đặt giờ (ScheduleMatchTimeAsync)
+        /// </summary>
+        public async Task<ApiResponse<object?>> RescheduleMatchAsync(Guid actorId, Guid matchId, DateTimeOffset startTime, DateTimeOffset? endTime, Guid? courtId, bool isAdmin = false)
+        {
+            var current = await _context.BracketMatches.AsNoTracking().Where(m => m.Id == matchId && !m.IsDeleted)
+                .Select(m => new { CourtId = (Guid?)m.CourtSlot!.CourtId, Start = m.StartTime ?? (DateTimeOffset?)m.CourtSlot!.StartTime, End = m.EndTime ?? (DateTimeOffset?)m.CourtSlot!.EndTime, HasSlot = m.CourtSlotId != null })
+                .FirstOrDefaultAsync();
+            if (current == null) return Res(404, "Trận đấu không tồn tại.");
+            if (!current.HasSlot && (courtId == null || endTime == null))
+                return Res(400, "Trận chưa được xếp sân: cần gửi đủ courtId, startTime và endTime.");
+            var end = endTime ?? startTime + (current.End!.Value - current.Start!.Value);
+            return await ScheduleMatchTimeAsync(actorId, matchId, courtId ?? current.CourtId!.Value, startTime, end, isAdmin);
+        }
+
+        /// <summary>
         /// Ban tổ chức tự đặt giờ trận trên 1 sân con: khung [startTime, endTime) phải nằm trọn trong các ca liền nhau của sân mà giải dùng được
         /// (ca giữ cho giải / ca BTC đã đặt), không chồng giờ trận khác trên sân, đấu thủ và trọng tài của trận không bị trùng giờ.
         /// Giờ trận không cần khớp giờ ca, 1 ca chứa được nhiều trận, 1 trận trải được qua nhiều ca. Tiền thuê sân vẫn tính theo ca
         /// </summary>
-        public async Task<ApiResponse<object?>> ScheduleMatchTimeAsync(Guid actorId, Guid matchId, Guid courtId, DateTimeOffset startTime, DateTimeOffset endTime, bool isAdmin = false)
-        {
+        public async Task<ApiResponse<object?>> ScheduleMatchTimeAsync(Guid actorId, Guid matchId, Guid courtId, DateTimeOffset startTime, DateTimeOffset endTime, bool isAdmin = false)        {
             var match = await _context.BracketMatches.Include(m => m.Tournament).Include(m => m.CourtSlot)
                 .FirstOrDefaultAsync(m => m.Id == matchId && !m.IsDeleted);
             if (match == null) return Res(404, "Trận đấu không tồn tại.");

@@ -215,6 +215,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
     {
         public int? MatchMinutes { get; set; }
         public DateTimeOffset? StartFrom { get; set; }
+        /// <summary>Giờ nghỉ giữa 2 trận liền nhau trên cùng sân (phút, cần matchMinutes)</summary>
+        public int? BreakMinutes { get; set; }
+    }
+
+    /// <summary>
+    /// Ban tổ chức sửa giờ 1 trận đã xếp (vd dời chung kết 14:00 sang 16:00): startTime bắt buộc;
+    /// endTime bỏ trống = giữ nguyên thời lượng hiện tại của trận; courtId bỏ trống = giữ sân hiện tại
+    /// </summary>
+    public class RescheduleMatchRequest
+    {
+        public DateTimeOffset StartTime { get; set; }
+        public DateTimeOffset? EndTime { get; set; }
+        public Guid? CourtId { get; set; }
     }
 
     /// <summary>Mời vào giải nội bộ: giải cá nhân gửi userId hoặc phone; giải đội gửi teamId (đội trưởng nhận lời mời)</summary>

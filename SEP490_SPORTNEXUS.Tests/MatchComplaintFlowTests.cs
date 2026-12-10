@@ -36,6 +36,59 @@ public class MatchComplaintFlowTests(DbFixture fx) : TeamBase(fx)
         return u;
     }
 
+    /// <summary>Giải loại trực tiếp 4 người: trả về BTC và 1 trận bán kết (sửa được tỉ số khi chung kết chưa đá)</summary>
+    async Task<(Account organizer, Guid semi)> Semi()
+    {
+        var (o, _, _, c) = await Tour(max: 4);
+        for (int i = 0; i < 4; i++) Is(await Tours.RegisterTournamentAsync((await User()).Id, c, null), 200);
+        Is(await Tours.GenerateBracketAsync(c, o.Id), 200);
+        await using var db = Db();
+        return (o, await db.BracketMatches.Where(m => m.TournamentId == c && m.Participant1Id != null && m.Participant2Id != null).Select(m => m.Id).FirstAsync());
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'A', "Trọng tài được phân công đã nhập tỉ số bán kết", "Ban tổ chức sửa / trọng tài nhập lại",
+        "400, 400; trận đánh dấu scoredByReferee", "Tỉ số trận này do trọng tài nhập nên không thể cập nhật hay sửa...")]
+    public async Task RefereeScore_lockedForOrganizerAndReferee()
+    {
+        var (o, m) = await Semi(); var referee = await Referee(m);
+        Is(await Tours.UpdateScoreAndAdvanceAsync(referee.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 1, ScoreP2 = 3 }), 400, "do trọng tài nhập");
+        Is(await Tours.UpdateScoreAndAdvanceAsync(referee.Id, m, new() { ScoreP1 = 1, ScoreP2 = 3 }), 400, "do trọng tài nhập");
+        var detail = await Tours.GetMatchDetailAsync(m, o.Id);
+        Assert.True(((SEP490_SPORTNEXUS_BE.Services.ResponseModel.MatchDetailResponse)detail.Data!).ScoredByReferee);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Ban tổ chức đã nhập tỉ số bán kết, chung kết chưa đá", "Ban tổ chức sửa tỉ số", "200 (như cũ)")]
+    public async Task OrganizerScore_stillEditable()
+    {
+        var (o, m) = await Semi();
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        Is(await Tours.UpdateScoreAndAdvanceAsync(o.Id, m, new() { ScoreP1 = 1, ScoreP2 = 3 }), 200);
+    }
+
+    [Fact, UT("UpdateScoreAndAdvanceAsync", 'N', "Trọng tài đã nhập tỉ số bán kết", "Quản trị viên sửa tỉ số", "200")]
+    public async Task RefereeScore_adminCanEdit()
+    {
+        var (_, m) = await Semi(); var referee = await Referee(m);
+        Is(await Tours.UpdateScoreAndAdvanceAsync(referee.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        Is(await Tours.UpdateScoreAndAdvanceAsync((await User("Admin")).Id, m, new() { ScoreP1 = 1, ScoreP2 = 3 }, isAdmin: true), 200);
+    }
+
+    [Fact, UT("ResolveMatchComplaintAsync", 'N', "Trọng tài đã nhập tỉ số bán kết, đấu thủ khiếu nại", "Ban tổ chức xử lý UPDATE_SCORE", "200; tỉ số được sửa qua khiếu nại")]
+    public async Task RefereeScore_fixedViaComplaint()
+    {
+        var (o, m) = await Semi(); var referee = await Referee(m);
+        Is(await Tours.UpdateScoreAndAdvanceAsync(referee.Id, m, new() { ScoreP1 = 3, ScoreP2 = 1 }), 200);
+        Guid loserUser; await using (var db = Db())
+        {
+            var x = await db.BracketMatches.Include(b => b.Participant2).FirstAsync(b => b.Id == m);
+            loserUser = x.Participant2!.UserId!.Value;
+        }
+        var r = await R.CreateReportAsync(loserUser, new() { TargetType = "MATCH", TargetObjectId = m, Reason = "WRONG_MATCH_RESULT", Description = "Nhập ngược tỉ số" });
+        Is(r, 201);
+        Is(await Tours.ResolveMatchComplaintAsync(o.Id, r.Data!.Id, new() { Action = "UPDATE_SCORE", Score = new() { ScoreP1 = 1, ScoreP2 = 3 } }), 200);
+    }
+
     async Task Edit(Guid report, Action<SEP490_SPORTNEXUS_BE.Repositories.Entities.System.SystemReport> change)
     {
         await using var db = Db(); var r = await db.SystemReports.FindAsync(report); change(r!); await db.SaveChangesAsync();

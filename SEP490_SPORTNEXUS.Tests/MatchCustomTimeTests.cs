@@ -130,6 +130,45 @@ public class MatchCustomTimeTests(DbFixture fx) : TeamBase(fx)
         Assert.Equal(new DateTimeOffset?[] { h.AddMinutes(30), h.AddMinutes(60) }, starts);
     }
 
+    [Fact, UT("AutoScheduleAsync", 'N', "Giải giữ 2 ca 60 phút liền nhau, 2 trận bán kết", "matchMinutes = 30, breakMinutes = 15", "200; trận xếp lúc 0' và 45' (nghỉ 15 phút giữa 2 trận)")]
+    public async Task AutoSchedule_breakBetweenMatches()
+    {
+        var (o, f, s, c, semis) = await Semis();
+        var court = await Court(f, s); var h = Hour(48);
+        await Block(court, c, h, 2);
+        Is(await S.AutoScheduleAsync(o.Id, c, false, 30, null, 15), 200);
+        var starts = new List<DateTimeOffset?> { (await TimeOf(semis[0])).Start, (await TimeOf(semis[1])).Start }.OrderBy(x => x).ToList();
+        Assert.Equal(new DateTimeOffset?[] { h, h.AddMinutes(45) }, starts);
+    }
+
+    [Fact, UT("AutoScheduleAsync", 'A', "", "breakMinutes = 10, không có matchMinutes", "400", "Giờ nghỉ giữa các trận chỉ dùng khi xếp theo số phút mỗi trận (matchMinutes).")]
+    public async Task AutoSchedule_breakWithoutMinutes() { var (o, _, _, c, _) = await Semis(); Is(await S.AutoScheduleAsync(o.Id, c, false, null, null, 10), 400, "matchMinutes"); }
+
+    [Fact, UT("RescheduleMatchAsync", 'N', "Giải giữ 1 sân 3 giờ; trận đã xếp 0' - 30'", "Chỉ gửi startTime mới = 2 giờ sau", "200; trận dời sang 120' - 150', giữ sân và thời lượng")]
+    public async Task Reschedule_keepsCourtAndDuration()
+    {
+        var (o, f, s, c, m, _, _) = await Bracket();
+        var court = await Court(f, s); var h = Hour(48);
+        await Block(court, c, h, 3);
+        Is(await S.ScheduleMatchTimeAsync(o.Id, m, court.Id, h, h.AddMinutes(30)), 200);
+        Is(await S.RescheduleMatchAsync(o.Id, m, h.AddMinutes(120), null, null), 200, "thành công");
+        var (start, end, _) = await TimeOf(m);
+        Assert.Equal(h.AddMinutes(120), start); Assert.Equal(h.AddMinutes(150), end);
+    }
+
+    [Fact, UT("RescheduleMatchAsync", 'A', "Giải giữ 1 sân 2 giờ; trận đã xếp 0' - 30'", "Dời sang ngoài phần sân đã giữ", "400", "Khung ... chưa nằm trọn trong các ca giải đã giữ...")]
+    public async Task Reschedule_outsideHeld_rejected()
+    {
+        var (o, f, s, c, m, _, _) = await Bracket();
+        var court = await Court(f, s); var h = Hour(48);
+        await Block(court, c, h, 2);
+        Is(await S.ScheduleMatchTimeAsync(o.Id, m, court.Id, h, h.AddMinutes(30)), 200);
+        Is(await S.RescheduleMatchAsync(o.Id, m, h.AddMinutes(100), null, null), 400, "chưa nằm trọn");
+    }
+
+    [Fact, UT("RescheduleMatchAsync", 'A', "Trận chưa xếp sân", "Chỉ gửi startTime", "400", "Trận chưa được xếp sân: cần gửi đủ courtId, startTime và endTime.")]
+    public async Task Reschedule_unscheduled_needsCourt() { var (o, _, _, _, m, _, _) = await Bracket(); Is(await S.RescheduleMatchAsync(o.Id, m, Hour(48), null, null), 400, "chưa được xếp sân"); }
+
     [Fact, UT("AutoScheduleAsync", 'A', "", "matchMinutes = 3", "400", "Thời lượng mỗi trận (matchMinutes) phải từ 5 đến 720 phút.")]
     public async Task AutoSchedule_invalidMinutes() { var (o, _, _, c, _) = await Semis(); Is(await S.AutoScheduleAsync(o.Id, c, false, 3), 400, "matchMinutes"); }
 
