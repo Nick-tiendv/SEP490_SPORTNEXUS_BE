@@ -15,7 +15,6 @@ using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net;
 using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
@@ -220,28 +219,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     && p.User.IsEmailVerified && p.Booking.Status == BookingStatus.PAID)
                 .Select(p => new
                 {
-                    p.User.Email, p.User.FullName,
+                    p.User.Email, p.User.FullName, p.QrCode,
                     Facility = p.Booking.CourtSlot.Court.Facility.Name, Court = p.Booking.CourtSlot.Court.Name,
                     p.Booking.CourtSlot.StartTime, p.Booking.CourtSlot.EndTime
                 })
                 .ToListAsync();
             foreach (var t in tickets)
-            {
-                try
-                {
-                    string body = $"<p>Chào {WebUtility.HtmlEncode(t.FullName)},</p>"
-                        + $"<p>Đơn đặt sân của bạn đã được xác nhận:</p><ul>"
-                        + $"<li>Sân: {WebUtility.HtmlEncode(t.Facility)} - {WebUtility.HtmlEncode(t.Court)}</li>"
-                        + $"<li>Thời gian: {PlayTime(t.StartTime)} – {VietnamTime.ToVietnam(t.EndTime):HH:mm}</li></ul>"
-                        // Không gửi mã vé qua email: chỉ mã QR động trên ứng dụng (đổi mỗi 30 giây) mới check-in được
-                        + "<p>Khi đến sân, mở ứng dụng SportNexus để hiện mã QR cho chủ sân quét.</p>";
-                    await _emailSender.SendAsync(t.Email, "Xác nhận đặt sân SportNexus", body);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Send booking ticket email failed");
-                }
-            }
+                await TicketEmail.SendAsync(_emailSender, _logger, t.Email, t.FullName, "Xác nhận đặt sân SportNexus",
+                    "Đơn đặt sân của bạn đã được xác nhận:",
+                    new[] { ("Sân", $"{t.Facility} - {t.Court}"), ("Thời gian", $"{PlayTime(t.StartTime)} – {VietnamTime.ToVietnam(t.EndTime):HH:mm}") },
+                    t.QrCode);
         }
 
         /// <summary>Thông báo nhóm BOOKING trỏ tới đơn đặt sân; lỗi gửi không làm hỏng nghiệp vụ</summary>

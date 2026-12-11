@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using Xunit;
@@ -384,6 +385,24 @@ public class LfgServiceTests(DbFixture fx) : LfgBase(fx)
     // ---------------- ClaimSlotAsync
     [Fact, UT("ClaimSlotAsync", 'N', "Kèo mở, không cần duyệt, người chơi ví 500.000đ", "Nhận 1 suất", "200; người chơi ACCEPTED, giữ 50.000đ (escrow)", "Tham gia kèo thành công")]
     public async Task ClaimSlotAsync_01() { var (_, card, _) = await Card(); var p = await Joined(card); Assert.Equal(new[] { 450_000m, 50_000m }, await WalletOf(p.Id)); }
+
+    [Fact, UT("ClaimSlotAsync", 'N', "Kèo mở, không cần duyệt, người chơi đã xác thực email", "Nhận 1 suất", "200; email vé kèo kèm ảnh QR (cid:ticket-qr) và mã vé tĩnh LFG-")]
+    public async Task ClaimSlotAsync_ticketEmailHasQr()
+    {
+        var (_, card, _) = await Card(); var p = await User(balance: 500_000); await VerifyEmail(p);
+        Is(await S.ClaimSlotAsync(p.Id, card), 200);
+        string code; await using (var db = Db()) code = await db.LfgParticipants.Where(x => x.LfgCardId == card && x.UserId == p.Id).Select(x => x.QrCode!).FirstAsync();
+        Assert.StartsWith(QrTokens.LfgPrefix + "-", code);
+        AssertTicketEmail(p, "Vé kèo LFG SportNexus", code);
+    }
+
+    [Fact, UT("ClaimSlotAsync", 'B', "Kèo cần duyệt, người chơi đã xác thực email", "Xin vào kèo", "200; chưa được duyệt nên chưa có vé, không gửi email vé")]
+    public async Task ClaimSlotAsync_pendingApproval_noTicketEmail()
+    {
+        var (_, card, _) = await Card(approval: true); var p = await User(balance: 500_000); await VerifyEmail(p);
+        Is(await S.ClaimSlotAsync(p.Id, card), 200);
+        lock (Fakes.Email.Sent) Assert.DoesNotContain(Fakes.Email.Sent, m => m.To == p.Email);
+    }
 
     [Fact, UT("ClaimSlotAsync", 'N', "Kèo bật duyệt thành viên", "Nhận 1 suất", "200; yêu cầu PENDING chờ duyệt, chưa tạm giữ tiền", "Đã gửi yêu cầu tham gia, vui lòng chờ chủ kèo duyệt. Tiền chỉ bị tạm giữ khi được duyệt.")]
     public async Task ClaimSlotAsync_02() { var (_, card, _) = await Card(approval: true); var p = await Joined(card); Assert.Equal(new[] { 500_000m, 0m }, await WalletOf(p.Id)); }

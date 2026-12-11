@@ -59,6 +59,17 @@ public partial class BookingServiceTests(DbFixture fx) : TestBase(fx)
         Assert.Equal(CourtSlotStatus.Booked, await SlotStatus(sl.Id));
     }
 
+    [Fact, UT("CreateBookingAsync", 'N', "Người chơi đã xác thực email, ví đủ tiền", "courtSlotId", "201; email xác nhận kèm ảnh QR (cid:ticket-qr) và mã vé tĩnh BK-")]
+    public async Task CreateBookingAsync_ticketEmailHasQr()
+    {
+        var (_, _, c, _) = await Venue(); var p = await User(balance: 500_000); var sl = await Slot(c, At(48));
+        await VerifyEmail(p);
+        Is(await S.CreateBookingAsync(p.Id, new() { CourtSlotId = sl.Id }), 201);
+        string code; await using (var db = Db()) code = await db.BookingParticipants.Where(x => x.UserId == p.Id).Select(x => x.QrCode!).FirstAsync();
+        Assert.StartsWith(QrTokens.BookingPrefix + "-", code);
+        AssertTicketEmail(p, "Xác nhận đặt sân SportNexus", code);
+    }
+
     [Fact, UT("CreateBookingAsync", 'N', "3 ca liên tiếp trống", "courtSlotId + NumberOfSlots = 3", "201; 3 ca Booked, trừ 300.000đ", "Đặt sân thành công")]
     public async Task CreateBookingAsync_02()
     {

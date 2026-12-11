@@ -185,4 +185,37 @@ public class MatchCustomTimeTests(DbFixture fx) : TeamBase(fx)
         Assert.Equal(c, after[slots[0].Id].TournamentId); Assert.Equal(c, after[slots[1].Id].TournamentId);
         Assert.Equal(CourtSlotStatus.Available, after[slots[2].Id].Status);
     }
+
+    [Fact, UT("RescheduleMatchAsync", 'A', "Giải chỉ giữ 1 sân; trận đã xếp trên sân đó; cơ sở có sân khác trống", "Đổi sang sân khác", "400", "Giải chỉ có 1 sân nên chỉ đổi được giờ thi đấu, không đổi được sân.")]
+    public async Task ChangeCourt_singleCourt_onlyTime()
+    {
+        var (o, f, s, c, m, _, _) = await Bracket();
+        var court = await Court(f, s); var other = await Court(f, s); var h = Hour(48);
+        await Block(court, c, h, 2); await Slot(other, h, 120);
+        Is(await S.ScheduleMatchTimeAsync(o.Id, m, court.Id, h, h.AddMinutes(30)), 200);
+        Is(await S.RescheduleMatchAsync(o.Id, m, h.AddMinutes(30), null, other.Id), 400, "chỉ có 1 sân");
+        Is(await S.RescheduleMatchAsync(o.Id, m, h.AddMinutes(30), null, null), 200);
+    }
+
+    [Fact, UT("RescheduleMatchAsync", 'N', "Giải giữ 2 sân A, B; trận đã xếp trên A", "Đổi sang sân B", "200; trận chuyển sang B")]
+    public async Task ChangeCourt_withinTournamentCourts()
+    {
+        var (o, f, s, c, m, _, _) = await Bracket();
+        var a = await Court(f, s); var b = await Court(f, s); var h = Hour(48);
+        await Block(a, c, h, 2); var bSlots = await Block(b, c, h, 2);
+        Is(await S.ScheduleMatchTimeAsync(o.Id, m, a.Id, h, h.AddMinutes(30)), 200);
+        Is(await S.RescheduleMatchAsync(o.Id, m, h.AddMinutes(60), null, b.Id), 200);
+        Assert.Equal(bSlots[1].Id, (await TimeOf(m)).SlotId);
+    }
+
+    [Fact, UT("AssignMatchCourtAsync / RescheduleMatchAsync", 'A', "Giải giữ 2 sân A, B; trận trên A; sân C cùng cơ sở không thuộc giải", "Đổi sang ca / giờ của sân C", "400; 400", "Sân ... không nằm trong các sân đã chọn cho giải...")]
+    public async Task ChangeCourt_outsideTournamentCourts_rejected()
+    {
+        var (o, f, s, c, m, _, _) = await Bracket();
+        var a = await Court(f, s); var b = await Court(f, s); var x = await Court(f, s); var h = Hour(48);
+        await Block(a, c, h, 2); await Block(b, c, h, 2); var free = await Slot(x, h, 60);
+        Is(await S.ScheduleMatchTimeAsync(o.Id, m, a.Id, h, h.AddMinutes(30)), 200);
+        Is(await S.AssignMatchCourtAsync(o.Id, m, free.Id), 400, "không nằm trong các sân");
+        Is(await S.RescheduleMatchAsync(o.Id, m, h, null, x.Id), 400, "không nằm trong các sân");
+    }
 }

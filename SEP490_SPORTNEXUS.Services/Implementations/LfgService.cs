@@ -48,12 +48,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly INotificationService _notificationService;
         private readonly ILogger<LfgService> _logger;
         private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
+        private readonly IEmailSender _emailSender;
 
         public LfgService(ApplicationDbContext context, ILfgCardRepository lfgRepo, IWalletRepository walletRepo,
             IBookingService bookingService, INotificationService notificationService, ILogger<LfgService> logger,
-            Microsoft.Extensions.Configuration.IConfiguration configuration)
+            Microsoft.Extensions.Configuration.IConfiguration configuration, IEmailSender emailSender)
         {
             _configuration = configuration;
+            _emailSender = emailSender;
             _context = context;
             _lfgRepo = lfgRepo;
             _walletRepo = walletRepo;
@@ -851,6 +853,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         + (card.RequireApproval ? ", vui lòng duyệt." : "."), NotificationReferenceTypes.LfgCard, cardId);
                 if (!card.RequireApproval) await NotifyFriendsAsync(friendIds, payMode, userName, card, card.PricePerPerson, expires);
                 if (card.Status == LfgCardStatus.FILLED) await NotifyFilledAsync(card, booking.CourtSlot.StartTime);
+                await SendLfgTicketEmailsAsync(cardId, friendIds.Append(userId));
 
                 return new ApiResponse<object?>
                 {
@@ -1030,6 +1033,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         $"Kèo {hostTeamName} vs {challengerName} ({when}) đã chốt đội. "
                         + (Due(id) == 0 ? "Đội trưởng đã trả phần của bạn" : $"Hệ thống giữ {Due(id):N0} Điểm cho cả đội") + "; vé QR đã sẵn sàng.", NotificationReferenceTypes.LfgCard, cardId);
                 await NotifyFilledAsync(card, booking.CourtSlot.StartTime);
+                await SendLfgTicketEmailsAsync(cardId, payers);
 
                 decimal totalHeld = Due(userId);
                 return new ApiResponse<object?>
@@ -1096,6 +1100,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var userName = await NameAsync(userId);
                 await NotifyFriendsAsync(friendRows.Select(f => f.UserId!.Value).ToList(), payMode, userName, card, card.PricePerPerson, expires);
                 if (card.Status == LfgCardStatus.FILLED) await NotifyFilledAsync(card, startTime);
+                await SendLfgTicketEmailsAsync(cardId, friendRows.Select(f => f.UserId!.Value).Append(userId));
                 return new ApiResponse<object?> { StatusCode = 200, Message = friendRows.Count == 0 ? "Đã duyệt người chơi vào kèo." : $"Đã duyệt nhóm {groupSize} người vào kèo.", Data = new { remainingSlots = card.SlotsNeeded } };
             }
             catch (Exception ex)
@@ -1167,6 +1172,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     await NotifySafelyAsync(participant.InvitedById.Value, "Bạn bè đã xác nhận vào kèo", $"{userName} đã xác nhận và trả phần của mình trong kèo.", NotificationReferenceTypes.LfgCard, cardId);
                 if (participant.InvitedById != card.HostId)
                     await NotifySafelyAsync(card.HostId, "Có người vào kèo", $"{userName} đã xác nhận vào kèo của bạn.", NotificationReferenceTypes.LfgCard, cardId);
+                await SendLfgTicketEmailsAsync(cardId, new[] { userId });
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
@@ -1525,6 +1531,31 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// Cho người nhận suất và nhóm đi cùng vào kèo: giữ tiền người nhận (phần mình + phần trả hộ nếu PAYER),
         /// bạn trả hộ vào luôn, bạn tự trả được giữ chỗ (INVITED) chờ xác nhận. Trừ số suất còn lại theo cả nhóm
         /// </summary>
+        /// <summary>Gửi email vé kèm mã QR cho những người vừa vào kèo (đã xác nhận, có vé, email đã xác thực); lỗi SMTP không làm hỏng nghiệp vụ</summary>
+        private async Task SendLfgTicketEmailsAsync(Guid cardId, IEnumerable<Guid> userIds)
+        {
+            if (!_emailSender.IsConfigured) return;
+            var ids = userIds.ToList();
+            var tickets = await _context.LfgParticipants.AsNoTracking()
+                .Where(p => p.LfgCardId == cardId && p.UserId != null && ids.Contains(p.UserId.Value) && !p.IsDeleted
+                    && p.Status == LfgParticipantStatus.ACCEPTED && p.QrCode != null && p.User!.IsEmailVerified)
+                .Select(p => new
+                {
+                    p.User!.Email, p.User.FullName, p.QrCode, p.Side,
+                    Facility = p.LfgCard.Booking.CourtSlot.Court.Facility.Name, Court = p.LfgCard.Booking.CourtSlot.Court.Name,
+                    p.LfgCard.Booking.CourtSlot.StartTime, p.LfgCard.Booking.CourtSlot.EndTime
+                })
+                .ToListAsync();
+            foreach (var t in tickets)
+            {
+                var details = new List<(string, string)> { ("Sân", $"{t.Facility} - {t.Court}"),
+                    ("Thời gian", $"{VietnamTime.Format(t.StartTime)} – {VietnamTime.ToVietnam(t.EndTime):HH:mm}") };
+                if (!string.IsNullOrEmpty(t.Side)) details.Add(("Phe", t.Side));
+                await TicketEmail.SendAsync(_emailSender, _logger, t.Email, t.FullName, "Vé kèo LFG SportNexus",
+                    "Bạn đã vào kèo thành công:", details, t.QrCode);
+            }
+        }
+
         private async Task<InsufficientBalance?> AdmitGroupAsync(LfgCard card, LfgParticipant leader, List<LfgParticipant> friends, string payMode, DateTimeOffset expires)
         {
             int paidFor = payMode == PayModePayer ? friends.Count : 0;
