@@ -261,8 +261,9 @@ public sealed class FakeStorage : IFileStorageService
 public sealed class FakeEmail : IEmailSender
 {
     public bool IsConfigured { get; set; } = true;
-    public List<(string To, string Subject, string Body)> Sent { get; } = new();
-    public Task SendAsync(string toAddress, string subject, string htmlBody) { lock (Sent) Sent.Add((toAddress, subject, htmlBody)); return Task.CompletedTask; }
+    public List<(string To, string Subject, string Body, IReadOnlyList<EmailInlineImage>? Images)> Sent { get; } = new();
+    public Task SendAsync(string toAddress, string subject, string htmlBody, IReadOnlyList<EmailInlineImage>? inlineImages = null)
+    { lock (Sent) Sent.Add((toAddress, subject, htmlBody, inlineImages)); return Task.CompletedTask; }
 }
 
 public sealed class FakePayOs : IPayOsClient
@@ -415,6 +416,25 @@ public abstract class TestBase(DbFixture fx) : IClassFixture<DbFixture>
         db.Add(e);
         await db.SaveChangesAsync();
         return e;
+    }
+
+    protected async Task VerifyEmail(params Account[] users)
+    {
+        await using var db = Db();
+        foreach (var u in users) (await db.Accounts.FindAsync(u.Id))!.IsEmailVerified = true;
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Email vé gửi cho người dùng: đúng 1 email, kèm 1 ảnh PNG cid:ticket-qr và mã vé trong nội dung</summary>
+    protected void AssertTicketEmail(Account user, string subject, string qrCode)
+    {
+        (string To, string Subject, string Body, IReadOnlyList<EmailInlineImage>? Images) mail;
+        lock (Fakes.Email.Sent) mail = Fakes.Email.Sent.Single(m => m.To == user.Email);
+        Assert.Equal(subject, mail.Subject);
+        Assert.Contains("cid:ticket-qr", mail.Body); Assert.Contains(qrCode, mail.Body);
+        var img = Assert.Single(mail.Images!);
+        Assert.Equal("ticket-qr", img.ContentId);
+        Assert.Equal(new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G' }, img.Png[..4]);
     }
 
     protected async Task<Account> User(string role = "Player", decimal balance = 0, decimal frozen = 0, bool active = true, decimal fairPlay = 100m, string? password = Password, bool rated = true)

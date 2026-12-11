@@ -822,6 +822,30 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("RegisterTournamentAsync", 'N', "Bảng đội cố định, đội có 2 người", "Đội trưởng đăng ký cho đội", "200", "Đăng ký tham gia giải đấu thành công.")]
     public async Task RegisterTournamentAsync_02() { var (_, _, _, c) = await Tour(TournamentCategoryType.PREMADE_TEAMS); var (cap, t) = await Team(await User()); Is(await S.RegisterTournamentAsync(cap.Id, c, t), 200); }
 
+    [Fact, UT("RegisterTournamentAsync", 'N', "Bảng đội cố định, đội 2 người đều đã xác thực email", "Đội trưởng đăng ký cho đội", "200; mỗi thành viên nhận email vé giải kèm ảnh QR và mã vé tĩnh TN- của riêng mình")]
+    public async Task RegisterTournamentAsync_teamTicketEmailsHaveQr()
+    {
+        var (_, _, _, c) = await Tour(TournamentCategoryType.PREMADE_TEAMS); var m = await User(); var (cap, t) = await Team(m);
+        await VerifyEmail(cap, m);
+        Is(await S.RegisterTournamentAsync(cap.Id, c, t), 200);
+        await using var db = Db();
+        foreach (var u in new[] { cap, m })
+        {
+            var code = await db.TournamentParticipants.Where(x => x.TournamentId == c && x.UserId == u.Id).Select(x => x.QrCode!).FirstAsync();
+            Assert.StartsWith(QrTokens.TournamentPrefix + "-", code);
+            AssertTicketEmail(u, "Vé giải đấu SportNexus", code);
+        }
+    }
+
+    [Fact, UT("RegisterTournamentAsync", 'A', "Bảng đội cố định, đội có 2 người", "Thành viên (không phải đội trưởng) đăng ký cho đội", "403; đội chưa có trong giải", "Chỉ đội trưởng mới được đăng ký giải cho đội.")]
+    public async Task RegisterTournamentAsync_memberNotCaptain()
+    {
+        var (_, _, _, c) = await Tour(TournamentCategoryType.PREMADE_TEAMS); var m = await User(); var (_, t) = await Team(m);
+        Is(await S.RegisterTournamentAsync(m.Id, c, t), 403, "Chỉ đội trưởng");
+        await using var db = Db();
+        Assert.False(await db.TournamentParticipants.AnyAsync(p => p.TeamId == t && !p.IsDeleted));
+    }
+
     [Fact, UT("RegisterTournamentAsync", 'N', "Giải 1 tầng (không có bảng con) phí 50.000đ, tạo bằng id trả về khi tạo giải", "Đăng ký thẳng vào giải bằng tournamentId",
         "200; vé gắn với chính giải, lệ phí tạm giữ 50.000đ, giải có 1 người", "Đăng ký tham gia giải đấu thành công.")]
     public async Task RegisterTournamentAsync_03()

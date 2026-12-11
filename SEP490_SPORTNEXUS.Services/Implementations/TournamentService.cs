@@ -28,6 +28,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private readonly INotificationService _notificationService;
 
         private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
+        private readonly IEmailSender _emailSender;
 
         public TournamentService(
             ApplicationDbContext context,
@@ -36,9 +37,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             IWalletRepository walletRepo,
             INotificationService notificationService,
             Microsoft.Extensions.Logging.ILogger<TournamentService> logger,
-            Microsoft.Extensions.Configuration.IConfiguration configuration)
+            Microsoft.Extensions.Configuration.IConfiguration configuration,
+            IEmailSender emailSender)
         {
             _configuration = configuration;
+            _emailSender = emailSender;
             _notificationService = notificationService;
             _logger = logger;
             _context = context;
@@ -1651,6 +1654,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         Message = "Bạn không phải là đội trưởng hoặc thành viên của đội này, không thể đại diện đội đăng ký!"
                     };
                 }
+                // Chỉ đội trưởng được đăng ký giải cho cả đội; thành viên không có bước xác nhận
+                if (team.CreatedById != userId)
+                    return new ApiResponse<object?> { StatusCode = 403, Message = "Chỉ đội trưởng mới được đăng ký giải cho đội." };
 
                 var sizeError = await TeamSizeErrorAsync(tour, team);
                 if (sizeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = sizeError };
@@ -1876,6 +1882,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         $"{registrantName} vừa đăng ký {tour.Name}" + (teamId.HasValue ? " theo đội." : "."), tour.Id);
                 }
 
+                await SendTournamentTicketEmailsAsync(tournamentId, callerParticipantId, teamId);
                 var qrCode = await _context.TournamentParticipants.Where(p => p.Id == callerParticipantId).Select(p => p.QrCode).FirstOrDefaultAsync();
 
                 return new ApiResponse<object?>
@@ -1898,6 +1905,32 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await tx.RollbackAsync();
                 _logger.LogError(ex, "RegisterTournamentAsync failed");
                 return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
+            }
+        }
+
+        /// <summary>
+        /// Gửi email vé kèm mã QR cho VĐV vừa đăng ký (đăng ký theo đội: mọi thành viên đội, mỗi người 1 vé); chỉ email đã xác thực.
+        /// Lỗi SMTP không làm hỏng nghiệp vụ
+        /// </summary>
+        private async Task SendTournamentTicketEmailsAsync(Guid tournamentId, Guid callerParticipantId, Guid? teamId)
+        {
+            if (!_emailSender.IsConfigured) return;
+            var tickets = await _context.TournamentParticipants.AsNoTracking()
+                .Where(p => p.TournamentId == tournamentId && !p.IsDeleted && p.QrCode != null
+                    && (p.Id == callerParticipantId || (teamId != null && p.TeamId == teamId)) && p.User!.IsEmailVerified)
+                .Select(p => new
+                {
+                    p.User!.Email, p.User.FullName, p.QrCode, TeamName = p.Team != null ? p.Team.Name : null,
+                    Tournament = p.Tournament.Name, Facility = p.Tournament.Facility.Name, p.Tournament.StartDate
+                })
+                .ToListAsync();
+            foreach (var t in tickets)
+            {
+                var details = new List<(string, string)> { ("Giải đấu", t.Tournament), ("Cụm sân", t.Facility) };
+                if (t.StartDate.HasValue) details.Add(("Ngày bắt đầu", $"{VietnamTime.ToVietnam(t.StartDate.Value):dd/MM/yyyy}"));
+                if (!string.IsNullOrEmpty(t.TeamName)) details.Add(("Đội", t.TeamName));
+                await TicketEmail.SendAsync(_emailSender, _logger, t.Email, t.FullName, "Vé giải đấu SportNexus",
+                    "Bạn đã đăng ký giải đấu thành công. Dùng mã QR này để điểm danh trước mỗi trận:", details, t.QrCode);
             }
         }
 
@@ -3313,6 +3346,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             if (courtSlot.Court.CategoryId != match.Tournament.CategoryId)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Sân đấu được chọn không cùng môn với giải này." };
+            var currentCourtId = match.CourtSlotId == null ? null
+                : await _context.CourtSlots.Where(s => s.Id == match.CourtSlotId).Select(s => (Guid?)s.CourtId).FirstOrDefaultAsync();
+            var courtChangeError = await CourtChangeErrorAsync(match.Tournament, currentCourtId, courtSlot.CourtId, courtSlot.Court.Name);
+            if (courtChangeError != null) return new ApiResponse<object?> { StatusCode = 400, Message = courtChangeError };
 
             if (courtSlot.StartTime <= DateTimeOffset.UtcNow)
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Ca sân đã bắt đầu hoặc đã qua, hãy chọn ca khác." };
@@ -3441,6 +3478,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// Ca sân trận của giải được dùng: ca giữ cho giải (Reserved, TournamentId = giải), ca đang giữ cho 1 trận của giải,
         /// hoặc ca Ban tổ chức đã đặt và trả tiền tại cơ sở; sân con cùng cơ sở, cùng môn
         /// </summary>
+        /// <summary>Các sân con đã chọn cho giải: có ca giữ cho giải / ca Ban tổ chức đã đặt, hoặc đang có trận của giải</summary>
+        private Task<List<Guid>> TournamentCourtIdsAsync(Tournament tour) =>
+            MatchUsableSlots(tour).Select(s => s.CourtId)
+                .Union(_context.BracketMatches.Where(m => m.TournamentId == tour.Id && !m.IsDeleted && m.CourtSlot != null).Select(m => m.CourtSlot!.CourtId))
+                .Distinct().ToListAsync();
+
+        /// <summary>
+        /// Đổi sân cho trận đã xếp: chỉ sang các sân đã chọn cho giải; giải chỉ có 1 sân thì chỉ đổi giờ, không đổi sân.
+        /// Trận chưa xếp sân / giữ nguyên sân: không kiểm tra. null = hợp lệ
+        /// </summary>
+        private async Task<string?> CourtChangeErrorAsync(Tournament tour, Guid? currentCourtId, Guid newCourtId, string courtName)
+        {
+            if (currentCourtId == null || currentCourtId == newCourtId) return null;
+            var courtIds = await TournamentCourtIdsAsync(tour);
+            if (courtIds.Count <= 1) return "Giải chỉ có 1 sân nên chỉ đổi được giờ thi đấu, không đổi được sân.";
+            if (!courtIds.Contains(newCourtId))
+                return $"{courtName} không nằm trong các sân đã chọn cho giải (sân giữ cho giải / Ban tổ chức đã đặt). Chỉ đổi sang các sân của giải.";
+            return null;
+        }
+
         private IQueryable<CourtSlot> MatchUsableSlots(Tournament tour) =>
             _context.CourtSlots.Where(s => !s.IsDeleted && !s.Court.IsDeleted && s.Court.FacilityId == tour.FacilityId && s.Court.CategoryId == tour.CategoryId
                 && ((s.Status == CourtSlotStatus.Reserved && (s.TournamentId == tour.Id
@@ -3496,6 +3553,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (court == null) return Res(404, "Sân đấu không tồn tại.");
             if (court.FacilityId != tour.FacilityId) return Res(400, "Sân đấu được chọn không thuộc cơ sở tổ chức giải này.");
             if (court.CategoryId != tour.CategoryId) return Res(400, "Sân đấu được chọn không cùng môn với giải này.");
+            var courtChangeError = await CourtChangeErrorAsync(tour, match.CourtSlot?.CourtId, courtId, court.Name);
+            if (courtChangeError != null) return Res(400, courtChangeError);
             string window = $"{VietnamTime.Format(startTime)} - {VietnamTime.ToVietnam(endTime):HH:mm}";
 
             await using var tx = await _context.Database.BeginTransactionAsync();

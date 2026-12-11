@@ -24,7 +24,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public bool IsConfigured =>
             !string.IsNullOrWhiteSpace(_configuration["Email:SmtpHost"]) && !string.IsNullOrWhiteSpace(_configuration["Email:FromAddress"]);
 
-        public async Task SendAsync(string toAddress, string subject, string htmlBody)
+        public async Task SendAsync(string toAddress, string subject, string htmlBody, IReadOnlyList<EmailInlineImage>? inlineImages = null)
         {
             if (!IsConfigured) throw new InvalidOperationException("Chưa cấu hình gửi email (Email:SmtpHost, Email:FromAddress)");
 
@@ -43,6 +43,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 IsBodyHtml = true
             };
             message.To.Add(toAddress);
+            if (inlineImages is { Count: > 0 })
+            {
+                var view = AlternateView.CreateAlternateViewFromString(htmlBody, System.Text.Encoding.UTF8, "text/html");
+                foreach (var img in inlineImages)
+                    view.LinkedResources.Add(new LinkedResource(new MemoryStream(img.Png), "image/png") { ContentId = img.ContentId });
+                message.AlternateViews.Add(view);
+            }
             await client.SendMailAsync(message);
         }
     }
