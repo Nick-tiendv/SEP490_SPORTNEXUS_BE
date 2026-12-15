@@ -146,6 +146,7 @@ public static class TestHost
         s.AddScoped<IPricePeriodService, PricePeriodService>();
         s.AddScoped<IAdminFacilityService, AdminFacilityService>();
         s.AddScoped<IAdminMasterDataService, AdminMasterDataService>();
+        s.AddScoped<ISportFormatService, SportFormatService>();
         s.AddScoped<IOwnerDashboardService, OwnerDashboardService>();
         s.AddScoped<IDemoRevenueSeedService, DemoRevenueSeedService>();
         s.AddScoped<IDemoDataSeedService, SEP490_SPORTNEXUS_BE.Services.Implementations.DemoSeed.DemoDataSeedService>();
@@ -154,6 +155,7 @@ public static class TestHost
         s.AddScoped<IWalletRepository, WalletRepository>();
         s.AddScoped<IBookingService, BookingService>();
         s.AddScoped<IVoucherService, VoucherService>();
+        s.AddScoped<ISystemSettingService, SystemSettingService>();
         s.AddScoped<IWalletService, WalletService>();
         s.AddScoped<ILfgCardRepository, LfgCardRepository>();
         s.AddScoped<ICommunityPostRepository, CommunityPostRepository>();

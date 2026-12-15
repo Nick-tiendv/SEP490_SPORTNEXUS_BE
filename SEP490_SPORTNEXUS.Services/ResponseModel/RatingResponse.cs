@@ -18,5 +18,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int RatedMatches { get; set; }
         /// <summary>Dưới 10 trận giải: Elo tạm tính</summary>
         public bool IsProvisional { get; set; }
+        /// <summary>Thứ hạng trên bảng xếp hạng của môn (cùng loại PERSONAL / TEAM), bằng Elo và số trận thì cùng hạng; null = chưa đấu trận tính Elo nào nên chưa lên bảng</summary>
+        public int? Position { get; set; }
+        /// <summary>Tổng số người / đội trên bảng xếp hạng của môn (chỉ có ở /ratings/me)</summary>
+        public int? TotalRanked { get; set; }
     }
 }

@@ -85,6 +85,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<TeamMember> TeamMembers { get; set; }
         public DbSet<TeamInvitation> TeamInvitations { get; set; }
         public DbSet<SportCategory> SportCategories { get; set; }
+        public DbSet<SportFormat> SportFormats { get; set; }
         public DbSet<Amenity> Amenities { get; set; }
         public DbSet<Province> Provinces { get; set; }
         public DbSet<Ward> Wards { get; set; }

@@ -289,7 +289,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 // Đơn đã chơi: chỉ khiếu nại trong hạn sau khi hết ca; quá hạn thì tiền đã chuyển cho chủ sân
                 // Đơn đã hủy: hạn tính từ lúc hủy hoặc giờ kết thúc ca, lấy mốc muộn hơn (tránh khiếu nại đơn hủy sau nhiều tuần)
-                var complaintWindow = PlatformSettings.BookingComplaintWindow(_configuration);
+                var complaintWindow = PlatformSettings.BookingComplaintWindow;
                 DateTimeOffset? windowStart = booking.CourtSlot?.EndTime;
                 if (booking.Status == BookingStatus.CANCELLED)
                 {
@@ -1881,7 +1881,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         #region Khiếu nại trận giải đấu: biên bản trọng tài, quyết định Ban tổ chức, chuyển Admin
 
         /// <summary>Người khiếu nại được chuyển Admin trong khoảng này sau khi Ban tổ chức ra quyết định; Ban tổ chức quá khoảng này chưa xử lý cũng được chuyển</summary>
-        public static readonly TimeSpan MatchEscalationWindow = TimeSpan.FromHours(24);
+        public static TimeSpan MatchEscalationWindow => RuntimeSettings.Hours(SettingKeys.TournamentMatchEscalationHours);
 
         public async Task<int> SuspendOverdueFacilitiesAsync(DateTimeOffset now, System.Threading.CancellationToken ct = default)
         {

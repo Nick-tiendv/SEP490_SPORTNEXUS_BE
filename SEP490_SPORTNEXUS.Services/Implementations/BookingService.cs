@@ -175,14 +175,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Chủ sân hủy đơn: mỗi người đã trả tiền được cấp 1 mã giảm giá này (hệ thống chịu), hạn dùng 30 ngày</summary>
         
         /// <summary>Chủ sân hủy đơn của khách: phạt % giá trị đơn từ ví chủ sân vào doanh thu hệ thống (dưới 48 giờ trước giờ chơi phạt nặng hơn và trừ Fair Play)</summary>
-        internal static readonly TimeSpan OwnerLateCancelWindow = TimeSpan.FromHours(48);
-        internal const decimal OwnerLateCancelFinePercent = 20m;
-        internal const decimal OwnerCancelFinePercent = 10m;
+        internal static TimeSpan OwnerLateCancelWindow => RuntimeSettings.Hours(SettingKeys.OwnerLateCancelHours);
+        internal static decimal OwnerLateCancelFinePercent => RuntimeSettings.Get(SettingKeys.OwnerLateCancelFinePercent);
+        internal static decimal OwnerCancelFinePercent => RuntimeSettings.Get(SettingKeys.OwnerCancelFinePercent);
 
         private const string CourtNotBookableMessage ="Sân này hiện đang tạm ngưng nhận đặt (sân con hoặc cơ sở đang bảo trì / ngưng hoạt động)";
 
         internal const string OwnerCancelStartedMessage = "Ca sân đã bắt đầu, đã check-in hoặc đã kết thúc nên không thể hủy đơn. Nếu có sự cố, khách hàng gửi khiếu nại để Quản trị viên xử lý hoàn tiền.";
-        internal const string WalkInSuspendedMessage = "Cơ sở đang bị tạm ngưng do có khiếu nại quá 48 giờ chưa phản hồi nên chưa thể tạo đơn mới. Vui lòng phản hồi khiếu nại và chờ Quản trị viên phân xử.";
+        internal static string WalkInSuspendedMessage => $"Cơ sở đang bị tạm ngưng do có khiếu nại quá {FacilitySuspensionRules.OwnerResponseHours} giờ chưa phản hồi nên chưa thể tạo đơn mới. Vui lòng phản hồi khiếu nại và chờ Quản trị viên phân xử.";
         internal const string SplitSingleBookingMessage = "Chia tiền chỉ áp dụng cho 1 khung giờ liền nhau trên 1 sân con. Vui lòng đặt riêng từng khung giờ để chia tiền.";
         internal const string WalkInSelfCancelMessage = "Đơn này được đặt trực tiếp tại quầy. Vui lòng liên hệ chủ sân để hủy đơn.";
 
@@ -853,7 +853,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>Hạn để mọi người trả đủ phần của mình khi chia tiền</summary>
-        private static readonly TimeSpan SplitPaymentWindow = TimeSpan.FromMinutes(30);
+        private static TimeSpan SplitPaymentWindow => RuntimeSettings.Minutes(SettingKeys.BookingSplitPaymentMinutes);
         /// <summary>Nhắc người đặt trả bù khi đơn chia tiền còn chừng này thời gian trước khi tự hủy</summary>
         internal static readonly TimeSpan SplitReminderBefore = TimeSpan.FromMinutes(15);
 
@@ -1340,7 +1340,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
                 string policyMessage = (isEligibleForRefund
                         ? $"Hủy đơn thành công. Hoàn tiền {refundPercent:0}%: {refundAmount:N0} Điểm." + (penaltyAmount > 0 ? $" Phí hủy: {penaltyAmount:N0} Điểm." : "")
-                        : $"Hủy đơn thành công (dưới 48h trước giờ chơi nên không được hoàn tiền). Phí phạt: {penaltyAmount:N0} Điểm.")
+                        : $"Hủy đơn thành công (dưới {BookingCancelPolicy.LateRefundBefore.TotalHours:0}h trước giờ chơi nên không được hoàn tiền). Phí phạt: {penaltyAmount:N0} Điểm.")
                       + (voucherReturned ? " Voucher đã được trả lại vào ví voucher của bạn." : "")
                       + BanMessage(ban);
 
@@ -1459,7 +1459,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             account.BookingBannedUntil = now.Add(BookingCancelPolicy.BanDuration);
             var applied = await FairPlayRules.ApplyAsync(_context, userId, BookingCancelPolicy.BanPenalty, FairPlayRules.SourceCancel,
-                $"Hủy đặt sân liên tục ({total} lượt hủy, {late} lượt hủy dưới 7 ngày trong 30 ngày) - cấm đặt sân 7 ngày");
+                $"Hủy đặt sân liên tục ({total} lượt hủy, {late} lượt hủy {CancelBanCountLabel}) - cấm đặt sân {BookingCancelPolicy.BanDuration.TotalDays:0} ngày");
 
             bool isRepeat = prevBanStart.HasValue && prevBanStart > now - BookingCancelPolicy.RepeatWindow;
             if (isRepeat)
@@ -1467,13 +1467,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     Id = Guid.NewGuid(), ReporterId = Repositories.Entities.Identities.SystemAccount.Id, TargetType = ReportTargetType.USER, TargetUserId = userId,
                     Reason = "Tái phạm hủy đặt sân liên tục",
-                    Description = $"Hệ thống tự tạo: người dùng bị cấm đặt sân lần 2 trong 90 ngày (lần trước từ {VietnamTime.Format(prevBanStart!.Value)}). "
-                        + $"Lần này: {total} lượt hủy, {late} lượt hủy dưới 7 ngày trong 30 ngày. Đã tự cấm đặt sân đến {VietnamTime.Format(account.BookingBannedUntil.Value)}. "
+                    Description = $"Hệ thống tự tạo: người dùng bị cấm đặt sân lần 2 trong {BookingCancelPolicy.RepeatWindow.TotalDays:0} ngày (lần trước từ {VietnamTime.Format(prevBanStart!.Value)}). "
+                        + $"Lần này: {total} lượt hủy, {late} lượt hủy {CancelBanCountLabel}. Đã tự cấm đặt sân đến {VietnamTime.Format(account.BookingBannedUntil.Value)}. "
                         + "Admin xem xét khóa tài khoản (IsActive = false).",
                     Status = ReportStatus.PENDING
                 });
             return new CancelBanResult(account.BookingBannedUntil.Value, applied, isRepeat, total, late);
         }
+
+        /// <summary>vd "dưới 7 ngày trong 30 ngày"</summary>
+        private static string CancelBanCountLabel =>
+            $"dưới {BookingCancelPolicy.FullRefundBefore.TotalDays:0} ngày trong {BookingCancelPolicy.CountWindow.TotalDays:0} ngày";
 
         /// <summary>Số lượt tự hủy (đã lưu) trong 30 ngày, chỉ tính sau mốc bị cấm lần trước: (tổng, hủy muộn dưới 7 ngày)</summary>
         private async Task<(int Total, int Late)> CountRecentCancelsAsync(Guid userId, DateTimeOffset now, DateTimeOffset? prevBanStart)
@@ -1492,10 +1496,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             if (ban == null) return;
             await NotifyBookingAsync(userId, "Tạm khóa quyền đặt sân",
-                $"Bạn đã hủy {ban.CancelCount} đơn đặt sân trong 30 ngày ({ban.LateCancelCount} đơn hủy dưới 7 ngày trước giờ chơi). "
+                $"Bạn đã hủy {ban.CancelCount} đơn đặt sân trong {BookingCancelPolicy.CountWindow.TotalDays:0} ngày ({ban.LateCancelCount} đơn hủy dưới {BookingCancelPolicy.FullRefundBefore.TotalDays:0} ngày trước giờ chơi). "
                 + $"Quyền đặt sân bị tạm khóa đến {VietnamTime.Format(ban.BannedUntil)}"
                 + (ban.FairPlayApplied != 0 ? $" và bị trừ {Math.Abs(ban.FairPlayApplied):0.##} điểm Fair Play." : ".")
-                + (ban.IsRepeat ? " Đây là lần vi phạm thứ 2 trong 90 ngày, tài khoản đã được chuyển Quản trị viên xem xét." : ""), bookingId);
+                + (ban.IsRepeat ? $" Đây là lần vi phạm thứ 2 trong {BookingCancelPolicy.RepeatWindow.TotalDays:0} ngày, tài khoản đã được chuyển Quản trị viên xem xét." : ""), bookingId);
         }
 
         private static string BanMessage(CancelBanResult? ban) => ban == null ? ""
@@ -1839,6 +1843,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     || (c.LfgParticipantId != null && c.LfgParticipant!.LfgCard.BookingId == bookingId)));
             var endedAt = await sessionLogs.Where(c => c.CheckOutType == CheckOutType.OWNER).Select(c => c.CheckedOutAt).MinAsync();
             detail.SessionEndedAt = endedAt.HasValue ? VietnamTime.ToVietnam(endedAt.Value) : null;
+            detail.ActualEndAt = booking.ActualEndAt.HasValue ? VietnamTime.ToVietnam(booking.ActualEndAt.Value) : null;
+            detail.OvertimeMinutes = booking.OvertimeMinutes;
+            detail.OvertimeFee = booking.OvertimeFee;
+            detail.OvertimeSource = booking.OvertimeSource;
             if (!isFacilityOwner) return;
 
             var now = DateTimeOffset.UtcNow;
@@ -1849,6 +1857,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             detail.CanCheckIn = active && endedAt == null && now >= opensAt && now <= end && someoneWaiting;
             detail.CanEndSession = booking.Status != BookingStatus.CANCELLED && now >= start && now < end
                 && await sessionLogs.AnyAsync(c => c.CheckedOutAt == null);
+            detail.CanRecordOvertime = booking.Status != BookingStatus.CANCELLED && booking.OvertimeSource != BookingOvertime.SourceQr
+                && now >= end && now <= end + BookingOvertime.OwnerRecordWindow && await sessionLogs.AnyAsync();
             detail.CanCancel = booking.Status != BookingStatus.CANCELLED && (detail.IsWalkIn
                 ? end > now
                 : start > now && booking.Status != BookingStatus.CHECKED_IN && booking.SettledAt == null);
@@ -2078,10 +2088,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// Ca ở sân khác hoặc không liền nhau vẫn tách riêng. Gọi trong transaction, các ca phải đang được theo dõi (tracked)
         /// </summary>
         /// <summary>Gói định kỳ: từ 4 buổi, giảm Facility.RecurringDiscountPercent mỗi buổi (chủ sân chịu; phí nền tảng 5% tính trên giá đã giảm)</summary>
-        internal const int RecurringMinSessions = 4;
+        internal static int RecurringMinSessions => RuntimeSettings.Int(SettingKeys.BookingRecurringMinSessions);
         internal const string BulkBookingDiscountType = "BULK_BOOKING";
-        /// <summary>Gói định kỳ chỉ hủy được cả gói khi còn ít nhất 48h trước buổi đầu tiên; tỷ lệ hoàn theo BookingCancelPolicy (100% / 80% / 50% tính theo buổi đầu)</summary>
-        internal static readonly TimeSpan PackageCancelWindow = TimeSpan.FromHours(48);
+        /// <summary>Gói định kỳ chỉ hủy được cả gói khi còn ít nhất mốc hủy muộn (mặc định 48h) trước buổi đầu tiên; tỷ lệ hoàn theo BookingCancelPolicy tính theo buổi đầu</summary>
+        internal static TimeSpan PackageCancelWindow => BookingCancelPolicy.LateRefundBefore;
 
         /// <summary>
         /// Các buổi (đã gộp ca liền nhau) là 1 gói định kỳ hằng tuần: từ 4 buổi, cùng sân con, cùng thời lượng,
@@ -2465,7 +2475,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         : (lateCancel ? FairPlayRules.OwnerUnjustifiedLateCancelPenalty : FairPlayRules.OwnerUnjustifiedCancelPenalty);
                     if (fairPlayDelta != 0)
                         ownerFairPlay = await FairPlayRules.ApplyAsync(_context, ownerId, fairPlayDelta, FairPlayRules.SourceCancel,
-                            $"Chủ sân hủy đơn của khách {(lateCancel ? "dưới" : "từ")} 48 giờ trước giờ chơi{(justifiedReason ? "" : " với lý do không chính đáng")}: {finalReason}", booking.Id);
+                            $"Chủ sân hủy đơn của khách {(lateCancel ? "dưới" : "từ")} {OwnerLateCancelWindow.TotalHours:0} giờ trước giờ chơi{(justifiedReason ? "" : " với lý do không chính đáng")}: {finalReason}", booking.Id);
 
                     if (lfg != null)
                     {
@@ -2503,7 +2513,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     ? $"Đã hủy đơn khách vãng lai tại quầy. {slotStateMsg}"
                     : $"Chủ sân hủy đơn thành công. Đã hoàn 100% ({refundAmount:N0} Điểm) về ví của khách hàng. {slotStateMsg}") + lfgMsg
                     + (voucherUserIds.Count > 0 ? $" Hệ thống đã cấp mã giảm {voucherPercent}% cho {voucherUserIds.Count} khách để đền bù." : "")
-                    + (ownerFine > 0 ? $" Bạn bị phạt {ownerFine:N0} Điểm ({(lateCancel ? OwnerLateCancelFinePercent : OwnerCancelFinePercent):0.##}% giá trị đơn{(lateCancel ? ", hủy dưới 48 giờ trước giờ chơi" : "")}) trừ vào ví." : "")
+                    + (ownerFine > 0 ? $" Bạn bị phạt {ownerFine:N0} Điểm ({(lateCancel ? OwnerLateCancelFinePercent : OwnerCancelFinePercent):0.##}% giá trị đơn{(lateCancel ? $", hủy dưới {OwnerLateCancelWindow.TotalHours:0} giờ trước giờ chơi" : "")}) trừ vào ví." : "")
                     + (ownerFairPlay != 0 ? $" Bạn bị trừ {Math.Abs(ownerFairPlay):0.##} điểm uy tín (Fair Play){(justifiedReason ? "" : " do lý do hủy không chính đáng")}." : "");
 
                 return new ApiResponse<object?>

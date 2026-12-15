@@ -41,7 +41,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         /// <summary>Ban tổ chức tự hủy giải đã duyệt và đã có người đăng ký</summary>
         public const decimal OrganizerCancelPenalty = -20m;
         /// <summary>Điểm Fair Play tối thiểu để được tạo giải đấu mới</summary>
-        public const decimal MinOrganizerScore = 80m;
+        public static decimal MinOrganizerScore => RuntimeSettings.Get(SettingKeys.TournamentMinOrganizerFairPlay);
         /// <summary>Check-in sau giờ bắt đầu quá khoảng này tính là trễ</summary>
         public static readonly TimeSpan LateAfter = TimeSpan.FromMinutes(15);
 

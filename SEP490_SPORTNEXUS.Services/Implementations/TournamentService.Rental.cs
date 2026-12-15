@@ -19,8 +19,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// </summary>
     public partial class TournamentService
     {
-        internal static readonly TimeSpan OverdueRemindAfter = TimeSpan.FromHours(24);
-        internal static readonly TimeSpan OverdueAdminAfter = TimeSpan.FromHours(48);
+        internal static TimeSpan OverdueRemindAfter => RuntimeSettings.Hours(SettingKeys.TournamentRentalOverdueRemindHours);
+        internal static TimeSpan OverdueAdminAfter => RuntimeSettings.Hours(SettingKeys.TournamentRentalOverdueAdminHours);
 
         /// <summary>Job: chuyển tiền thuê các ca đã đá xong cho chủ sân. Trả về số ca đã chốt</summary>
         private async Task<int> ProcessRentalPayoutsAsync(DateTimeOffset now)

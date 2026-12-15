@@ -37,7 +37,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const int FeedbackAdjustment = 50;
         public const decimal MinReviewerFairPlay = 50m;
         public const decimal MisrepresentationPenalty = -20m;
-        public static readonly TimeSpan FeedbackWindow = TimeSpan.FromHours(72);
+        public static TimeSpan FeedbackWindow => RuntimeSettings.Hours(SettingKeys.SkillFeedbackHours);
 
         private readonly ApplicationDbContext _context;
         private readonly INotificationService? _notificationService;

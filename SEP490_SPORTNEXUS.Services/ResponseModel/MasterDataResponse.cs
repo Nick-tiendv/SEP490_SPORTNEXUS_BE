@@ -22,6 +22,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public int MaxTeamMembers { get; set; }
         /// <summary>Giới hạn nhập tỉ số của môn: FE đặt max / kiểm tra ô nhập điểm theo đây</summary>
         public SportScoringLimits Scoring { get; set; } = new();
+        /// <summary>
+        /// Thể thức thi đấu của riêng môn này (mặc định đứng đầu), rỗng = môn chưa có thể thức (giải dùng luật tính điểm mặc định).
+        /// Danh sách công khai chỉ có thể thức đang dùng; danh sách Admin có cả thể thức ẩn / lỗi (isActive, configError)
+        /// </summary>
+        public System.Collections.Generic.List<SportFormatResponse> Formats { get; set; } = new();
     }
 
     public class SportScoringLimits
@@ -44,6 +49,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>Bóng đá: hòa thì nhập loạt sút luân lưu</summary>
         public bool AllowsPenaltyShootout { get; set; }
         public int? MaxPenaltyShootoutGoals { get; set; }
+        /// <summary>Theo thể thức của giải (null = luật cũ): môn ván - số ván cần thắng</summary>
+        public int? SetsToWin { get; set; }
+        /// <summary>Theo thể thức của giải: môn hiệp - số hiệp chính phải nhập đủ; hiệp phụ (tối đa ExtraTimePeriods) chỉ nhập khi hòa</summary>
+        public int? RegularPeriods { get; set; }
+        public int ExtraTimePeriods { get; set; }
+        /// <summary>Vòng bảng được hòa (không cần luân lưu)</summary>
+        public bool AllowDrawInGroupStage { get; set; }
     }
 
     public class AmenityResponse

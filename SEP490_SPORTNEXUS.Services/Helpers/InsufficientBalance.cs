@@ -10,8 +10,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     /// </summary>
     public sealed class InsufficientBalance
     {
-        /// <summary>Số tiền nạp tối thiểu mỗi lần qua PayOS (cùng giá trị với WalletService)</summary>
-        public const decimal MinDeposit = 10_000m;
+        /// <summary>Số tiền nạp tối thiểu mỗi lần qua PayOS (Admin cấu hình, cùng giá trị với WalletService)</summary>
+        public static decimal MinDeposit => RuntimeSettings.Get(SettingKeys.WalletMinDeposit);
 
         public decimal Required { get; }
         public decimal Balance { get; }

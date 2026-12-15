@@ -1,4 +1,5 @@
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
+using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -11,14 +12,17 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     public class MasterDataService : IMasterDataService
     {
         private readonly IMasterDataRepository _repo;
-        public MasterDataService(IMasterDataRepository repo)
+        private readonly ApplicationDbContext _context;
+        public MasterDataService(IMasterDataRepository repo, ApplicationDbContext context)
         {
             _repo = repo;
+            _context = context;
         }
 
         public async Task<ApiResponse<IEnumerable<SportCategoryResponse>>> GetAllSportCategoriesAsync()
         {
-            var data = await _repo.GetAllSportCategoriesAsync();
+            var data = (await _repo.GetAllSportCategoriesAsync()).ToList();
+            var formats = await SportFormatService.BySportAsync(_context, data.Select(x => (x.Id, x.Name, x.ScoringRule)).ToList(), includeInactive: false);
             var mapped = data.Select(x =>
             {
                 var rule = SportScoringRules.EffectiveRule(x.ScoringRule, x.Name);
@@ -29,7 +33,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     DefaultSlotMinutes = x.DefaultSlotMinutes, MinTeamSize = x.MinTeamSize, MaxTeamSize = x.MaxTeamSize,
                     AllowedTeamSizes = SportTeamFormats.AllowedTeamSizes(rule, x.Name), IsTeamSport = SportTeamFormats.IsTeamSport(rule, x.Name),
                     MaxTeamMembers = SportTeamFormats.MaxTeamMembers(rule, x.Name),
-                    Scoring = SportScoringRules.Limits(SportScoringRules.Resolve(rule, x.Name))
+                    Scoring = SportScoringRules.Limits(SportScoringRules.Resolve(rule, x.Name)),
+                    Formats = formats[x.Id]
                 };
             });
             return new ApiResponse<IEnumerable<SportCategoryResponse>> { StatusCode = 200, Message = "Success", Data = mapped };

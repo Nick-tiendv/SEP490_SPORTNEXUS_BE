@@ -80,9 +80,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             matches.Where(m => m.StartTime != null && m.Status is "ACTIVE" or "CHECKED_IN").OrderBy(m => m.StartTime).FirstOrDefault()?.IsCheckedIn ?? false;
 
         /// <summary>2 bên của 1 trận (dòng đại diện và đội nếu là giải đội)</summary>
-        internal sealed record MatchSides(Guid MatchId, Guid? P1, Guid? P1Team, Guid? P2, Guid? P2Team);
+        /// <param name="MinPresent">Số thành viên tối thiểu của đội phải điểm danh (theo thể thức của giải, mặc định 1)</param>
+        internal sealed record MatchSides(Guid MatchId, Guid? P1, Guid? P1Team, Guid? P2, Guid? P2Team, int MinPresent = 1);
 
-        /// <summary>Có mặt của từng bên trong trận: đấu thủ đơn đã điểm danh trận, hoặc ít nhất 1 thành viên của đội đã điểm danh trận</summary>
+        /// <summary>Có mặt của từng bên trong trận: đấu thủ đơn đã điểm danh trận, hoặc đội có đủ MinPresent thành viên đã điểm danh trận</summary>
         internal static async Task<Dictionary<Guid, (bool P1, bool P2)>> PresenceAsync(ApplicationDbContext context, IReadOnlyCollection<MatchSides> matches)
         {
             var ids = matches.Select(m => m.MatchId).Distinct().ToList();
@@ -96,7 +97,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var m = g.First();
                 var mine = logs.Where(l => l.Mid == m.MatchId).ToList();
-                return (mine.Any(l => Present(m.P1, m.P1Team, l.Pid, l.TeamId)), mine.Any(l => Present(m.P2, m.P2Team, l.Pid, l.TeamId)));
+                bool SidePresent(Guid? side, Guid? team)
+                {
+                    int count = mine.Where(l => Present(side, team, l.Pid, l.TeamId)).Select(l => l.Pid).Distinct().Count();
+                    return count >= (team.HasValue ? Math.Max(1, m.MinPresent) : 1);
+                }
+                return (SidePresent(m.P1, m.P1Team), SidePresent(m.P2, m.P2Team));
             });
         }
     }

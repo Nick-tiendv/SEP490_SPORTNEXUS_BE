@@ -24,6 +24,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .Where(r => (r.OwnerType == EloRules.OwnerUser && r.OwnerId == userId && r.RatingType == EloRules.Personal) || (r.OwnerType == EloRules.OwnerTeam && teamIds.Contains(r.OwnerId))))
                 .ToListAsync();
             var data = rows.Select(Finish).OrderBy(r => r.SportName).ThenBy(r => r.RatingType).ToList();
+            // Thứ hạng của tôi trên bảng xếp hạng từng môn (kể cả khi không nằm trong top)
+            foreach (var r in data.Where(r => r.RatedMatches > 0))
+            {
+                var board = Board(r.SportCategoryId, r.RatingType);
+                r.Position = await board.CountAsync(x => x.Rating > r.Rating || (x.Rating == r.Rating && x.RatedMatches > r.RatedMatches)) + 1;
+                r.TotalRanked = await board.CountAsync();
+            }
             return new() { StatusCode = 200, Message = data.Count == 0 ? "Bạn chưa có Elo, hãy làm khảo sát toàn diện của môn bạn chơi" : "Success", Data = data };
         }
 
@@ -35,15 +42,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (type is not (EloRules.Personal or EloRules.Team))
                 return new() { StatusCode = 400, Message = "ratingType chỉ nhận: PERSONAL, TEAM" };
 
-            var query = _context.SportRatings.AsNoTracking().Where(r => r.SportCategoryId == sportCategoryId && r.RatingType == type && r.RatedMatches > 0);
+            var query = Board(sportCategoryId, type);
             var total = await query.CountAsync();
             var rows = await Project(query.OrderByDescending(r => r.Rating).ThenByDescending(r => r.RatedMatches).Skip((page - 1) * pageSize).Take(pageSize)).ToListAsync();
+            // Thứ hạng: bằng Elo và số trận thì cùng hạng (hạng của người đầu trang tính theo số người hơn hẳn)
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var r = rows[i];
+                if (i > 0 && rows[i - 1].Rating == r.Rating && rows[i - 1].RatedMatches == r.RatedMatches) r.Position = rows[i - 1].Position;
+                else if (i == 0 && page > 1)
+                    r.Position = await query.CountAsync(x => x.Rating > r.Rating || (x.Rating == r.Rating && x.RatedMatches > r.RatedMatches)) + 1;
+                else r.Position = (page - 1) * pageSize + i + 1;
+            }
             return new()
             {
                 StatusCode = 200, Message = "Success",
                 Data = new PagedResponse<RatingResponse> { Page = page, PageSize = pageSize, TotalItems = total, Items = rows.Select(Finish).ToList() }
             };
         }
+
+        /// <summary>Bảng xếp hạng của môn: người / đội đã có ít nhất 1 trận tính Elo</summary>
+        private IQueryable<SportRating> Board(Guid sportCategoryId, string ratingType) =>
+            _context.SportRatings.AsNoTracking().Where(r => r.SportCategoryId == sportCategoryId && r.RatingType == ratingType && r.RatedMatches > 0);
 
         private IQueryable<RatingResponse> Project(IQueryable<SportRating> query) => query.Select(r => new RatingResponse
         {

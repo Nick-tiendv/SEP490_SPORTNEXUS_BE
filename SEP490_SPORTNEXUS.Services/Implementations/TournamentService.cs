@@ -5,6 +5,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
+using SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
@@ -251,6 +252,53 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             bool racketSport = sportRule is "BADMINTON" or "TENNIS" or "PICKLEBALL";
             if (teamSport && request.CategoryType != TournamentCategoryType.PREMADE_TEAMS)
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"{sport!.Name} là môn đồng đội, chỉ thi đấu theo đội (PREMADE_TEAMS)." };
+
+            // Thể thức thi đấu (Admin cấu hình, Ban tổ chức chỉ chọn): chụp vào giải để luật không đổi khi Admin sửa thể thức sau này
+            string? formatJson = null;
+            Guid? formatId = null;
+            if (sport != null)
+            {
+                bool teams = request.CategoryType == TournamentCategoryType.PREMADE_TEAMS;
+                var formats = await _context.SportFormats.AsNoTracking()
+                    .Where(f => f.SportCategoryId == request.CategoryId && !f.IsDeleted && f.IsActive)
+                    .OrderByDescending(f => f.IsDefault).ThenBy(f => f.DisplayOrder).ToListAsync();
+                SportFormat? format;
+                if (request.SportFormatId.HasValue)
+                {
+                    format = formats.FirstOrDefault(f => f.Id == request.SportFormatId.Value);
+                    if (format == null)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = $"Thể thức thi đấu không tồn tại, đã ngừng dùng hoặc không thuộc môn {sport.Name}." };
+                }
+                else
+                {
+                    // Mặc định: thể thức đầu tiên hợp loại giải (môn vợt: đơn 1 người / đôi 2 người; môn đồng đội: đúng số đá chính nếu đã nhập)
+                    format = formats.FirstOrDefault(f => f.PlayersPerSide == null
+                        || (racketSport && f.PlayersPerSide == (teams ? 2 : 1))
+                        || (teamSport && (request.MinTeamSize == null || f.PlayersPerSide == request.MinTeamSize))
+                        || (!racketSport && !teamSport));
+                }
+                if (format?.PlayersPerSide is int players)
+                {
+                    if (racketSport && players == 1 && teams)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = $"Thể thức \"{format.Name}\" là nội dung đơn, không thi đấu theo đội." };
+                    if (racketSport && players == 2 && !teams)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = $"Thể thức \"{format.Name}\" là nội dung đôi, phải thi đấu theo đội 2 người (PREMADE_TEAMS)." };
+                    if (teamSport && request.MinTeamSize.HasValue && request.MinTeamSize != players)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = $"Thể thức \"{format.Name}\" thi đấu {players} người mỗi đội, không khớp số người đá chính {request.MinTeamSize}." };
+                    if (teamSport) request.MinTeamSize = players;
+                }
+                if (format != null && SportFormatRules.Validate(format, SportScoringRules.Resolve(sport.ScoringRule, sport.Name)) != null)
+                {
+                    if (request.SportFormatId.HasValue)
+                        return new ApiResponse<object?> { StatusCode = 400, Message = $"Thể thức \"{format.Name}\" không còn hợp với luật môn {sport.Name}, vui lòng chọn thể thức khác." };
+                    format = null;
+                }
+                if (format != null)
+                {
+                    formatId = format.Id;
+                    formatJson = SportFormatRules.Serialize(SportFormatRules.Snapshot(format, sport.Name, sportRule!, SportScoringRules.Resolve(sport.ScoringRule, sport.Name)));
+                }
+            }
             if (teamSport)
             {
                 // minTeamSize = số đá chính (bóng đá 5 / 7 / 11, bóng rổ 3 / 5), bỏ trống = nhỏ nhất; tối đa tự tính = gấp đôi (tính cả dự bị)
@@ -338,6 +386,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     ApprovalStatus = approvalStatus,
                     Tier = tier, Purpose = purpose, MinRating = minRating, MaxRating = maxRating, MinRatedMatches = minMatches,
                     CategoryId = request.CategoryId,
+                    SportFormatId = formatId, SportFormatJson = formatJson,
                     Name = request.Name,
                     CategoryType = request.CategoryType,
                     MaxParticipants = request.MaxParticipants,
@@ -447,7 +496,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (!start.HasValue) return otherDatesGiven ? "Vui lòng nhập ngày bắt đầu (startDate) khi khai báo ngày kết thúc / hạn đăng ký." : null;
             if (start <= now) return "Ngày bắt đầu giải phải ở tương lai.";
             if (end.HasValue && end < start) return "Ngày kết thúc không được trước ngày bắt đầu.";
-            if (end.HasValue && end > start.Value.AddDays(MaxTournamentDays)) return $"Giải đấu kéo dài tối đa 1 tháng ({MaxTournamentDays} ngày) kể từ ngày bắt đầu.";
+            if (end.HasValue && end > start.Value.AddDays(MaxTournamentDays)) return $"Giải đấu kéo dài tối đa {MaxTournamentDays} ngày kể từ ngày bắt đầu.";
             if (deadline.HasValue && deadline > start) return "Hạn đăng ký không được sau ngày bắt đầu giải.";
             if (deadline.HasValue && deadline <= now) return "Hạn đăng ký phải ở tương lai.";
             return null;
@@ -464,10 +513,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>Hạn đăng ký mặc định trước ngày bắt đầu giải (Tournament:RegistrationLeadMinutes, mặc định 48 giờ)</summary>
         public static TimeSpan DefaultRegistrationLead => TournamentRules.RegistrationLead;
-        /// <summary>Giải kéo dài tối đa 1 tháng kể từ ngày bắt đầu</summary>
-        public const int MaxTournamentDays = 30;
-        /// <summary>Điểm Fair Play tối thiểu của người ngoài muốn tổ chức giải</summary>
-        public const decimal MinOrganizerFairPlay = 80m;
+        /// <summary>Giải kéo dài tối đa (Admin cấu hình, mặc định 30 ngày) kể từ ngày bắt đầu</summary>
+        public static int MaxTournamentDays => RuntimeSettings.Int(SettingKeys.TournamentMaxDays);
+        /// <summary>Điểm Fair Play tối thiểu của người ngoài muốn tổ chức giải (cùng ngưỡng với FairPlayRules.MinOrganizerScore)</summary>
+        public static decimal MinOrganizerFairPlay => FairPlayRules.MinOrganizerScore;
 
         /// <summary>Buổi thi đấu và khung giờ hiển thị (giờ Việt Nam)</summary>
         public static readonly IReadOnlyDictionary<string, (TimeSpan Start, TimeSpan End)> ScheduleSessions = new Dictionary<string, (TimeSpan, TimeSpan)>
@@ -552,7 +601,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Admin phải duyệt trong chừng này kể từ lúc gửi form; quá hạn tự từ chối, trả ca, hoàn tiền thuê sân (Tournament:ApprovalWindowMinutes, mặc định 24 giờ)</summary>
         internal static TimeSpan ApprovalWindow => TournamentRules.ApprovalWindow;
         /// <summary>Số giải đang chờ duyệt tối đa của 1 Ban tổ chức (chống gửi form ảo chiếm sân)</summary>
-        internal const int MaxPendingPerOrganizer = 2;
+        internal static int MaxPendingPerOrganizer => RuntimeSettings.Int(SettingKeys.TournamentMaxPendingPerOrganizer);
         private static readonly System.Text.Json.JsonSerializerOptions ScheduleJsonOptions = new() { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
 
         /// <summary>
@@ -1453,6 +1502,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     CategoryId = tour.CategoryId,
                     CategoryName = category?.Name,
                     SportRulesDescription = category?.RulesDescription,
+                    SportFormat = SportFormatRules.Parse(tour.SportFormatJson),
+                    Scoring = category == null ? null : SportScoringRules.Limits(SportFormatRules.ForTournament(tour.SportFormatJson, category.ScoringRule, category.Name)),
                     CategoryType = tour.CategoryType.ToString(),
                     CategoryTypeName = GetCategoryTypeName(tour.CategoryType),
                     RegistrationGuide = GetRegistrationGuide(tour.CategoryType),
@@ -2148,8 +2199,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var bracket = await _bracketRepo.GetFullBracketAsync(tournamentId);
             var officials = await LoadOfficialsAsync(_context, bracket.Select(m => m.Id).ToList());
+            int minPresent = SportFormatRules.MinPresent(await _context.Tournaments.Where(t => t.Id == tournamentId).Select(t => t.SportFormatJson).FirstOrDefaultAsync());
             var presence = await TournamentMatchTickets.PresenceAsync(_context, bracket
-                .Select(m => new TournamentMatchTickets.MatchSides(m.Id, m.Participant1Id, m.Participant1?.TeamId, m.Participant2Id, m.Participant2?.TeamId)).ToList());
+                .Select(m => new TournamentMatchTickets.MatchSides(m.Id, m.Participant1Id, m.Participant1?.TeamId, m.Participant2Id, m.Participant2?.TeamId, minPresent)).ToList());
             var result = bracket.Select(m => new
             {
                 m.Id,
@@ -2207,7 +2259,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var p2Name = mParticipantDisplayName(match.Participant2);
                 var winnerName = mParticipantDisplayName(match.Winner);
                 var presence = (await TournamentMatchTickets.PresenceAsync(_context, new[] { new TournamentMatchTickets.MatchSides(match.Id,
-                    match.Participant1Id, match.Participant1?.TeamId, match.Participant2Id, match.Participant2?.TeamId) })).GetValueOrDefault(match.Id);
+                    match.Participant1Id, match.Participant1?.TeamId, match.Participant2Id, match.Participant2?.TeamId,
+                    SportFormatRules.MinPresent(match.Tournament.SportFormatJson)) })).GetValueOrDefault(match.Id);
 
                 var detail = new MatchDetailResponse
                 {
@@ -2215,7 +2268,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     TournamentId = match.TournamentId,
                     TournamentName = match.Tournament.Name,
                     SportName = category?.Name,
-                    Scoring = category == null ? null : SportScoringRules.Limits(SportScoringRules.Resolve(category.ScoringRule, category.Name)),
+                    Scoring = category == null ? null : SportScoringRules.Limits(SportFormatRules.ForTournament(match.Tournament.SportFormatJson, category.ScoringRule, category.Name)),
                     MatchIndex = match.MatchIndex,
                     RoundName = match.RoundName,
                     Status = match.Status,
@@ -2503,16 +2556,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             // Kiểm tra tỉ số theo luật từng môn và xác định bên thắng
             for (int i = 0; i < sets.Count; i++) sets[i].SetNumber = i + 1;
-            var rules = SportScoringRules.Resolve(category?.ScoringRule, sportName);
-            // Vòng bảng bóng đá được hòa (không cần luân lưu): mỗi đội 1 điểm, Elo tính hòa. Loại trực tiếp vẫn phải có bên thắng
-            bool isDraw = !specialResult && match.Stage == BracketStages.Group
-                && SportScoringRules.EffectiveRule(category?.ScoringRule, sportName) == "FOOTBALL"
+            var rules = SportFormatRules.ForTournament(match.Tournament.SportFormatJson, category?.ScoringRule, sportName);
+            // Vòng bảng được hòa theo thể thức (bóng đá) - không cần luân lưu: điểm hòa theo thể thức, Elo tính hòa. Loại trực tiếp vẫn phải có bên thắng
+            bool isDraw = !specialResult && match.Stage == BracketStages.Group && rules.AllowDrawInGroupStage
                 && !request.TiebreakP1.HasValue && !request.TiebreakP2.HasValue && sets.Count > 0
                 && sets.Sum(x => x.ScoreP1) == sets.Sum(x => x.ScoreP2);
             if (isDraw)
             {
                 // Kiểm tra tỉ số các hiệp theo luật môn như trận có bên thắng
-                var check = SportScoringRules.Evaluate(rules, sets.Select(x => (x.ScoreP1, x.ScoreP2)).ToList(), 1, 0);
+                var check = SportScoringRules.Evaluate(rules, sets.Select(x => (x.ScoreP1, x.ScoreP2)).ToList(), null, null, groupDraw: true);
                 if (check.Error != null) return new ApiResponse<object?> { StatusCode = 400, Message = check.Error };
                 if (request.WinnerId.HasValue) return new ApiResponse<object?> { StatusCode = 400, Message = "Tỉ số hòa nên trận không có đấu thủ thắng (bỏ WinnerId)." };
             }
@@ -2779,16 +2831,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             CancelTournamentCoreAsync(actorId, tournamentId, reason, isAdmin, organizerFault: true, rentRefundPercent);
 
         /// <summary>Ban tổ chức hủy giải đã duyệt, đã có người đăng ký: bị trừ điểm và tính 1 lần vi phạm; từ 2 lần trong khoảng này bị cấm tạo giải</summary>
-        internal static readonly TimeSpan OrganizerCancelWindow = TimeSpan.FromDays(60);
-        internal const int OrganizerCancelBanThreshold = 2;
-        internal static readonly TimeSpan OrganizerBanDuration = TimeSpan.FromDays(90);
+        internal static TimeSpan OrganizerCancelWindow => RuntimeSettings.Days(SettingKeys.TournamentOrganizerCancelWindowDays);
+        internal static int OrganizerCancelBanThreshold => RuntimeSettings.Int(SettingKeys.TournamentOrganizerCancelBanThreshold);
+        internal static TimeSpan OrganizerBanDuration => RuntimeSettings.Days(SettingKeys.TournamentOrganizerBanDays);
         /// <summary>Ban tổ chức không phải chủ sân hủy giải khi còn không quá khoảng này tới ngày bắt đầu: báo khẩn chủ sân + Admin</summary>
-        internal static readonly TimeSpan UrgentCancelWindow = TimeSpan.FromDays(7);
+        internal static TimeSpan UrgentCancelWindow => RuntimeSettings.Days(SettingKeys.TournamentUrgentCancelDays);
         /// <summary>
         /// Sàn % hoàn tiền thuê ca chưa đá khi giải hủy vì thiếu người: hạn quyết định nằm trong 48h trước ngày bắt đầu nên theo mốc hủy
         /// đặt sân ca ngày đầu luôn hoàn 0%, trong khi ca được mở lại cho khách khác đặt
         /// </summary>
-        internal const decimal ShortOfPlayersMinRentRefundPercent = 50m;
+        internal static decimal ShortOfPlayersMinRentRefundPercent => RuntimeSettings.Get(SettingKeys.TournamentShortOfPlayersMinRentRefundPercent);
 
         /// <summary>
         /// organizerFault = false: hủy do hệ thống / do thiếu người khi hết hạn đăng ký, không tính vi phạm cho Ban tổ chức.

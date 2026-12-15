@@ -69,6 +69,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         /// <summary>Số phút sau khi trận kết thúc được khiếu nại kết quả (null = 15)</summary>
         public int? MatchComplaintMinutes { get; set; }
 
+        /// <summary>Thể thức thi đấu Ban tổ chức chọn khi tạo giải (null = giải cũ, dùng luật tính điểm mặc định của môn)</summary>
+        public Guid? SportFormatId { get; set; }
+        /// <summary>Bản chụp thể thức lúc tạo giải (JSON SportFormatSnapshot): luật của giải không đổi khi Admin sửa thể thức sau đó</summary>
+        public string? SportFormatJson { get; set; }
+
         public Guid CategoryId { get; set; }
 
         [Required]

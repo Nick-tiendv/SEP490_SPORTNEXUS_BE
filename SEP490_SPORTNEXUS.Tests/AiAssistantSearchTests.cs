@@ -197,7 +197,7 @@ public class AiAssistantSearchTests(DbFixture fx) : LfgBase(fx)
     {
         await Chat(await User(), Json("OTHER", reply: "hi"), "hi");
         var p = Fakes.Gemini.LastSystemInstruction!;
-        Assert.Contains("từ 7 ngày trở lên hoàn 100%", p); Assert.Contains("hoàn 80%", p); Assert.Contains("hoàn 50%", p); Assert.Contains("dưới 48 giờ không hoàn tiền", p);
+        Assert.Contains("từ 7 ngày 100%, từ 3 ngày 80%, từ 48 giờ 50%, dưới 48 giờ 0%", p);
         Assert.DoesNotContain("dưới 24 giờ không hoàn", p);
         Assert.Contains($"ít nhất {LfgRules.LockLabel}", p);
         Assert.Contains("đơn vị Điểm", p); Assert.DoesNotContain("đơn vị đồng", p);
