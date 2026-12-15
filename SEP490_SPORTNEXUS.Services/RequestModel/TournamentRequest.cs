@@ -53,6 +53,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public int? MinTeamSize { get; set; }
         public int? MaxTeamSize { get; set; }
         /// <summary>
+        /// Thể thức thi đấu do Admin cấu hình cho môn (GET /api/v1/master-data/sports/{id}/formats). Bỏ trống = thể thức mặc định của môn
+        /// phù hợp loại giải (đơn / đôi / số người mỗi đội); môn chưa có thể thức thì dùng luật tính điểm mặc định
+        /// </summary>
+        public Guid? SportFormatId { get; set; }
+        /// <summary>
         /// Nhân sự giải nhập ngay trong form (cùng dạng POST /tournaments/{id}/staff). Nhân sự điểm danh (role CHECKIN) bắt buộc có tài khoản,
         /// tối đa số sân × 2 (số sân nhiều nhất trong 1 buổi của requestedSchedule; không có lịch sân thì số sân con cùng môn của cơ sở)
         /// </summary>

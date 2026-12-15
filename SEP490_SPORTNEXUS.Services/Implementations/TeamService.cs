@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -17,7 +18,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
     public class TeamService : ITeamService
     {
-        private const int InvitationExpiryDays = 7;
+        private static int InvitationExpiryDays => RuntimeSettings.Int(SettingKeys.TeamInvitationExpiryDays);
         private const long MaxLogoBytes = 5 * 1024 * 1024;
         private static readonly string[] AllowedImageTypes = { "image/jpeg", "image/png", "image/webp" };
 

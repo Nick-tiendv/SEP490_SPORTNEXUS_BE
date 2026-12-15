@@ -24,7 +24,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         /// <summary>Hạn Ban tổ chức quyết định với bảng thiếu người (Tournament:DecisionWindowMinutes, mặc định 24 giờ)</summary>
         public static TimeSpan RegistrationDecisionWindow => TournamentRules.DecisionWindow;
-        public static TimeSpan MatchNoShowWait => TournamentRules.MatchNoShowWait;
         /// <summary>Nhắc người thi đấu mở mã QR của trận để điểm danh khi còn không quá khoảng này tới giờ trận</summary>
         public static TimeSpan MatchRemindBefore => TournamentRules.MatchRemindBefore;
         public const int DefaultMinParticipants = 2;
@@ -155,26 +154,32 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await NotifyTournamentAsync(userIds, "Trận đấu sắp bắt đầu",
                     $"Trận {m.RoundName} giải \"{m.Tournament.Name}\" bắt đầu lúc {VietnamTime.Format(m.EffectiveStart!.Value)}"
                     + (m.CourtSlot!.Court == null ? "" : $" tại {m.CourtSlot.Court.Name}")
-                    + $". Mở mã QR của trận trong vé giải để điểm danh (từ {CheckInService.TournamentCheckInOpenBeforeMinutes} phút trước giờ trận); "
-                    + $"vắng quá {MatchNoShowWait.TotalMinutes:0} phút sau giờ trận sẽ bị xử thua.", m.TournamentId);
+                    + $". Mở mã QR của trận trong vé giải để điểm danh (từ {SportFormatRules.CheckInOpenBeforeMinutes(m.Tournament.SportFormatJson)} phút trước giờ trận); "
+                    + $"vắng quá {SportFormatRules.NoShowWait(m.Tournament.SportFormatJson).TotalMinutes:0} phút sau giờ trận sẽ bị xử thua"
+                    + (SportFormatRules.MinPresent(m.Tournament.SportFormatJson) is > 1 and var min ? $" (mỗi đội cần ít nhất {min} người điểm danh)." : "."), m.TournamentId);
             }
             return due.Count;
         }
 
         private async Task<int> ProcessMatchNoShowsAsync(DateTimeOffset now)
         {
-            var cutoff = now - MatchNoShowWait;
-            var due = await _context.BracketMatches.AsNoTracking()
+            // Thời gian chờ theo thể thức của từng giải (ít nhất 1 phút): lọc thô theo 1 phút rồi xét đúng mốc của giải
+            var cutoff = now - TimeSpan.FromMinutes(1);
+            var candidates = await _context.BracketMatches.AsNoTracking()
                 .Where(m => !m.IsDeleted && m.Status == "SCHEDULED" && m.Participant1Id != null && m.Participant2Id != null
                     && m.CourtSlot != null && (m.StartTime ?? m.CourtSlot.StartTime) <= cutoff && (m.EndTime ?? m.CourtSlot.EndTime) > now.AddDays(-1)
                     && m.Tournament.Status == TournamentStatus.IN_PROGRESS)
-                .Select(m => new { m.Id, m.TournamentId, m.Participant1Id, m.Participant2Id, m.Tournament.OrganizerId, m.Tournament.Name })
-                .Take(50).ToListAsync();
+                .OrderBy(m => m.StartTime ?? m.CourtSlot!.StartTime)
+                .Select(m => new { m.Id, m.TournamentId, m.Participant1Id, m.Participant2Id, m.Tournament.OrganizerId, m.Tournament.Name,
+                    m.Tournament.SportFormatJson, Start = m.StartTime ?? m.CourtSlot!.StartTime })
+                .Take(200).ToListAsync();
+            var due = candidates.Where(m => m.Start <= now - SportFormatRules.NoShowWait(m.SportFormatJson)).Take(50).ToList();
             int done = 0;
             foreach (var m in due)
             {
-                bool p1 = await SidePresentAsync(m.Participant1Id!.Value, m.Id);
-                bool p2 = await SidePresentAsync(m.Participant2Id!.Value, m.Id);
+                int minPresent = SportFormatRules.MinPresent(m.SportFormatJson);
+                bool p1 = await SidePresentAsync(m.Participant1Id!.Value, m.Id, minPresent);
+                bool p2 = await SidePresentAsync(m.Participant2Id!.Value, m.Id, minPresent);
                 if (p1 == p2) continue; // cả 2 cùng có mặt / cùng vắng: Ban tổ chức tự xử lý
                 var winner = p1 ? m.Participant1Id.Value : m.Participant2Id.Value;
                 var absent = p1 ? m.Participant2Id.Value : m.Participant1Id.Value;
@@ -202,14 +207,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 && c.TournamentParticipantId != null && sideIds.Contains(c.TournamentParticipantId.Value));
         }
 
-        /// <summary>1 bên đã điểm danh trận này: đấu thủ đơn đã quét mã của trận, hoặc ít nhất 1 thành viên của đội đã quét mã của trận</summary>
-        private async Task<bool> SidePresentAsync(Guid participantId, Guid matchId)
+        /// <summary>1 bên đã điểm danh trận này: đấu thủ đơn đã quét mã của trận, hoặc đội có ít nhất minPresent thành viên (theo thể thức) đã quét mã của trận</summary>
+        private async Task<bool> SidePresentAsync(Guid participantId, Guid matchId, int minPresent)
         {
             var p = await _context.TournamentParticipants.AsNoTracking().FirstOrDefaultAsync(x => x.Id == participantId);
             if (p == null) return false;
             var sideIds = await CheckInService.SideIdsAsync(_context, p);
-            return await _context.CheckInLogs.AnyAsync(c => !c.IsDeleted && c.BracketMatchId == matchId
-                && c.TournamentParticipantId != null && sideIds.Contains(c.TournamentParticipantId.Value));
+            int present = await _context.CheckInLogs.Where(c => !c.IsDeleted && c.BracketMatchId == matchId
+                && c.TournamentParticipantId != null && sideIds.Contains(c.TournamentParticipantId.Value))
+                .Select(c => c.TournamentParticipantId).Distinct().CountAsync();
+            return present >= (p.TeamId.HasValue ? Math.Max(1, minPresent) : 1);
         }
     }
 }

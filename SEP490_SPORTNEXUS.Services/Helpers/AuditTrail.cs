@@ -22,6 +22,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const string CreateSport = "CREATE_SPORT";
         public const string UpdateSport = "UPDATE_SPORT";
         public const string DeleteSport = "DELETE_SPORT";
+        public const string CreateSportFormat = "CREATE_SPORT_FORMAT";
+        public const string UpdateSportFormat = "UPDATE_SPORT_FORMAT";
+        public const string DeleteSportFormat = "DELETE_SPORT_FORMAT";
         public const string RestoreSport = "RESTORE_SPORT";
         public const string CreateAmenity = "CREATE_AMENITY";
         public const string UpdateAmenity = "UPDATE_AMENITY";

@@ -37,7 +37,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private const int MaxLfgCourtSlots = 6;
         private const int MaxFriends = 20;
         /// <summary>Thời gian bạn được mời có để tự xác nhận và trả tiền</summary>
-        public static readonly TimeSpan InviteWindow = TimeSpan.FromHours(24);
+        public static TimeSpan InviteWindow => RuntimeSettings.Hours(SettingKeys.LfgInviteWindowHours);
         public const string PayModeSelf = "SELF";
         public const string PayModePayer = "PAYER";
 

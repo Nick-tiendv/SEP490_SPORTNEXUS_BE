@@ -47,6 +47,32 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>
+        /// Chủ sân quét lại mã QR vé (đặt sân / kèo LFG) khi khách rời sân: check-out cả ca, ghi giờ ra thực tế và phụ phí chơi lố
+        /// (thu tại quầy, không trừ ví). Body giống /scan: { facilityId, qrCode }. Quét được từ giờ chơi tới hết khoảng cho phép sau giờ hết ca
+        /// </summary>
+        [HttpPost("check-out")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> CheckOut([FromBody] ScanQrRequest body)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var ownerId)) return Unauthorized();
+            var res = await _service.ScanCheckOutAsync(ownerId, body?.FacilityId ?? Guid.Empty, body?.QrCode ?? "");
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
+        /// Khách không quét check-out: chủ sân ghi nhận giờ ra thực tế (sau giờ hết ca, trong hạn Admin cấu hình) để tính phụ phí chơi lố.
+        /// Ca đã quét QR check-out thì không sửa được
+        /// </summary>
+        [HttpPost("bookings/{bookingId:guid}/overtime")]
+        [Authorize(Roles = "Owner")]
+        public async Task<IActionResult> RecordOvertime(Guid bookingId, [FromBody] RecordOvertimeRequest body)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var ownerId)) return Unauthorized();
+            var res = await _service.RecordOvertimeAsync(ownerId, bookingId, body?.ActualEndAt ?? default);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Lịch sử check-in của tôi (vé đặt sân, kèo LFG, giải đấu), mới nhất trước. type: BOOKING | LFG | TOURNAMENT (bỏ trống = tất cả)</summary>
         [HttpGet("history")]
         [Authorize]
@@ -120,5 +146,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
     public class RateFairPlayDto { public Guid RevieweeId { get; set; } public Guid ContextId { get; set; } public int Score { get; set; } public string? Comment { get; set; } /** Bắt buộc khi Score 1-2: 1 Bỏ về giữa chừng, 2 Chửi thề, 3 Cố ý phạm lỗi, 4 Khác */ public int? ReasonId { get; set; } }
     public class ScanQrRequest { public Guid FacilityId { get; set; } public string? QrCode { get; set; } }
+    /// <summary>Giờ khách thực sự rời sân (ISO 8601, có múi giờ, vd 2026-12-14T21:25:00+07:00)</summary>
+    public class RecordOvertimeRequest { public DateTimeOffset? ActualEndAt { get; set; } }
     public class RateFacilityDto { public Guid FacilityId { get; set; } public Guid? BookingId { get; set; } public Guid? LfgCardId { get; set; } public Guid? TournamentId { get; set; } public int Rating { get; set; } public string? Comment { get; set; } }
 }

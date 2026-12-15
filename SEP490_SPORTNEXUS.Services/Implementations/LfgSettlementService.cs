@@ -1,9 +1,9 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using System;
 using System.Collections.Generic;
@@ -19,30 +19,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// </summary>
     public class LfgSettlementService : ILfgSettlementService
     {
-        /// <summary>Số giờ chờ sau khi ca sân kết thúc trước khi chuyển tiền cho chủ kèo (thời gian để người chơi báo cáo)</summary>
-        private const int DefaultGraceHours = 2;
         private const int MaxCardsPerRun = 100;
 
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
         private readonly INotificationService _notificationService;
-        private readonly IConfiguration _configuration;
         private readonly ILogger<LfgSettlementService> _logger;
 
         public LfgSettlementService(ApplicationDbContext context, IWalletRepository walletRepo, INotificationService notificationService,
-            IConfiguration configuration, ILogger<LfgSettlementService> logger)
+            ILogger<LfgSettlementService> logger)
         {
             _context = context;
             _walletRepo = walletRepo;
             _notificationService = notificationService;
-            _configuration = configuration;
             _logger = logger;
         }
 
         public async Task<int> ReleaseDueAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
         {
-            var graceHours = double.TryParse(_configuration["Lfg:EscrowReleaseGraceHours"], out var h) && h >= 0 ? h : DefaultGraceHours;
-            var cutoff = now.ToUniversalTime().AddHours(-graceHours);
+            var cutoff = now.ToUniversalTime() - RuntimeSettings.Hours(SettingKeys.LfgEscrowReleaseGraceHours);
 
             var cardIds = await _context.LfgParticipants.AsNoTracking()
                 .Where(p => !p.IsDeleted && p.Status == LfgParticipantStatus.ACCEPTED && p.PaymentStatus == PaymentStatus.HELD

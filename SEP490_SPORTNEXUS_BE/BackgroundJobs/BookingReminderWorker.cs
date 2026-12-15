@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using System;
 using System.Threading;
@@ -12,12 +13,11 @@ namespace SEP490_SPORTNEXUS_BE.API.BackgroundJobs
     /// <summary>
     /// Định kỳ gửi thông báo "sắp tới giờ chơi".
     /// Cấu hình: Booking:ReminderEnabled (mặc định true), Booking:ReminderIntervalMinutes (mặc định 5),
-    /// Booking:ReminderLeadMinutes (nhắc trước bao nhiêu phút, mặc định 120).
+    /// Nhắc trước bao nhiêu phút: Admin cấu hình BookingReminderLeadMinutes (rồi tới Booking:ReminderLeadMinutes, mặc định 120).
     /// </summary>
     public class BookingReminderWorker : BackgroundService
     {
         private const double DefaultIntervalMinutes = 5;
-        private const double DefaultLeadMinutes = 120;
 
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly IConfiguration _configuration;
@@ -39,7 +39,6 @@ namespace SEP490_SPORTNEXUS_BE.API.BackgroundJobs
             }
 
             var interval = TimeSpan.FromMinutes(double.TryParse(_configuration["Booking:ReminderIntervalMinutes"], out var m) && m > 0 ? m : DefaultIntervalMinutes);
-            var lead = TimeSpan.FromMinutes(double.TryParse(_configuration["Booking:ReminderLeadMinutes"], out var l) && l > 0 ? l : DefaultLeadMinutes);
 
             while (!stoppingToken.IsCancellationRequested)
             {
@@ -47,7 +46,8 @@ namespace SEP490_SPORTNEXUS_BE.API.BackgroundJobs
                 {
                     using var scope = _scopeFactory.CreateScope();
                     var service = scope.ServiceProvider.GetRequiredService<IBookingReminderService>();
-                    int reminded = await service.SendDueRemindersAsync(DateTimeOffset.UtcNow, lead, stoppingToken);
+                    int reminded = await service.SendDueRemindersAsync(DateTimeOffset.UtcNow,
+                        RuntimeSettings.Minutes(SettingKeys.BookingReminderLeadMinutes), stoppingToken);
                     if (reminded > 0) _logger.LogInformation("Booking reminder: reminded {Count} bookings", reminded);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

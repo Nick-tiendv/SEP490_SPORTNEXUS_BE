@@ -4,6 +4,7 @@ using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -25,7 +26,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private const int MaxMediaPerPost = 10;
         private const int HotWindowDays = 7;
         /// <summary>Bình luận chỉ sửa được trong 15 phút sau khi đăng</summary>
-        public static readonly TimeSpan CommentEditWindow = TimeSpan.FromMinutes(15);
+        public static TimeSpan CommentEditWindow => RuntimeSettings.Minutes(SettingKeys.CommentEditMinutes);
         private const long MaxImageBytes = 5 * 1024 * 1024;
         private static readonly string[] AllowedImageTypes = { "image/jpeg", "image/png", "image/webp" };
         /// <summary>Ảnh bài viết phải nằm trong kho ảnh của hệ thống (tải qua POST /api/v1/community/posts/images)</summary>

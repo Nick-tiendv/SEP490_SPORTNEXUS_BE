@@ -15,6 +15,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<PagedResponse<CheckInHistoryItemResponse>?>> GetMyHistoryAsync(Guid userId, string? type, int page, int pageSize);
         /// <summary>Mọi vé QR của người chơi (cả vé đã check-in / hết hạn / bị hủy), sắp theo giờ chơi</summary>
         Task<ApiResponse<List<MyTicketResponse>?>> GetMyTicketsAsync(Guid userId);
+        /// <summary>Chủ sân quét lại mã QR vé (đặt sân / kèo) khi khách rời sân: check-out cả ca, ghi giờ ra và phụ phí chơi lố</summary>
+        Task<ApiResponse<object?>> ScanCheckOutAsync(Guid ownerId, Guid facilityId, string qrCode);
+        /// <summary>Khách không quét check-out: chủ sân ghi nhận giờ ra thực tế (sau giờ hết ca) để tính phụ phí chơi lố</summary>
+        Task<ApiResponse<object?>> RecordOvertimeAsync(Guid ownerId, Guid bookingId, DateTimeOffset actualEndAt);
         Task<int> AutoCheckOutAsync(DateTimeOffset now, CancellationToken cancellationToken = default);
     }
 }

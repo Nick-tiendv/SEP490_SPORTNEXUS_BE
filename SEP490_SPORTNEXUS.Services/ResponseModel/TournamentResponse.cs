@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 
 namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
 {
@@ -62,6 +63,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public Guid CategoryId { get; set; }
         public string? CategoryName { get; set; }
         public string? SportRulesDescription { get; set; }
+        /// <summary>Thể thức thi đấu đã chụp lúc tạo giải (số ván / hiệp, hiệp phụ, bù giờ, điểm danh...), null = giải cũ theo luật mặc định của môn</summary>
+        public SportFormatSnapshot? SportFormat { get; set; }
+        /// <summary>Giới hạn ô nhập điểm của giải (theo thể thức, giải cũ theo luật môn)</summary>
+        public SportScoringLimits? Scoring { get; set; }
         public string CategoryType { get; set; } = null!;
         public string? CategoryTypeName { get; set; }
         public string? RegistrationGuide { get; set; }

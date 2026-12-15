@@ -2,6 +2,7 @@
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -16,7 +17,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         private const int MaxCommentLength = 1000;
         /// <summary>Đánh giá chỉ được sửa 1 lần, trong khoảng này tính từ lúc đánh giá</summary>
-        public static readonly TimeSpan EditWindow = TimeSpan.FromHours(48);
+        public static TimeSpan EditWindow => RuntimeSettings.Hours(SettingKeys.FacilityReviewEditHours);
 
         private readonly ApplicationDbContext _context;
         private readonly INotificationService _notificationService;

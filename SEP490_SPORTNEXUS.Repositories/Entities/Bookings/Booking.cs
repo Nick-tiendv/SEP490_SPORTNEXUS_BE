@@ -98,6 +98,19 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Bookings
         [Column(TypeName = "decimal(5,2)")]
         public decimal? PlatformFeePercent { get; set; }
 
+        // ---- Chơi lố giờ (phụ phí thu tại quầy, chỉ ghi nhận, không trừ ví)
+        /// <summary>Giờ khách thực sự rời sân (quét QR check-out hoặc chủ sân ghi nhận), null = chưa ghi nhận</summary>
+        public DateTimeOffset? ActualEndAt { get; set; }
+        /// <summary>Số phút vượt giờ hết ca</summary>
+        public int? OvertimeMinutes { get; set; }
+        /// <summary>Phụ phí chơi lố (đã trừ phút miễn phí, làm tròn theo block), thu tại quầy</summary>
+        [Column(TypeName = "decimal(18,2)")]
+        public decimal? OvertimeFee { get; set; }
+        /// <summary>QR = quét mã check-out của khách | OWNER = chủ sân tự ghi nhận giờ ra (khách không quét)</summary>
+        [MaxLength(10)]
+        public string? OvertimeSource { get; set; }
+        public Guid? OvertimeRecordedById { get; set; }
+
         public ICollection<BookingParticipant> Participants { get; set; } = new List<BookingParticipant>();
     }
 }

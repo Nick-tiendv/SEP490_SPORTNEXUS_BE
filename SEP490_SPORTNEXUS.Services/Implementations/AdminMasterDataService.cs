@@ -47,7 +47,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<IEnumerable<AdminSportCategoryResponse>>> GetSportsAsync(bool includeDeleted)
         {
             var data = await SportQuery().Where(c => includeDeleted || !c.IsDeleted).OrderBy(c => c.IsDeleted).ThenBy(c => c.Name).ToListAsync();
+            // ScoringRule lúc này là luật Admin chọn (null = tự nhận theo tên), FillScoring mới đổi thành luật đang áp dụng
+            var formats = await SportFormatService.BySportAsync(_context, data.Select(c => (c.Id, c.Name, (string?)c.ScoringRule)).ToList(), includeInactive: true);
             data.ForEach(FillScoring);
+            data.ForEach(c => c.Formats = formats[c.Id]);
             return new ApiResponse<IEnumerable<AdminSportCategoryResponse>> { StatusCode = 200, Message = data.Count == 0 ? "Chưa có môn thể thao nào" : "Success", Data = data };
         }
 
@@ -67,6 +70,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 DefaultSlotMinutes = slotMinutes, MinTeamSize = request.MinTeamSize, MaxTeamSize = request.MaxTeamSize
             };
             _context.SportCategories.Add(sport);
+            // Thể thức thi đấu mẫu của môn (cầu lông, tennis, pickleball, bóng đá, bóng rổ), Admin sửa tiếp ở /sports/{id}/formats
+            _context.SportFormats.AddRange(SportFormatRules.Defaults(sport.Id, SportScoringRules.EffectiveRule(rule, name)));
             AuditTrail.Add(_context, adminId, AuditTrail.CreateSport, "SportCategories", null, SportAudit(sport));
             await _context.SaveChangesAsync();
             return new ApiResponse<AdminSportCategoryResponse?> { StatusCode = 201, Message = "Đã thêm môn thể thao", Data = WithScoring(await SportQuery().FirstAsync(c => c.Id == sport.Id)) };

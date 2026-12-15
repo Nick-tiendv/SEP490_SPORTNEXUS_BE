@@ -97,6 +97,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ActualEndAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("CourtSlotId")
                         .HasColumnType("uuid");
 
@@ -124,6 +127,19 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Property<decimal>("OriginalAmount")
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("OvertimeFee")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("OvertimeMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("OvertimeRecordedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("OvertimeSource")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
 
                     b.Property<decimal>("OwnerEarning")
                         .HasColumnType("decimal(18,2)");
@@ -1943,6 +1959,109 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.ToTable("SportCategories");
                 });
 
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData.SportFormat", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AllowDrawInGroupStage")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("BreakBetweenPeriodsMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("CheckInOpenBeforeMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("DecidingSetPoints")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("DrawPoints")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ExtraTimeMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ExtraTimePeriods")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsDefault")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("MaxPointsPerPeriod")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MaxStoppageMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("MinPlayersPresent")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int?>("NoShowWaitMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("PenaltyShootout")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("PeriodMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("PlayersPerSide")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("PointCap")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("PointsToWin")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("RegularPeriods")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("SetsToWin")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("SportCategoryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("WinByTwo")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("WinPoints")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SportCategoryId");
+
+                    b.ToTable("SportFormats");
+                });
+
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.CommunityPost", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3281,6 +3400,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<DateTimeOffset?>("SettledAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("SportFormatId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SportFormatJson")
+                        .HasColumnType("text");
+
                     b.Property<DateTimeOffset?>("StartDate")
                         .HasColumnType("timestamp with time zone");
 
@@ -4072,6 +4197,17 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Navigation("SportCategory");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData.SportFormat", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData.SportCategory", "SportCategory")
+                        .WithMany()
+                        .HasForeignKey("SportCategoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("SportCategory");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials.CommunityPost", b =>

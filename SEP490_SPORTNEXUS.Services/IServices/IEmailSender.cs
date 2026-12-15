@@ -7,6 +7,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         /// <summary>Đã cấu hình SMTP (Email:SmtpHost, Email:FromAddress) hay chưa</summary>
         bool IsConfigured { get; }
 
+        /// <summary>Hiển thị được ảnh nhúng cid: trong nội dung; false: ảnh chỉ đi kèm thành tệp đính kèm</summary>
+        bool SupportsInlineImages => true;
+
         /// <summary>
         /// Gửi email dạng HTML; lỗi kết nối / xác thực SMTP sẽ ném exception.
         /// inlineImages: ảnh nhúng, tham chiếu trong HTML bằng &lt;img src="cid:{ContentId}"&gt;

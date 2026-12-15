@@ -159,7 +159,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>
         /// Xếp lịch tự động các trận chưa có ca vào phần sân dùng được của giải (ca giữ cho giải / ca Ban tổ chức đã đặt), đề xuất trọng tài.
-        /// matchMinutes = null: mỗi trận chiếm trọn 1 ca. matchMinutes có giá trị: mỗi trận dài đúng ngần ấy phút, xếp liên tiếp trong
+        /// matchMinutes = null: lấy thời lượng trận ước tính theo thể thức của giải; giải không có thể thức thì mỗi trận chiếm trọn 1 ca. matchMinutes có giá trị: mỗi trận dài đúng ngần ấy phút, xếp liên tiếp trong
         /// các ca liền nhau của từng sân (không phụ thuộc giờ ca). startFrom: chỉ xếp từ giờ này trở đi.
         /// breakMinutes (cần matchMinutes): khoảng nghỉ giữa 2 trận liền nhau trên cùng sân.
         /// Không trùng giờ với trận khác trên cùng sân; mỗi đấu thủ nghỉ tối thiểu MinRestBetweenMatches giữa 2 trận
@@ -170,6 +170,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (tour == null) return Res(404, "Giải đấu không tồn tại.");
             if (tour.OrganizerId != actorId && !isAdmin) return Res(403, "Bạn không có quyền quản lý giải đấu này.");
             if (tour.Status != TournamentStatus.IN_PROGRESS) return Res(400, "Chỉ xếp lịch khi bảng đấu đã sinh sơ đồ và đang diễn ra.");
+            matchMinutes ??= SportFormatRules.Parse(tour.SportFormatJson)?.EstimatedMatchMinutes;
             if (matchMinutes is < MinMatchMinutes or > MaxMatchMinutes)
                 return Res(400, $"Thời lượng mỗi trận (matchMinutes) phải từ {MinMatchMinutes} đến {MaxMatchMinutes} phút.");
             if (breakMinutes is < 0 or > MaxBreakMinutes)

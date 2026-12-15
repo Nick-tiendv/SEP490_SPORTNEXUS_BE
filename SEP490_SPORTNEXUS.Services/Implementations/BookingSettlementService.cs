@@ -27,9 +27,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         public static TimeSpan LfgFillDeadline => LfgRules.LockBefore;
         /// <summary>Kèo hết hạn chốt mà chưa đủ người: chủ kèo bị giữ lại % tiền sân này (phí giữ sân cho chủ sân)</summary>
-        public const decimal LfgExpiredHostPenaltyPercent = 50m;
+        public static decimal LfgExpiredHostPenaltyPercent => RuntimeSettings.Get(SettingKeys.LfgExpiredHostPenaltyPercent);
         /// <summary>Nhắc chủ kèo trước mốc chốt khoảng này nếu kèo còn thiếu người (mặc định 48h + 6h = 54h trước giờ chơi)</summary>
-        public static readonly TimeSpan LfgAbsorbReminderLead = TimeSpan.FromHours(6);
+        public static TimeSpan LfgAbsorbReminderLead => RuntimeSettings.Hours(SettingKeys.LfgAbsorbReminderHours);
 
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
@@ -47,7 +47,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _logger = logger;
         }
 
-        public TimeSpan HoldTime => PlatformSettings.BookingComplaintWindow(_configuration);
+        public TimeSpan HoldTime => PlatformSettings.BookingComplaintWindow;
 
         public async Task<int> SettleDueAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
         {

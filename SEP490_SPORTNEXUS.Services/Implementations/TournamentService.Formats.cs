@@ -170,16 +170,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         internal record StandingRow(Guid ParticipantId, string Name, int Played, int Won, int Drawn, int Lost, int Points, int Diff, int Scored);
 
         /// <summary>
-        /// Bảng xếp hạng vòng bảng: điểm (thắng 3 với bóng đá, 2 với bóng rổ, 1 với môn khác; hòa 1 - chỉ bóng đá) → đối đầu (nếu 2 bên bằng điểm)
+        /// Bảng xếp hạng vòng bảng: điểm theo thể thức của giải (giải cũ: thắng 3 với bóng đá, 2 với bóng rổ, 1 với môn khác; hòa 1 - chỉ bóng đá) → đối đầu (nếu 2 bên bằng điểm)
         /// → hiệu số ván / bàn → số điểm / bàn ghi được → tên
         /// </summary>
         private async Task<Dictionary<string, List<StandingRow>>> ComputeStandingsAsync(Guid tournamentId)
         {
             var tour = await _context.Tournaments.AsNoTracking().FirstAsync(t => t.Id == tournamentId);
             var sport = await _context.SportCategories.AsNoTracking().Where(c => c.Id == tour.CategoryId).Select(c => new { c.Name, c.ScoringRule }).FirstOrDefaultAsync();
-            var rules = SportScoringRules.Resolve(sport?.ScoringRule, sport?.Name);
-            var rule = SportScoringRules.EffectiveRule(sport?.ScoringRule, sport?.Name);
-            int winPoints = rule == "FOOTBALL" ? 3 : rule == "BASKETBALL" ? 2 : 1;
+            var rules = SportFormatRules.ForTournament(tour.SportFormatJson, sport?.ScoringRule, sport?.Name);
+            int winPoints = rules.WinPoints, drawPoints = rules.DrawPoints;
 
             var matches = await _context.BracketMatches.AsNoTracking()
                 .Include(m => m.Scores)
@@ -222,7 +221,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     }
                 }
 
-                var rows = stats.Select(kv => new StandingRow(kv.Key, kv.Value.Name, kv.Value.P, kv.Value.W, kv.Value.D, kv.Value.L, kv.Value.W * winPoints + kv.Value.D, kv.Value.Diff, kv.Value.Scored)).ToList();
+                var rows = stats.Select(kv => new StandingRow(kv.Key, kv.Value.Name, kv.Value.P, kv.Value.W, kv.Value.D, kv.Value.L, kv.Value.W * winPoints + kv.Value.D * drawPoints, kv.Value.Diff, kv.Value.Scored)).ToList();
                 var ordered = new List<StandingRow>();
                 foreach (var bucket in rows.GroupBy(r => r.Points).OrderByDescending(g => g.Key))
                 {

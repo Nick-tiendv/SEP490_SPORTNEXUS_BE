@@ -119,6 +119,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public bool CanEndSession { get; set; }
         /// <summary>Chỉ có nghĩa với chủ sân: chủ sân còn hủy được đơn</summary>
         public bool CanCancel { get; set; }
+        /// <summary>Giờ khách thực sự rời sân (giờ VN), null = chưa ghi nhận (khách chưa quét check-out)</summary>
+        public DateTimeOffset? ActualEndAt { get; set; }
+        /// <summary>Số phút chơi lố sau giờ hết ca</summary>
+        public int? OvertimeMinutes { get; set; }
+        /// <summary>Phụ phí chơi lố thu tại quầy (không trừ ví)</summary>
+        public decimal? OvertimeFee { get; set; }
+        /// <summary>QR = quét mã check-out | OWNER = chủ sân tự ghi nhận giờ ra</summary>
+        public string? OvertimeSource { get; set; }
+        /// <summary>Chỉ có nghĩa với chủ sân: còn ghi nhận giờ ra thủ công được (đã hết ca, trong hạn, chưa quét QR check-out, có người đã check-in)</summary>
+        public bool CanRecordOvertime { get; set; }
 
         /// <summary>Kèo LFG gắn với đơn đặt sân này (null nếu đơn không dùng để ghép kèo)</summary>
         public BookingLfgInfo? Lfg { get; set; }

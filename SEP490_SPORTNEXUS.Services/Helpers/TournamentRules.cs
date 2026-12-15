@@ -3,7 +3,8 @@ using System;
 namespace SEP490_SPORTNEXUS_BE.Services.Helpers
 {
     /// <summary>
-    /// Mốc thời gian của giải đấu, đổi được bằng cấu hình Tournament:* (đọc 1 lần lúc khởi động, giống Lfg:LockMinutes):
+    /// Mốc thời gian của giải đấu, Admin cấu hình trong SystemSettings (key Tournament*, xem RuntimeSettings);
+    /// chưa cấu hình thì lấy appsettings Tournament:*, rồi tới mặc định dưới đây:
     /// - RegistrationLeadMinutes (mặc định 48 giờ): không nhập hạn đăng ký thì hạn = giờ bắt đầu − mốc này.
     ///   Giải chờ duyệt quá hạn đăng ký thì tự bị từ chối. Ca sớm nhất được chọn khi gửi form giải = lúc gửi + hạn duyệt + nhận đăng ký tối thiểu + mốc này.
     /// - DecisionWindowMinutes (mặc định 24 giờ): hết hạn đăng ký mà thiếu người thì Ban tổ chức có ngần này thời gian
@@ -28,15 +29,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const int DefaultMatchComplaintMinutes = 15;
         public const int DefaultMinRestBetweenMatchesMinutes = 20;
 
-        public static int RegistrationLeadMinutes { get; private set; } = DefaultRegistrationLeadMinutes;
-        public static int DecisionWindowMinutes { get; private set; } = DefaultDecisionWindowMinutes;
-        public static int ApprovalWindowMinutes { get; private set; } = DefaultApprovalWindowMinutes;
-        public static int MinRegistrationOpenMinutes { get; private set; } = DefaultMinRegistrationOpenMinutes;
-        public static int CheckInOpenBeforeMinutes { get; private set; } = DefaultCheckInOpenBeforeMinutes;
-        public static int MatchNoShowWaitMinutes { get; private set; } = DefaultMatchNoShowWaitMinutes;
-        public static int MatchRemindBeforeMinutes { get; private set; } = DefaultMatchRemindBeforeMinutes;
-        public static int MatchComplaintMinutes { get; private set; } = DefaultMatchComplaintMinutes;
-        public static int MinRestBetweenMatchesMinutes { get; private set; } = DefaultMinRestBetweenMatchesMinutes;
+        public static int RegistrationLeadMinutes => RuntimeSettings.Int(SettingKeys.TournamentRegistrationLeadMinutes);
+        public static int DecisionWindowMinutes => RuntimeSettings.Int(SettingKeys.TournamentDecisionWindowMinutes);
+        public static int ApprovalWindowMinutes => RuntimeSettings.Int(SettingKeys.TournamentApprovalWindowMinutes);
+        public static int MinRegistrationOpenMinutes => RuntimeSettings.Int(SettingKeys.TournamentMinRegistrationOpenMinutes);
+        public static int CheckInOpenBeforeMinutes => RuntimeSettings.Int(SettingKeys.TournamentCheckInOpenBeforeMinutes);
+        public static int MatchNoShowWaitMinutes => RuntimeSettings.Int(SettingKeys.TournamentMatchNoShowWaitMinutes);
+        public static int MatchRemindBeforeMinutes => RuntimeSettings.Int(SettingKeys.TournamentMatchRemindBeforeMinutes);
+        public static int MatchComplaintMinutes => RuntimeSettings.Int(SettingKeys.TournamentMatchComplaintMinutes);
+        public static int MinRestBetweenMatchesMinutes => RuntimeSettings.Int(SettingKeys.TournamentMinRestBetweenMatchesMinutes);
 
         public static TimeSpan RegistrationLead => TimeSpan.FromMinutes(RegistrationLeadMinutes);
         public static TimeSpan DecisionWindow => TimeSpan.FromMinutes(DecisionWindowMinutes);
@@ -48,24 +49,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
 
         /// <summary>Hạn quyết định dạng chữ để ghi trong thông báo, vd "24 giờ", "15 phút"</summary>
         public static string DecisionWindowLabel => Label(DecisionWindowMinutes);
-
-        /// <summary>Đặt các mốc từ cấu hình; <paramref name="get"/> nhận tên mốc (vd "RegistrationLeadMinutes"), giá trị không hợp lệ thì giữ mặc định</summary>
-        public static void Configure(Func<string, string?> get)
-        {
-            RegistrationLeadMinutes = Parse(get("RegistrationLeadMinutes"), DefaultRegistrationLeadMinutes, min: 0);
-            DecisionWindowMinutes = Parse(get("DecisionWindowMinutes"), DefaultDecisionWindowMinutes, min: 1);
-            ApprovalWindowMinutes = Parse(get("ApprovalWindowMinutes"), DefaultApprovalWindowMinutes, min: 1);
-            MinRegistrationOpenMinutes = Parse(get("MinRegistrationOpenMinutes"), DefaultMinRegistrationOpenMinutes, min: 0);
-            CheckInOpenBeforeMinutes = Parse(get("CheckInOpenBeforeMinutes"), DefaultCheckInOpenBeforeMinutes, min: 0);
-            MatchNoShowWaitMinutes = Parse(get("MatchNoShowWaitMinutes"), DefaultMatchNoShowWaitMinutes, min: 1);
-            MatchRemindBeforeMinutes = Parse(get("MatchRemindBeforeMinutes"), DefaultMatchRemindBeforeMinutes, min: 1);
-            MatchComplaintMinutes = Parse(get("MatchComplaintMinutes"), DefaultMatchComplaintMinutes, min: 1);
-            MinRestBetweenMatchesMinutes = Parse(get("MinRestBetweenMatchesMinutes"), DefaultMinRestBetweenMatchesMinutes, min: 0);
-        }
-
-        /// <summary>Số phút từ cấu hình; không phải số hoặc nhỏ hơn <paramref name="min"/> thì lấy <paramref name="fallback"/></summary>
-        public static int Parse(string? value, int fallback, int min) =>
-            int.TryParse(value, out var m) && m >= min ? m : fallback;
 
         public static string Label(int minutes) => minutes % 60 == 0 ? $"{minutes / 60} giờ" : $"{minutes} phút";
     }

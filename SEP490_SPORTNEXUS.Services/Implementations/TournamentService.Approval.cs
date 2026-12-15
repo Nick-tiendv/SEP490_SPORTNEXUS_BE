@@ -117,7 +117,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Take(500).ToListAsync();
 
             var presence = await TournamentMatchTickets.PresenceAsync(_context, matches
-                .Select(m => new TournamentMatchTickets.MatchSides(m.Id, m.Participant1Id, m.Participant1?.TeamId, m.Participant2Id, m.Participant2?.TeamId)).ToList());
+                .Select(m => new TournamentMatchTickets.MatchSides(m.Id, m.Participant1Id, m.Participant1?.TeamId, m.Participant2Id, m.Participant2?.TeamId,
+                    SportFormatRules.MinPresent(m.Tournament.SportFormatJson))).ToList());
             var data = matches
                 .Select(m =>
                 {

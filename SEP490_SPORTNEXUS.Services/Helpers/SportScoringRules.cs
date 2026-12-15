@@ -36,6 +36,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             public int? TargetPoints { get; init; }
             /// <summary>Mốc điểm của ván / set quyết định (bóng chuyền set 5 tới 15), null = như các ván khác</summary>
             public int? DecidingPeriodTargetPoints { get; init; }
+
+            // ---- Theo thể thức của giải (null / mặc định = luật cũ của môn, không kiểm tra thêm)
+            /// <summary>Môn ván: số ván cần thắng; trận dừng ngay khi 1 bên đạt số ván này</summary>
+            public int? SetsToWin { get; init; }
+            /// <summary>Môn ván: phải thắng cách 2 (null = suy theo luật cũ)</summary>
+            public bool? WinByTwo { get; init; }
+            /// <summary>Môn hiệp: số hiệp chính phải nhập đủ; hiệp phụ chỉ nhập khi hòa sau hiệp chính</summary>
+            public int? RegularPeriods { get; init; }
+            public int ExtraTimePeriods { get; init; }
+            /// <summary>Vòng bảng được hòa</summary>
+            public bool AllowDrawInGroupStage { get; init; }
+            /// <summary>Điểm xếp hạng vòng bảng khi thắng / hòa</summary>
+            public int WinPoints { get; init; } = 1;
+            public int DrawPoints { get; init; }
         }
 
         public sealed class Result
@@ -90,7 +104,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         {
             ScoringRule = p.Key, ScoringMode = ModeName(p), PeriodLabel = p.PeriodLabel, MaxPeriods = p.MaxPeriods,
             MaxPointsPerPeriod = p.MaxPointsPerPeriod, TargetPoints = p.TargetPoints, DecidingPeriodTargetPoints = p.DecidingPeriodTargetPoints,
-            WinByTwo = p.Mode == ScoringMode.Sets && p.Key != "TENNIS" && p.TargetPoints.HasValue,
+            WinByTwo = p.WinByTwo ?? (p.Mode == ScoringMode.Sets && p.Key != "TENNIS" && p.TargetPoints.HasValue),
+            SetsToWin = p.SetsToWin, RegularPeriods = p.RegularPeriods, ExtraTimePeriods = p.ExtraTimePeriods,
+            AllowDrawInGroupStage = p.AllowDrawInGroupStage,
             AllowsPenaltyShootout = p.AllowsPenaltyShootout, MaxPenaltyShootoutGoals = p.AllowsPenaltyShootout ? 30 : null
         };
 
@@ -134,13 +150,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
                 return new Profile
                 {
                     Key = "FOOTBALL", SportLabel = "Bóng đá", Mode = ScoringMode.TotalScore, PeriodLabel = "Hiệp", MaxPeriods = 4, MaxPointsPerPeriod = 30,
-                    AllowsPenaltyShootout = true,
+                    AllowsPenaltyShootout = true, AllowDrawInGroupStage = true, WinPoints = 3, DrawPoints = 1,
                     ValidatePeriod = (n, a, b) => Cap(n, a, b, "Bóng đá", "Hiệp", 30, "số bàn thắng")
                 };
             if (Has("bóng rổ", "basketball"))
                 return new Profile
                 {
-                    Key = "BASKETBALL", SportLabel = "Bóng rổ", Mode = ScoringMode.TotalScore, PeriodLabel = "Hiệp", MaxPeriods = 8, MaxPointsPerPeriod = 100,
+                    Key = "BASKETBALL", SportLabel = "Bóng rổ", Mode = ScoringMode.TotalScore, PeriodLabel = "Hiệp", MaxPeriods = 8, MaxPointsPerPeriod = 100, WinPoints = 2,
                     ValidatePeriod = (n, a, b) => Cap(n, a, b, "Bóng rổ", "Hiệp", 100, "điểm")
                 };
             return Generic(sportName);
@@ -159,8 +175,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             };
         }
 
-        /// <summary>Kiểm tra toàn bộ tỉ số trận và xác định bên thắng</summary>
-        public static Result Evaluate(Profile p, IReadOnlyList<(int P1, int P2)> periods, int? tiebreakP1, int? tiebreakP2)
+        /// <summary>
+        /// Kiểm tra toàn bộ tỉ số trận và xác định bên thắng.
+        /// groupDraw = true: trận vòng bảng hòa được (môn hiệp), tổng điểm hòa thì trả WinnerSide = 0
+        /// </summary>
+        public static Result Evaluate(Profile p, IReadOnlyList<(int P1, int P2)> periods, int? tiebreakP1, int? tiebreakP2, bool groupDraw = false)
         {
             if (periods.Count == 0) return Fail("Vui lòng nhập điểm số các hiệp đấu.");
             if (periods.Count > p.MaxPeriods)
@@ -178,12 +197,51 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             {
                 if (hasTiebreak) return Fail($"Môn {p.SportLabel} không dùng loạt sút luân lưu; kết quả tính theo số {p.PeriodLabel.ToLowerInvariant()} thắng.");
                 int w1 = periods.Count(x => x.P1 > x.P2), w2 = periods.Count(x => x.P2 > x.P1);
+                if (p.SetsToWin is int need)
+                {
+                    var label = p.PeriodLabel.ToLowerInvariant();
+                    int c1 = 0, c2 = 0;
+                    for (int i = 0; i < periods.Count; i++)
+                    {
+                        if (c1 == need || c2 == need)
+                            return Fail($"Trận đã kết thúc sau {label} {i} ({c1} - {c2}), không nhập thêm {label} {i + 1}.");
+                        if (periods[i].P1 > periods[i].P2) c1++; else c2++;
+                    }
+                    if (c1 < need && c2 < need)
+                        return Fail($"Thể thức thắng {need} {label}: chưa bên nào thắng đủ {need} {label} ({c1} - {c2}), vui lòng nhập đủ các {label}.");
+                }
                 if (w1 == w2)
                     return Fail($"Số {p.PeriodLabel.ToLowerInvariant()} thắng của hai bên đang bằng nhau ({w1} - {w2}). Đấu loại trực tiếp phải có bên thắng, vui lòng nhập thêm {p.PeriodLabel.ToLowerInvariant()} quyết định.");
                 return new Result { WinnerSide = w1 > w2 ? 1 : 2, ScoreP1 = w1, ScoreP2 = w2, Summary = $"{w1} - {w2} ({p.PeriodLabel.ToLowerInvariant()})" };
             }
 
             int t1 = periods.Sum(x => x.P1), t2 = periods.Sum(x => x.P2);
+            if (groupDraw && t1 == t2)
+            {
+                if (hasTiebreak) return Fail("Trận vòng bảng hòa không đá luân lưu.");
+                if (p.RegularPeriods is int reg && periods.Count != reg)
+                    return Fail($"Trận vòng bảng chỉ nhập {reg} {p.PeriodLabel.ToLowerInvariant()} chính, không đá {p.PeriodLabel.ToLowerInvariant()} phụ.");
+                return new Result { WinnerSide = 0, ScoreP1 = t1, ScoreP2 = t2, Summary = $"{t1} - {t2} (hòa)" };
+            }
+            if (p.RegularPeriods is int regular)
+            {
+                var label = p.PeriodLabel.ToLowerInvariant();
+                if (periods.Count < regular)
+                    return Fail($"Vui lòng nhập đủ {regular} {label} chính (bạn nhập {periods.Count}).");
+                int r1 = periods.Take(regular).Sum(x => x.P1), r2 = periods.Take(regular).Sum(x => x.P2);
+                if (periods.Count > regular && r1 != r2)
+                    return Fail($"Chỉ đá {label} phụ khi hòa sau {regular} {label} chính (đang {r1} - {r2}).");
+                if (t1 == t2 && periods.Count == regular && p.ExtraTimePeriods > 0 && !hasTiebreak)
+                    return Fail($"Hòa sau {regular} {label} chính ({t1} - {t2}). Vui lòng nhập kết quả {label} phụ (tối đa {p.ExtraTimePeriods} {label} phụ).");
+                if (t1 == t2 && periods.Count == regular && p.ExtraTimePeriods > 0 && hasTiebreak)
+                    return Fail($"Thể thức này đá {label} phụ trước khi đá luân lưu, vui lòng nhập kết quả {label} phụ.");
+                if (t1 == t2 && periods.Count > regular && periods.Count < p.MaxPeriods && p.AllowsPenaltyShootout)
+                    return Fail($"Vẫn hòa ({t1} - {t2}): vui lòng nhập đủ {p.ExtraTimePeriods} {label} phụ trước khi đá luân lưu.");
+                if (t1 == t2 && !p.AllowsPenaltyShootout)
+                    return Fail(periods.Count < p.MaxPeriods
+                        ? $"Tổng điểm đang hòa ({t1} - {t2}). Vui lòng nhập thêm {label} phụ."
+                        : $"Tổng điểm vẫn hòa ({t1} - {t2}) sau tối đa {p.ExtraTimePeriods} {label} phụ, vui lòng kiểm tra lại tỉ số.");
+            }
             if (t1 != t2)
             {
                 if (hasTiebreak) return Fail($"Tổng tỉ số không hòa ({t1} - {t2}) nên không cần loạt sút luân lưu.");

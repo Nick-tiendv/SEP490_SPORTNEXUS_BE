@@ -716,8 +716,8 @@ public class TournamentServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("CreateTournamentAsync", 'A', "", "ImageUrl = \"abc\" (không phải link)", "400", "Ảnh giải đấu phải là link http/https (tối đa 1000 ký tự).")]
     public async Task CreateTournamentAsync_16() { var o = await Owner(); var f = await Facility(o); var s = await Sport(); var r = Req(f.Id, s.Id); r.ImageUrl = "abc"; Is(await S.CreateTournamentAsync(o.Id, r), 400, "http"); }
 
-    [Fact, UT("CreateTournamentAsync", 'B', "", "EndDate = StartDate + 31 ngày", "400", "Giải đấu kéo dài tối đa 1 tháng (30 ngày) kể từ ngày bắt đầu.")]
-    public async Task CreateTournamentAsync_17() { var o = await Owner(); var f = await Facility(o); var s = await Sport(); var r = Req(f.Id, s.Id); r.EndDate = r.StartDate!.Value.AddDays(31); Is(await S.CreateTournamentAsync(o.Id, r), 400, "1 tháng"); }
+    [Fact, UT("CreateTournamentAsync", 'B', "", "EndDate = StartDate + 31 ngày", "400", "Giải đấu kéo dài tối đa 30 ngày kể từ ngày bắt đầu.")]
+    public async Task CreateTournamentAsync_17() { var o = await Owner(); var f = await Facility(o); var s = await Sport(); var r = Req(f.Id, s.Id); r.EndDate = r.StartDate!.Value.AddDays(31); Is(await S.CreateTournamentAsync(o.Id, r), 400, "tối đa 30 ngày"); }
 
     [Fact, UT("CreateTournamentAsync", 'B', "", "EndDate = StartDate + 30 ngày", "201", "Tạo Giải đấu thành công.")]
     public async Task CreateTournamentAsync_17b() { var o = await Owner(); var f = await Facility(o); var s = await Sport(); var r = Req(f.Id, s.Id); r.EndDate = r.StartDate!.Value.AddDays(30); Is(await S.CreateTournamentAsync(o.Id, r), 201); }

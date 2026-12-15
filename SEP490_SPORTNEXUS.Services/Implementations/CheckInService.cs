@@ -19,7 +19,7 @@ using System.Threading.Tasks;
 
 namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 {
-    public class CheckInService : ICheckInService
+    public partial class CheckInService : ICheckInService
     {
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
@@ -260,9 +260,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return null;
         }
 
-        /// <summary>Ca sân đã được chủ sân kết thúc sớm thì không cho check-in thêm</summary>
+        /// <summary>Ca sân đã được chủ sân kết thúc sớm (hoặc đã quét QR check-out khi khách rời sân) thì không cho check-in thêm</summary>
         internal static Task<bool> IsSessionEndedAsync(ApplicationDbContext context, Guid bookingId) =>
-            context.CheckInLogs.AnyAsync(c => !c.IsDeleted && c.CheckOutType == CheckOutType.OWNER
+            context.CheckInLogs.AnyAsync(c => !c.IsDeleted && (c.CheckOutType == CheckOutType.OWNER || c.CheckOutType == CheckOutType.QR)
                 && ((c.BookingParticipantId != null && c.BookingParticipant!.BookingId == bookingId)
                     || (c.LfgParticipantId != null && c.LfgParticipant!.LfgCard.BookingId == bookingId)));
 
@@ -362,8 +362,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (match.Status == "FINISHED") return (match, "Trận đấu đã kết thúc, không thể điểm danh.");
             if (match.CourtSlot == null) return (match, "Trận đấu chưa được xếp lịch, chưa thể điểm danh.");
             var matchStart = match.EffectiveStart!.Value;
-            if (DateTimeOffset.UtcNow < matchStart.AddMinutes(-TournamentCheckInOpenBeforeMinutes))
-                return (match, $"Chưa tới giờ check-in: mở từ {TournamentCheckInOpenBeforeMinutes} phút trước trận ({VietnamTime.Format(matchStart)}).");
+            int openBefore = SportFormatRules.CheckInOpenBeforeMinutes(tp.Tournament.SportFormatJson);
+            if (DateTimeOffset.UtcNow < matchStart.AddMinutes(-openBefore))
+                return (match, $"Chưa tới giờ check-in: mở từ {openBefore} phút trước trận ({VietnamTime.Format(matchStart)}).");
             if (await context.CheckInLogs.AnyAsync(c => c.BracketMatchId == match.Id && c.TournamentParticipantId == tp.Id && !c.IsDeleted))
                 return (match, "Người tham gia này đã được điểm danh cho trận này trước đó.");
             return (match, null);
@@ -406,6 +407,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Select(c => new
                 {
                     Log = c,
+                    BookingId = c.BookingParticipantId != null ? c.BookingParticipant!.BookingId : c.LfgParticipant!.LfgCard.BookingId,
                     End = c.BookingParticipantId != null ? c.BookingParticipant!.Booking.CourtSlot.EndTime : c.LfgParticipant!.LfgCard.Booking.CourtSlot.EndTime
                 })
                 .Take(500)
@@ -419,6 +421,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             await _context.SaveChangesAsync(cancellationToken);
             _context.ChangeTracker.Clear();
+            await NotifyOwnersAutoCheckedOutAsync(due.Select(d => d.BookingId).Distinct().ToList());
             return due.Count;
         }
 

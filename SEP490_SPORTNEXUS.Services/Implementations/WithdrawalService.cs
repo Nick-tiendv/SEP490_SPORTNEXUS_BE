@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
@@ -11,7 +10,6 @@ using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
-using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -32,9 +30,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const string Cancelled = "CANCELLED";
         /// <summary>Giao dịch RELEASE ghi phí rút tiền khi Admin xác nhận (doanh thu nền tảng)</summary>
         public const string FeeStatus = "WITHDRAW_FEE";
-        private const decimal DefaultMinWithdrawal = 50_000m;
-        public const decimal PlayerMinWithdrawal = 200_000m;
-        public const decimal PlayerWithdrawalFee = 5_000m;
+        public static decimal PlayerMinWithdrawal => RuntimeSettings.Get(SettingKeys.WithdrawalPlayerMin);
+        public static decimal PlayerWithdrawalFee => RuntimeSettings.Get(SettingKeys.WithdrawalPlayerFee);
         private static readonly Regex AccountNumberRegex = new(@"^[0-9]{6,20}$");
         private static readonly Regex BankBinRegex = new(@"^[0-9]{6}$");
         /// <summary>Lệnh chi đã gửi mà quá thời gian này PayOS vẫn không có (gọi lỗi mạng trước khi PayOS nhận): trả về chờ xử lý</summary>
@@ -42,24 +39,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private readonly ApplicationDbContext _context;
         private readonly IWalletRepository _walletRepo;
-        private readonly IConfiguration _configuration;
         private readonly INotificationService _notificationService;
         private readonly IPayOsPayoutClient _payout;
         private readonly ILogger<WithdrawalService> _logger;
 
-        public WithdrawalService(ApplicationDbContext context, IWalletRepository walletRepo, IConfiguration configuration,
+        public WithdrawalService(ApplicationDbContext context, IWalletRepository walletRepo,
             INotificationService notificationService, IPayOsPayoutClient payout, ILogger<WithdrawalService> logger)
         {
             _context = context;
             _walletRepo = walletRepo;
-            _configuration = configuration;
             _notificationService = notificationService;
             _payout = payout;
             _logger = logger;
         }
 
-        private decimal MinWithdrawal =>
-            decimal.TryParse(_configuration["Wallet:MinWithdrawal"], NumberStyles.Number, CultureInfo.InvariantCulture, out var m) && m > 0 ? m : DefaultMinWithdrawal;
+        private static decimal MinWithdrawal => RuntimeSettings.Get(SettingKeys.WithdrawalOwnerMin);
 
         public async Task<ApiResponse<BankAccountResponse?>> GetBankAccountAsync(Guid userId)
         {

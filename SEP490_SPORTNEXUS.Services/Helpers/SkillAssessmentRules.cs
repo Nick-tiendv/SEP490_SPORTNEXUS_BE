@@ -12,7 +12,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     /// </summary>
     public static class SkillAssessmentRules
     {
-        public const int RetakeDays = 90;
+        public static int RetakeDays => RuntimeSettings.Int(SettingKeys.SkillRetakeDays);
         public const int MaxEvidence = 5;
 
         public sealed record Option(string Value, string Label, int Points);

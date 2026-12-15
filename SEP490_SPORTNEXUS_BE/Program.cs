@@ -166,7 +166,11 @@ builder.Services.AddAuthentication(options =>
 });
 builder.Services.AddScoped<IFileStorageService, CloudinaryStorageService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
-builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+// Có Email:BrevoApiKey thì gửi qua Brevo HTTP API (máy chủ chặn cổng SMTP, vd Render gói Free); không có thì gửi SMTP
+builder.Services.AddSingleton<SmtpEmailSender>();
+builder.Services.AddHttpClient<BrevoEmailSender>(c => c.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddTransient<IEmailSender>(sp => string.IsNullOrWhiteSpace(sp.GetRequiredService<IConfiguration>()["Email:BrevoApiKey"])
+    ? sp.GetRequiredService<SmtpEmailSender>() : sp.GetRequiredService<BrevoEmailSender>());
 builder.Services.AddScoped<IUserProfileService, UserProfileService>();
 builder.Services.AddScoped<IAccountService, AccountService>();
 builder.Services.AddScoped<IMasterDataRepository, MasterDataRepository>();
@@ -180,6 +184,7 @@ builder.Services.AddScoped<ICourtSlotService, CourtSlotService>();
 builder.Services.AddScoped<IPricePeriodService, PricePeriodService>();
 builder.Services.AddScoped<IAdminFacilityService, AdminFacilityService>();
 builder.Services.AddScoped<IAdminMasterDataService, AdminMasterDataService>();
+builder.Services.AddScoped<ISportFormatService, SportFormatService>();
 builder.Services.AddScoped<IOwnerDashboardService, OwnerDashboardService>();
 builder.Services.AddScoped<IDemoRevenueSeedService, DemoRevenueSeedService>();
 builder.Services.AddScoped<IDemoTournamentFillService, DemoTournamentFillService>();
@@ -194,6 +199,7 @@ builder.Services.AddScoped<ILfgService, LfgService>();
 builder.Services.AddScoped<IAdminLfgService, AdminLfgService>();
 builder.Services.AddScoped<ILfgSettlementService, LfgSettlementService>();
 builder.Services.AddScoped<IVoucherService, VoucherService>();
+builder.Services.AddScoped<ISystemSettingService, SystemSettingService>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.LfgEscrowReleaseWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.NotificationBroadcastWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.BookingReminderWorker>();
@@ -308,12 +314,32 @@ builder.Services.AddScoped<IDeviceTokenService, DeviceTokenService>();
 
 var app = builder.Build();
 
-// Mốc chốt kèo LFG (phút trước giờ chơi), mặc định 48 giờ
-SEP490_SPORTNEXUS_BE.Services.Helpers.LfgRules.Configure(builder.Configuration["Lfg:LockMinutes"]);
-// Mốc giải đấu (phút): hạn đăng ký mặc định trước giờ bắt đầu (48 giờ), hạn Ban tổ chức quyết định khi thiếu người (24 giờ),
-// hạn Admin duyệt (24 giờ), thời gian nhận đăng ký tối thiểu (24 giờ)
-// cùng các mốc trận đấu: mở check-in, xử thua khi vắng, nhắc trận, hạn khiếu nại, nghỉ giữa 2 trận (xem TournamentRules)
-SEP490_SPORTNEXUS_BE.Services.Helpers.TournamentRules.Configure(key => builder.Configuration["Tournament:" + key]);
+// Quy tắc thời gian / tiền Admin cấu hình (bảng SystemSettings, xem RuntimeSettings): chưa đặt thì lấy appsettings
+// (Lfg:LockMinutes, Tournament:*, Wallet:*, Booking:ReminderLeadMinutes) rồi tới mặc định. Admin lưu thì áp dụng ngay
+using (var scope = app.Services.CreateScope())
+{
+    var stored = new Dictionary<string, string>();
+    try
+    {
+        stored = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().SystemSettings.AsNoTracking()
+            .ToDictionary(s => s.Key, s => s.Value);
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(ex, "Không đọc được SystemSettings lúc khởi động, dùng cấu hình mặc định");
+    }
+    SEP490_SPORTNEXUS_BE.Services.Helpers.RuntimeSettings.Load(builder.Configuration, stored);
+
+    // Thể thức thi đấu mẫu cho môn chưa có thể thức (cầu lông, tennis, pickleball, bóng đá, bóng rổ)
+    try
+    {
+        await scope.ServiceProvider.GetRequiredService<ISportFormatService>().EnsureDefaultsAsync();
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(ex, "Không tạo được thể thức thi đấu mẫu lúc khởi động");
+    }
+}
 
 // Cấu hình HTTP request pipeline.
 // Luôn bật Swagger (kể cả trên Render) để dễ test đồ án
