@@ -53,6 +53,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const string SourceLate = "LATE";
         public const string SourceCancel = "CANCEL";
         public const string SourceRecovery = "RECOVERY";
+        public const string SourceRedCard = "RED_CARD";
 
         /// <summary>Điểm cộng / trừ của 1 phiếu đánh giá theo số sao</summary>
         public static decimal VoteDelta(int score) => score switch { <= 1 => -3m, 2 => -1m, 3 => 0m, 4 => 1m, _ => 2m };

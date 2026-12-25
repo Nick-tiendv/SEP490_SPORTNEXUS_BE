@@ -210,6 +210,7 @@ builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.SlotAu
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.FairPlayWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.TournamentWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.ScoreReportWorker>();
+builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.AutoRunWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.FacilitySuspensionWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.ShopOrderExpiryWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.SlotHoldExpiryWorker>();
@@ -307,6 +308,8 @@ builder.Services.AddCors(options =>
 builder.Services.AddSignalR();
 // Thông báo tới app: SignalR (đang mở app) + push FCM (app chạy nền / đã tắt, cấu hình Firebase__ServiceAccountJson)
 builder.Services.AddSingleton<SEP490_SPORTNEXUS_BE.API.Hubs.SignalRNotificationPusher>();
+// Diễn biến giải đang chạy (gọi trận, sân trống, tỉ số trực tiếp) → người đăng nhập đang xem giải và khán giả ở kênh công khai /hubs/live
+builder.Services.AddSingleton<ITournamentLiveNotifier, SEP490_SPORTNEXUS_BE.API.Hubs.SignalRTournamentLiveNotifier>();
 builder.Services.AddSingleton<INotificationPusher, SEP490_SPORTNEXUS_BE.API.Hubs.PushNotificationPusher>();
 builder.Services.AddHttpClient<IFcmClient, FcmClient>(c => c.Timeout = TimeSpan.FromSeconds(15));
 // Xác thực SĐT bằng Firebase Phone Auth (Firebase__ProjectId hoặc project_id trong Firebase__ServiceAccountJson)
@@ -360,6 +363,7 @@ app.UseAuthorization();
 
 app.MapControllers();
 app.MapHub<SEP490_SPORTNEXUS_BE.API.Hubs.NotificationHub>("/hubs/notifications").RequireCors("SignalR");
+app.MapHub<SEP490_SPORTNEXUS_BE.API.Hubs.LiveHub>("/hubs/live").RequireCors("SignalR");
 
 app.Run();
 

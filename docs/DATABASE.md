@@ -313,7 +313,7 @@ erDiagram
 |---|---|---|
 | **CheckInLogs** | Mỗi lượt check-in tại sân. **Đúng 1** trong 3 cột vé được đặt: `BookingParticipantId` / `LfgParticipantId` / `TournamentParticipantId` | `CheckedInAt`; `CheckedOutAt` + `CheckOutType` AUTO/OWNER/MATCH_END; index `CheckedOutAt` (job quét lượt còn mở). Một lượt có `CheckOutType = OWNER` nghĩa là chủ sân đã kết thúc ca → chặn check-in thêm |
 | **FairPlayRatings** | Người chơi chấm sao nhau sau trận | `ContextId` = LfgCardId **hoặc** BookingId (không FK); `Score` 1–5; `IsHidden` (Admin ẩn, không tính điểm) |
-| **FairPlayAdjustments** | Lịch sử mọi lần cộng / trừ điểm Fair Play | `Delta`, `ScoreAfter`; `Source` ADMIN/REPORT/RATING/NO_SHOW/LATE/CANCEL/RECOVERY; `ReferenceId` (kèo / đơn / báo cáo); `CreatedById` (Admin) |
+| **FairPlayAdjustments** | Lịch sử mọi lần cộng / trừ điểm Fair Play | `Delta`, `ScoreAfter`; `Source` ADMIN/REPORT/RATING/NO_SHOW/LATE/CANCEL/RECOVERY/RED_CARD; `ReferenceId` (kèo / đơn / báo cáo); `CreatedById` (Admin) |
 | **FairPlayContextSettlements** | Đánh dấu job Fair Play đã xử lý 1 trận (tránh chạy lặp) | `ContextId` unique; `ContextType` LFG/BOOKING; `ReminderSentAt`, `NoShowProcessedAt`, `RatingsSettledAt` |
 
 `Accounts.FairPlayScore` = điểm hiện tại; `FairPlayAdjustments` = lịch sử. Luôn đổi điểm qua `FairPlayRules.ApplyAsync` để 2 nơi khớp nhau.
@@ -356,7 +356,7 @@ erDiagram
 
 | Bảng | Ý nghĩa | Cột đáng chú ý |
 |---|---|---|
-| **NotificationLogs** | Hộp thư thông báo của từng người | `Type` (BOOKING/LFG/TEAM/TOURNAMENT/REVIEW/COMMUNITY/WALLET/REPORT/SYSTEM); `ReferenceType` + `ReferenceId` (FE mở đúng màn hình); `BroadcastId` (nếu từ đợt gửi của Admin, không FK); `IsRead`, `ReadAt`; index `(UserId, IsRead, CreatedAt)` |
+| **NotificationLogs** | Hộp thư thông báo của từng người | `Type` (BOOKING/LFG/TEAM/TOURNAMENT/REVIEW/COMMUNITY/WALLET/REPORT/SYSTEM); `ReferenceType` + `ReferenceId` (FE mở đúng màn hình); `MatchId` (trận được nhắc tới); `BroadcastId` (nếu từ đợt gửi của Admin, không FK); `IsRead`, `ReadAt`; index `(UserId, IsRead, CreatedAt)` |
 | **NotificationBroadcasts** | Đợt thông báo hệ thống Admin gửi | `Target` ALL / theo role / danh sách (`TargetUserIds` jsonb); `Status` SCHEDULED/SENT/CANCELLED/RECALLED; `ScheduledAt`, `SentAt`, `RecipientCount`, `RecalledAt` |
 | **SystemReports** | Khiếu nại / báo cáo | `TargetType` BOOKING/FACILITY/USER/COMMUNITY_POST; `BookingId`, `FacilityId`, `TargetUserId` (FK), `TargetObjectId` (bài viết / kèo, không FK); `RequestedRefundPercentage`; phần chủ sân: `OwnerResponse`, `OwnerEvidenceUrls`; phần Admin: `AdminNote`, `ResolvedByAdminId`, `AppliedRefundPercentage`, `RefundedAmount`; `Status` |
 | **AuditLogs** | Nhật ký thay đổi dữ liệu (tự động) | `TableName`, `Action` (Added/Modified/Deleted), `OldValues`, `NewValues` jsonb. Phần lớn `UserId` null (interceptor không biết ai thao tác); một số luồng (xử lý khiếu nại) tự ghi kèm `UserId` |
@@ -382,6 +382,7 @@ Các cột sau chứa Id của bảng khác nhưng **không có FK** trong DB (�
 | `FairPlayRatings.ContextId`, `FairPlayContextSettlements.ContextId` | `LfgCards.Id` hoặc `Bookings.Id` |
 | `FairPlayAdjustments.ReferenceId` | Kèo / đơn / báo cáo gây ra thay đổi điểm |
 | `NotificationLogs.ReferenceId` | Theo `ReferenceType` (BOOKING, LFG_CARD, TEAM, TEAM_INVITATION, TOURNAMENT, FACILITY_REVIEW, FACILITY, COMMUNITY_POST, REPORT, WALLET) |
+| `NotificationLogs.MatchId` | `BracketMatches.Id` (thông báo giải đấu nói về đúng 1 trận) |
 | `NotificationLogs.BroadcastId` | `NotificationBroadcasts.Id` |
 | `NotificationBroadcasts.ReferenceId` | Theo `ReferenceType` |
 | `Promotions.TargetId` | `Facilities.Id` hoặc `Tournaments.Id` (theo `TargetType`) |

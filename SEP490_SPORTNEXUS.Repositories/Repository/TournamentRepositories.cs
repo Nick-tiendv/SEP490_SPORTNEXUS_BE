@@ -23,7 +23,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Repository
                 .Include(m => m.Participant2).ThenInclude(p => p.User)
                 .Include(m => m.Participant2).ThenInclude(p => p.Team)
                 .Include(m => m.Scores)
-                .Include(m => m.CourtSlot).ThenInclude(s => s!.Court)
+                .Include(m => m.CourtSlot).ThenInclude(s => s!.Court).ThenInclude(c => c.Facility)
                 .Where(m => m.TournamentId == tournamentId)
                 .OrderByDescending(m => m.MatchIndex)
                 .ToListAsync();

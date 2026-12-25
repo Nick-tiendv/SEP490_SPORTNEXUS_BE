@@ -38,7 +38,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     m.Id, m.TournamentId, m.RoundName, m.GroupName, m.Status, P1 = m.Participant1Id!.Value, P2 = m.Participant2Id!.Value,
                     P1Name = m.Participant1!.Team != null ? m.Participant1.Team.Name : m.Participant1.User!.FullName,
                     P2Name = m.Participant2!.Team != null ? m.Participant2.Team.Name : m.Participant2.User!.FullName,
-                    Court = m.CourtSlot != null ? m.CourtSlot.Court.Name : null,
+                    Court = m.CourtSlot != null ? m.CourtSlot.Court.Name : null, Facility = m.CourtSlot != null ? m.CourtSlot.Court.Facility.Name : null,
                     Start = m.CourtSlot != null ? (DateTimeOffset?)(m.StartTime ?? m.CourtSlot.StartTime) : null,
                     End = m.CourtSlot != null ? (DateTimeOffset?)(m.EndTime ?? m.CourtSlot.EndTime) : null
                 }).ToListAsync();
@@ -62,7 +62,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         return new MyTicketMatchResponse
                         {
                             MatchId = m.Id, RoundName = m.RoundName, GroupName = m.GroupName, OpponentName = side.Contains(m.P1) ? m.P2Name : m.P1Name,
-                            CourtName = m.Court, StartTime = m.Start == null ? null : VietnamTime.ToVietnam(m.Start.Value),
+                            CourtName = m.Court, FacilityName = m.Facility, StartTime = m.Start == null ? null : VietnamTime.ToVietnam(m.Start.Value),
                             EndTime = m.End == null ? null : VietnamTime.ToVietnam(m.End.Value),
                             QrCode = usable && status is "ACTIVE" or "CHECKED_IN" ? QrTokens.MatchTicket(m.Id, o.ParticipantId, o.QrCode!, signingKey) : null,
                             IsCheckedIn = checkedIn, Status = status

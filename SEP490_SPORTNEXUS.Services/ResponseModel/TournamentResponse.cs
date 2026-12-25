@@ -170,6 +170,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Status { get; set; } = null!;
         public string? Participant1Name { get; set; }
         public string? Participant2Name { get; set; }
+        /// <summary>READY | CALLED (đã mời ra sân) | IN_PLAY; null = chưa đủ 2 bên / đã xong</summary>
+        public string? LiveState { get; set; }
         public DateTimeOffset? StartTime { get; set; }
         public DateTimeOffset? EndTime { get; set; }
         public string? CourtName { get; set; }
@@ -368,6 +370,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? EndTime { get; set; }
         public Guid? CourtId { get; set; }
         public string? CourtName { get; set; }
+        /// <summary>Cơ sở của sân được xếp (giải nhiều cơ sở); null khi chưa xếp sân</summary>
+        public string? FacilityName { get; set; }
+        /// <summary>READY (đủ 2 bên, chờ tới lượt) | CALLED (đã gọi ra sân) | IN_PLAY (đang đá); null = chưa đủ 2 bên / đã xong</summary>
+        public string? LiveState { get; set; }
+        public DateTimeOffset? CalledAt { get; set; }
+        public DateTimeOffset? StartedAt { get; set; }
+        /// <summary>Giờ dự kiến ban đầu khi trận đã bị gọi sớm / dời; null = StartTime chính là giờ dự kiến</summary>
+        public DateTimeOffset? PlannedStartTime { get; set; }
 
         public Guid? Participant1Id { get; set; }
         public string? Participant1Name { get; set; }
@@ -442,6 +452,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? StartTime { get; set; }
         public DateTimeOffset? EndTime { get; set; }
         public string? CourtName { get; set; }
+        /// <summary>READY | CALLED (đã mời ra sân) | IN_PLAY; null = chưa đủ 2 bên / đã xong</summary>
+        public string? LiveState { get; set; }
+        public DateTimeOffset? CalledAt { get; set; }
         public Guid FacilityId { get; set; }
         public string? FacilityName { get; set; }
         public string? FacilityAddress { get; set; }
@@ -453,6 +466,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? QrCode { get; set; }
         /// <summary>Tôi đã được điểm danh trận này</summary>
         public bool IsCheckedIn { get; set; }
+        /// <summary>Tôi được gửi tỉ số trận này (cùng quy tắc với canReportScore của chi tiết trận)</summary>
+        public bool CanReportScore { get; set; }
+        /// <summary>Đối thủ đã gửi tỉ số, đang chờ tôi xác nhận hoặc phản đối</summary>
+        public bool CanRespondScore { get; set; }
+        /// <summary>Nhắc di chuyển khi trận liền trước của tôi trong ngày ở cơ sở khác; null = không phải đi, trận đã xong hoặc cơ sở thiếu tọa độ</summary>
+        public MatchTravelResponse? Travel { get; set; }
+    }
+
+    /// <summary>Đi từ cơ sở của trận liền trước tới cơ sở của trận này</summary>
+    public class MatchTravelResponse
+    {
+        public Guid FromMatchId { get; set; }
+        public string? FromFacilityName { get; set; }
+        /// <summary>Quãng đường ước tính</summary>
+        public double DistanceKm { get; set; }
+        public int TravelMinutes { get; set; }
+        /// <summary>Nên xuất phát trước giờ này để có mặt lúc gọi trận ra sân</summary>
+        public DateTimeOffset DepartBy { get; set; }
     }
 
     public class MatchSetScoreResponse

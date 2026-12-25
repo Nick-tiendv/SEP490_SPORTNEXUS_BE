@@ -40,6 +40,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     {
         public Guid CourtId { get; set; }
         public string CourtName { get; set; } = null!;
+        public string FacilityName { get; set; } = null!;
         public DateTimeOffset StartTime { get; set; }
         public DateTimeOffset EndTime { get; set; }
         public int SlotCount { get; set; }
@@ -52,6 +53,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Status { get; set; } = null!;
         public Guid CourtId { get; set; }
         public string CourtName { get; set; } = null!;
+        public string FacilityName { get; set; } = null!;
         public DateTimeOffset StartTime { get; set; }
         public DateTimeOffset EndTime { get; set; }
         /// <summary>Trọng tài được phân công trận</summary>

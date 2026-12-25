@@ -31,10 +31,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<int> ProcessDueAsync(DateTimeOffset now, CancellationToken ct = default)
         {
             int done = await ProcessExpiredApprovalsAsync(now);
+            // Trước khi chuyển tiền thuê các ca đã qua giờ: yêu cầu cơ sở phụ quá hạn phải hoàn 100%
+            done += await ProcessExpiredFacilityRequestsAsync(now);
             done += await ProcessRegistrationDeadlinesAsync(now);
             done += await ProcessMatchRemindersAsync(now);
             done += await ProcessMatchNoShowsAsync(now);
             done += await ProcessPendingRatingsAsync(now);
+            done += await ProcessRefereeRatingsAsync(now);
             done += await ProcessRentalPayoutsAsync(now);
             done += await ProcessOverdueTournamentsAsync(now);
             return done;
@@ -156,7 +159,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     + (m.CourtSlot!.Court == null ? "" : $" tại {m.CourtSlot.Court.Name}")
                     + $". Mở mã QR của trận trong vé giải để điểm danh (từ {SportFormatRules.CheckInOpenBeforeMinutes(m.Tournament.SportFormatJson)} phút trước giờ trận); "
                     + $"vắng quá {SportFormatRules.NoShowWait(m.Tournament.SportFormatJson).TotalMinutes:0} phút sau giờ trận sẽ bị xử thua"
-                    + (SportFormatRules.MinPresent(m.Tournament.SportFormatJson) is > 1 and var min ? $" (mỗi đội cần ít nhất {min} người điểm danh)." : "."), m.TournamentId);
+                    + (SportFormatRules.MinPresent(m.Tournament.SportFormatJson) is > 1 and var min ? $" (mỗi đội cần ít nhất {min} người điểm danh)." : "."), m.TournamentId, m.Id);
             }
             return due.Count;
         }
@@ -168,6 +171,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var candidates = await _context.BracketMatches.AsNoTracking()
                 .Where(m => !m.IsDeleted && m.Status == "SCHEDULED" && m.Participant1Id != null && m.Participant2Id != null
                     && m.CourtSlot != null && (m.StartTime ?? m.CourtSlot.StartTime) <= cutoff && (m.EndTime ?? m.CourtSlot.EndTime) > now.AddDays(-1)
+                    // Trận đã bấm bắt đầu thì không xử vắng; giải tự điều phối sân: trận chưa gọi mới chỉ có giờ dự kiến
+                    && m.StartedAt == null && (m.Tournament.AutoRunMode == null || m.CalledAt != null)
                     && m.Tournament.Status == TournamentStatus.IN_PROGRESS)
                 .OrderBy(m => m.StartTime ?? m.CourtSlot!.StartTime)
                 .Select(m => new { m.Id, m.TournamentId, m.Participant1Id, m.Participant2Id, m.Tournament.OrganizerId, m.Tournament.Name,

@@ -76,7 +76,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var other = side == match.Participant1Id ? match.Participant2 : match.Participant1;
             await NotifyTournamentAsync(await RepresentativesAsync(other!), "Xác nhận tỉ số trận đấu",
                 $"{match.Tournament.Name} - {match.RoundName}: đối thủ báo tỉ số {mParticipantDisplayName(match.Participant1)} {score.Outcome.Summary} {mParticipantDisplayName(match.Participant2)}. "
-                + $"Hãy xác nhận hoặc phản đối trong {TournamentRules.Label(TournamentRules.ScoreConfirmMinutes)}.", match.TournamentId);
+                + $"Hãy xác nhận hoặc phản đối trong {TournamentRules.Label(TournamentRules.ScoreConfirmMinutes)}.", match.TournamentId, matchId);
             return Res(200, "Đã gửi tỉ số, chờ đối thủ xác nhận.", new
             {
                 matchId, status = ScoreSubmissionStatuses.Pending, confirmDeadline = DateTimeOffset.UtcNow.AddMinutes(TournamentRules.ScoreConfirmMinutes)
@@ -134,7 +134,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScoreSubmissionStatuses.Expired));
                     if (expired == 0) continue;
                     await NotifyTournamentAsync(new[] { match.Tournament.OrganizerId }, "Trận đấu chờ Ban tổ chức chốt tỉ số",
-                        $"{match.Tournament.Name} - {match.RoundName}: 1 bên đã báo tỉ số nhưng đối thủ không xác nhận. Đây là trận quyết định nên cần Ban tổ chức nhập tỉ số để chốt.", match.TournamentId);
+                        $"{match.Tournament.Name} - {match.RoundName}: 1 bên đã báo tỉ số nhưng đối thủ không xác nhận. Đây là trận quyết định nên cần Ban tổ chức nhập tỉ số để chốt.", match.TournamentId, match.Id);
                     done++;
                 }
                 else if ((await CloseWithReportAsync(match, report, ScoreSubmissionStatuses.AutoConfirmed, null)).StatusCode == 200) done++;
@@ -254,9 +254,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             string where = $"{match.Tournament.Name} - {match.RoundName}";
             await NotifyTournamentAsync(new[] { match.Tournament.OrganizerId }, "Hai bên không khớp tỉ số",
-                $"{where}: {mParticipantDisplayName(match.Participant1)} và {mParticipantDisplayName(match.Participant2)} không thống nhất tỉ số. Lý do: {reason} Hãy nhập tỉ số để chốt trận.", match.TournamentId);
+                $"{where}: {mParticipantDisplayName(match.Participant1)} và {mParticipantDisplayName(match.Participant2)} không thống nhất tỉ số. Lý do: {reason} Hãy nhập tỉ số để chốt trận.", match.TournamentId, match.Id);
             await NotifyTournamentAsync((await RepresentativesAsync(match.Participant1!)).Concat(await RepresentativesAsync(match.Participant2!)), "Tỉ số chờ Ban tổ chức chốt",
-                $"{where}: {WaitOrganizerMessage}", match.TournamentId);
+                $"{where}: {WaitOrganizerMessage}", match.TournamentId, match.Id);
         }
 
         /// <summary>Điền tỉ số tự báo đang mở và quyền của người đang xem vào chi tiết trận</summary>
@@ -278,11 +278,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 };
             }).ToList();
 
-            if (userId == null || open.Any(s => s.Status == ScoreSubmissionStatuses.Disputed)) return;
-            var side = await ReportSideAsync(match, userId.Value);
-            if (side == null) return;
-            detail.CanRespondScore = open.Any(s => s.ParticipantId != side) && !match.Tournament.IsLocked;
-            detail.CanReportScore = await ReportBlockedAsync(match, userId.Value) == null;
+            if (userId != null) (detail.CanReportScore, detail.CanRespondScore) = await ScoreRightsAsync(match, open, userId.Value);
+        }
+
+        /// <summary>Người này được gửi / được trả lời tỉ số của trận chưa có kết quả không. open: các tỉ số tự báo đang mở của trận</summary>
+        private async Task<(bool CanReport, bool CanRespond)> ScoreRightsAsync(BracketMatch match, IEnumerable<MatchScoreSubmission> open, Guid userId)
+        {
+            if (open.Any(s => s.Status == ScoreSubmissionStatuses.Disputed)) return default;
+            var side = await ReportSideAsync(match, userId);
+            if (side == null) return default;
+            return (await ReportBlockedAsync(match, userId) == null, open.Any(s => s.ParticipantId != side) && !match.Tournament.IsLocked);
         }
 
         #endregion

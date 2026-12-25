@@ -24,14 +24,31 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .Where(r => (r.OwnerType == EloRules.OwnerUser && r.OwnerId == userId && r.RatingType == EloRules.Personal) || (r.OwnerType == EloRules.OwnerTeam && teamIds.Contains(r.OwnerId))))
                 .ToListAsync();
             var data = rows.Select(Finish).OrderBy(r => r.SportName).ThenBy(r => r.RatingType).ToList();
-            // Thứ hạng của tôi trên bảng xếp hạng từng môn (kể cả khi không nằm trong top)
-            foreach (var r in data.Where(r => r.RatedMatches > 0))
+            await FillPositionsAsync(data);
+            return new() { StatusCode = 200, Message = data.Count == 0 ? "Bạn chưa có Elo, hãy làm khảo sát toàn diện của môn bạn chơi" : "Success", Data = data };
+        }
+
+        /// <summary>Hồ sơ đa môn của 1 người chơi: Elo cá nhân từng môn (trận giải đội cũng tính vào Elo cá nhân của thành viên)</summary>
+        public async Task<ApiResponse<UserSportProfileResponse?>> GetUserProfileAsync(Guid userId)
+        {
+            var profile = await _context.Accounts.AsNoTracking().Where(a => a.Id == userId && !a.IsDeleted)
+                .Select(a => new UserSportProfileResponse { UserId = a.Id, FullName = a.FullName, AvatarUrl = a.AvatarUrl }).FirstOrDefaultAsync();
+            if (profile == null) return new() { StatusCode = 404, Message = "Không tìm thấy người chơi." };
+            var rows = await Project(_context.SportRatings.AsNoTracking().Where(r => r.OwnerType == EloRules.OwnerUser && r.OwnerId == userId && r.RatingType == EloRules.Personal)).ToListAsync();
+            profile.Sports = rows.Select(Finish).OrderByDescending(r => r.Rating).ThenBy(r => r.SportName).ToList();
+            await FillPositionsAsync(profile.Sports);
+            return new() { StatusCode = 200, Message = profile.Sports.Count == 0 ? "Người chơi này chưa có Elo ở môn nào." : "Success", Data = profile };
+        }
+
+        /// <summary>Thứ hạng trên bảng xếp hạng từng môn (kể cả khi không nằm trong top)</summary>
+        private async Task FillPositionsAsync(IEnumerable<RatingResponse> ratings)
+        {
+            foreach (var r in ratings.Where(r => r.RatedMatches > 0))
             {
                 var board = Board(r.SportCategoryId, r.RatingType);
                 r.Position = await board.CountAsync(x => x.Rating > r.Rating || (x.Rating == r.Rating && x.RatedMatches > r.RatedMatches)) + 1;
                 r.TotalRanked = await board.CountAsync();
             }
-            return new() { StatusCode = 200, Message = data.Count == 0 ? "Bạn chưa có Elo, hãy làm khảo sát toàn diện của môn bạn chơi" : "Success", Data = data };
         }
 
         public async Task<ApiResponse<PagedResponse<RatingResponse>?>> GetLeaderboardAsync(Guid sportCategoryId, string? ratingType, int page, int pageSize)

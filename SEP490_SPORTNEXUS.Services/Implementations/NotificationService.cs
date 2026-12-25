@@ -30,7 +30,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Thông báo còn hiệu lực của người dùng (chưa bị xóa)</summary>
         private IQueryable<NotificationLog> Mine(Guid userId) => _context.NotificationLogs.Where(n => n.UserId == userId && !n.IsDeleted);
 
-        public async Task SendAndLogNotificationAsync(Guid userId, string title, string body, string type, string? referenceType = null, Guid? referenceId = null)
+        public async Task SendAndLogNotificationAsync(Guid userId, string title, string body, string type, string? referenceType = null, Guid? referenceId = null, Guid? matchId = null)
         {
             var normalized = NotificationTypes.Normalize(type);
 
@@ -53,6 +53,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Type = normalized,
                 ReferenceType = referenceType,
                 ReferenceId = referenceId,
+                MatchId = matchId,
                 CreatedAt = DateTimeOffset.UtcNow
             };
             _context.NotificationLogs.Add(log);
@@ -67,6 +68,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Type = log.Type,
                 ReferenceType = log.ReferenceType,
                 ReferenceId = log.ReferenceId,
+                MatchId = log.MatchId,
                 IsRead = false,
                 CreatedAt = log.CreatedAt
             }, await CountUnreadAsync(userId));
@@ -97,6 +99,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Type = n.Type,
                     ReferenceType = n.ReferenceType,
                     ReferenceId = n.ReferenceId,
+                    MatchId = n.MatchId,
                     IsRead = n.IsRead,
                     ReadAt = n.ReadAt,
                     CreatedAt = n.CreatedAt,

@@ -47,19 +47,6 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _ => null
         };
 
-        /// <summary>Thứ tự bốc thăm: ao làng ngẫu nhiên; bán chuyên / chuyên nghiệp theo Elo giảm dần (hạt giống 1 = Elo cao nhất)</summary>
-        private async Task<List<TournamentParticipant>> OrderCompetitorsAsync(Tournament tour, List<TournamentParticipant> competitors)
-        {
-            if (tour.Tier == TournamentTiers.Amateur) return competitors.OrderBy(_ => Random.Shared.Next()).ToList();
-            var scored = new List<(TournamentParticipant P, double Rating)>();
-            foreach (var c in competitors)
-            {
-                var values = await CompetitorRatingsAsync(tour, c.UserId ?? Guid.Empty, c.TeamId);
-                scored.Add((c, values.Count == 0 ? 0 : values.Average(v => v.Rating)));
-            }
-            return scored.OrderByDescending(x => x.Rating).ThenBy(_ => Random.Shared.Next()).Select(x => x.P).ToList();
-        }
-
         /// <summary>Thứ tự vị trí hạt giống trên nhánh kích thước size (1 gặp size, 2 gặp size-1..., 1 và 2 ở hai nửa nhánh)</summary>
         private static List<int> SeedOrder(int size)
         {

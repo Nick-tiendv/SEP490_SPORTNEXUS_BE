@@ -30,6 +30,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
         private readonly IEmailSender _emailSender;
+        private readonly ITournamentLiveNotifier _live;
 
         public TournamentService(
             ApplicationDbContext context,
@@ -39,8 +40,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             INotificationService notificationService,
             Microsoft.Extensions.Logging.ILogger<TournamentService> logger,
             Microsoft.Extensions.Configuration.IConfiguration configuration,
-            IEmailSender emailSender)
+            IEmailSender emailSender,
+            ITournamentLiveNotifier live)
         {
+            _live = live;
             _configuration = configuration;
             _emailSender = emailSender;
             _notificationService = notificationService;
@@ -72,14 +75,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .ToList();
         }
 
-        /// <summary>Thông báo nhóm TOURNAMENT trỏ tới giải; lỗi gửi không làm hỏng nghiệp vụ</summary>
-        private async Task NotifyTournamentAsync(IEnumerable<Guid> userIds, string title, string body, Guid tournamentId)
+        /// <summary>Thông báo nhóm TOURNAMENT trỏ tới giải, kèm id trận khi chỉ nói về 1 trận; lỗi gửi không làm hỏng nghiệp vụ</summary>
+        private async Task NotifyTournamentAsync(IEnumerable<Guid> userIds, string title, string body, Guid tournamentId, Guid? matchId = null)
         {
             foreach (var userId in userIds.Distinct())
             {
                 try
                 {
-                    await _notificationService.SendAndLogNotificationAsync(userId, title, body, NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tournamentId);
+                    await _notificationService.SendAndLogNotificationAsync(userId, title, body, NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tournamentId, matchId);
                 }
                 catch
                 {
@@ -406,6 +409,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     DefaultBracketFormat = defaultFormat,
                     Format = defaultFormat ?? FormatKnockout,
                     RequestedScheduleJson = requestedScheduleJson,
+                    DrawSecret = NewDrawSecret(),
                     ApprovalDeadline = DateTimeOffset.UtcNow.Add(ApprovalWindow)
                 });
 
@@ -890,7 +894,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var tours = await _context.Tournaments
                     .Include(t => t.Facility)
                     .Include(t => t.Prizes.Where(pr => !pr.IsDeleted))
-                    .Where(t => (atMyFacilities ? t.Facility.OwnerId == ownerId && t.OrganizerId != ownerId : t.OrganizerId == ownerId)
+                    .Where(t => (atMyFacilities ? (t.Facility.OwnerId == ownerId || _context.TournamentFacilities.Any(f => f.TournamentId == t.Id && !f.IsDeleted
+                            && f.Status == TournamentFacilityStatuses.Approved && f.Facility.OwnerId == ownerId)) && t.OrganizerId != ownerId : t.OrganizerId == ownerId)
                         && !t.IsDeleted)
                     .OrderByDescending(t => t.Id)
                     .ToListAsync();
@@ -1066,7 +1071,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        public async Task<ApiResponse<object?>> GenerateBracketAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false, string? format = null)
+        public async Task<ApiResponse<object?>> GenerateBracketAsync(Guid tournamentId, Guid ownerId, bool isAdmin = false, string? format = null, string? seeding = null)
         {
             var tour = await _context.Tournaments
                 .Include(t => t.Facility)
@@ -1130,7 +1135,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 var formatError = ValidateFormat(chosen, numTeams);
                 if (formatError != null) return new ApiResponse<object?> { StatusCode = 400, Message = formatError };
 
-                var seeded = (await OrderCompetitorsAsync(tour, distinctCompetitors)).Select(c => c.Id).ToList();
+                var seedingMode = ResolveSeeding(tour, distinctCompetitors, seeding);
+                if (seedingMode == "") return Res(400, "Cách xếp hạt giống chỉ nhận: RANDOM, ELO, MANUAL.");
+                if (seedingMode == SeedingManual && !distinctCompetitors.Any(c => c.Seed.HasValue)) return Res(400, "Chưa có hạt giống nào. Hãy xếp hạt giống trước hoặc chọn cách bốc thăm khác.");
+                var (seeded, draw) = await DrawAsync(tour, distinctCompetitors, seedingMode, chosen);
+                tour.DrawResultJson = System.Text.Json.JsonSerializer.Serialize(draw);
                 var matches = chosen switch
                 {
                     FormatRoundRobin => BuildGroups(tournamentId, seeded, 1),
@@ -1155,6 +1164,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     StatusCode = 200,
                     Message = $"Chốt sổ và sinh nhánh đấu thành công ({chosen}) với {matches.Count} trận đấu ({numTeams} đấu thủ/đội). Trạng thái giải đấu chuyển sang IN_PROGRESS."
+                        + (draw.Unavoidable.Count > 0 ? $" Không tránh được {draw.Unavoidable.Count} cặp cùng câu lạc bộ / đơn vị gặp nhau sớm." : ""),
+                    Data = new { format = chosen, seeding = seedingMode, matches = matches.Count, competitors = numTeams, swaps = draw.Swaps.Count, unavoidable = draw.Unavoidable }
                 };
             }
             catch (Exception ex)
@@ -1377,7 +1388,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (checkInError != null)
                 return new ApiResponse<object?> { StatusCode = 400, Message = checkInError };
 
-            CheckInService.MarkTournamentCheckedIn(_context, participant, checkInMatch!.Id, tour.FacilityId, ownerId);
+            CheckInService.MarkTournamentCheckedIn(_context, participant, checkInMatch!.Id, checkInMatch.CourtSlot!.Court.FacilityId, ownerId);
             await _context.SaveChangesAsync();
             await tx.CommitAsync();
 
@@ -1387,7 +1398,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 try
                 {
                     await NotifyTournamentAsync(new[] { participant.UserId.Value }, CheckInService.TournamentCheckedInTitle,
-                        $"Bạn đã được điểm danh trận {checkInMatch.RoundName} tại giải \"{tour.Name}\". Mã QR của trận này không còn dùng được.", tour.Id);
+                        $"Bạn đã được điểm danh trận {checkInMatch.RoundName} tại giải \"{tour.Name}\". Mã QR của trận này không còn dùng được.", tour.Id, checkInMatch.Id);
                 }
                 catch { }
             }
@@ -2219,6 +2230,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 EndTime = m.EffectiveEnd,
                 CourtId = m.CourtSlot?.CourtId,
                 CourtName = m.CourtSlot?.Court?.Name,
+                FacilityName = m.CourtSlot?.Court?.Facility?.Name,
+                LiveState = LiveState(m), m.CalledAt, m.StartedAt, m.PlannedStartTime,
                 P1 = m.Participant1?.Team?.Name ?? m.Participant1?.User?.FullName ?? "TBD",
                 P2 = m.Participant2?.Team?.Name ?? m.Participant2?.User?.FullName ?? "TBD",
                 Winner = m.Winner?.Team?.Name ?? m.Winner?.User?.FullName,
@@ -2245,7 +2258,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     .Include(m => m.Winner!).ThenInclude(p => p.User!)
                     .Include(m => m.Winner!).ThenInclude(p => p.Team!)
                     .Include(m => m.Scores)
-                    .Include(m => m.CourtSlot!).ThenInclude(s => s.Court)
+                    .Include(m => m.CourtSlot!).ThenInclude(s => s.Court).ThenInclude(c => c.Facility)
                     .FirstOrDefaultAsync(m => m.Id == matchId && !m.IsDeleted);
 
                 if (match == null)
@@ -2281,6 +2294,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     EndTime = match.EffectiveEnd,
                     CourtId = match.CourtSlot?.CourtId,
                     CourtName = match.CourtSlot?.Court?.Name,
+                    FacilityName = match.CourtSlot?.Court?.Facility?.Name,
+                    LiveState = LiveState(match), CalledAt = match.CalledAt, StartedAt = match.StartedAt, PlannedStartTime = match.PlannedStartTime,
                     Participant1Id = match.Participant1Id,
                     Participant1Name = p1Name,
                     Participant1Avatar = match.Participant1?.User?.AvatarUrl,
@@ -2338,7 +2353,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var rows = await query
                 .Include(m => m.Tournament).ThenInclude(t => t.Facility)
-                .Include(m => m.CourtSlot).ThenInclude(s => s!.Court)
+                .Include(m => m.CourtSlot).ThenInclude(s => s!.Court).ThenInclude(c => c.Facility)
                 .Include(m => m.Participant1).ThenInclude(p => p!.User)
                 .Include(m => m.Participant1).ThenInclude(p => p!.Team)
                 .Include(m => m.Participant2).ThenInclude(p => p!.User)
@@ -2371,9 +2386,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         StartTime = m.EffectiveStart,
                         EndTime = m.EffectiveEnd,
                         CourtName = m.CourtSlot?.Court?.Name,
-                        FacilityId = m.Tournament.FacilityId,
-                        FacilityName = m.Tournament.Facility?.Name,
-                        FacilityAddress = m.Tournament.Facility?.StreetAddress,
+                        LiveState = LiveState(m), CalledAt = m.CalledAt,
+                        // Giải nhiều cơ sở: trận đá ở cơ sở của sân được xếp
+                        FacilityId = m.CourtSlot?.Court.FacilityId ?? m.Tournament.FacilityId,
+                        FacilityName = (m.CourtSlot?.Court.Facility ?? m.Tournament.Facility)?.Name,
+                        FacilityAddress = (m.CourtSlot?.Court.Facility ?? m.Tournament.Facility)?.StreetAddress,
                         MySideName = mParticipantDisplayName(p1Mine ? m.Participant1 : m.Participant2),
                         OpponentName = mParticipantDisplayName(p1Mine ? m.Participant2 : m.Participant1),
                         WinnerName = mParticipantDisplayName(m.Winner),
@@ -2381,6 +2398,32 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         IsCheckedIn = myMatchTickets.GetValueOrDefault(m.Id)?.IsCheckedIn ?? false
                     };
                 }).ToList();
+            // Trận đã tới giờ mà chưa có kết quả, hoặc đang chờ xác nhận tỉ số: tôi có được gửi / trả lời tỉ số không
+            var now = DateTimeOffset.UtcNow;
+            var unscored = rows.Where(m => m.Tournament.Status == TournamentStatus.IN_PROGRESS && m.Status != "FINISHED" && m.Participant1Id != null && m.Participant2Id != null
+                && (m.Status == MatchStatuses.PendingConfirm || m.EffectiveStart <= now)).ToList();
+            var unscoredIds = unscored.Select(m => m.Id).ToList();
+            var openReports = (await _context.MatchScoreSubmissions.AsNoTracking()
+                .Where(s => unscoredIds.Contains(s.BracketMatchId) && OpenScoreReportStatuses.Contains(s.Status)).ToListAsync()).ToLookup(s => s.BracketMatchId);
+            foreach (var m in unscored)
+            {
+                var item = data.First(d => d.MatchId == m.Id);
+                (item.CanReportScore, item.CanRespondScore) = await ScoreRightsAsync(m, openReports[m.Id], userId);
+            }
+            // Trận liền trước trong ngày ở cơ sở khác: nhắc quãng đường và giờ nên xuất phát
+            var timed = data.Where(m => m.CourtName != null).ToList();
+            var travel = await TravelTimes.LoadAsync(_context, timed.Select(m => m.FacilityId));
+            foreach (var (previous, next) in timed.Zip(timed.Skip(1)))
+            {
+                if (next.Status == "FINISHED" || next.FacilityId == previous.FacilityId || VietnamTime.ToVietnam(previous.StartTime!.Value).Date != VietnamTime.ToVietnam(next.StartTime!.Value).Date
+                    || travel.RoadKm(previous.FacilityId, next.FacilityId) is not double km) continue;
+                var duration = travel.Between(previous.FacilityId, next.FacilityId);
+                next.Travel = new MatchTravelResponse
+                {
+                    FromMatchId = previous.MatchId, FromFacilityName = previous.FacilityName, DistanceKm = Math.Round(km, 1), TravelMinutes = (int)duration.TotalMinutes,
+                    DepartBy = next.StartTime.Value.AddMinutes(-TournamentRules.CallLeadMinutes) - duration
+                };
+            }
             return new ApiResponse<object?> { StatusCode = 200, Message = data.Count == 0 ? "Bạn chưa có trận đấu nào" : "Success", Data = data };
         }
 
@@ -2548,6 +2591,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return Res(409, "Tỉ số này không còn chờ xác nhận (đối thủ đã gửi lại hoặc đã có phản đối). Vui lòng tải lại trận đấu.");
                 }
 
+                bool firstResult = match.Status != "FINISHED";
                 match.WinnerId = actualWinnerId;
                 match.Status = "FINISHED";
                 match.ResultType = isDraw ? MatchResultTypes.Draw : resultType;
@@ -2657,6 +2701,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Guid eliminatedId = actualWinnerId == match.Participant1Id ? match.Participant2Id!.Value : match.Participant1Id!.Value;
                 if (tournamentFinished || !isGroupMatch)
                     await CheckInService.CheckOutTournamentAsync(_context, match.TournamentId, tournamentFinished ? null : eliminatedId, actualWinnerId, DateTimeOffset.UtcNow);
+                var redCards = firstResult ? await PenalizeRedCardsAsync(match) : new();
 
                 await _context.SaveChangesAsync();
 
@@ -2673,6 +2718,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (tournamentFinished) await ReleaseTournamentCourtTimeAsync(match.TournamentId, finishedEarly: true);
                 else await ReleaseFutureReservedSlotsAsync(_context.BracketMatches.Where(m => m.Id == matchId));
                 await tx.CommitAsync();
+                if (firstResult) await OnCourtFreedAsync(match);
 
                 {
                     var name1 = mParticipantDisplayName(match.Participant1) ?? "Đấu thủ 1";
@@ -2681,15 +2727,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     string score = $"{name1} {outcome.Summary} {name2}";
                     if (actualWinnerId == null)
                         await NotifyTournamentAsync(await GetParticipantUserIdsAsync(new[] { match.Participant1Id!.Value, match.Participant2Id!.Value }), "Kết quả trận đấu",
-                            $"Kết quả {match.RoundName}: {score}. Hai bên hòa.", match.TournamentId);
+                            $"Kết quả {match.RoundName}: {score}. Hai bên hòa.", match.TournamentId, match.Id);
                     else
                     {
                         var loserId = actualWinnerId == match.Participant1Id ? match.Participant2Id!.Value : match.Participant1Id!.Value;
                         await NotifyTournamentAsync(await GetParticipantUserIdsAsync(new[] { actualWinnerId.Value }), "Bạn đã thắng trận",
-                            $"Kết quả {match.RoundName}: {score}. Chúc mừng {winnerName}!", match.TournamentId);
+                            $"Kết quả {match.RoundName}: {score}. Chúc mừng {winnerName}!", match.TournamentId, match.Id);
                         await NotifyTournamentAsync(await GetParticipantUserIdsAsync(new[] { loserId }), "Kết quả trận đấu",
-                            $"Kết quả {match.RoundName}: {score}. {winnerName} thắng trận này.", match.TournamentId);
+                            $"Kết quả {match.RoundName}: {score}. {winnerName} thắng trận này.", match.TournamentId, match.Id);
                     }
+
+                    foreach (var (userId, points) in redCards)
+                        await NotifyTournamentAsync(new[] { userId }, "Bạn bị trừ điểm Fair Play", $"Bạn bị trừ {points:0.##} điểm Fair Play vì thẻ đỏ ở trận {match.RoundName}."
+                            + (match.Participant1!.TeamId == null ? "" : " Nếu đội còn trận trong giải, bạn phải nghỉ trận kế tiếp."), match.TournamentId, match.Id);
 
                     if (tournamentFinished)
                     {
@@ -2750,8 +2800,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (match.MatchIndex <= 1) return "Trận Chung kết đã kết thúc và giải đấu đã trao thưởng hoàn tất.";
             int nextIndex = match.MatchIndex / 2;
             return await _context.BracketMatches.AnyAsync(m => m.TournamentId == match.TournamentId && m.MatchIndex == nextIndex
-                    && (m.Status == "FINISHED" || m.Status == MatchStatuses.PendingConfirm))
-                ? "Không thể chỉnh sửa điểm vì vòng đấu tiếp theo đã diễn ra và kết thúc." : null;
+                    && (m.Status == "FINISHED" || m.Status == MatchStatuses.PendingConfirm || m.StartedAt != null))
+                ? "Không thể chỉnh sửa điểm vì vòng đấu tiếp theo đã diễn ra." : null;
         }
 
         /// <summary>Tỉ số đã kiểm tra theo luật môn. WinnerId = null là hòa (IsDraw)</summary>
@@ -2967,6 +3017,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 await tx.CommitAsync();
 
                 var by = bySystem ? "Hệ thống" : isAdmin && tour.OrganizerId != actorId ? "Quản trị viên" : "Ban tổ chức";
+                var partnerOwners = await _context.TournamentFacilities.Where(f => f.TournamentId == tour.Id && !f.IsDeleted && f.Status == TournamentFacilityStatuses.Approved && f.Facility.OwnerId != tour.OrganizerId)
+                    .Select(f => f.Facility.OwnerId).Distinct().ToListAsync();
+                await NotifyTournamentAsync(partnerOwners, "Giải đấu thuê sân của bạn đã bị hủy",
+                    $"{by} đã hủy giải \"{tour.Name}\", các ca chưa tới giờ tại cơ sở của bạn đã mở lại. Lý do: {reason}", tour.Id);
                 await NotifyTournamentAsync(userIds, "Giải đấu đã bị hủy",
                     $"{by} đã hủy giải \"{tour.Name}\". Lệ phí đã được hoàn về ví của bạn. Lý do: {reason}", tour.Id);
                 if (!organizerFault)
@@ -3372,18 +3426,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await ReleaseFutureReservedSlotsAsync(_context.BracketMatches.Where(m => m.TournamentId == tournamentId));
 
             var now = DateTimeOffset.UtcNow;
+            // Yêu cầu cơ sở phụ chưa được đồng ý: chưa dùng ngày nào nên hoàn 100%
+            foreach (var pending in await _context.TournamentFacilities.Where(f => f.TournamentId == tournamentId && !f.IsDeleted && f.Status == TournamentFacilityStatuses.Pending).ToListAsync())
+                await ReturnFacilitySlotsAsync(pending, TournamentFacilityStatuses.Withdrawn, now);
             var rentals = await TournamentRentalHelper.HeldAsync(_context, tournamentId);
             bool keepRented = false;
             if (rentals.Count > 0)
             {
-                var info = await _context.Tournaments.Where(t => t.Id == tournamentId)
-                    .Select(t => new { t.ApprovalStatus, FacilityLocked = t.Facility.IsLocked, ByOwner = t.OrganizerId == t.Facility.OwnerId }).FirstAsync();
-                if (info.ApprovalStatus == TournamentApprovalStatuses.Approved)
+                var approval = await _context.Tournaments.Where(t => t.Id == tournamentId).Select(t => t.ApprovalStatus).FirstAsync();
+                if (approval == TournamentApprovalStatuses.Approved)
                 {
-                    keepRented = finishedEarly && !info.ByOwner;
+                    // Chỉ ca thuê của người khác mới có dòng tiền thuê (giải của chủ sân thuê thêm cơ sở phụ cũng vậy)
+                    keepRented = finishedEarly;
                     // Ca đã qua giờ: về chủ sân như job chuyển tiền thuê (cơ sở đang bị khóa thì hoàn 100% Ban tổ chức); ca chưa tới giờ: theo tham số
                     var ended = rentals.Where(r => r.CourtSlot.EndTime <= now).ToList();
-                    await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, ended, now, info.FacilityLocked ? 100m : 0m);
+                    await SettleEndedRentalsAsync(ended, now);
                     if (!keepRented)
                         await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals.Except(ended).ToList(), now, rentRefundPercent, minRentRefundPercent);
                 }
@@ -3425,7 +3482,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (courtSlot == null)
                 return new ApiResponse<object?> { StatusCode = 404, Message = "Khung giờ / Sân đấu không tồn tại." };
 
-            if (courtSlot.Court.FacilityId != match.Tournament.FacilityId)
+            if (!await IsTournamentFacilityAsync(match.Tournament, courtSlot.Court.FacilityId))
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Sân đấu được chọn không thuộc cơ sở tổ chức giải này." };
 
             if (courtSlot.Court.CategoryId != match.Tournament.CategoryId)
@@ -3445,6 +3502,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var slotConflicts = await SlotHoldRules.CourtConflictsAsync(_context, courtSlot.CourtId, courtSlot.StartTime, courtSlot.EndTime, matchId);
             if (slotConflicts.Count > 0)
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"Ca sân trùng giờ với trận khác trên sân này: {string.Join(", ", slotConflicts)}." };
+            var (playerClash, restWarnings) = await PlayerClashAsync(match, courtSlot.Court.FacilityId, courtSlot.StartTime, courtSlot.EndTime);
+            if (playerClash != null) return new ApiResponse<object?> { StatusCode = 400, Message = playerClash };
 
             // BTC không phải chủ sân: chỉ xếp trận vào ca chính BTC đã đặt và trả tiền thuê sân qua hệ thống
             bool bookedByOrganizer = courtSlot.Status == CourtSlotStatus.Booked && await _context.Bookings.AnyAsync(b => b.CourtSlotId == courtSlotId && !b.IsDeleted
@@ -3507,6 +3566,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Phân theo ca: trận chiếm trọn ca, bỏ giờ tự đặt trước đó (nếu có)
             match.StartTime = null;
             match.EndTime = null;
+            ResetToPlan(match);
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
 
@@ -3515,17 +3575,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = "Phân sân thi đấu cho trận thành công.",
+                Message = "Phân sân thi đấu cho trận thành công." + RestNote(restWarnings),
                 Data = new
                 {
                     matchId = match.Id,
                     courtSlotId = courtSlot.Id,
                     courtName = courtSlot.Court.Name,
                     startTime = courtSlot.StartTime,
-                    endTime = courtSlot.EndTime
+                    endTime = courtSlot.EndTime,
+                    warnings = restWarnings
                 }
             };
         }
+
+        /// <summary>Ban tổ chức xếp lại giờ bằng tay: giờ mới là giờ dự kiến, bỏ lượt gọi trận cũ (nếu có)</summary>
+        private static void ResetToPlan(BracketMatch match)
+        {
+            match.PlannedStartTime = null;
+            match.CalledAt = null;
+            match.SuggestedCourtId = null;
+        }
+
+        private static string RestNote(List<string> warnings) => warnings.Count == 0 ? "" : $" Lưu ý: {string.Join("; ", warnings)}.";
 
         /// <summary>Báo lịch thi đấu cho 2 bên của trận (đội: mọi thành viên đã đăng ký)</summary>
         private async Task NotifyMatchScheduleAsync(BracketMatch match, bool rescheduled, DateTimeOffset start, string courtName)
@@ -3542,7 +3613,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         .Select(p => p.UserId!.Value).ToListAsync())
                     .Distinct().ToList();
                 await NotifyTournamentAsync(userIds, rescheduled ? "Trận đấu đổi lịch" : "Có lịch thi đấu",
-                    $"{match.Tournament.Name} - {match.RoundName}: thi đấu lúc {VietnamTime.Format(start)} tại {courtName}.", match.TournamentId);
+                    $"{match.Tournament.Name} - {match.RoundName}: thi đấu lúc {VietnamTime.Format(start)} tại {courtName}.", match.TournamentId, match.Id);
             }
         }
 
@@ -3560,7 +3631,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>
         /// Ca sân trận của giải được dùng: ca giữ cho giải (Reserved, TournamentId = giải), ca đang giữ cho 1 trận của giải,
-        /// hoặc ca Ban tổ chức đã đặt và trả tiền tại cơ sở; sân con cùng cơ sở, cùng môn
+        /// hoặc ca Ban tổ chức đã đặt và trả tiền tại cơ sở; sân con cùng môn, thuộc cơ sở chính hoặc cơ sở phụ đã được chủ sân đồng ý
         /// </summary>
         /// <summary>Các sân con đã chọn cho giải: có ca giữ cho giải / ca Ban tổ chức đã đặt, hoặc đang có trận của giải</summary>
         private Task<List<Guid>> TournamentCourtIdsAsync(Tournament tour) =>
@@ -3574,6 +3645,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// </summary>
         private async Task<string?> CourtChangeErrorAsync(Tournament tour, Guid? currentCourtId, Guid newCourtId, string courtName)
         {
+            if (tour.ClosedCourtIds.Contains(newCourtId)) return $"{courtName} đang tạm ngưng dùng cho giải này. Hãy mở lại sân trước khi xếp trận.";
             if (currentCourtId == null || currentCourtId == newCourtId) return null;
             var courtIds = await TournamentCourtIdsAsync(tour);
             if (courtIds.Count <= 1) return "Giải chỉ có 1 sân nên chỉ đổi được giờ thi đấu, không đổi được sân.";
@@ -3583,7 +3655,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         private IQueryable<CourtSlot> MatchUsableSlots(Tournament tour) =>
-            _context.CourtSlots.Where(s => !s.IsDeleted && !s.Court.IsDeleted && s.Court.FacilityId == tour.FacilityId && s.Court.CategoryId == tour.CategoryId
+            _context.CourtSlots.Where(s => !s.IsDeleted && !s.Court.IsDeleted && s.Court.CategoryId == tour.CategoryId
+                && (s.Court.FacilityId == tour.FacilityId || !s.Court.Facility.IsLocked && _context.TournamentFacilities.Any(f => f.TournamentId == tour.Id && f.FacilityId == s.Court.FacilityId
+                    && !f.IsDeleted && f.Status == TournamentFacilityStatuses.Approved))
                 && ((s.Status == CourtSlotStatus.Reserved && (s.TournamentId == tour.Id
                         || (s.TournamentId == null && _context.BracketMatches.Any(m => m.CourtSlotId == s.Id && m.TournamentId == tour.Id && !m.IsDeleted))))
                     || (s.Status == CourtSlotStatus.Booked && _context.Bookings.Any(b => b.CourtSlotId == s.Id && !b.IsDeleted && b.HostId == tour.OrganizerId
@@ -3635,7 +3709,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var court = await _context.Courts.AsNoTracking().Where(c => c.Id == courtId && !c.IsDeleted)
                 .Select(c => new { c.Name, c.FacilityId, c.CategoryId }).FirstOrDefaultAsync();
             if (court == null) return Res(404, "Sân đấu không tồn tại.");
-            if (court.FacilityId != tour.FacilityId) return Res(400, "Sân đấu được chọn không thuộc cơ sở tổ chức giải này.");
+            if (!await IsTournamentFacilityAsync(tour, court.FacilityId)) return Res(400, "Sân đấu được chọn không thuộc cơ sở tổ chức giải này.");
             if (court.CategoryId != tour.CategoryId) return Res(400, "Sân đấu được chọn không cùng môn với giải này.");
             var courtChangeError = await CourtChangeErrorAsync(tour, match.CourtSlot?.CourtId, courtId, court.Name);
             if (courtChangeError != null) return Res(400, courtChangeError);
@@ -3659,12 +3733,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var conflicts = await SlotHoldRules.CourtConflictsAsync(_context, courtId, startTime, endTime, matchId);
             if (conflicts.Count > 0) return Res(400, $"Khung {window} trùng giờ với trận khác trên {court.Name}: {string.Join(", ", conflicts)}.");
 
-            var sides = new[] { match.Participant1Id, match.Participant2Id }.Where(x => x.HasValue).Select(x => x!.Value).ToList();
-            if (sides.Count > 0 && await _context.BracketMatches.AnyAsync(m => m.Id != matchId && m.TournamentId == match.TournamentId && !m.IsDeleted
-                    && m.Status != "FINISHED" && m.CourtSlot != null
-                    && ((m.Participant1Id != null && sides.Contains(m.Participant1Id.Value)) || (m.Participant2Id != null && sides.Contains(m.Participant2Id.Value)))
-                    && (m.StartTime ?? m.CourtSlot.StartTime) < endTime && startTime < (m.EndTime ?? m.CourtSlot.EndTime)))
-                return Res(400, $"Đấu thủ / đội của trận đã có trận khác trong khung {window}.");
+            var (playerClash, restWarnings) = await PlayerClashAsync(match, court.FacilityId, startTime, endTime);
+            if (playerClash != null) return Res(400, playerClash);
 
             var refereeIds = await _context.MatchOfficials.Where(o => o.BracketMatchId == matchId && !o.IsDeleted).Select(o => o.TournamentStaffId).ToListAsync();
             if (refereeIds.Count > 0)
@@ -3688,13 +3758,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             match.CourtSlotId = slots.First(s => s.StartTime <= startTime && startTime < s.EndTime).Id;
             match.StartTime = startTime;
             match.EndTime = endTime;
+            ResetToPlan(match);
             await _context.SaveChangesAsync();
             await tx.CommitAsync();
 
             await NotifyMatchScheduleAsync(match, rescheduled, startTime, court.Name);
-            return Res(200, "Đặt giờ thi đấu cho trận thành công.", new
+            return Res(200, "Đặt giờ thi đấu cho trận thành công." + RestNote(restWarnings), new
             {
-                matchId = match.Id, courtId, courtName = court.Name, courtSlotId = match.CourtSlotId, startTime, endTime
+                matchId = match.Id, courtId, courtName = court.Name, courtSlotId = match.CourtSlotId, startTime, endTime, warnings = restWarnings
             });
         }
 

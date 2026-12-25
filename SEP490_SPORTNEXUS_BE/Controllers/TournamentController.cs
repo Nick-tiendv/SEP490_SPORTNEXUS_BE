@@ -161,16 +161,17 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// Chốt danh sách VĐV, sinh sơ đồ thi đấu và chuyển giải sang IN_PROGRESS.
         /// format: KNOCKOUT (loại trực tiếp, có miễn đấu) | ROUND_ROBIN (vòng tròn, 3-8 đấu thủ) | GROUP_KNOCKOUT (vòng bảng → loại trực tiếp, từ 6).
         /// Bỏ trống: tới 8 đấu thủ dùng KNOCKOUT, từ 9 dùng GROUP_KNOCKOUT. Ao làng bốc thăm ngẫu nhiên, bán chuyên / chuyên nghiệp xếp hạt giống theo Elo
+        /// seeding: RANDOM | ELO | MANUAL (theo PUT /tournaments/{id}/seeds); bỏ trống = MANUAL nếu đã xếp tay, không thì theo cấp giải
         /// </summary>
         [HttpPost("{id:guid}/generate-bracket")]
         [Authorize(Roles = "Owner,Player")]
-        public async Task<IActionResult> GenerateBracket(Guid id, [FromQuery] string? format)
+        public async Task<IActionResult> GenerateBracket(Guid id, [FromQuery] string? format, [FromQuery] string? seeding = null)
         {
             var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userIdStr, out Guid ownerId))
                 return Unauthorized();
 
-            var res = await _service.GenerateBracketAsync(id, ownerId, User.IsInRole("Admin"), format);
+            var res = await _service.GenerateBracketAsync(id, ownerId, User.IsInRole("Admin"), format, seeding);
             return StatusCode(res.StatusCode, res);
         }
 
@@ -515,14 +516,16 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         /// <summary>
         /// Xếp lịch tự động các trận chưa có ca của bảng đấu vào sân của giải, đề xuất trọng tài; BTC sửa lại được.
         /// Body (không bắt buộc): matchMinutes = thời lượng mỗi trận, xếp liên tiếp theo phút trong phần sân đã giữ (bỏ trống = mỗi trận 1 ca);
-        /// startFrom = chỉ xếp từ giờ này trở đi
+        /// startFrom = chỉ xếp từ giờ này trở đi; minRestMinutes = nghỉ tối thiểu của mỗi người giữa 2 trận ở mọi giải;
+        /// includeLaterRounds = xếp luôn giờ dự kiến cho các vòng sau chưa biết đấu thủ
         /// </summary>
         [HttpPost("{id:guid}/auto-schedule")]
         [Authorize(Roles = "Owner,Player")]
         public async Task<IActionResult> AutoSchedule(Guid id, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] AutoScheduleRequest? request = null)
         {
             if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
-            var res = await _service.AutoScheduleAsync(userId, id, User.IsInRole("Admin"), request?.MatchMinutes, request?.StartFrom, request?.BreakMinutes);
+            var res = await _service.AutoScheduleAsync(userId, id, User.IsInRole("Admin"), request?.MatchMinutes, request?.StartFrom, request?.BreakMinutes,
+                request?.MinRestMinutes, request?.IncludeLaterRounds ?? false);
             return StatusCode(res.StatusCode, res);
         }
 

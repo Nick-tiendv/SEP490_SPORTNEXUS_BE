@@ -25,6 +25,15 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Hồ sơ đa môn của 1 người chơi: Elo cá nhân, hạng và thứ hạng ở từng môn</summary>
+        [HttpGet("users/{userId:guid}")]
+        [Authorize]
+        public async Task<IActionResult> GetUserProfile(Guid userId)
+        {
+            var res = await _service.GetUserProfileAsync(userId);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Bảng xếp hạng Elo của 1 môn. ratingType: PERSONAL (mặc định) | TEAM</summary>
         [HttpGet("leaderboard")]
         public async Task<IActionResult> Leaderboard([FromQuery] Guid sportCategoryId, [FromQuery] string? ratingType, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)

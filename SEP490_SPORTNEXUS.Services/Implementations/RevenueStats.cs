@@ -103,7 +103,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Where(r => !r.IsDeleted && r.Status == TournamentRentalStatuses.Settled && r.SettledAt >= fromUtc && r.SettledAt < toUtc
                     && (r.OwnerEarning > 0 || r.PlatformFee > 0));
             if (owner) rentQuery = rentQuery.Where(r => r.OwnerId == ownerId);
-            if (ids != null) rentQuery = rentQuery.Where(r => ids.Contains(r.Tournament.FacilityId));
+            if (ids != null) rentQuery = rentQuery.Where(r => ids.Contains(r.CourtSlot.Court.FacilityId));
             foreach (var r in await rentQuery.Select(r => new { r.SettledAt, r.OwnerEarning, r.PlatformFee }).ToListAsync())
             {
                 decimal revenue = owner ? r.OwnerEarning : r.PlatformFee;

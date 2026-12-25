@@ -69,6 +69,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
                                 ["type"] = notification.Type,
                                 ["referenceType"] = notification.ReferenceType ?? "",
                                 ["referenceId"] = notification.ReferenceId?.ToString() ?? "",
+                                ["matchId"] = notification.MatchId?.ToString() ?? "",
                                 ["broadcastId"] = notification.BroadcastId?.ToString() ?? ""
                             };
                             if (await fcm.SendAsync(t.Token, notification.Title, notification.Body, data) == FcmSendResult.InvalidToken)

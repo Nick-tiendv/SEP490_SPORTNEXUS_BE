@@ -35,11 +35,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 await using var tx = await _context.Database.BeginTransactionAsync();
                 var rentals = (await TournamentRentalHelper.HeldAsync(_context, id)).Where(r => r.CourtSlot.EndTime <= now).ToList();
-                // Cơ sở đang bị Admin khóa (lỗi phía cơ sở, giải tạm hoãn không đá được): ca qua giờ hoàn 100% cho Ban tổ chức
-                bool facilityLocked = await _context.Tournaments.Where(t => t.Id == id).Select(t => t.Facility.IsLocked).FirstAsync();
-                await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals, now, facilityLocked ? 100m : 0m);
-                if (facilityLocked && rentals.Count > 0)
-                    refundedByLock.Add((id, rentals.Sum(r => r.RefundedAmount)));
+                var refunded = await SettleEndedRentalsAsync(rentals, now);
+                if (refunded > 0) refundedByLock.Add((id, refunded));
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
                 done += rentals.Count;
@@ -51,6 +48,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     $"Cơ sở của giải \"{t.Name}\" đang bị Quản trị viên khóa nên các ca đã qua không thi đấu được. Đã hoàn {amount:N0} Điểm tiền thuê sân về ví của bạn.", tid);
             }
             return done;
+        }
+
+        /// <summary>
+        /// Chốt tiền thuê các ca đã qua giờ: chuyển cho chủ sân; ca ở cơ sở đang bị Admin khóa (lỗi phía cơ sở, giải không đá được) hoàn 100% cho Ban tổ chức.
+        /// Trả về số tiền đã hoàn. Chưa SaveChanges
+        /// </summary>
+        private async Task<decimal> SettleEndedRentalsAsync(List<TournamentCourtRental> rentals, DateTimeOffset now)
+        {
+            var slotIds = rentals.Select(r => r.CourtSlotId).ToList();
+            var locked = (await _context.CourtSlots.Where(s => slotIds.Contains(s.Id) && s.Court.Facility.IsLocked).Select(s => s.Id).ToListAsync()).ToHashSet();
+            var (refunded, _) = await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals.Where(r => locked.Contains(r.CourtSlotId)).ToList(), now, 100m);
+            await TournamentRentalHelper.SettleAsync(_context, _walletRepo, _configuration, rentals.Where(r => !locked.Contains(r.CourtSlotId)).ToList(), now, 0m);
+            return refunded;
         }
 
         /// <summary>Job: giải đã duyệt quá ngày kết thúc mà chưa xong (chưa nhập chung kết, chưa hủy)</summary>

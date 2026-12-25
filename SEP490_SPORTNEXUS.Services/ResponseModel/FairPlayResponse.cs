@@ -26,7 +26,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal Delta { get; set; }
         /// <summary>Điểm sau lần này (null với dữ liệu cũ)</summary>
         public decimal? ScoreAfter { get; set; }
-        /// <summary>ADMIN | REPORT | RATING | NO_SHOW | LATE | CANCEL | RECOVERY</summary>
+        /// <summary>ADMIN | REPORT | RATING | NO_SHOW | LATE | CANCEL | RECOVERY | RED_CARD</summary>
         public string Source { get; set; } = null!;
         public string Reason { get; set; } = null!;
         /// <summary>Kèo / đơn đặt sân / khiếu nại liên quan</summary>

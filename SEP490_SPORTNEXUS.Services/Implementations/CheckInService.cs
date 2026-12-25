@@ -186,7 +186,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     teamName = tp.TeamId == null ? null : await _context.Teams.AsNoTracking().Where(t => t.Id == tp.TeamId).Select(t => t.Name).FirstOrDefaultAsync(),
                     matchId = ticketMatchId, isCheckedIn = tp.IsCheckedIn
                 };
-                if (tp.Tournament.FacilityId != facilityId)
+                if (tp.Tournament.FacilityId != facilityId && !await _context.TournamentFacilities.AnyAsync(f => f.TournamentId == tp.TournamentId && f.FacilityId == facilityId && !f.IsDeleted && f.Status == TournamentFacilityStatuses.Approved))
                     return await Stop("Vé giải đấu này không thuộc cụm sân hiện tại!", tp.UserId, "TOURNAMENT", tourTicket);
                 // Giải do người khác tổ chức: Ban tổ chức / nhân sự điểm danh của giải điểm danh, chủ sân không quét thay
                 if (tp.Tournament.OrganizerId != ownerId)
@@ -367,6 +367,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return (match, $"Chưa tới giờ check-in: mở từ {openBefore} phút trước trận ({VietnamTime.Format(matchStart)}).");
             if (await context.CheckInLogs.AnyAsync(c => c.BracketMatchId == match.Id && c.TournamentParticipantId == tp.Id && !c.IsDeleted))
                 return (match, "Người tham gia này đã được điểm danh cho trận này trước đó.");
+            // Thẻ đỏ ở trận liền trước của đội: nghỉ trận này
+            if (tp.TeamId.HasValue)
+            {
+                var previousId = await sideMatches.Where(m => m.Status == "FINISHED" && m.FinishedAt != null).OrderByDescending(m => m.FinishedAt).Select(m => (Guid?)m.Id).FirstOrDefaultAsync();
+                if (previousId != null && await context.MatchLiveEvents.AnyAsync(e => e.BracketMatchId == previousId && e.PlayerId == tp.UserId && e.Type == MatchLiveEventTypes.RedCard && !e.IsDeleted))
+                    return (match, "Người này nhận thẻ đỏ ở trận trước nên phải nghỉ trận này.");
+            }
             return (match, null);
         }
 
@@ -386,7 +393,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 await notificationService.SendAndLogNotificationAsync(tp.UserId.Value, TournamentCheckedInTitle,
                     $"Bạn đã được điểm danh trận {match.RoundName} tại giải \"{tp.Tournament.Name}\". Mã QR của trận này không còn dùng được.",
-                    NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tp.TournamentId);
+                    NotificationTypes.Tournament, NotificationReferenceTypes.Tournament, tp.TournamentId, match.Id);
             }
             catch (Exception ex)
             {

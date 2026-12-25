@@ -70,6 +70,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const string TournamentMatchComplaintMinutes = "TournamentMatchComplaintMinutes";
         public const string TournamentMinRestBetweenMatchesMinutes = "TournamentMinRestBetweenMatchesMinutes";
         public const string TournamentScoreConfirmMinutes = "TournamentScoreConfirmMinutes";
+        public const string TournamentTravelSpeedKmh = "TournamentTravelSpeedKmh";
+        public const string TournamentCallLeadMinutes = "TournamentCallLeadMinutes";
+        public const string TournamentAutoRunEarlyMinutes = "TournamentAutoRunEarlyMinutes";
+        public const string TournamentLateCheckInMinutes = "TournamentLateCheckInMinutes";
+        public const string TournamentOverrunPercent = "TournamentOverrunPercent";
+        public const string TournamentRefereeRatingHours = "TournamentRefereeRatingHours";
+        public const string TournamentRedCardFairPlayPenalty = "TournamentRedCardFairPlayPenalty";
         public const string TournamentMatchEscalationHours = "TournamentMatchEscalationHours";
         public const string TournamentMinOrganizerFairPlay = "TournamentMinOrganizerFairPlay";
         public const string TournamentMaxPendingPerOrganizer = "TournamentMaxPendingPerOrganizer";
@@ -180,6 +187,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             new(SettingKeys.TournamentMatchComplaintMinutes, GroupTournament, "Hạn khiếu nại kết quả trận (khi giải không đặt riêng)", "phút", TournamentRules.DefaultMatchComplaintMinutes, 1, 1440, ConfigPath: "Tournament:MatchComplaintMinutes"),
             new(SettingKeys.TournamentMinRestBetweenMatchesMinutes, GroupTournament, "Nghỉ tối thiểu giữa 2 trận của cùng đấu thủ", "phút", TournamentRules.DefaultMinRestBetweenMatchesMinutes, 0, 1440, ConfigPath: "Tournament:MinRestBetweenMatchesMinutes"),
             new(SettingKeys.TournamentScoreConfirmMinutes, GroupTournament, "Hạn đối thủ xác nhận tỉ số tự báo trước khi tự chốt", "phút", TournamentRules.DefaultScoreConfirmMinutes, 1, 1440),
+            new(SettingKeys.TournamentTravelSpeedKmh, GroupTournament, "Tốc độ di chuyển giữa 2 cơ sở khi xếp lịch giải nhiều cơ sở", "km/h", TournamentRules.DefaultTravelSpeedKmh, 5, 100),
+            new(SettingKeys.TournamentCallLeadMinutes, GroupTournament, "Gọi trận ra sân trước giờ đá", "phút", TournamentRules.DefaultCallLeadMinutes, 1, 120),
+            new(SettingKeys.TournamentAutoRunEarlyMinutes, GroupTournament, "Tự điều phối: gọi trận sớm hơn giờ dự kiến tối đa", "phút", TournamentRules.DefaultAutoRunEarlyMinutes, 0, 720),
+            new(SettingKeys.TournamentLateCheckInMinutes, GroupTournament, "Báo sự cố khi quá giờ trận mà chưa điểm danh", "phút", TournamentRules.DefaultLateCheckInMinutes, 1, 240),
+            new(SettingKeys.TournamentOverrunPercent, GroupTournament, "Báo sự cố khi trận kéo dài quá % thời lượng dự kiến", "%", TournamentRules.DefaultOverrunPercent, 100, 500),
+            new(SettingKeys.TournamentRefereeRatingHours, GroupTournament, "Hạn chấm trọng tài sau trận", "giờ", TournamentRules.DefaultRefereeRatingHours, 1, 168),
+            new(SettingKeys.TournamentRedCardFairPlayPenalty, GroupTournament, "Điểm Fair Play bị trừ khi nhận thẻ đỏ (0 = không trừ)", "điểm", TournamentRules.DefaultRedCardFairPlayPenalty, 0, 100),
             new(SettingKeys.TournamentMatchEscalationHours, GroupTournament, "Hạn Ban tổ chức xử lý khiếu nại trận / hạn yêu cầu Admin phân xử", "giờ", 24, 1, 168),
             new(SettingKeys.TournamentMinOrganizerFairPlay, GroupTournament, "Điểm Fair Play tối thiểu để tổ chức giải", "điểm", 80, 0, 100),
             new(SettingKeys.TournamentMaxPendingPerOrganizer, GroupTournament, "Số giải chờ duyệt tối đa của 1 Ban tổ chức", "giải", 2, 1, 20),

@@ -83,6 +83,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? GroupName { get; set; }
         public string? OpponentName { get; set; }
         public string? CourtName { get; set; }
+        /// <summary>Cơ sở của sân được xếp (giải có thể đá ở nhiều cơ sở)</summary>
+        public string? FacilityName { get; set; }
         /// <summary>Giờ Việt Nam; null khi trận chưa xếp ca</summary>
         public DateTimeOffset? StartTime { get; set; }
         public DateTimeOffset? EndTime { get; set; }

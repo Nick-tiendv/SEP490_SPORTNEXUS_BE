@@ -13,6 +13,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         /// <summary>BOOKING | LFG_CARD | TEAM | TEAM_INVITATION | TOURNAMENT | FACILITY_REVIEW | FACILITY | COMMUNITY_POST | REPORT | WALLET</summary>
         public string? ReferenceType { get; set; }
         public Guid? ReferenceId { get; set; }
+        /// <summary>Thông báo giải đấu nói về đúng 1 trận thì có id trận, để mở thẳng GET /api/v1/matches/{matchId}; còn lại null</summary>
+        public Guid? MatchId { get; set; }
         public bool IsRead { get; set; }
         public DateTimeOffset? ReadAt { get; set; }
         public DateTimeOffset CreatedAt { get; set; }

@@ -61,6 +61,8 @@ FE không cần tự tính, dùng cờ ở mục 3.3.
 
 ### 3.3. Trường mới trong `GET /api/v1/matches/{matchId}`
 
+`GET /api/v1/tournaments/my-matches` cũng trả `canReportScore`, `canRespondScore` cho từng trận, để hiện nút ngay trong danh sách. Tỉ số đối thủ gửi (`scoreReports[]`) chỉ có ở chi tiết trận.
+
 | Trường | Ý nghĩa |
 |---|---|
 | `canReportScore` | Hiện nút "Báo tỉ số" |

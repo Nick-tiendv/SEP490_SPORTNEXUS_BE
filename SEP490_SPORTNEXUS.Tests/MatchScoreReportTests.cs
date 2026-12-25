@@ -17,7 +17,14 @@ public class MatchScoreReportTests(DbFixture fx) : TeamBase(fx)
 
     async Task<BracketMatch> Match(Guid id) { await using var db = Db(); return await db.BracketMatches.AsNoTracking().Include(m => m.Scores).FirstAsync(m => m.Id == id); }
     async Task<List<MatchScoreSubmission>> Reports(Guid match) { await using var db = Db(); return await db.MatchScoreSubmissions.AsNoTracking().Where(s => s.BracketMatchId == match).OrderBy(s => s.CreatedAt).ToListAsync(); }
-    async Task<MatchDetailResponse> Detail(Guid match, Guid? viewer = null) => (MatchDetailResponse)(await Tours.GetMatchDetailAsync(match, viewer)).Data!;
+    /// <summary>Chi tiết trận; người xem là đấu thủ thì quyền báo / trả lời tỉ số ở "trận của tôi" phải trùng với chi tiết trận</summary>
+    async Task<MatchDetailResponse> Detail(Guid match, Guid? viewer = null)
+    {
+        var d = (MatchDetailResponse)(await Tours.GetMatchDetailAsync(match, viewer)).Data!;
+        if (viewer != null && ((List<MyMatchResponse>)(await Tours.GetMyMatchesAsync(viewer.Value, null, null)).Data!).SingleOrDefault(x => x.MatchId == match) is { } mine)
+            Assert.Equal((d.CanReportScore, d.CanRespondScore), (mine.CanReportScore, mine.CanRespondScore));
+        return d;
+    }
     async Task<bool> Notified(Guid user, string title) { await using var db = Db(); return await db.NotificationLogs.AnyAsync(n => n.UserId == user && n.Title == title); }
 
     /// <summary>Trận đang diễn ra (bắt đầu 10 phút trước) trên ca giữ cho giải, những người trong present đã điểm danh trận</summary>
@@ -75,6 +82,28 @@ public class MatchScoreReportTests(DbFixture fx) : TeamBase(fx)
         Assert.Equal(("CONFIRMED", (Guid?)p2), (row.Status, row.RespondedById));
         // Khiếu nại 15 phút giữ nguyên
         Is(await Svc<IReportService>().CreateReportAsync(p2, new() { TargetType = "MATCH", TargetObjectId = m, Reason = "WRONG_MATCH_RESULT", Description = "Sai" }), 201);
+    }
+
+    [Fact, UT("GetMyMatchesAsync", 'N', "Bán kết không trọng tài, 2 bên đã điểm danh; bán kết kia chưa xếp giờ", "Lấy trận của tôi trước khi báo tỉ số, sau khi bên 1 báo, sau khi bên 2 phản đối",
+        "canReportScore / canRespondScore: (có, không) → bên 2 (có, có) → (không, không); trận chưa tới giờ (không, không); thông báo về trận có matchId, cả bản đẩy realtime")]
+    public async Task MyMatches_scoreFlags_andNoticeMatchId()
+    {
+        var (o, tour, m, p1, p2) = await LiveSemi();
+        async Task Flags(Guid user, bool report, bool respond) { var d = await Detail(m, user); Assert.Equal((report, respond), (d.CanReportScore, d.CanRespondScore)); }
+        await Flags(p1, true, false); await Flags(p2, true, false);
+        Guid other; await using (var db = Db()) other = await db.BracketMatches.Where(x => x.TournamentId == tour && x.MatchIndex == 3).Select(x => x.Participant1!.UserId!.Value).FirstAsync();
+        var waiting = Assert.Single((List<MyMatchResponse>)(await Tours.GetMyMatchesAsync(other, null, null)).Data!); Assert.Equal((false, false), (waiting.CanReportScore, waiting.CanRespondScore));
+
+        Is(await Tours.ReportScoreAsync(p1, m, Score(3, 1)), 200);
+        await Flags(p1, true, false); await Flags(p2, true, true);
+        async Task<NotificationResponse> Notice(Guid user, string title) => (await Svc<INotificationService>().GetMyNotificationsAsync(user, new())).Data!.Items.Single(n => n.Title == title);
+        var ask = await Notice(p2, "Xác nhận tỉ số trận đấu"); Assert.Equal((tour, m), (ask.ReferenceId!.Value, ask.MatchId!.Value));
+        Assert.Contains(Fx.Fakes.Pusher.Notices, x => x.User == p2 && x.Notice.Id == ask.Id && x.Notice.MatchId == m);
+        Assert.Null((await Notice(p2, "Đăng ký giải đấu thành công")).MatchId);
+
+        Is(await Tours.DisputeScoreReportAsync(p2, m, "Sai tỉ số"), 200);
+        await Flags(p1, false, false); await Flags(p2, false, false);
+        Assert.Equal(m, (await Notice(o.Id, "Hai bên không khớp tỉ số")).MatchId); Assert.Equal(m, (await Notice(p1, "Tỉ số chờ Ban tổ chức chốt")).MatchId);
     }
 
     [Fact, UT("ReportScoreAsync", 'N', "Bên 1 đã gửi 3 - 1", "Bên 2 cũng gửi 3 - 1", "200; chốt luôn, không cần bấm xác nhận")]
