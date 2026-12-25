@@ -16,6 +16,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     /// - MatchRemindBeforeMinutes (mặc định 60 phút): nhắc người thi đấu mở mã QR khi còn ngần này tới giờ trận.
     /// - MatchComplaintMinutes (mặc định 15 phút): hạn khiếu nại kết quả trận khi giải không đặt riêng.
     /// - MinRestBetweenMatchesMinutes (mặc định 20 phút): nghỉ tối thiểu giữa 2 trận của cùng đấu thủ khi xếp lịch.
+    /// - ScoreConfirmMinutes (mặc định 5 phút): 1 bên tự báo tỉ số, quá ngần này đối thủ không trả lời thì tự chốt.
     /// </summary>
     public static class TournamentRules
     {
@@ -28,6 +29,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const int DefaultMatchRemindBeforeMinutes = 60;
         public const int DefaultMatchComplaintMinutes = 15;
         public const int DefaultMinRestBetweenMatchesMinutes = 20;
+        public const int DefaultScoreConfirmMinutes = 5;
 
         public static int RegistrationLeadMinutes => RuntimeSettings.Int(SettingKeys.TournamentRegistrationLeadMinutes);
         public static int DecisionWindowMinutes => RuntimeSettings.Int(SettingKeys.TournamentDecisionWindowMinutes);
@@ -38,6 +40,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public static int MatchRemindBeforeMinutes => RuntimeSettings.Int(SettingKeys.TournamentMatchRemindBeforeMinutes);
         public static int MatchComplaintMinutes => RuntimeSettings.Int(SettingKeys.TournamentMatchComplaintMinutes);
         public static int MinRestBetweenMatchesMinutes => RuntimeSettings.Int(SettingKeys.TournamentMinRestBetweenMatchesMinutes);
+        public static int ScoreConfirmMinutes => RuntimeSettings.Int(SettingKeys.TournamentScoreConfirmMinutes);
 
         public static TimeSpan RegistrationLead => TimeSpan.FromMinutes(RegistrationLeadMinutes);
         public static TimeSpan DecisionWindow => TimeSpan.FromMinutes(DecisionWindowMinutes);

@@ -42,6 +42,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<TournamentInvitation> TournamentInvitations { get; set; }
         public DbSet<BracketMatch> BracketMatches { get; set; }
         public DbSet<MatchScoreDetail> MatchScoreDetails { get; set; }
+        public DbSet<MatchScoreSubmission> MatchScoreSubmissions { get; set; }
         public DbSet<CheckInLog> CheckInLogs { get; set; }
         public DbSet<FairPlayRating> FairPlayRatings { get; set; }
         public DbSet<FairPlayAdjustment> FairPlayAdjustments { get; set; }
@@ -516,6 +517,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasOne(bm => bm.Winner)
                 .WithMany()
                 .HasForeignKey(bm => bm.WinnerId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<MatchScoreSubmission>()
+                .HasOne(s => s.Participant)
+                .WithMany()
+                .HasForeignKey(s => s.ParticipantId)
                 .OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<BookingCancellation>()

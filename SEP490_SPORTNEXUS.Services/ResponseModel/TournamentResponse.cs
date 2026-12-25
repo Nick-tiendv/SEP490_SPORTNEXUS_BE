@@ -392,6 +392,43 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public bool CanScore { get; set; }
         /// <summary>Giới hạn nhập tỉ số theo môn của giải (số hiệp tối đa, điểm tối đa mỗi hiệp...)</summary>
         public SportScoringLimits? Scoring { get; set; }
+        /// <summary>Elo 2 bên và % thắng dự đoán; null khi chưa đủ 2 đấu thủ hoặc trận xử thua không ra sân</summary>
+        public MatchPredictionResponse? Prediction { get; set; }
+        /// <summary>Tỉ số 2 bên tự báo đang chờ xử lý (rỗng khi không có); 2 dòng khi 2 bên gửi 2 tỉ số khác nhau</summary>
+        public List<MatchScoreReportResponse> ScoreReports { get; set; } = new();
+        /// <summary>Người đang xem được gửi tỉ số trận này với tư cách đấu thủ / đội trưởng (POST /matches/{id}/score-report)</summary>
+        public bool CanReportScore { get; set; }
+        /// <summary>Người đang xem được xác nhận hoặc phản đối tỉ số đối thủ gửi</summary>
+        public bool CanRespondScore { get; set; }
+    }
+
+    /// <summary>Elo 2 bên và % thắng dự đoán theo Elo của 1 trận (trận đã tính Elo: Elo trước trận)</summary>
+    public class MatchPredictionResponse
+    {
+        public int Participant1Elo { get; set; }
+        /// <summary>Số trận giải đã tính Elo tới hiện tại</summary>
+        public int Participant1RatedMatches { get; set; }
+        public int Participant1WinPercent { get; set; }
+        public int Participant2Elo { get; set; }
+        public int Participant2RatedMatches { get; set; }
+        public int Participant2WinPercent { get; set; }
+        /// <summary>Có bên chưa đủ 10 trận tính Elo (Elo tạm tính): FE làm mờ thanh %</summary>
+        public bool IsLowConfidence { get; set; }
+    }
+
+    /// <summary>Tỉ số do 1 bên tự báo</summary>
+    public class MatchScoreReportResponse
+    {
+        public Guid Id { get; set; }
+        /// <summary>Bên gửi (participant1Id hoặc participant2Id của trận)</summary>
+        public Guid ParticipantId { get; set; }
+        /// <summary>PENDING (chờ đối thủ xác nhận) | EXPIRED (đối thủ không trả lời, chờ Ban tổ chức) | DISPUTED (2 bên không khớp, chờ Ban tổ chức)</summary>
+        public string Status { get; set; } = null!;
+        public List<MatchSetScoreResponse> Scores { get; set; } = new();
+        public DateTimeOffset CreatedAt { get; set; }
+        /// <summary>Hết giờ này mà đối thủ không trả lời thì hệ thống tự chốt; null khi không còn PENDING</summary>
+        public DateTimeOffset? ConfirmDeadline { get; set; }
+        public string? DisputeReason { get; set; }
     }
 
     /// <summary>Một trận trong lịch thi đấu của tôi</summary>

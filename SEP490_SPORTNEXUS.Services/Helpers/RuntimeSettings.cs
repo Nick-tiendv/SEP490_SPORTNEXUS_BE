@@ -69,6 +69,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const string TournamentMatchRemindBeforeMinutes = "TournamentMatchRemindBeforeMinutes";
         public const string TournamentMatchComplaintMinutes = "TournamentMatchComplaintMinutes";
         public const string TournamentMinRestBetweenMatchesMinutes = "TournamentMinRestBetweenMatchesMinutes";
+        public const string TournamentScoreConfirmMinutes = "TournamentScoreConfirmMinutes";
         public const string TournamentMatchEscalationHours = "TournamentMatchEscalationHours";
         public const string TournamentMinOrganizerFairPlay = "TournamentMinOrganizerFairPlay";
         public const string TournamentMaxPendingPerOrganizer = "TournamentMaxPendingPerOrganizer";
@@ -178,6 +179,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             new(SettingKeys.TournamentMatchRemindBeforeMinutes, GroupTournament, "Nhắc người thi đấu trước giờ trận", "phút", TournamentRules.DefaultMatchRemindBeforeMinutes, 1, 1440, ConfigPath: "Tournament:MatchRemindBeforeMinutes"),
             new(SettingKeys.TournamentMatchComplaintMinutes, GroupTournament, "Hạn khiếu nại kết quả trận (khi giải không đặt riêng)", "phút", TournamentRules.DefaultMatchComplaintMinutes, 1, 1440, ConfigPath: "Tournament:MatchComplaintMinutes"),
             new(SettingKeys.TournamentMinRestBetweenMatchesMinutes, GroupTournament, "Nghỉ tối thiểu giữa 2 trận của cùng đấu thủ", "phút", TournamentRules.DefaultMinRestBetweenMatchesMinutes, 0, 1440, ConfigPath: "Tournament:MinRestBetweenMatchesMinutes"),
+            new(SettingKeys.TournamentScoreConfirmMinutes, GroupTournament, "Hạn đối thủ xác nhận tỉ số tự báo trước khi tự chốt", "phút", TournamentRules.DefaultScoreConfirmMinutes, 1, 1440),
             new(SettingKeys.TournamentMatchEscalationHours, GroupTournament, "Hạn Ban tổ chức xử lý khiếu nại trận / hạn yêu cầu Admin phân xử", "giờ", 24, 1, 168),
             new(SettingKeys.TournamentMinOrganizerFairPlay, GroupTournament, "Điểm Fair Play tối thiểu để tổ chức giải", "điểm", 80, 0, 100),
             new(SettingKeys.TournamentMaxPendingPerOrganizer, GroupTournament, "Số giải chờ duyệt tối đa của 1 Ban tổ chức", "giải", 2, 1, 20),

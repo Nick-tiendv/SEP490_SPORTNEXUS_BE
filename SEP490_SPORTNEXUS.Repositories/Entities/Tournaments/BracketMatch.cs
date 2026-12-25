@@ -68,6 +68,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [ForeignKey(nameof(WinnerId))]
         public TournamentParticipant? Winner { get; set; }
 
+        /// <summary>PENDING (chờ đấu thủ từ vòng trước) | SCHEDULED | PENDING_CONFIRM (2 bên tự báo tỉ số, chưa chốt) | FINISHED</summary>
         [MaxLength(50)]
         public string Status { get; set; } = "SCHEDULED";
 

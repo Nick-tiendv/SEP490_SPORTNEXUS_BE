@@ -59,6 +59,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<object?>> GetBracketAsync(Guid tournamentId);
         Task<ApiResponse<object?>> GetMatchDetailAsync(Guid matchId, Guid? currentUserId = null, bool isAdmin = false);
         Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin = false);
+        /// <summary>Trận không có trọng tài: đấu thủ / đội trưởng tự báo tỉ số, chờ đối thủ xác nhận</summary>
+        Task<ApiResponse<object?>> ReportScoreAsync(Guid userId, Guid matchId, UpdateMatchScoreRequest request);
+        Task<ApiResponse<object?>> ConfirmScoreReportAsync(Guid userId, Guid matchId);
+        Task<ApiResponse<object?>> DisputeScoreReportAsync(Guid userId, Guid matchId, string? reason);
+        /// <summary>Job 30 giây: tự chốt tỉ số tự báo quá hạn xác nhận</summary>
+        Task<int> ProcessScoreReportsAsync(DateTimeOffset now);
         Task<ApiResponse<object?>> AssignMatchCourtAsync(Guid ownerId, Guid matchId, Guid courtSlotId, bool isAdmin = false);
         Task<ApiResponse<object?>> ScheduleMatchTimeAsync(Guid actorId, Guid matchId, Guid courtId, DateTimeOffset startTime, DateTimeOffset endTime, bool isAdmin = false);
         Task<ApiResponse<object?>> RescheduleMatchAsync(Guid actorId, Guid matchId, DateTimeOffset startTime, DateTimeOffset? endTime, Guid? courtId, bool isAdmin = false);

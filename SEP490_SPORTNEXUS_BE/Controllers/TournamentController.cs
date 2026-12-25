@@ -629,6 +629,39 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
         }
 
         /// <summary>
+        /// Trận không có trọng tài: đấu thủ / đội trưởng tự báo tỉ số (body như PUT score, chỉ kết quả NORMAL). Cả 2 bên phải đã điểm danh trận.
+        /// Đối thủ chưa báo: trận sang PENDING_CONFIRM, quá hạn (mặc định 5 phút) thì tự chốt. Đối thủ đã báo trùng: chốt luôn; khác: chờ Ban tổ chức
+        /// </summary>
+        [HttpPost("{matchId:guid}/score-report")]
+        [Authorize(Roles = "Owner,Player")]
+        public async Task<IActionResult> ReportScore(Guid matchId, [FromBody] UpdateMatchScoreRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.ReportScoreAsync(userId, matchId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Xác nhận tỉ số đối thủ đã báo: chốt kết quả trận</summary>
+        [HttpPost("{matchId:guid}/score-report/confirm")]
+        [Authorize(Roles = "Owner,Player")]
+        public async Task<IActionResult> ConfirmScoreReport(Guid matchId)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.ConfirmScoreReportAsync(userId, matchId);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Phản đối tỉ số đối thủ đã báo (bắt buộc lý do): Ban tổ chức nhập tỉ số để chốt</summary>
+        [HttpPost("{matchId:guid}/score-report/dispute")]
+        [Authorize(Roles = "Owner,Player")]
+        public async Task<IActionResult> DisputeScoreReport(Guid matchId, [FromBody] DisputeScoreRequest request)
+        {
+            if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+            var res = await _service.DisputeScoreReportAsync(userId, matchId, request.Reason);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>
         /// Phân sân đấu và khung giờ cho trận đấu (CourtSlot)
         /// </summary>
         /// <summary>Phân công trọng tài (nhân sự vai trò REFEREE của giải) cho trận; không trùng giờ trận khác</summary>

@@ -196,6 +196,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? ResultType { get; set; }
     }
 
+    /// <summary>Phản đối tỉ số đối thủ tự báo</summary>
+    public class DisputeScoreRequest
+    {
+        /// <summary>Bắt buộc, tối đa 500 ký tự</summary>
+        public string? Reason { get; set; }
+    }
+
     public class MatchSetScoreDto
     {
         public int SetNumber { get; set; } = 1;

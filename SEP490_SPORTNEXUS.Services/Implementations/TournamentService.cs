@@ -2199,9 +2199,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var bracket = await _bracketRepo.GetFullBracketAsync(tournamentId);
             var officials = await LoadOfficialsAsync(_context, bracket.Select(m => m.Id).ToList());
-            int minPresent = SportFormatRules.MinPresent(await _context.Tournaments.Where(t => t.Id == tournamentId).Select(t => t.SportFormatJson).FirstOrDefaultAsync());
+            var tour = await _context.Tournaments.Where(t => t.Id == tournamentId).Select(t => new { t.SportFormatJson, t.CategoryId }).FirstOrDefaultAsync();
+            int minPresent = SportFormatRules.MinPresent(tour?.SportFormatJson);
             var presence = await TournamentMatchTickets.PresenceAsync(_context, bracket
                 .Select(m => new TournamentMatchTickets.MatchSides(m.Id, m.Participant1Id, m.Participant1?.TeamId, m.Participant2Id, m.Participant2?.TeamId, minPresent)).ToList());
+            var predictions = await SportRatingHelper.PredictAsync(_context, bracket, tour?.CategoryId ?? Guid.Empty);
             var result = bracket.Select(m => new
             {
                 m.Id,
@@ -2224,7 +2226,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Officials = officials.GetValueOrDefault(m.Id) ?? new List<MatchOfficialResponse>(),
                 // Có mặt của từng bên ở trận này (điểm danh theo trận)
                 Participant1CheckedIn = presence.GetValueOrDefault(m.Id).P1,
-                Participant2CheckedIn = presence.GetValueOrDefault(m.Id).P2
+                Participant2CheckedIn = presence.GetValueOrDefault(m.Id).P2,
+                Prediction = predictions.GetValueOrDefault(m.Id)
             });
             return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = result };
         }
@@ -2298,8 +2301,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         IsTiebreak = s.SetNumber == SportScoringRules.TiebreakSetNumber
                     }).ToList(),
                     Officials = (await LoadOfficialsAsync(_context, new List<Guid> { match.Id })).GetValueOrDefault(match.Id) ?? new(),
-                    CanScore = isAdmin || (currentUserId.HasValue && await CanScoreAsync(match, currentUserId.Value))
+                    CanScore = isAdmin || (currentUserId.HasValue && await CanScoreAsync(match, currentUserId.Value)),
+                    Prediction = (await SportRatingHelper.PredictAsync(_context, new[] { match }, match.Tournament.CategoryId)).GetValueOrDefault(match.Id)
                 };
+                await FillScoreReportsAsync(detail, match, currentUserId);
 
                 return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = detail };
             }
@@ -2468,8 +2473,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public Task<ApiResponse<object?>> UpdateScoreAndAdvanceAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin = false)
             => ScoreMatchAsync(ownerId, matchId, request, isAdmin, viaComplaint: false);
 
-        /// <summary>viaComplaint: sửa tỉ số khi xử lý khiếu nại kết quả trận (được sửa cả tỉ số trọng tài đã nhập)</summary>
-        private async Task<ApiResponse<object?>> ScoreMatchAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin, bool viaComplaint)
+        /// <summary>
+        /// viaComplaint: sửa tỉ số khi xử lý khiếu nại kết quả trận (được sửa cả tỉ số trọng tài đã nhập).
+        /// selfReport: chốt tỉ số 2 bên tự báo (tỉ số đó phải còn chờ xác nhận khi đã khóa giải)
+        /// </summary>
+        private async Task<ApiResponse<object?>> ScoreMatchAsync(Guid ownerId, Guid matchId, UpdateMatchScoreRequest request, bool isAdmin, bool viaComplaint, SelfReportClose? selfReport = null)
         {
             var match = await _context.BracketMatches
                 .Include(m => m.Tournament).ThenInclude(t => t.Facility)
@@ -2499,102 +2507,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Trận đấu chưa sẵn sàng để nhập điểm vì chưa xác định đủ 2 đấu thủ từ vòng trước." };
 
             // Kiểm tra trạng thái trận đấu
-            if (match.Status == "FINISHED" && match.Stage == BracketStages.Group)
-            {
-                if (match.Tournament.Status == TournamentStatus.FINISHED
-                    || await _context.BracketMatches.AnyAsync(m => m.TournamentId == match.TournamentId && m.Stage == BracketStages.Knockout && !m.IsDeleted))
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vòng bảng đã kết thúc, không thể sửa tỉ số." };
-            }
-            else if (match.Status == "FINISHED")
-            {
-                if (match.MatchIndex > 1)
-                {
-                    int nextMatchIndex = match.MatchIndex / 2;
-                    var nextMatch = await _bracketRepo.GetMatchByIndexAsync(match.TournamentId, nextMatchIndex);
-                    if (nextMatch != null && nextMatch.Status == "FINISHED")
-                    {
-                        return new ApiResponse<object?> { StatusCode = 400, Message = "Không thể chỉnh sửa điểm vì vòng đấu tiếp theo đã diễn ra và kết thúc." };
-                    }
-                }
-                else
-                {
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Trận Chung kết đã kết thúc và giải đấu đã trao thưởng hoàn tất." };
-                }
-            }
+            var editError = await FinishedEditErrorAsync(match);
+            if (editError != null) return Res(400, editError);
 
-            // Loại kết quả: không ra sân / bỏ cuộc giữa trận thì BTC chỉ định bên thắng
-            var resultType = string.IsNullOrWhiteSpace(request.ResultType) ? MatchResultTypes.Normal : request.ResultType.Trim().ToUpperInvariant();
-            if (resultType is not (MatchResultTypes.Normal or MatchResultTypes.Walkover or MatchResultTypes.Retired))
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Loại kết quả chỉ nhận: NORMAL, WALKOVER, RETIRED." };
-            bool specialResult = resultType != MatchResultTypes.Normal;
-            if (specialResult && request.WinnerId != match.Participant1Id && request.WinnerId != match.Participant2Id)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Kết quả không ra sân / bỏ cuộc phải chỉ định đấu thủ thắng (WinnerId là 1 trong 2 bên của trận)." };
-
-            // Chuẩn hóa danh sách điểm các hiệp (Hỗ trợ cả format sets[] lẫn scoreP1/scoreP2)
-            var sets = request.Sets?.Where(s => s != null).ToList() ?? new List<MatchSetScoreDto>();
-            if (resultType == MatchResultTypes.Walkover) sets.Clear();
-            else if (!sets.Any())
-            {
-                if (request.ScoreP1.HasValue && request.ScoreP2.HasValue)
-                {
-                    sets.Add(new MatchSetScoreDto
-                    {
-                        SetNumber = 1,
-                        ScoreP1 = request.ScoreP1.Value,
-                        ScoreP2 = request.ScoreP2.Value
-                    });
-                }
-                else
-                {
-                    return new ApiResponse<object?> { StatusCode = 400, Message = "Vui lòng nhập điểm số các hiệp đấu (Sets hoặc ScoreP1, ScoreP2)." };
-                }
-            }
-
-            // Lấy thông tin môn thể thao để áp dụng luật tính điểm
-            var category = await _context.SportCategories.FirstOrDefaultAsync(c => c.Id == match.Tournament.CategoryId);
-            string? sportName = category?.Name;
-
-            // Kiểm tra tỉ số theo luật từng môn và xác định bên thắng
-            for (int i = 0; i < sets.Count; i++) sets[i].SetNumber = i + 1;
-            var rules = SportFormatRules.ForTournament(match.Tournament.SportFormatJson, category?.ScoringRule, sportName);
-            // Vòng bảng được hòa theo thể thức (bóng đá) - không cần luân lưu: điểm hòa theo thể thức, Elo tính hòa. Loại trực tiếp vẫn phải có bên thắng
-            bool isDraw = !specialResult && match.Stage == BracketStages.Group && rules.AllowDrawInGroupStage
-                && !request.TiebreakP1.HasValue && !request.TiebreakP2.HasValue && sets.Count > 0
-                && sets.Sum(x => x.ScoreP1) == sets.Sum(x => x.ScoreP2);
-            if (isDraw)
-            {
-                // Kiểm tra tỉ số các hiệp theo luật môn như trận có bên thắng
-                var check = SportScoringRules.Evaluate(rules, sets.Select(x => (x.ScoreP1, x.ScoreP2)).ToList(), null, null, groupDraw: true);
-                if (check.Error != null) return new ApiResponse<object?> { StatusCode = 400, Message = check.Error };
-                if (request.WinnerId.HasValue) return new ApiResponse<object?> { StatusCode = 400, Message = "Tỉ số hòa nên trận không có đấu thủ thắng (bỏ WinnerId)." };
-            }
-            var outcome = isDraw
-                ? new SportScoringRules.Result { WinnerSide = 0, ScoreP1 = sets.Sum(x => x.ScoreP1), ScoreP2 = sets.Sum(x => x.ScoreP2), Summary = $"{sets.Sum(x => x.ScoreP1)} - {sets.Sum(x => x.ScoreP2)} (hòa)" }
-                : specialResult
-                ? new SportScoringRules.Result
-                {
-                    WinnerSide = request.WinnerId == match.Participant1Id ? 1 : 2,
-                    ScoreP1 = sets.Sum(x => x.ScoreP1), ScoreP2 = sets.Sum(x => x.ScoreP2),
-                    Summary = resultType == MatchResultTypes.Walkover ? "thắng do đối thủ không ra sân" : "thắng do đối thủ bỏ cuộc"
-                }
-                : SportScoringRules.Evaluate(rules, sets.Select(x => (x.ScoreP1, x.ScoreP2)).ToList(), request.TiebreakP1, request.TiebreakP2);
-            if (outcome.Error != null)
-                return new ApiResponse<object?> { StatusCode = 400, Message = outcome.Error };
-            Guid? actualWinnerId = isDraw ? null : outcome.WinnerSide == 1 ? match.Participant1Id.Value : match.Participant2Id.Value;
+            var (checkedScore, scoreError) = await CheckScoreAsync(match, request);
+            if (checkedScore == null) return scoreError!;
+            var (sets, resultType, isDraw, actualWinnerId, outcome, rules) = checkedScore;
             bool hasTiebreak = request.TiebreakP1.HasValue && request.TiebreakP2.HasValue;
-
-            // Nếu người dùng có gửi WinnerId lên, kiểm tra xem có khớp với kết quả điểm số không
-            if (!isDraw && request.WinnerId.HasValue && request.WinnerId.Value != actualWinnerId)
-            {
-                var p1Name = mParticipantDisplayName(match.Participant1) ?? "Đấu thủ 1";
-                var p2Name = mParticipantDisplayName(match.Participant2) ?? "Đấu thủ 2";
-                var expectedWinner = (actualWinnerId == match.Participant1Id.Value) ? p1Name : p2Name;
-                return new ApiResponse<object?>
-                {
-                    StatusCode = 400,
-                    Message = $"Đấu thủ thắng được chỉ định không hợp lệ. Theo tỉ số {outcome.Summary}, bên chiến thắng phải là '{expectedWinner}'."
-                };
-            }
+            var seenFinishedAt = match.FinishedAt;
+            var seenSides = (match.Participant1Id, match.Participant2Id);
 
             using var tx = await _context.Database.BeginTransactionAsync();
             try
@@ -2607,6 +2528,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     await tx.RollbackAsync();
                     return new ApiResponse<object?> { StatusCode = 400, Message = match.Tournament.Status == TournamentStatus.CANCELLED ? "Giải đấu đã bị hủy." : "Giải đấu đã kết thúc, không thể cập nhật điểm." };
+                }
+                // Đọc lại trận: người khác vừa nhập tỉ số trong lúc chờ khóa thì không ghi đè lên kết quả đó
+                await _context.Entry(match).ReloadAsync();
+                if (match.FinishedAt?.ToUnixTimeMilliseconds() != seenFinishedAt?.ToUnixTimeMilliseconds() || (match.Participant1Id, match.Participant2Id) != seenSides)
+                {
+                    await tx.RollbackAsync();
+                    return Res(409, "Trận đấu vừa được người khác cập nhật kết quả. Vui lòng tải lại trước khi nhập tỉ số.");
+                }
+                editError = await FinishedEditErrorAsync(match);
+                if (editError != null)
+                {
+                    await tx.RollbackAsync();
+                    return Res(400, editError);
+                }
+                if (!await CloseScoreReportsAsync(matchId, selfReport))
+                {
+                    await tx.RollbackAsync();
+                    return Res(409, "Tỉ số này không còn chờ xác nhận (đối thủ đã gửi lại hoặc đã có phản đối). Vui lòng tải lại trận đấu.");
                 }
 
                 match.WinnerId = actualWinnerId;
@@ -2798,6 +2737,99 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 _logger.LogError(ex, "UpdateScoreAndAdvanceAsync failed");
                 return new ApiResponse<object?> { StatusCode = 500, Message = "Hệ thống đang gặp sự cố, vui lòng thử lại sau." };
             }
+        }
+
+        /// <summary>Lý do không sửa được kết quả trận đã xong (vòng sau đã đá, giải / vòng bảng đã kết thúc); null = nhập / sửa được</summary>
+        private async Task<string?> FinishedEditErrorAsync(BracketMatch match)
+        {
+            if (match.Status != "FINISHED") return null;
+            if (match.Stage == BracketStages.Group)
+                return match.Tournament.Status == TournamentStatus.FINISHED
+                    || await _context.BracketMatches.AnyAsync(m => m.TournamentId == match.TournamentId && m.Stage == BracketStages.Knockout && !m.IsDeleted)
+                    ? "Vòng bảng đã kết thúc, không thể sửa tỉ số." : null;
+            if (match.MatchIndex <= 1) return "Trận Chung kết đã kết thúc và giải đấu đã trao thưởng hoàn tất.";
+            int nextIndex = match.MatchIndex / 2;
+            return await _context.BracketMatches.AnyAsync(m => m.TournamentId == match.TournamentId && m.MatchIndex == nextIndex
+                    && (m.Status == "FINISHED" || m.Status == MatchStatuses.PendingConfirm))
+                ? "Không thể chỉnh sửa điểm vì vòng đấu tiếp theo đã diễn ra và kết thúc." : null;
+        }
+
+        /// <summary>Tỉ số đã kiểm tra theo luật môn. WinnerId = null là hòa (IsDraw)</summary>
+        private sealed record CheckedScore(List<MatchSetScoreDto> Sets, string ResultType, bool IsDraw, Guid? WinnerId, SportScoringRules.Result Outcome, SportScoringRules.Profile Rules);
+
+        /// <summary>Kiểm tra tỉ số gửi lên theo luật môn / thể thức của giải và xác định bên thắng (trận đã đủ 2 đấu thủ; không ghi gì)</summary>
+        private async Task<(CheckedScore? Score, ApiResponse<object?>? Error)> CheckScoreAsync(BracketMatch match, UpdateMatchScoreRequest request)
+        {
+            // Loại kết quả: không ra sân / bỏ cuộc giữa trận thì BTC chỉ định bên thắng
+            var resultType = string.IsNullOrWhiteSpace(request.ResultType) ? MatchResultTypes.Normal : request.ResultType.Trim().ToUpperInvariant();
+            if (resultType is not (MatchResultTypes.Normal or MatchResultTypes.Walkover or MatchResultTypes.Retired))
+                return (null, Res(400, "Loại kết quả chỉ nhận: NORMAL, WALKOVER, RETIRED."));
+            bool specialResult = resultType != MatchResultTypes.Normal;
+            if (specialResult && request.WinnerId != match.Participant1Id && request.WinnerId != match.Participant2Id)
+                return (null, Res(400, "Kết quả không ra sân / bỏ cuộc phải chỉ định đấu thủ thắng (WinnerId là 1 trong 2 bên của trận)."));
+
+            // Chuẩn hóa danh sách điểm các hiệp (Hỗ trợ cả format sets[] lẫn scoreP1/scoreP2)
+            var sets = request.Sets?.Where(s => s != null).ToList() ?? new List<MatchSetScoreDto>();
+            if (resultType == MatchResultTypes.Walkover) sets.Clear();
+            else if (!sets.Any())
+            {
+                if (request.ScoreP1.HasValue && request.ScoreP2.HasValue)
+                {
+                    sets.Add(new MatchSetScoreDto
+                    {
+                        SetNumber = 1,
+                        ScoreP1 = request.ScoreP1.Value,
+                        ScoreP2 = request.ScoreP2.Value
+                    });
+                }
+                else
+                {
+                    return (null, Res(400, "Vui lòng nhập điểm số các hiệp đấu (Sets hoặc ScoreP1, ScoreP2)."));
+                }
+            }
+
+            // Lấy thông tin môn thể thao để áp dụng luật tính điểm
+            var category = await _context.SportCategories.FirstOrDefaultAsync(c => c.Id == match.Tournament.CategoryId);
+            string? sportName = category?.Name;
+
+            // Kiểm tra tỉ số theo luật từng môn và xác định bên thắng
+            for (int i = 0; i < sets.Count; i++) sets[i].SetNumber = i + 1;
+            var rules = SportFormatRules.ForTournament(match.Tournament.SportFormatJson, category?.ScoringRule, sportName);
+            // Vòng bảng được hòa theo thể thức (bóng đá) - không cần luân lưu: điểm hòa theo thể thức, Elo tính hòa. Loại trực tiếp vẫn phải có bên thắng
+            bool isDraw = !specialResult && match.Stage == BracketStages.Group && rules.AllowDrawInGroupStage
+                && !request.TiebreakP1.HasValue && !request.TiebreakP2.HasValue && sets.Count > 0
+                && sets.Sum(x => x.ScoreP1) == sets.Sum(x => x.ScoreP2);
+            if (isDraw)
+            {
+                // Kiểm tra tỉ số các hiệp theo luật môn như trận có bên thắng
+                var check = SportScoringRules.Evaluate(rules, sets.Select(x => (x.ScoreP1, x.ScoreP2)).ToList(), null, null, groupDraw: true);
+                if (check.Error != null) return (null, Res(400, check.Error));
+                if (request.WinnerId.HasValue) return (null, Res(400, "Tỉ số hòa nên trận không có đấu thủ thắng (bỏ WinnerId)."));
+            }
+            var outcome = isDraw
+                ? new SportScoringRules.Result { WinnerSide = 0, ScoreP1 = sets.Sum(x => x.ScoreP1), ScoreP2 = sets.Sum(x => x.ScoreP2), Summary = $"{sets.Sum(x => x.ScoreP1)} - {sets.Sum(x => x.ScoreP2)} (hòa)" }
+                : specialResult
+                ? new SportScoringRules.Result
+                {
+                    WinnerSide = request.WinnerId == match.Participant1Id ? 1 : 2,
+                    ScoreP1 = sets.Sum(x => x.ScoreP1), ScoreP2 = sets.Sum(x => x.ScoreP2),
+                    Summary = resultType == MatchResultTypes.Walkover ? "thắng do đối thủ không ra sân" : "thắng do đối thủ bỏ cuộc"
+                }
+                : SportScoringRules.Evaluate(rules, sets.Select(x => (x.ScoreP1, x.ScoreP2)).ToList(), request.TiebreakP1, request.TiebreakP2);
+            if (outcome.Error != null)
+                return (null, Res(400, outcome.Error));
+            Guid? actualWinnerId = isDraw ? null : outcome.WinnerSide == 1 ? match.Participant1Id!.Value : match.Participant2Id!.Value;
+
+            // Nếu người dùng có gửi WinnerId lên, kiểm tra xem có khớp với kết quả điểm số không
+            if (!isDraw && request.WinnerId.HasValue && request.WinnerId.Value != actualWinnerId)
+            {
+                var p1Name = mParticipantDisplayName(match.Participant1) ?? "Đấu thủ 1";
+                var p2Name = mParticipantDisplayName(match.Participant2) ?? "Đấu thủ 2";
+                var expectedWinner = (actualWinnerId == match.Participant1Id) ? p1Name : p2Name;
+                return (null, Res(400, $"Đấu thủ thắng được chỉ định không hợp lệ. Theo tỉ số {outcome.Summary}, bên chiến thắng phải là '{expectedWinner}'."));
+            }
+
+            return (new CheckedScore(sets, resultType, isDraw, actualWinnerId, outcome, rules), null);
         }
 
         /// <summary>
