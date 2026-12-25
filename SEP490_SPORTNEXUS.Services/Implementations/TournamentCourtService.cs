@@ -169,9 +169,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var slots = await query.ToListAsync();
             if (hasRange) slots = slots.Where(s => InRange(s, request)).ToList();
 
-            // Giải người ngoài đã được duyệt: chủ sân không tự trả ca Ban tổ chức đã thuê (chỉ Admin trả được)
+            // Giải đã được duyệt: không tự trả ca Ban tổ chức đã thuê của người khác, ở cơ sở chính lẫn cơ sở phụ (chỉ Admin trả được)
             int rentedKept = 0;
-            if (!isAdmin && tour!.ApprovalStatus == TournamentApprovalStatuses.Approved && tour.OrganizerId != tour.Facility.OwnerId)
+            if (!isAdmin && tour!.ApprovalStatus == TournamentApprovalStatuses.Approved)
             {
                 var ids = slots.Select(s => s.Id).ToList();
                 var rented = (await _context.TournamentCourtRentals.AsNoTracking()
@@ -233,7 +233,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var blockSlots = await _context.CourtSlots.AsNoTracking()
                 .Where(s => s.TournamentId == tournamentId && !s.IsDeleted && s.Status == CourtSlotStatus.Reserved)
                 .OrderBy(s => s.CourtId).ThenBy(s => s.StartTime)
-                .Select(s => new { s.CourtId, CourtName = s.Court.Name, s.StartTime, s.EndTime })
+                .Select(s => new { s.CourtId, CourtName = s.Court.Name, FacilityName = s.Court.Facility.Name, s.StartTime, s.EndTime })
                 .ToListAsync();
 
             // Gộp các ca liền nhau của cùng 1 sân con thành 1 khung giờ
@@ -250,6 +250,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 {
                     CourtId = s.CourtId,
                     CourtName = s.CourtName,
+                    FacilityName = s.FacilityName,
                     StartTime = VietnamTime.ToVietnam(s.StartTime),
                     EndTime = VietnamTime.ToVietnam(s.EndTime),
                     SlotCount = 1
@@ -259,7 +260,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var matches = await _context.BracketMatches.AsNoTracking()
                 .Where(m => m.TournamentId == tournamentId && !m.IsDeleted && m.CourtSlotId != null)
                 .OrderBy(m => m.StartTime ?? m.CourtSlot!.StartTime)
-                .Select(m => new { m.Id, m.RoundName, m.Status, m.CourtSlot!.CourtId, CourtName = m.CourtSlot.Court.Name, StartTime = m.StartTime ?? m.CourtSlot.StartTime, EndTime = m.EndTime ?? m.CourtSlot.EndTime })
+                .Select(m => new { m.Id, m.RoundName, m.Status, m.CourtSlot!.CourtId, CourtName = m.CourtSlot.Court.Name, FacilityName = m.CourtSlot.Court.Facility.Name, StartTime = m.StartTime ?? m.CourtSlot.StartTime, EndTime = m.EndTime ?? m.CourtSlot.EndTime })
                 .ToListAsync();
 
             var officials = await TournamentService.LoadOfficialsAsync(_context, matches.Select(m => m.Id).ToList());
@@ -275,6 +276,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     Status = m.Status,
                     CourtId = m.CourtId,
                     CourtName = m.CourtName,
+                    FacilityName = m.FacilityName,
                     StartTime = VietnamTime.ToVietnam(m.StartTime),
                     EndTime = VietnamTime.ToVietnam(m.EndTime),
                     Officials = officials.GetValueOrDefault(m.Id) ?? new()

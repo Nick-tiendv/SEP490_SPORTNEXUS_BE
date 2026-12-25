@@ -26,11 +26,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Socials
         [MaxLength(500)]
         public string Reason { get; set; } = null!;
 
-        /// <summary>ADMIN | REPORT | RATING | NO_SHOW | LATE | CANCEL | RECOVERY</summary>
+        /// <summary>ADMIN | REPORT | RATING | NO_SHOW | LATE | CANCEL | RECOVERY | RED_CARD</summary>
         [MaxLength(20)]
         public string Source { get; set; } = "ADMIN";
 
-        /// <summary>Id khiếu nại (REPORT) / kèo hoặc đơn đặt sân (RATING, NO_SHOW, LATE, CANCEL)</summary>
+        /// <summary>Id khiếu nại (REPORT) / kèo hoặc đơn đặt sân (RATING, NO_SHOW, LATE, CANCEL) / trận giải đấu (NO_SHOW, RATING, RED_CARD)</summary>
         public Guid? ReferenceId { get; set; }
 
         public Guid? CreatedById { get; set; }

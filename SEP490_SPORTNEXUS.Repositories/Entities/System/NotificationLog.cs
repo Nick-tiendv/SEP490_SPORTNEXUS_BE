@@ -26,6 +26,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.System
         public string? ReferenceType { get; set; }
         public Guid? ReferenceId { get; set; }
 
+        /// <summary>Trận đấu được nhắc tới, khi thông báo giải đấu (ReferenceType = TOURNAMENT) nói về đúng 1 trận</summary>
+        public Guid? MatchId { get; set; }
+
         /// <summary>Đợt thông báo hệ thống của Admin sinh ra thông báo này (null = thông báo nghiệp vụ)</summary>
         public Guid? BroadcastId { get; set; }
 

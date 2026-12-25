@@ -2645,6 +2645,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<bool>("IsRead")
                         .HasColumnType("boolean");
 
+                    b.Property<Guid?>("MatchId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset?>("ReadAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -2811,6 +2814,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("AutoRunHoldUntil")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("CalledAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("CheckInRemindedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -2839,6 +2848,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<Guid?>("Participant2Id")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("PlannedStartTime")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("RatingAppliedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -2863,10 +2875,16 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<DateTimeOffset?>("StartTime")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
+
+                    b.Property<Guid?>("SuggestedCourtId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("TournamentId")
                         .HasColumnType("uuid");
@@ -2887,6 +2905,85 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasIndex("WinnerId");
 
                     b.ToTable("BracketMatches");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.FestivalUnitMember", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("FestivalId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("UnitName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.HasIndex("FestivalId", "AccountId")
+                        .IsUnique();
+
+                    b.ToTable("FestivalUnitMembers");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.MatchLiveEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BracketMatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("Minute")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Period")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("PlayerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("Side")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int>("Value")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BracketMatchId", "Sequence")
+                        .IsUnique();
+
+                    b.ToTable("MatchLiveEvents");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.MatchOfficial", b =>
@@ -2939,6 +3036,96 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasIndex("BracketMatchId");
 
                     b.ToTable("MatchScoreDetails");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.MatchScoreSubmission", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BracketMatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DisputeReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("RespondedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RespondedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ScoreJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("SubmittedById")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BracketMatchId");
+
+                    b.HasIndex("ParticipantId");
+
+                    b.ToTable("MatchScoreSubmissions");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.RefereeRating", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BracketMatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("RaterId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Score")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("SettledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("TournamentStaffId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TournamentStaffId");
+
+                    b.HasIndex("BracketMatchId", "TournamentStaffId", "RaterId")
+                        .IsUnique();
+
+                    b.ToTable("RefereeRatings");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.SkillAssessment", b =>
@@ -3261,6 +3448,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<int?>("AutoRunMatchMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("AutoRunMode")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
                     b.Property<DateTimeOffset?>("AwaitingAdminSettlementAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -3282,6 +3476,12 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<DateTimeOffset?>("CloseDecisionDueAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.PrimitiveCollection<List<Guid>>("ClosedCourtIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid[]")
+                        .HasDefaultValueSql("'{}'");
+
                     b.Property<string>("ContractFileUrl")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
@@ -3296,6 +3496,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Property<string>("DocumentsJson")
                         .HasColumnType("jsonb");
 
+                    b.Property<string>("DrawResultJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("DrawSecret")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<DateTimeOffset?>("EndDate")
                         .HasColumnType("timestamp with time zone");
 
@@ -3303,6 +3510,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .HasColumnType("decimal(18,2)");
 
                     b.Property<Guid>("FacilityId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("FestivalId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Format")
@@ -3423,6 +3633,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.HasIndex("FacilityId");
 
+                    b.HasIndex("FestivalId");
+
                     b.HasIndex("OrganizerId");
 
                     b.ToTable("Tournaments");
@@ -3479,6 +3691,136 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.HasIndex("TournamentId");
 
                     b.ToTable("TournamentCourtRentals");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentFacility", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("FacilityId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("OwnerNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("RequestNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset>("RespondBy")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("RespondedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("TournamentId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FacilityId");
+
+                    b.HasIndex("TournamentId");
+
+                    b.ToTable("TournamentFacilities");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentFestival", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<DateTimeOffset?>("EndDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ImageUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<Guid>("OrganizerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("StartDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizerId");
+
+                    b.ToTable("TournamentFestivals");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentIncident", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("BracketMatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CourtId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset?>("ResolvedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("TournamentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BracketMatchId");
+
+                    b.HasIndex("TournamentId");
+
+                    b.ToTable("TournamentIncidents");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentInvitation", b =>
@@ -3549,6 +3891,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
 
                     b.Property<string>("QrCode")
                         .HasColumnType("text");
+
+                    b.Property<int?>("Seed")
+                        .HasColumnType("integer");
 
                     b.Property<Guid?>("TeamId")
                         .HasColumnType("uuid");
@@ -4481,6 +4826,36 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Navigation("Winner");
                 });
 
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.FestivalUnitMember", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentFestival", "Festival")
+                        .WithMany()
+                        .HasForeignKey("FestivalId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
+
+                    b.Navigation("Festival");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.MatchLiveEvent", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.BracketMatch", "BracketMatch")
+                        .WithMany()
+                        .HasForeignKey("BracketMatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("BracketMatch");
+                });
+
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.MatchOfficial", b =>
                 {
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.BracketMatch", "BracketMatch")
@@ -4509,6 +4884,44 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .IsRequired();
 
                     b.Navigation("BracketMatch");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.MatchScoreSubmission", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.BracketMatch", "BracketMatch")
+                        .WithMany()
+                        .HasForeignKey("BracketMatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentParticipant", "Participant")
+                        .WithMany()
+                        .HasForeignKey("ParticipantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("BracketMatch");
+
+                    b.Navigation("Participant");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.RefereeRating", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.BracketMatch", "BracketMatch")
+                        .WithMany()
+                        .HasForeignKey("BracketMatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentStaff", "Staff")
+                        .WithMany()
+                        .HasForeignKey("TournamentStaffId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("BracketMatch");
+
+                    b.Navigation("Staff");
                 });
 
             modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.SkillAssessment", b =>
@@ -4596,6 +5009,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentFestival", "Festival")
+                        .WithMany("Tournaments")
+                        .HasForeignKey("FestivalId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account", "Organizer")
                         .WithMany()
                         .HasForeignKey("OrganizerId")
@@ -4603,6 +5021,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .IsRequired();
 
                     b.Navigation("Facility");
+
+                    b.Navigation("Festival");
 
                     b.Navigation("Organizer");
                 });
@@ -4622,6 +5042,53 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                         .IsRequired();
 
                     b.Navigation("CourtSlot");
+
+                    b.Navigation("Tournament");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentFacility", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Facilities.Facility", "Facility")
+                        .WithMany()
+                        .HasForeignKey("FacilityId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.Tournament", "Tournament")
+                        .WithMany()
+                        .HasForeignKey("TournamentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Facility");
+
+                    b.Navigation("Tournament");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentFestival", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities.Account", "Organizer")
+                        .WithMany()
+                        .HasForeignKey("OrganizerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Organizer");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentIncident", b =>
+                {
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.BracketMatch", "BracketMatch")
+                        .WithMany()
+                        .HasForeignKey("BracketMatchId");
+
+                    b.HasOne("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.Tournament", "Tournament")
+                        .WithMany()
+                        .HasForeignKey("TournamentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("BracketMatch");
 
                     b.Navigation("Tournament");
                 });
@@ -4774,6 +5241,11 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Migrations
                     b.Navigation("Participants");
 
                     b.Navigation("Prizes");
+                });
+
+            modelBuilder.Entity("SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments.TournamentFestival", b =>
+                {
+                    b.Navigation("Tournaments");
                 });
 #pragma warning restore 612, 618
         }

@@ -109,7 +109,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Where(m => !m.IsDeleted && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.CANCELLED
                     && tournamentIds.Contains(m.TournamentId))
                 .Include(m => m.Tournament).ThenInclude(t => t.Facility)
-                .Include(m => m.CourtSlot).ThenInclude(s => s!.Court)
+                .Include(m => m.CourtSlot).ThenInclude(s => s!.Court).ThenInclude(c => c.Facility)
                 .Include(m => m.Participant1).ThenInclude(p => p!.User)
                 .Include(m => m.Participant1).ThenInclude(p => p!.Team)
                 .Include(m => m.Participant2).ThenInclude(p => p!.User)
@@ -126,10 +126,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new StaffMatchResponse
                     {
                         MatchId = m.Id, TournamentId = m.TournamentId, TournamentName = m.Tournament.Name, StaffRole = s.Role,
-                        IsAssignedOfficial = assigned.Contains(m.Id), RoundName = m.RoundName, Status = m.Status, ScoredByReferee = m.ScoredByReferee,
+                        IsAssignedOfficial = assigned.Contains(m.Id), RoundName = m.RoundName, Status = m.Status, LiveState = LiveState(m), ScoredByReferee = m.ScoredByReferee,
                         Participant1Name = mParticipantDisplayName(m.Participant1), Participant2Name = mParticipantDisplayName(m.Participant2),
                         StartTime = m.EffectiveStart, EndTime = m.EffectiveEnd, CourtName = m.CourtSlot?.Court?.Name,
-                        FacilityName = m.Tournament.Facility?.Name,
+                        FacilityName = (m.CourtSlot?.Court.Facility ?? m.Tournament.Facility)?.Name,
                         Participant1CheckedIn = presence.GetValueOrDefault(m.Id).P1,
                         Participant2CheckedIn = presence.GetValueOrDefault(m.Id).P2
                     };
@@ -239,7 +239,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 $"{match.Tournament.Name} - {match.RoundName}: " + (action == "UPDATE_SCORE" ? "tỉ số đã được sửa." : "giữ nguyên tỉ số.")
                 + $" {resolutionNote}"
                 + (byAdmin ? "" : $" Nếu không đồng ý, bạn có thể yêu cầu Admin phân xử trước {VietnamTime.Format(now + ReportService.MatchEscalationWindow)}."),
-                match.TournamentId);
+                match.TournamentId, match.Id);
 
             return Res(200, action == "UPDATE_SCORE" ? "Đã sửa tỉ số và đóng khiếu nại." : "Đã giữ nguyên tỉ số và đóng khiếu nại.",
                 new { complaintId = report.Id, matchId = match.Id, status = report.Status.ToString(), note = resolutionNote });

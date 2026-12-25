@@ -196,6 +196,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? ResultType { get; set; }
     }
 
+    /// <summary>Phản đối tỉ số đối thủ tự báo</summary>
+    public class DisputeScoreRequest
+    {
+        /// <summary>Bắt buộc, tối đa 500 ký tự</summary>
+        public string? Reason { get; set; }
+    }
+
     public class MatchSetScoreDto
     {
         public int SetNumber { get; set; } = 1;
@@ -215,6 +222,87 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public DateTimeOffset? EndTime { get; set; }
     }
 
+    /// <summary>Tự điều phối sân. mode: AUTO | SUGGEST | MANUAL | OFF; matchMinutes = thời lượng 1 trận (bỏ trống = giữ số cũ / theo thể thức)</summary>
+    public class AutoRunRequest
+    {
+        public string? Mode { get; set; }
+        public int? MatchMinutes { get; set; }
+    }
+
+    /// <summary>Gọi trận: courtId bỏ trống = hệ thống chọn sân trống</summary>
+    public class CallMatchRequest { public Guid? CourtId { get; set; } }
+
+    /// <summary>Thu hồi lượt gọi: Auto-Run không gọi lại trong holdMinutes phút (mặc định 15)</summary>
+    public class UncallMatchRequest { public int? HoldMinutes { get; set; } }
+
+    /// <summary>Hạt giống theo thứ tự: phần tử đầu là hạt giống số 1; rỗng = bỏ xếp tay</summary>
+    public class SetSeedsRequest { public List<Guid>? ParticipantIds { get; set; } }
+
+    /// <summary>1 lần bấm của người ghi điểm trực tiếp</summary>
+    public class LiveEventRequest
+    {
+        /// <summary>POINT | SERVE | PERIOD_END | YELLOW_CARD | RED_CARD</summary>
+        public string? Type { get; set; }
+        /// <summary>1 | 2 (không cần với PERIOD_END)</summary>
+        public int? Side { get; set; }
+        /// <summary>Số điểm của lần ghi (POINT): mặc định 1; bóng rổ 1 - 3</summary>
+        public int? Value { get; set; }
+        public int? Minute { get; set; }
+        /// <summary>Tài khoản người ghi bàn / nhận thẻ (bắt buộc với RED_CARD)</summary>
+        public Guid? PlayerId { get; set; }
+        /// <summary>lastSequence máy ghi điểm đang thấy; khác máy chủ thì trả 409 kèm tỉ số mới</summary>
+        public int? LastSequence { get; set; }
+    }
+
+    /// <summary>Chốt trận theo tỉ số trực tiếp; bóng đá hòa thì kèm kết quả luân lưu</summary>
+    public class LiveFinishRequest
+    {
+        public int? TiebreakP1 { get; set; }
+        public int? TiebreakP2 { get; set; }
+    }
+
+    /// <summary>Lùi lịch trên 1 sân: resumeAt = giờ sân dùng lại được (bỏ trống = khi trận đang đá xong)</summary>
+    public class ShiftCourtRequest { public DateTimeOffset? ResumeAt { get; set; } }
+
+    /// <summary>Xin thuê ca ở cơ sở phụ</summary>
+    public class RequestFacilityRequest
+    {
+        public Guid FacilityId { get; set; }
+        public List<Guid>? CourtSlotIds { get; set; }
+        public string? Note { get; set; }
+    }
+
+    /// <summary>Chủ cơ sở trả lời yêu cầu; từ chối phải có lý do (note)</summary>
+    public class RespondFacilityRequest
+    {
+        public bool Approve { get; set; }
+        public string? Note { get; set; }
+    }
+
+    /// <summary>Chấm trọng tài của trận: score 1 - 5; 1 - 2 sao phải có comment</summary>
+    public class RateRefereeRequest
+    {
+        public Guid StaffId { get; set; }
+        public int Score { get; set; }
+        public string? Comment { get; set; }
+    }
+
+    public class FestivalRequest
+    {
+        public string? Name { get; set; }
+        public string? Description { get; set; }
+        public string? ImageUrl { get; set; }
+        public DateTimeOffset? StartDate { get; set; }
+        public DateTimeOffset? EndDate { get; set; }
+    }
+
+    /// <summary>Đơn vị của 1 vận động viên trong ngày hội; unitName trống = bỏ đơn vị</summary>
+    public class FestivalUnitItem
+    {
+        public Guid AccountId { get; set; }
+        public string? UnitName { get; set; }
+    }
+
     /// <summary>Tự xếp lịch: matchMinutes = thời lượng mỗi trận (bỏ trống = mỗi trận 1 ca); startFrom = chỉ xếp từ giờ này trở đi</summary>
     public class AutoScheduleRequest
     {
@@ -222,6 +310,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public DateTimeOffset? StartFrom { get; set; }
         /// <summary>Giờ nghỉ giữa 2 trận liền nhau trên cùng sân (phút, cần matchMinutes)</summary>
         public int? BreakMinutes { get; set; }
+        /// <summary>Nghỉ tối thiểu của mỗi người giữa 2 trận, tính trên mọi giải (phút); bỏ trống = theo cấu hình của Admin</summary>
+        public int? MinRestMinutes { get; set; }
+        /// <summary>true = xếp luôn giờ dự kiến cho các vòng sau chưa biết đấu thủ</summary>
+        public bool IncludeLaterRounds { get; set; }
     }
 
     /// <summary>

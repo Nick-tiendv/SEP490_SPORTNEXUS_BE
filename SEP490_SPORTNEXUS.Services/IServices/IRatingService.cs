@@ -9,6 +9,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     public interface IRatingService
     {
         Task<ApiResponse<List<RatingResponse>?>> GetMyRatingsAsync(Guid userId);
+        Task<ApiResponse<UserSportProfileResponse?>> GetUserProfileAsync(Guid userId);
         Task<ApiResponse<PagedResponse<RatingResponse>?>> GetLeaderboardAsync(Guid sportCategoryId, string? ratingType, int page, int pageSize);
     }
 }

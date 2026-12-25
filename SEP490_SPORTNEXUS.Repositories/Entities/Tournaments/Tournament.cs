@@ -74,6 +74,26 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         /// <summary>Bản chụp thể thức lúc tạo giải (JSON SportFormatSnapshot): luật của giải không đổi khi Admin sửa thể thức sau đó</summary>
         public string? SportFormatJson { get; set; }
 
+        /// <summary>Tự điều phối sân: AUTO (tự gọi trận) | SUGGEST (đề xuất, Ban tổ chức duyệt) | MANUAL (chỉ xem hàng chờ, tự gọi); null = tắt</summary>
+        [MaxLength(10)]
+        public string? AutoRunMode { get; set; }
+        /// <summary>Thời lượng 1 trận khi tự điều phối (phút)</summary>
+        public int? AutoRunMatchMinutes { get; set; }
+        /// <summary>Sân Ban tổ chức tạm ngưng dùng cho giải này (hỏng, ngập...): không xếp / gọi trận lên sân này tới khi mở lại</summary>
+        public List<Guid> ClosedCourtIds { get; set; } = new();
+
+        /// <summary>Chuỗi bí mật dùng để bốc thăm, sinh lúc tạo giải. Trước khi bốc chỉ công bố mã SHA-256 của chuỗi, bốc xong mới công bố chuỗi. KHÔNG trả ra API trước khi bốc</summary>
+        [MaxLength(64)]
+        public string? DrawSecret { get; set; }
+        /// <summary>Kết quả bốc thăm đã công bố (JSON): cách xếp hạt giống, thứ tự đấu thủ, các cặp đã đổi chỗ để tránh cùng đội</summary>
+        [Column(TypeName = "jsonb")]
+        public string? DrawResultJson { get; set; }
+
+        /// <summary>Ngày hội đa môn chứa giải này (null = giải riêng)</summary>
+        public Guid? FestivalId { get; set; }
+        [ForeignKey(nameof(FestivalId))]
+        public TournamentFestival? Festival { get; set; }
+
         public Guid CategoryId { get; set; }
 
         [Required]
@@ -152,6 +172,14 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
 
         public ICollection<TournamentPrize> Prizes { get; set; } = new List<TournamentPrize>();
         public ICollection<TournamentParticipant> Participants { get; set; } = new List<TournamentParticipant>();
+    }
+
+    /// <summary>Chế độ tự điều phối sân (Tournament.AutoRunMode)</summary>
+    public static class AutoRunModes
+    {
+        public const string Auto = "AUTO";
+        public const string Suggest = "SUGGEST";
+        public const string Manual = "MANUAL";
     }
 
     public static class TournamentTiers

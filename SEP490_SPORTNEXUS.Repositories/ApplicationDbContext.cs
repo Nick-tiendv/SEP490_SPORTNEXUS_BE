@@ -42,6 +42,13 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<TournamentInvitation> TournamentInvitations { get; set; }
         public DbSet<BracketMatch> BracketMatches { get; set; }
         public DbSet<MatchScoreDetail> MatchScoreDetails { get; set; }
+        public DbSet<MatchScoreSubmission> MatchScoreSubmissions { get; set; }
+        public DbSet<MatchLiveEvent> MatchLiveEvents { get; set; }
+        public DbSet<TournamentIncident> TournamentIncidents { get; set; }
+        public DbSet<RefereeRating> RefereeRatings { get; set; }
+        public DbSet<TournamentFacility> TournamentFacilities { get; set; }
+        public DbSet<TournamentFestival> TournamentFestivals { get; set; }
+        public DbSet<FestivalUnitMember> FestivalUnitMembers { get; set; }
         public DbSet<CheckInLog> CheckInLogs { get; set; }
         public DbSet<FairPlayRating> FairPlayRatings { get; set; }
         public DbSet<FairPlayAdjustment> FairPlayAdjustments { get; set; }
@@ -517,6 +524,50 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .WithMany()
                 .HasForeignKey(bm => bm.WinnerId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<MatchScoreSubmission>()
+                .HasOne(s => s.Participant)
+                .WithMany()
+                .HasForeignKey(s => s.ParticipantId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // 2 người bấm điểm cùng lúc không ra 2 dòng cùng thứ tự
+            modelBuilder.Entity<MatchLiveEvent>()
+                .HasIndex(e => new { e.BracketMatchId, e.Sequence })
+                .IsUnique();
+
+            modelBuilder.Entity<RefereeRating>()
+                .HasIndex(r => new { r.BracketMatchId, r.TournamentStaffId, r.RaterId })
+                .IsUnique();
+
+            modelBuilder.Entity<RefereeRating>()
+                .HasOne(r => r.Staff)
+                .WithMany()
+                .HasForeignKey(r => r.TournamentStaffId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Tournament>().Property(t => t.ClosedCourtIds).HasDefaultValueSql("'{}'");
+            modelBuilder.Entity<TournamentFacility>()
+                .HasOne(f => f.Facility)
+                .WithMany()
+                .HasForeignKey(f => f.FacilityId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Tournament>()
+                .HasOne(t => t.Festival)
+                .WithMany(f => f.Tournaments)
+                .HasForeignKey(t => t.FestivalId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<TournamentFestival>()
+                .HasOne(f => f.Organizer)
+                .WithMany()
+                .HasForeignKey(f => f.OrganizerId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<FestivalUnitMember>()
+                .HasIndex(m => new { m.FestivalId, m.AccountId })
+                .IsUnique();
 
             modelBuilder.Entity<BookingCancellation>()
                 .HasIndex(bc => bc.BookingId)

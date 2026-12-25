@@ -26,7 +26,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
                     await pusher.NotificationCreatedAsync(log.UserId, new NotificationResponse
                     {
                         Id = log.Id, Title = log.Title, Body = log.Body, Type = log.Type,
-                        ReferenceType = log.ReferenceType, ReferenceId = log.ReferenceId, IsRead = false, CreatedAt = log.CreatedAt
+                        ReferenceType = log.ReferenceType, ReferenceId = log.ReferenceId, MatchId = log.MatchId, IsRead = false, CreatedAt = log.CreatedAt
                     }, unread);
                 }
                 catch (Exception ex)

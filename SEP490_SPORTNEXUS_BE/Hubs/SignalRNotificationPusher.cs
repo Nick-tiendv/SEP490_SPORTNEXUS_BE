@@ -64,7 +64,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Hubs
 
         private static NotificationResponse WithId(NotificationResponse n, Guid id) => new()
         {
-            Id = id, Title = n.Title, Body = n.Body, Type = n.Type, ReferenceType = n.ReferenceType, ReferenceId = n.ReferenceId,
+            Id = id, Title = n.Title, Body = n.Body, Type = n.Type, ReferenceType = n.ReferenceType, ReferenceId = n.ReferenceId, MatchId = n.MatchId,
             IsRead = n.IsRead, ReadAt = n.ReadAt, CreatedAt = n.CreatedAt, BroadcastId = n.BroadcastId
         };
 

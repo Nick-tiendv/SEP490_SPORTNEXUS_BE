@@ -170,6 +170,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string Status { get; set; } = null!;
         public string? Participant1Name { get; set; }
         public string? Participant2Name { get; set; }
+        /// <summary>READY | CALLED (đã mời ra sân) | IN_PLAY; null = chưa đủ 2 bên / đã xong</summary>
+        public string? LiveState { get; set; }
         public DateTimeOffset? StartTime { get; set; }
         public DateTimeOffset? EndTime { get; set; }
         public string? CourtName { get; set; }
@@ -368,6 +370,14 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? EndTime { get; set; }
         public Guid? CourtId { get; set; }
         public string? CourtName { get; set; }
+        /// <summary>Cơ sở của sân được xếp (giải nhiều cơ sở); null khi chưa xếp sân</summary>
+        public string? FacilityName { get; set; }
+        /// <summary>READY (đủ 2 bên, chờ tới lượt) | CALLED (đã gọi ra sân) | IN_PLAY (đang đá); null = chưa đủ 2 bên / đã xong</summary>
+        public string? LiveState { get; set; }
+        public DateTimeOffset? CalledAt { get; set; }
+        public DateTimeOffset? StartedAt { get; set; }
+        /// <summary>Giờ dự kiến ban đầu khi trận đã bị gọi sớm / dời; null = StartTime chính là giờ dự kiến</summary>
+        public DateTimeOffset? PlannedStartTime { get; set; }
 
         public Guid? Participant1Id { get; set; }
         public string? Participant1Name { get; set; }
@@ -392,6 +402,43 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public bool CanScore { get; set; }
         /// <summary>Giới hạn nhập tỉ số theo môn của giải (số hiệp tối đa, điểm tối đa mỗi hiệp...)</summary>
         public SportScoringLimits? Scoring { get; set; }
+        /// <summary>Elo 2 bên và % thắng dự đoán; null khi chưa đủ 2 đấu thủ hoặc trận xử thua không ra sân</summary>
+        public MatchPredictionResponse? Prediction { get; set; }
+        /// <summary>Tỉ số 2 bên tự báo đang chờ xử lý (rỗng khi không có); 2 dòng khi 2 bên gửi 2 tỉ số khác nhau</summary>
+        public List<MatchScoreReportResponse> ScoreReports { get; set; } = new();
+        /// <summary>Người đang xem được gửi tỉ số trận này với tư cách đấu thủ / đội trưởng (POST /matches/{id}/score-report)</summary>
+        public bool CanReportScore { get; set; }
+        /// <summary>Người đang xem được xác nhận hoặc phản đối tỉ số đối thủ gửi</summary>
+        public bool CanRespondScore { get; set; }
+    }
+
+    /// <summary>Elo 2 bên và % thắng dự đoán theo Elo của 1 trận (trận đã tính Elo: Elo trước trận)</summary>
+    public class MatchPredictionResponse
+    {
+        public int Participant1Elo { get; set; }
+        /// <summary>Số trận giải đã tính Elo tới hiện tại</summary>
+        public int Participant1RatedMatches { get; set; }
+        public int Participant1WinPercent { get; set; }
+        public int Participant2Elo { get; set; }
+        public int Participant2RatedMatches { get; set; }
+        public int Participant2WinPercent { get; set; }
+        /// <summary>Có bên chưa đủ 10 trận tính Elo (Elo tạm tính): FE làm mờ thanh %</summary>
+        public bool IsLowConfidence { get; set; }
+    }
+
+    /// <summary>Tỉ số do 1 bên tự báo</summary>
+    public class MatchScoreReportResponse
+    {
+        public Guid Id { get; set; }
+        /// <summary>Bên gửi (participant1Id hoặc participant2Id của trận)</summary>
+        public Guid ParticipantId { get; set; }
+        /// <summary>PENDING (chờ đối thủ xác nhận) | EXPIRED (đối thủ không trả lời, chờ Ban tổ chức) | DISPUTED (2 bên không khớp, chờ Ban tổ chức)</summary>
+        public string Status { get; set; } = null!;
+        public List<MatchSetScoreResponse> Scores { get; set; } = new();
+        public DateTimeOffset CreatedAt { get; set; }
+        /// <summary>Hết giờ này mà đối thủ không trả lời thì hệ thống tự chốt; null khi không còn PENDING</summary>
+        public DateTimeOffset? ConfirmDeadline { get; set; }
+        public string? DisputeReason { get; set; }
     }
 
     /// <summary>Một trận trong lịch thi đấu của tôi</summary>
@@ -405,6 +452,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public DateTimeOffset? StartTime { get; set; }
         public DateTimeOffset? EndTime { get; set; }
         public string? CourtName { get; set; }
+        /// <summary>READY | CALLED (đã mời ra sân) | IN_PLAY; null = chưa đủ 2 bên / đã xong</summary>
+        public string? LiveState { get; set; }
+        public DateTimeOffset? CalledAt { get; set; }
         public Guid FacilityId { get; set; }
         public string? FacilityName { get; set; }
         public string? FacilityAddress { get; set; }
@@ -416,6 +466,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string? QrCode { get; set; }
         /// <summary>Tôi đã được điểm danh trận này</summary>
         public bool IsCheckedIn { get; set; }
+        /// <summary>Tôi được gửi tỉ số trận này (cùng quy tắc với canReportScore của chi tiết trận)</summary>
+        public bool CanReportScore { get; set; }
+        /// <summary>Đối thủ đã gửi tỉ số, đang chờ tôi xác nhận hoặc phản đối</summary>
+        public bool CanRespondScore { get; set; }
+        /// <summary>Nhắc di chuyển khi trận liền trước của tôi trong ngày ở cơ sở khác; null = không phải đi, trận đã xong hoặc cơ sở thiếu tọa độ</summary>
+        public MatchTravelResponse? Travel { get; set; }
+    }
+
+    /// <summary>Đi từ cơ sở của trận liền trước tới cơ sở của trận này</summary>
+    public class MatchTravelResponse
+    {
+        public Guid FromMatchId { get; set; }
+        public string? FromFacilityName { get; set; }
+        /// <summary>Quãng đường ước tính</summary>
+        public double DistanceKm { get; set; }
+        public int TravelMinutes { get; set; }
+        /// <summary>Nên xuất phát trước giờ này để có mặt lúc gọi trận ra sân</summary>
+        public DateTimeOffset DepartBy { get; set; }
     }
 
     public class MatchSetScoreResponse

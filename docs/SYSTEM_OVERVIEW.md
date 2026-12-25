@@ -431,6 +431,7 @@ Thang 0–100, tài khoản mới 100. **Mọi lần cộng / trừ đều ghi `
 | Chủ kèo tự hủy kèo (trước mốc chốt) | −10 | `CANCEL` |
 | Trung bình sao nhận được trong 1 trận: < 1.5 / < 2.5 / 2.5–4 / > 4 / ≥ 4.5 | −5 / −2 / 0 / +3 / +5 | `RATING` |
 | Điểm < 40: mỗi ngày tự hồi | +1 (tối đa tới 40) | `RECOVERY` |
+| Nhận thẻ đỏ ở trận giải đấu (trừ khi trận có kết quả; Admin đổi được, 0 = không trừ) | −5 | `RED_CARD` |
 | Admin điều chỉnh / phạt khi xử lý khiếu nại | tùy | `ADMIN` / `REPORT` |
 
 **Đánh giá lẫn nhau**: chỉ những người **cùng check-in** trong một "trận" (một kèo LFG, hoặc một đơn đặt sân thường có ≥ 2 người check-in) mới được chấm nhau 1–5 sao, từ giờ bắt đầu tới hết ca + 24 giờ. Mỗi cặp (người chấm, người bị chấm, trận) chỉ một lần. Điểm được cộng / trừ **một lần cho cả trận** khi hết hạn đánh giá (`FairPlayContextSettlements` đánh dấu đã xử lý để không chạy lại). Admin có thể ẩn đánh giá ác ý (không tính khi chốt).

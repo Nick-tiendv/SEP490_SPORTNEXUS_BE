@@ -10,9 +10,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         /// <summary>
         /// Ghi 1 thông báo cho người dùng. type được chuẩn hóa về NotificationTypes;
         /// referenceType / referenceId (xem NotificationReferenceTypes) giúp FE mở đúng màn hình.
+        /// matchId: trận đấu được nhắc tới khi referenceId là giải.
         /// Bỏ qua nếu người dùng đã tắt nhóm thông báo này (trừ nhóm bắt buộc).
         /// </summary>
-        Task SendAndLogNotificationAsync(Guid userId, string title, string body, string type, string? referenceType = null, Guid? referenceId = null);
+        Task SendAndLogNotificationAsync(Guid userId, string title, string body, string type, string? referenceType = null, Guid? referenceId = null, Guid? matchId = null);
 
         Task<ApiResponse<PagedResponse<NotificationResponse>?>> GetMyNotificationsAsync(Guid userId, NotificationFilterRequest filter);
         Task<ApiResponse<UnreadCountResponse?>> GetUnreadCountAsync(Guid userId);

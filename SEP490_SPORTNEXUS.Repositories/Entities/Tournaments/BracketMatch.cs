@@ -56,6 +56,17 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         /// <summary>Đã nhắc người thi đấu mở mã QR của trận để điểm danh (job nhắc trước giờ trận); null = chưa nhắc</summary>
         public DateTimeOffset? CheckInRemindedAt { get; set; }
 
+        /// <summary>Giờ dự kiến ban đầu, giữ lại khi trận bị gọi sớm / dời vì trận trước trễ (để tính độ trễ); null = giờ hiện tại chính là giờ dự kiến</summary>
+        public DateTimeOffset? PlannedStartTime { get; set; }
+        /// <summary>Đã gọi trận ra sân (Auto-Run hoặc Ban tổ chức bấm gọi); null = còn trong hàng chờ, giờ trận chỉ là dự kiến</summary>
+        public DateTimeOffset? CalledAt { get; set; }
+        /// <summary>Trận bắt đầu đá thực tế (người ghi điểm bấm bắt đầu / ghi điểm đầu tiên)</summary>
+        public DateTimeOffset? StartedAt { get; set; }
+        /// <summary>Auto-Run chế độ gợi ý: sân đang đề xuất cho trận, chờ Ban tổ chức duyệt</summary>
+        public Guid? SuggestedCourtId { get; set; }
+        /// <summary>Ban tổ chức vừa thu hồi lượt gọi: Auto-Run không gọi lại trận này trước giờ này</summary>
+        public DateTimeOffset? AutoRunHoldUntil { get; set; }
+
         public Guid? Participant1Id { get; set; }
         [ForeignKey(nameof(Participant1Id))]
         public TournamentParticipant? Participant1 { get; set; }
@@ -68,6 +79,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments
         [ForeignKey(nameof(WinnerId))]
         public TournamentParticipant? Winner { get; set; }
 
+        /// <summary>PENDING (chờ đấu thủ từ vòng trước) | SCHEDULED | PENDING_CONFIRM (2 bên tự báo tỉ số, chưa chốt) | FINISHED</summary>
         [MaxLength(50)]
         public string Status { get; set; } = "SCHEDULED";
 

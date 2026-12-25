@@ -115,6 +115,7 @@ public static class TestHost
         s.AddSingleton<IHttpClientFactory>(fakes.Http);
         s.AddSingleton<AuditInterceptor>();
         s.AddSingleton<IEntityStatusChangeSink>(fakes.Status);
+        s.AddSingleton<ITournamentLiveNotifier>(fakes.Live);
         s.AddSingleton<EntityStatusChangeTracker>();
         s.AddDbContext<ApplicationDbContext>((sp, o) =>
         {
@@ -226,6 +227,14 @@ public sealed class Fakes
     public FakePhone Phone { get; } = new();
     public FakeHttpFactory Http { get; } = new();
     public FakeStatusSink Status { get; } = new();
+    public FakeLive Live { get; } = new();
+}
+
+/// <summary>Ghi lại các sự kiện realtime của giải đã phát</summary>
+public sealed class FakeLive : ITournamentLiveNotifier
+{
+    public readonly System.Collections.Concurrent.ConcurrentQueue<(Guid Tournament, string Event, object Payload)> Events = new();
+    public void Publish(Guid tournamentId, string eventName, object payload) => Events.Enqueue((tournamentId, eventName, payload));
 }
 
 /// <summary>Ghi lại các "statusChanged" đã báo</summary>
@@ -334,7 +343,9 @@ public sealed class FakePusher : INotificationPusher
     public int Pushed;
     /// <summary>Người nhận của từng thông báo đã đẩy (kiểm tra theo người dùng, an toàn khi test chạy song song)</summary>
     public System.Collections.Concurrent.ConcurrentBag<Guid> Users { get; } = new();
-    public Task NotificationCreatedAsync(Guid userId, NotificationResponse notification, int unreadCount) { Interlocked.Increment(ref Pushed); Users.Add(userId); return Task.CompletedTask; }
+    public Task NotificationCreatedAsync(Guid userId, NotificationResponse notification, int unreadCount) { Interlocked.Increment(ref Pushed); Users.Add(userId); Notices.Add((userId, notification)); return Task.CompletedTask; }
+    /// <summary>Nội dung từng thông báo đã đẩy realtime</summary>
+    public System.Collections.Concurrent.ConcurrentBag<(Guid User, NotificationResponse Notice)> Notices { get; } = new();
     /// <summary>Bản thông báo đợt Admin mà từng người nhận được (kiểm tra id riêng của mỗi người)</summary>
     public System.Collections.Concurrent.ConcurrentDictionary<Guid, NotificationResponse> BroadcastReceived { get; } = new();
     /// <summary>Thông báo bị thu hồi đã báo về app của từng người</summary>

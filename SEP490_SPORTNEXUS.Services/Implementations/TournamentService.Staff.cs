@@ -21,7 +21,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         private static readonly string[] StaffRoles = { TournamentStaffRoles.Referee, TournamentStaffRoles.CheckIn, TournamentStaffRoles.Other };
         private static readonly Regex StaffPhoneRegex = new(@"^0[0-9]{9,10}$");
-        /// <summary>Thời gian nghỉ tối thiểu của 1 đấu thủ giữa 2 trận khi xếp lịch tự động</summary>
+        /// <summary>Thời gian nghỉ tối thiểu của 1 người giữa 2 trận</summary>
         private static TimeSpan MinRestBetweenMatches => TournamentRules.MinRestBetweenMatches;
 
         private static ApiResponse<object?> Res(int status, string message, object? data = null) => new() { StatusCode = status, Message = message, Data = data };
@@ -141,6 +141,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (staffs.Count != ids.Count || staffs.Any(s => s.Role != TournamentStaffRoles.Referee))
                 return Res(400, "Chỉ phân công được trọng tài (vai trò REFEREE) trong danh sách nhân sự của giải.");
 
+            var accounts = staffs.Where(s => s.AccountId.HasValue).Select(s => s.AccountId!.Value).ToList();
+            var interests = await RefereeInterestsAsync(accounts, new[] { match.Participant1Id, match.Participant2Id }.Where(x => x.HasValue).Select(x => x!.Value));
+            var biased = staffs.Where(s => interests.Any(i => i.AccountId == s.AccountId)).Select(s => s.FullName).ToList();
+            if (biased.Count > 0) return Res(400, $"Trọng tài thi đấu hoặc cùng đội với 1 bên của trận: {string.Join(", ", biased)}. Hãy chọn trọng tài khác.");
+
             if (match.CourtSlot != null && ids.Count > 0)
             {
                 var start = match.EffectiveStart!.Value; var end = match.EffectiveEnd!.Value;
@@ -149,6 +154,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                         && (o.BracketMatch.StartTime ?? o.BracketMatch.CourtSlot.StartTime) < end && start < (o.BracketMatch.EndTime ?? o.BracketMatch.CourtSlot.EndTime))
                     .Select(o => o.Staff.FullName).Distinct().ToListAsync();
                 if (busy.Count > 0) return Res(400, $"Trọng tài đã có trận khác cùng giờ: {string.Join(", ", busy)}.");
+                var playing = (await PlayerSchedule.LoadAsync(_context, accounts)).Where(r => !r.Finished && r.Start < end && start < r.End).ToList();
+                if (playing.Count > 0) return Res(400, $"Trọng tài đang thi đấu cùng giờ: {string.Join(", ", playing.Select(r => $"{r.UserName} ({r.Label})"))}.");
             }
 
             _context.MatchOfficials.RemoveRange(await _context.MatchOfficials.Where(o => o.BracketMatchId == matchId).ToListAsync());
@@ -162,9 +169,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// matchMinutes = null: lấy thời lượng trận ước tính theo thể thức của giải; giải không có thể thức thì mỗi trận chiếm trọn 1 ca. matchMinutes có giá trị: mỗi trận dài đúng ngần ấy phút, xếp liên tiếp trong
         /// các ca liền nhau của từng sân (không phụ thuộc giờ ca). startFrom: chỉ xếp từ giờ này trở đi.
         /// breakMinutes (cần matchMinutes): khoảng nghỉ giữa 2 trận liền nhau trên cùng sân.
-        /// Không trùng giờ với trận khác trên cùng sân; mỗi đấu thủ nghỉ tối thiểu MinRestBetweenMatches giữa 2 trận
+        /// Không trùng giờ với trận khác trên cùng sân; mỗi người nghỉ tối thiểu minRestMinutes (bỏ trống = Admin cấu hình) giữa 2 trận ở mọi giải.
+        /// includeLaterRounds: xếp luôn giờ dự kiến cho các vòng sau chưa đủ 2 bên
         /// </summary>
-        public async Task<ApiResponse<object?>> AutoScheduleAsync(Guid actorId, Guid tournamentId, bool isAdmin = false, int? matchMinutes = null, DateTimeOffset? startFrom = null, int? breakMinutes = null)
+        public async Task<ApiResponse<object?>> AutoScheduleAsync(Guid actorId, Guid tournamentId, bool isAdmin = false, int? matchMinutes = null, DateTimeOffset? startFrom = null, int? breakMinutes = null,
+            int? minRestMinutes = null, bool includeLaterRounds = false)
         {
             var tour = await _context.Tournaments.FirstOrDefaultAsync(t => t.Id == tournamentId && !t.IsDeleted);
             if (tour == null) return Res(404, "Giải đấu không tồn tại.");
@@ -177,6 +186,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return Res(400, $"Giờ nghỉ giữa các trận (breakMinutes) phải từ 0 đến {MaxBreakMinutes} phút.");
             if (breakMinutes is > 0 && matchMinutes == null)
                 return Res(400, "Giờ nghỉ giữa các trận chỉ dùng khi xếp theo số phút mỗi trận (matchMinutes).");
+            if (minRestMinutes is < 0 or > MaxBreakMinutes)
+                return Res(400, $"Giờ nghỉ tối thiểu của mỗi người (minRestMinutes) phải từ 0 đến {MaxBreakMinutes} phút.");
             var gap = TimeSpan.FromMinutes(breakMinutes ?? 0);
             var now = DateTimeOffset.UtcNow;
             // Không nhập giờ bắt đầu: xếp từ bây giờ, làm tròn lên bội số 5 phút cho giờ trận gọn
@@ -184,127 +195,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var allMatches = await _context.BracketMatches.Include(m => m.CourtSlot)
                 .Where(m => m.TournamentId == tournamentId && !m.IsDeleted).ToListAsync();
-            var pending = allMatches.Where(m => m.Status == "SCHEDULED" && m.Participant1Id.HasValue && m.Participant2Id.HasValue && m.CourtSlotId == null)
+            var pending = allMatches.Where(m => m.CourtSlotId == null && ((m.Status == "SCHEDULED" && m.Participant1Id.HasValue && m.Participant2Id.HasValue)
+                    || (includeLaterRounds && m.Status == "PENDING")))
                 .OrderBy(m => m.Stage == BracketStages.Group ? 0 : 1).ThenBy(m => m.Stage == BracketStages.Group ? m.MatchIndex : -m.MatchIndex)
                 .ToList();
             if (pending.Count == 0) return Res(200, "Không có trận nào cần xếp lịch.", new { scheduled = 0, unscheduled = 0 });
 
-            // Ca dùng được: ca đã giữ cho giải, hoặc ca Ban tổ chức đã đặt tại cơ sở
-            var slots = await MatchUsableSlots(tour).Where(s => s.EndTime > from)
-                .OrderBy(s => s.StartTime).ThenBy(s => s.CourtId)
-                .Select(s => new { s.Id, s.CourtId, s.StartTime, s.EndTime })
-                .ToListAsync();
-
-            // Khung giờ đang bị trận chưa kết thúc chiếm trên từng sân (mọi giải, theo giờ thực tế của trận)
-            var courtIds = slots.Select(s => s.CourtId).Distinct().ToList();
-            var courtBusy = (await _context.BracketMatches.AsNoTracking()
-                    .Where(m => !m.IsDeleted && m.Status != "FINISHED" && m.CourtSlot != null && courtIds.Contains(m.CourtSlot.CourtId)
-                        && !m.Tournament.IsDeleted && m.Tournament.Status != TournamentStatus.FINISHED && m.Tournament.Status != TournamentStatus.CANCELLED)
-                    .Select(m => new { m.CourtSlot!.CourtId, Start = m.StartTime ?? m.CourtSlot.StartTime, End = m.EndTime ?? m.CourtSlot.EndTime })
-                    .ToListAsync())
-                .GroupBy(x => x.CourtId).ToDictionary(g => g.Key, g => g.Select(x => (x.Start, x.End)).ToList());
-            List<(DateTimeOffset Start, DateTimeOffset End)> BusyOf(Guid courtId) =>
-                courtBusy.TryGetValue(courtId, out var l) ? l : courtBusy[courtId] = new();
-
-            var busy = new Dictionary<Guid, List<(DateTimeOffset Start, DateTimeOffset End)>>();
-            void Mark(Guid pid, DateTimeOffset s, DateTimeOffset e) { if (!busy.TryGetValue(pid, out var l)) busy[pid] = l = new(); l.Add((s, e)); }
-            // Đấu thủ bận trong [s, e) tính cả thời gian nghỉ: trả về giờ sớm nhất đấu thủ rảnh trở lại, null = rảnh
-            DateTimeOffset? PlayerBusyUntil(Guid pid, DateTimeOffset s, DateTimeOffset e) =>
-                busy.TryGetValue(pid, out var l) ? l.Where(x => !(x.End + MinRestBetweenMatches <= s || e + MinRestBetweenMatches <= x.Start))
-                    .Select(x => (DateTimeOffset?)(x.End + MinRestBetweenMatches)).Max() : null;
-            foreach (var m in allMatches.Where(m => m.CourtSlot != null && m.Status != "FINISHED"))
-            {
-                if (m.Participant1Id.HasValue) Mark(m.Participant1Id.Value, m.EffectiveStart!.Value, m.EffectiveEnd!.Value);
-                if (m.Participant2Id.HasValue) Mark(m.Participant2Id.Value, m.EffectiveStart!.Value, m.EffectiveEnd!.Value);
-            }
-
-            var scheduled = new List<(BracketMatch Match, DateTimeOffset Start, DateTimeOffset End)>();
-            if (matchMinutes == null)
-            {
-                // Mỗi trận chiếm trọn 1 ca bắt đầu từ giờ from, ca không bị trận nào chiếm
-                var free = slots.Where(s => s.StartTime >= from && !BusyOf(s.CourtId).Any(b => b.Start < s.EndTime && s.StartTime < b.End)).ToList();
-                foreach (var m in pending)
-                {
-                    var slot = free.FirstOrDefault(s => PlayerBusyUntil(m.Participant1Id!.Value, s.StartTime, s.EndTime) == null
-                        && PlayerBusyUntil(m.Participant2Id!.Value, s.StartTime, s.EndTime) == null);
-                    if (slot == null) continue;
-                    free.Remove(slot);
-                    m.CourtSlotId = slot.Id;
-                    m.StartTime = null; m.EndTime = null;
-                    BusyOf(slot.CourtId).Add((slot.StartTime, slot.EndTime));
-                    Mark(m.Participant1Id!.Value, slot.StartTime, slot.EndTime); Mark(m.Participant2Id!.Value, slot.StartTime, slot.EndTime);
-                    scheduled.Add((m, slot.StartTime, slot.EndTime));
-                }
-            }
-            else
-            {
-                // Gộp các ca liền nhau của từng sân thành đoạn giờ dùng được, xếp trận dài matchMinutes vào chỗ trống sớm nhất
-                var duration = TimeSpan.FromMinutes(matchMinutes.Value);
-                var segments = slots.GroupBy(s => s.CourtId).Select(g =>
-                {
-                    var list = new List<(DateTimeOffset Start, DateTimeOffset End)>();
-                    foreach (var s in g.OrderBy(s => s.StartTime))
-                    {
-                        if (list.Count > 0 && s.StartTime <= list[^1].End) list[^1] = (list[^1].Start, s.EndTime > list[^1].End ? s.EndTime : list[^1].End);
-                        else list.Add((s.StartTime, s.EndTime));
-                    }
-                    return (CourtId: g.Key, Segments: list);
-                }).ToList();
-                foreach (var m in pending)
-                {
-                    (Guid CourtId, DateTimeOffset Start)? best = null;
-                    foreach (var (courtId, segs) in segments)
-                        foreach (var seg in segs)
-                        {
-                            var t = seg.Start > from ? seg.Start : from;
-                            while (t + duration <= seg.End && (best == null || t < best.Value.Start))
-                            {
-                                var e = t + duration;
-                                // Trận khác trên sân (tính cả giờ nghỉ trước / sau trận đó): dời tới sau giờ nghỉ
-                                var courtClash = BusyOf(courtId).Where(b => b.Start - gap < e && t < b.End + gap).Select(b => (DateTimeOffset?)(b.End + gap)).Max();
-                                var playerClash = new[] { PlayerBusyUntil(m.Participant1Id!.Value, t, e), PlayerBusyUntil(m.Participant2Id!.Value, t, e) }.Max();
-                                var next = new[] { courtClash, playerClash }.Max();
-                                if (next == null) { best = (courtId, t); break; }
-                                t = next.Value;
-                            }
-                        }
-                    if (best == null) continue;
-                    var (bestCourt, start) = best.Value;
-                    var end = start + duration;
-                    m.CourtSlotId = slots.First(s => s.CourtId == bestCourt && s.StartTime <= start && start < s.EndTime).Id;
-                    m.StartTime = start; m.EndTime = end;
-                    await AdoptCoveredSlotsAsync(tour.Id, bestCourt, start, end);
-                    BusyOf(bestCourt).Add((start, end));
-                    Mark(m.Participant1Id!.Value, start, end); Mark(m.Participant2Id!.Value, start, end);
-                    scheduled.Add((m, start, end));
-                }
-            }
-
-            // Đề xuất trọng tài: rảnh trong giờ trận, ít trận được phân nhất
-            var referees = await _context.TournamentStaffs.Where(s => s.TournamentId == tour.Id && s.Role == TournamentStaffRoles.Referee && !s.IsDeleted)
-                .Select(s => s.Id).ToListAsync();
-            var refBusy = (await _context.MatchOfficials.Where(o => referees.Contains(o.TournamentStaffId) && !o.IsDeleted && o.BracketMatch.Status != "FINISHED" && o.BracketMatch.CourtSlot != null)
-                    .Select(o => new { o.TournamentStaffId, StartTime = o.BracketMatch.StartTime ?? o.BracketMatch.CourtSlot!.StartTime, EndTime = o.BracketMatch.EndTime ?? o.BracketMatch.CourtSlot!.EndTime }).ToListAsync())
-                .GroupBy(x => x.TournamentStaffId).ToDictionary(g => g.Key, g => g.Select(x => (x.StartTime, x.EndTime)).ToList());
-            int refereesAssigned = 0, missingReferee = 0;
-            foreach (var (match, start, end) in scheduled)
-            {
-                var pick = referees
-                    .Where(r => !refBusy.TryGetValue(r, out var l) || l.All(x => x.EndTime <= start || end <= x.StartTime))
-                    .OrderBy(r => refBusy.TryGetValue(r, out var l) ? l.Count : 0)
-                    .Cast<Guid?>().FirstOrDefault();
-                if (pick == null) { missingReferee++; continue; }
-                _context.MatchOfficials.Add(new MatchOfficial { Id = Guid.NewGuid(), BracketMatchId = match.Id, TournamentStaffId = pick.Value });
-                if (!refBusy.TryGetValue(pick.Value, out var list)) refBusy[pick.Value] = list = new();
-                list.Add((start, end));
-                refereesAssigned++;
-            }
+            var scheduled = await PlaceMatchesAsync(tour, allMatches, pending, matchMinutes, from, gap, TimeSpan.FromMinutes(minRestMinutes ?? TournamentRules.MinRestBetweenMatchesMinutes));
+            var (refereesAssigned, missingReferee, refereeCount) = await AssignRefereesAsync(tour, scheduled);
             await _context.SaveChangesAsync();
 
             int unscheduled = pending.Count - scheduled.Count;
             string message = $"Đã xếp lịch {scheduled.Count} trận" + (unscheduled > 0 ? $", còn {unscheduled} trận chưa có ca phù hợp (hãy giữ / đặt thêm ca sân)" : "")
-                + (referees.Count == 0 ? ". Giải chưa có trọng tài trong danh sách nhân sự." : missingReferee > 0 ? $". {missingReferee} trận chưa có trọng tài rảnh." : ".");
-            return Res(200, message, new { scheduled = scheduled.Count, unscheduled, refereesAssigned, missingReferee });
+                + (refereeCount == 0 ? ". Giải chưa có trọng tài trong danh sách nhân sự." : missingReferee > 0 ? $". {missingReferee} trận chưa có trọng tài rảnh." : ".");
+            return Res(200, message, new { scheduled = scheduled.Count, unscheduled, refereesAssigned, missingReferee, tentative = scheduled.Count(p => p.Match.Status == "PENDING") });
         }
 
         /// <summary>Trọng tài được phân công của các trận (theo id trận)</summary>

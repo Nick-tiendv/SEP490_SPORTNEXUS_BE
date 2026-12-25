@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Services.Helpers;
+using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -45,6 +46,47 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 .Where(x => x.OwnerType == EloRules.OwnerTeam && x.OwnerId == teamId && x.SportCategoryId == sportId && x.RatingType == EloRules.Team)
                 .Select(x => new { x.Rating, x.RatedMatches }).FirstOrDefaultAsync();
             return r != null ? (r.Rating, r.RatedMatches) : (await MembersAverageAsync(context, teamId, sportId), 0);
+        }
+
+        /// <summary>
+        /// Elo 2 bên và % thắng dự đoán của các trận đã đủ 2 đấu thủ (cùng 1 môn; cần nạp Participant1 / Participant2). Giải đội dùng Elo đội.
+        /// Trận đã tính Elo thì lấy Elo trước trận để % không đổi sau khi có kết quả. Trận xử thua không ra sân: không có dự đoán
+        /// </summary>
+        internal static async Task<Dictionary<Guid, MatchPredictionResponse>> PredictAsync(ApplicationDbContext context, IEnumerable<BracketMatch> matches, Guid sportId)
+        {
+            static (string Type, Guid Id) OwnerOf(TournamentParticipant p) => p.TeamId.HasValue ? (EloRules.OwnerTeam, p.TeamId.Value) : (EloRules.OwnerUser, p.UserId ?? Guid.Empty);
+            var list = matches.Where(m => m.Participant1 != null && m.Participant2 != null && m.ResultType != MatchResultTypes.Walkover).ToList();
+            if (list.Count == 0) return new();
+
+            var owners = list.SelectMany(m => new[] { OwnerOf(m.Participant1!), OwnerOf(m.Participant2!) }).Distinct().ToList();
+            var ownerIds = owners.Select(o => o.Id).ToList();
+            var current = (await context.SportRatings.AsNoTracking()
+                    .Where(r => r.SportCategoryId == sportId && ownerIds.Contains(r.OwnerId) && (r.RatingType == EloRules.Personal || r.RatingType == EloRules.Team))
+                    .Select(r => new { r.OwnerType, r.OwnerId, r.Rating, r.RatedMatches }).ToListAsync())
+                .ToDictionary(r => (r.OwnerType, r.OwnerId), r => (r.Rating, r.RatedMatches));
+            foreach (var o in owners.Where(o => !current.ContainsKey(o)))
+                current[o] = o.Type == EloRules.OwnerTeam ? await TeamAsync(context, o.Id, sportId) : await PersonalAsync(context, o.Id, sportId);
+
+            var ratedIds = list.Where(m => m.RatingAppliedAt != null).Select(m => m.Id).ToList();
+            var before = (await context.SportRatingHistories.AsNoTracking()
+                    .Where(h => h.BracketMatchId != null && ratedIds.Contains(h.BracketMatchId.Value) && !h.IsReverted)
+                    .Select(h => new { MatchId = h.BracketMatchId!.Value, h.SportRating.OwnerType, h.SportRating.OwnerId, h.RatingBefore }).ToListAsync())
+                .ToDictionary(h => (h.MatchId, h.OwnerType, h.OwnerId), h => h.RatingBefore);
+
+            return list.ToDictionary(m => m.Id, m =>
+            {
+                var (o1, o2) = (OwnerOf(m.Participant1!), OwnerOf(m.Participant2!));
+                int elo1 = before.TryGetValue((m.Id, o1.Type, o1.Id), out var b1) ? b1 : current[o1].Rating;
+                int elo2 = before.TryGetValue((m.Id, o2.Type, o2.Id), out var b2) ? b2 : current[o2].Rating;
+                int percent1 = Math.Clamp((int)Math.Round(100 * EloRules.Expected(elo1, elo2)), 1, 99);
+                int matches1 = current[o1].RatedMatches, matches2 = current[o2].RatedMatches;
+                return new MatchPredictionResponse
+                {
+                    Participant1Elo = elo1, Participant1RatedMatches = matches1, Participant1WinPercent = percent1,
+                    Participant2Elo = elo2, Participant2RatedMatches = matches2, Participant2WinPercent = 100 - percent1,
+                    IsLowConfidence = Math.Min(matches1, matches2) < EloRules.ProvisionalMatches
+                };
+            });
         }
 
         /// <summary>

@@ -40,6 +40,8 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Interceptors
                 foreach (var prop in entry.Properties)
                 {
                     if (prop.IsTemporary) continue;
+                    // Chuỗi bí mật bốc thăm chỉ được công bố sau khi bốc, không để lộ qua nhật ký
+                    if (entry.Entity is Entities.Tournaments.Tournament t && prop.Metadata.Name == nameof(t.DrawSecret)) continue;
                     if (prop.Metadata.ClrType == typeof(NetTopologySuite.Geometries.Point) || prop.Metadata.ClrType.IsSubclassOf(typeof(NetTopologySuite.Geometries.Geometry))) continue;
                     
                     if (entry.State == EntityState.Deleted)

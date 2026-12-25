@@ -169,4 +169,25 @@ public class LeaderboardPositionTests(DbFixture fx) : TestBase(fx)
         Assert.Equal(3, mine.Position); Assert.Equal(3, mine.TotalRanked);
         Assert.Null((await R.GetMyRatingsAsync(d.Id)).Data!.Single(x => x.SportCategoryId == sport.Id).Position);
     }
+
+    [Fact, UT("GetUserProfileAsync", 'N', "A có Elo 2 môn: 1500 (đã đấu 5 trận, B 1600 hơn A) và 1700 (chưa đấu); C chưa có Elo", "Xem hồ sơ đa môn của A, của C, của người không tồn tại",
+        "Môn 1700 trước, chưa có thứ hạng; môn 1500 hạng 2 / 2; C rỗng; 404")]
+    public async Task UserProfile()
+    {
+        var s1 = await Sport(); var s2 = await Sport(); var a = await User(); var b = await User(); var c = await User(rated: false);
+        await using (var db = Db())
+        {
+            foreach (var (u, sport, rating, matches) in new[] { (a, s1, 1500, 5), (b, s1, 1600, 5), (a, s2, 1700, 0) })
+            {
+                var r = await db.SportRatings.FirstAsync(x => x.OwnerId == u.Id && x.SportCategoryId == sport.Id);
+                r.Rating = rating; r.RatedMatches = matches;
+            }
+            await db.SaveChangesAsync();
+        }
+        var profile = await R.GetUserProfileAsync(a.Id); Is(profile, 200); Assert.Equal((a.Id, a.FullName), (profile.Data!.UserId, profile.Data.FullName));
+        Assert.Equal(new[] { (s2.Id, 1700, (int?)null, (int?)null), (s1.Id, 1500, 2, 2) }, profile.Data.Sports.Where(x => x.SportCategoryId == s1.Id || x.SportCategoryId == s2.Id).Select(x => (x.SportCategoryId, x.Rating, x.Position, x.TotalRanked)));
+        Assert.All(profile.Data.Sports, x => Assert.Equal(("USER", "PERSONAL"), (x.OwnerType, x.RatingType)));
+        var none = await R.GetUserProfileAsync(c.Id); Is(none, 200, "chưa có Elo"); Assert.Empty(none.Data!.Sports);
+        Is(await R.GetUserProfileAsync(Guid.NewGuid()), 404);
+    }
 }
