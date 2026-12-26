@@ -31,16 +31,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         // Quy tắc voucher đền bù khi chủ sân hủy booking (% mặc định, Admin đổi được qua api/v1/admin/vouchers/settings)
         public const int DefaultOwnerCancelVoucherPercent = 10;
-        public static readonly TimeSpan OwnerCancelVoucherValidity =
-            TimeSpan.FromDays(30);
+        /// <summary>Hạn dùng của mọi mã hệ thống tặng (Admin cấu hình, mặc định 30 ngày)</summary>
+        public static TimeSpan OwnerCancelVoucherValidity => RuntimeSettings.Days(SettingKeys.CompensationVoucherValidityDays);
 
         public static string OwnerCancelVoucherMessage(int percent) =>
             $"Chủ sân đã hủy ca. Hệ thống đền bù cho bạn mã giảm {percent}% trong ví";
 
-        /// <summary>Mã xoa dịu hệ thống tặng khách khi Admin phân xử khiếu nại là bất khả kháng do thời tiết (FORCE_MAJEURE), cùng hạn 30 ngày</summary>
+        /// <summary>Mã xoa dịu hệ thống tặng khách khi Admin phân xử khiếu nại là bất khả kháng do thời tiết (FORCE_MAJEURE), cùng hạn dùng với mã trên</summary>
         public const int DefaultForceMajeureVoucherPercent = 5;
 
-        /// <summary>Mã bù đắp hệ thống tặng người tham gia khi chủ kèo LFG hủy kèo (đặt ca lẻ ở mọi cơ sở), cùng hạn 30 ngày</summary>
+        /// <summary>Mã bù đắp hệ thống tặng người tham gia khi chủ kèo LFG hủy kèo (đặt ca lẻ ở mọi cơ sở), cùng hạn dùng với mã trên</summary>
         public const int DefaultLfgHostCancelVoucherPercent = 5;
 
         public static Task<int> GetOwnerCancelVoucherPercentAsync(ApplicationDbContext context) =>
@@ -563,7 +563,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 OldValues = System.Text.Json.JsonSerializer.Serialize(new { old.OwnerCancelPercent, old.ForceMajeurePercent, old.LfgHostCancelPercent }),
                 NewValues = System.Text.Json.JsonSerializer.Serialize(changes.ToDictionary(c => c.Key, c => c.Value))
             });
-            // SetAsync lưu luôn AuditLog vừa thêm
+            PolicyNotice.AddSettings(_context, adminId,
+                (PlatformSettings.OwnerCancelVoucherPercentKey, old.OwnerCancelPercent, request!.OwnerCancelPercent ?? old.OwnerCancelPercent),
+                (PlatformSettings.ForceMajeureVoucherPercentKey, old.ForceMajeurePercent, request.ForceMajeurePercent ?? old.ForceMajeurePercent),
+                (PlatformSettings.LfgHostCancelVoucherPercentKey, old.LfgHostCancelPercent, request.LfgHostCancelPercent ?? old.LfgHostCancelPercent));
+            // SetAsync lưu luôn AuditLog và thông báo vừa thêm
             foreach (var (key, value) in changes)
                 await PlatformSettings.SetAsync(_context, key, value!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), adminId);
 

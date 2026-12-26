@@ -81,6 +81,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<BookingCancellation> BookingCancellations { get; set; }
         public DbSet<NotificationLog> NotificationLogs { get; set; }
         public DbSet<NotificationBroadcast> NotificationBroadcasts { get; set; }
+        public DbSet<PolicyDocument> PolicyDocuments { get; set; }
         public DbSet<AuditLog> AuditLogs { get; set; }
         public DbSet<SystemReport> SystemReports { get; set; }
 
@@ -126,6 +127,9 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
 
             modelBuilder.Entity<NotificationBroadcast>()
                 .HasIndex(b => new { b.Status, b.ScheduledAt });
+
+            // Điều khoản dịch vụ và chính sách bảo mật mỗi loại chỉ có 1 văn bản
+            modelBuilder.Entity<PolicyDocument>().HasIndex(d => d.Type).IsUnique().HasFilter("\"Type\" <> 'OTHER' AND \"IsDeleted\" = false");
 
             modelBuilder.Entity<Account>()
                 .HasIndex(a => a.Username)

@@ -280,8 +280,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 MinClaimScore = request.MinClaimScore ?? before.MinClaimScore,
                 CheckInOpenBeforeMinutes = request.CheckInOpenBeforeMinutes ?? before.CheckInOpenBeforeMinutes
             };
-            // SetAsync lưu luôn AuditLog vừa thêm
+            // SetAsync lưu luôn AuditLog và thông báo vừa thêm
             AuditTrail.Add(_context, adminId, AuditTrail.UpdateFairPlaySettings, "SystemSettings", before, after);
+            PolicyNotice.AddSettings(_context, adminId,
+                (FairPlayRules.MinClaimScoreKey, before.MinClaimScore.Value, after.MinClaimScore.Value),
+                (PlatformSettings.CheckInOpenBeforeKey, before.CheckInOpenBeforeMinutes.Value, after.CheckInOpenBeforeMinutes.Value));
             if (request.MinClaimScore is decimal score)
                 await PlatformSettings.SetAsync(_context, FairPlayRules.MinClaimScoreKey, score.ToString(CultureInfo.InvariantCulture), adminId);
             if (request.CheckInOpenBeforeMinutes is int minutes)

@@ -5,7 +5,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     /// <summary>
     /// Công thức Elo cho trận giải đấu (chỉ trận giải mới cộng / trừ Elo):
     /// E_A = 1 / (1 + 10^((R_B - R_A) / 400)), Δ = K × (S_A - E_A), bên thắng cộng Δ, bên thua trừ Δ.
-    /// K: vòng bảng 30, loại trực tiếp 35, chung kết 40; Elo tạm tính: 5 trận đầu × 2, trận 6 - 10 × 1.5.
+    /// K (mặc định, Admin chỉnh trong cấu hình hệ thống, nhóm ELO): vòng bảng 30, loại trực tiếp 35, chung kết 40; Elo tạm tính: 5 trận đầu × 2, trận 6 - 10 × 1.5.
     /// Trận theo đội: Elo đội tính đủ K, Elo cá nhân của từng thành viên tính một nửa K.
     /// Elo khởi đầu lấy từ khảo sát toàn diện (1000 - 1600; dữ liệu cũ theo trình độ tự khai: 1000 / 1200 / 1400 / 1600)
     /// </summary>
@@ -27,19 +27,22 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const int MinRating = 1000;
         public const int MaxStartingRating = 1600;
         /// <summary>Elo khởi đầu tối đa khi chưa có bằng chứng thành tích được duyệt</summary>
-        public const int UnverifiedCap = 1400;
+        public static int UnverifiedCap => RuntimeSettings.Int(SettingKeys.EloUnverifiedCap);
 
-        public const int ProvisionalMatches = 10;
-        public const int EarlyMatches = 5;
-        public const int FinalK = 40;
-        public const int MatchK = 35;
-        public const int GroupK = 30;
+        public static int ProvisionalMatches => RuntimeSettings.Int(SettingKeys.EloProvisionalMatches);
+        public static int EarlyMatches => RuntimeSettings.Int(SettingKeys.EloEarlyMatches);
+        public static int FinalK => RuntimeSettings.Int(SettingKeys.EloKFinal);
+        public static int MatchK => RuntimeSettings.Int(SettingKeys.EloKMatch);
+        public static int GroupK => RuntimeSettings.Int(SettingKeys.EloKGroup);
 
-        /// <summary>Bên còn Elo tạm tính thắng đối thủ cao hơn từ mức này: tăng K × 1.5 và gắn cờ</summary>
-        public const int UpsetGap = 300;
+        /// <summary>Bên còn Elo tạm tính thắng đối thủ cao hơn từ mức này: tăng K × UpsetMultiplier và gắn cờ</summary>
+        public static int UpsetGap => RuntimeSettings.Int(SettingKeys.EloUpsetGap);
+        public static double UpsetMultiplier => (double)RuntimeSettings.Get(SettingKeys.EloUpsetMultiplier);
+        /// <summary>Trận theo đội: phần hệ số K dùng cho Elo cá nhân của từng thành viên</summary>
+        public static double TeamMemberScale => (double)RuntimeSettings.Get(SettingKeys.EloTeamMemberPercent) / 100;
 
         /// <summary>Chênh Elo tối đa giữa người nhận kèo LFG và chủ kèo (kèo đội: Elo đội nhận và Elo đội chủ kèo)</summary>
-        public const int LfgMaxGap = 300;
+        public static int LfgMaxGap => RuntimeSettings.Int(SettingKeys.LfgMaxEloGap);
 
         public static int StartingRating(string? skillLevel) => (skillLevel ?? "").Trim().ToUpperInvariant() switch
         {
@@ -64,7 +67,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public static int KFactor(bool isFinal, int ratedMatches, bool isGroup = false)
         {
             double k = isGroup ? GroupK : isFinal ? FinalK : MatchK;
-            double multiplier = ratedMatches < EarlyMatches ? 2 : ratedMatches < ProvisionalMatches ? 1.5 : 1;
+            double multiplier = ratedMatches < EarlyMatches ? (double)RuntimeSettings.Get(SettingKeys.EloEarlyMultiplier)
+                : ratedMatches < ProvisionalMatches ? (double)RuntimeSettings.Get(SettingKeys.EloProvisionalMultiplier) : 1;
             return (int)Math.Round(k * multiplier);
         }
 

@@ -261,7 +261,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 OldValues = System.Text.Json.JsonSerializer.Serialize(new { BookingFeePercent = old }),
                 NewValues = System.Text.Json.JsonSerializer.Serialize(new { BookingFeePercent = pct })
             });
-            // SetAsync lưu luôn AuditLog vừa thêm
+            PolicyNotice.AddSettings(_context, adminId, (PlatformSettings.BookingFeePercentKey, old, pct));
+            // SetAsync lưu luôn AuditLog và thông báo vừa thêm
             await PlatformSettings.SetAsync(_context, PlatformSettings.BookingFeePercentKey, pct.ToString(System.Globalization.CultureInfo.InvariantCulture), adminId);
             var res = await GetCommissionAsync();
             res.Message = $"Đã đặt hoa hồng {pct}% (áp dụng cho các đơn chuyển tiền cho chủ sân từ bây giờ; đơn đã chuyển tiền giữ % cũ)";

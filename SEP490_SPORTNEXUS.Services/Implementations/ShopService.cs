@@ -22,7 +22,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// </summary>
     public class ShopService : IShopService
     {
-        private const int MaxQuantity = 50;
+        private static int MaxQuantity => RuntimeSettings.Int(SettingKeys.ShopMaxQuantity);
         public static int OrderHoldHours => RuntimeSettings.Int(SettingKeys.ShopOrderHoldHours);
         private const int MaxPageSize = 200;
         private const string ConflictMessage = "Đơn vừa được cập nhật bởi người khác, hãy tải lại để xem trạng thái mới.";

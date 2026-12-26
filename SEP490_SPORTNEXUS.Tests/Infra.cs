@@ -157,6 +157,7 @@ public static class TestHost
         s.AddScoped<IBookingService, BookingService>();
         s.AddScoped<IVoucherService, VoucherService>();
         s.AddScoped<ISystemSettingService, SystemSettingService>();
+        s.AddScoped<IPolicyDocumentService, PolicyDocumentService>();
         s.AddScoped<IWalletService, WalletService>();
         s.AddScoped<ILfgCardRepository, LfgCardRepository>();
         s.AddScoped<ICommunityPostRepository, CommunityPostRepository>();

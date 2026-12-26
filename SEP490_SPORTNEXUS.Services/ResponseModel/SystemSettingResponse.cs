@@ -15,7 +15,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
     {
         public string Key { get; set; } = null!;
         public string Label { get; set; } = null!;
-        /// <summary>phút | giờ | ngày | % | Điểm | điểm | lượt | lần | buổi | giải</summary>
+        /// <summary>phút | giờ | ngày | giây | h (giờ trong ngày) | % | Điểm (tiền) | điểm (Fair Play) | Elo | ca | trận | người...</summary>
         public string Unit { get; set; } = null!;
         /// <summary>Giá trị đang áp dụng</summary>
         public decimal Value { get; set; }
@@ -25,6 +25,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public decimal Max { get; set; }
         /// <summary>true = chỉ nhận số nguyên</summary>
         public bool IsInteger { get; set; }
+        /// <summary>true = đổi giá trị sẽ gửi thông báo tới mọi tài khoản và có trong GET /api/v1/master-data/rules</summary>
+        public bool IsPublic { get; set; }
         /// <summary>null = chưa từng chỉnh (đang dùng mặc định)</summary>
         public DateTimeOffset? UpdatedAt { get; set; }
         public Guid? UpdatedById { get; set; }

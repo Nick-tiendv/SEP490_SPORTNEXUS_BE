@@ -48,12 +48,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             int numberOfSlots)
         {
             int effectiveSlots = numberOfSlots <= 0 ? 1 : numberOfSlots;
-            if (effectiveSlots > 24)
+            if (effectiveSlots > MaxSlotsPerOrder)
             {
                 return (null, new ApiResponse<object?>
                 {
                     StatusCode = 400,
-                    Message = "Số lượng ca liên tiếp tối đa trong 1 lần đặt là 24 ca",
+                    Message = $"Số lượng ca liên tiếp tối đa trong 1 lần đặt là {MaxSlotsPerOrder} ca",
                     Data = null
                 });
             }
@@ -297,9 +297,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>Thời gian giữ chỗ tạm 1 ca khi người dùng ở trang thanh toán</summary>
-        public static readonly TimeSpan SlotHoldDuration = TimeSpan.FromMinutes(5);
-        /// <summary>Số ca tối đa trong 1 lần giữ chỗ tạm</summary>
-        internal const int MaxHoldSlots = 24;
+        public static TimeSpan SlotHoldDuration => RuntimeSettings.Minutes(SettingKeys.BookingSlotHoldMinutes);
+        /// <summary>Số ca tối đa trong 1 lần đặt liên tiếp / giữ chỗ tạm</summary>
+        internal static int MaxSlotsPerOrder => RuntimeSettings.Int(SettingKeys.BookingMaxSlotsPerOrder);
 
         /// <summary>
         /// Số tiền người giữ chỗ phải trả nếu đặt đúng lựa chọn này, tính như CreateBookingAsync: gộp ca liền nhau, giảm giá gói định kỳ,
@@ -350,8 +350,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var (slotIds, resolveError) = await ResolveTargetSlotIdsAsync(request.CourtSlotId, request.CourtSlotIds, request.NumberOfSlots);
             if (resolveError != null) return resolveError;
-            if (slotIds!.Count > MaxHoldSlots)
-                return new ApiResponse<object?> { StatusCode = 400, Message = $"Mỗi lần giữ chỗ tối đa {MaxHoldSlots} ca (bạn đang chọn {slotIds.Count} ca).", Data = null };
+            if (slotIds!.Count > MaxSlotsPerOrder)
+                return new ApiResponse<object?> { StatusCode = 400, Message = $"Mỗi lần giữ chỗ tối đa {MaxSlotsPerOrder} ca (bạn đang chọn {slotIds.Count} ca).", Data = null };
 
             var now = DateTimeOffset.UtcNow;
             var heldUntil = now + SlotHoldDuration;
@@ -855,7 +855,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Hạn để mọi người trả đủ phần của mình khi chia tiền</summary>
         private static TimeSpan SplitPaymentWindow => RuntimeSettings.Minutes(SettingKeys.BookingSplitPaymentMinutes);
         /// <summary>Nhắc người đặt trả bù khi đơn chia tiền còn chừng này thời gian trước khi tự hủy</summary>
-        internal static readonly TimeSpan SplitReminderBefore = TimeSpan.FromMinutes(15);
+        internal static TimeSpan SplitReminderBefore => RuntimeSettings.Minutes(SettingKeys.BookingSplitReminderMinutes);
 
         /// <summary>Đơn chia tiền đã đủ người trả: xác nhận đơn và ca sân</summary>
         private static bool ConfirmIfFullyPaid(Booking booking)
@@ -989,7 +989,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         }
 
         /// <summary>
-        /// Đơn chia tiền còn &lt;= 15 phút trước khi tự hủy mà vẫn có người chưa góp: nhắc người đặt trả bù (thông báo trong app,
+        /// Đơn chia tiền sắp tự hủy (còn không quá SplitReminderBefore, mặc định 15 phút) mà vẫn có người chưa góp: nhắc người đặt trả bù (thông báo trong app,
         /// SignalR + push). Mỗi đơn chỉ nhắc 1 lần. Trả về số đơn đã nhắc
         /// </summary>
         public async Task<int> RemindUnpaidSplitBookingsAsync(DateTimeOffset now)

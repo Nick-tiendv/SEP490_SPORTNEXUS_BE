@@ -4,6 +4,7 @@ using SEP490_SPORTNEXUS_BE.Repositories.Entities.Finances;
 using SEP490_SPORTNEXUS_BE.Repositories.Enums;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Tournaments;
 using SEP490_SPORTNEXUS_BE.Repositories.Repository;
+using SEP490_SPORTNEXUS_BE.Services.Helpers;
 using SEP490_SPORTNEXUS_BE.Services.IServices;
 using SEP490_SPORTNEXUS_BE.Services.RequestModel;
 using SEP490_SPORTNEXUS_BE.Services.ResponseModel;
@@ -191,7 +192,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (f.ApprovalStatus != FacilityApprovalStatuses.Approved || f.IsLocked)
                     return Fail<PromotionResponse?>(400, "Cơ sở chưa được duyệt hoặc đang bị khóa, không thể đẩy tin");
                 if (f.IsSuspended)
-                    return Fail<PromotionResponse?>(400, "Cơ sở đang tạm ngưng do khiếu nại quá 48 giờ chưa phản hồi, không thể đẩy tin");
+                    return Fail<PromotionResponse?>(400, $"Cơ sở đang tạm ngưng do khiếu nại quá {FacilitySuspensionRules.OwnerResponseHours} giờ chưa phản hồi, không thể đẩy tin");
                 targetName = f.Name;
             }
             else

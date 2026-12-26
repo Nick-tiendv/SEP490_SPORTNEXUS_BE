@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SEP490_SPORTNEXUS_BE.Repositories;
 using SEP490_SPORTNEXUS_BE.Repositories.Entities.Identities;
@@ -29,24 +28,21 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Chỉ xử lý trận kết thúc trong khoảng này (không xử lý lại dữ liệu quá cũ)</summary>
         private static readonly TimeSpan LookBack = TimeSpan.FromDays(7);
         /// <summary>Chờ sau giờ kết thúc rồi mới phạt không đến (phòng chủ sân check-in muộn)</summary>
-        private static readonly TimeSpan NoShowGrace = TimeSpan.FromMinutes(30);
+        private static TimeSpan NoShowGrace => RuntimeSettings.Minutes(SettingKeys.FairPlayNoShowGraceMinutes);
 
         private readonly ApplicationDbContext _context;
-        private readonly IConfiguration _configuration;
         private readonly INotificationService _notificationService;
         private readonly ILogger<FairPlayService> _logger;
 
-        public FairPlayService(ApplicationDbContext context, IConfiguration configuration, INotificationService notificationService, ILogger<FairPlayService> logger)
+        public FairPlayService(ApplicationDbContext context, INotificationService notificationService, ILogger<FairPlayService> logger)
         {
             _context = context;
-            _configuration = configuration;
             _notificationService = notificationService;
             _logger = logger;
         }
 
-        /// <summary>Hạn đánh giá sau khi trận kết thúc: FairPlay:RatingWindowHours (mặc định 24)</summary>
-        public static TimeSpan RatingWindow(IConfiguration configuration) =>
-            TimeSpan.FromHours(int.TryParse(configuration["FairPlay:RatingWindowHours"], out var h) && h >= 1 && h <= 168 ? h : 24);
+        /// <summary>Hạn đánh giá sau khi trận kết thúc (Admin cấu hình, mặc định 24 giờ)</summary>
+        public static TimeSpan RatingWindow => RuntimeSettings.Hours(SettingKeys.FairPlayRatingWindowHours);
 
         /// <summary>
         /// Những người đã check-in của một trận. Kèo LFG: người nhận suất + chủ kèo (check-in bằng vé của đơn đặt sân);
@@ -158,7 +154,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<List<PendingRatingResponse>>> GetPendingRatingsAsync(Guid userId)
         {
             var now = DateTimeOffset.UtcNow;
-            var from = now - RatingWindow(_configuration);
+            var from = now - RatingWindow;
 
             var lfgIds = await _context.LfgParticipants.AsNoTracking()
                 .Where(p => p.UserId == userId && p.IsCheckedIn && !p.IsDeleted && !p.LfgCard.IsDeleted
@@ -205,7 +201,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     SportName = info.Sport,
                     StartTime = ctx.Value.Start,
                     EndTime = ctx.Value.End,
-                    RatingDeadline = ctx.Value.End + RatingWindow(_configuration),
+                    RatingDeadline = ctx.Value.End + RatingWindow,
                     Players = people
                 });
             }
@@ -257,7 +253,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Trận vừa kết thúc có từ 2 người check-in trở lên: nhắc mọi người đánh giá nhau trước khi hết hạn</summary>
         private async Task<int> SendRatingRemindersAsync(DateTimeOffset now, CancellationToken ct)
         {
-            var from = now - RatingWindow(_configuration);
+            var from = now - RatingWindow;
             var lfg = await _context.LfgCards.AsNoTracking()
                 .Where(c => !c.IsDeleted && c.Status != LfgCardStatus.CANCELLED && c.Booking.CourtSlot.EndTime <= now && c.Booking.CourtSlot.EndTime > from
                     && !_context.FairPlayContextSettlements.Any(s => s.ContextId == c.Id && s.ReminderSentAt != null))
@@ -277,7 +273,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 s.ReminderSentAt = now;
                 await _context.SaveChangesAsync(ct);
                 if (ctx == null || ctx.Value.CheckedIn.Count < 2) continue;
-                var deadline = ctx.Value.End + RatingWindow(_configuration);
+                var deadline = ctx.Value.End + RatingWindow;
                 foreach (var userId in ctx.Value.CheckedIn)
                 {
                     await NotifyAsync(userId, "Đánh giá người chơi cùng trận",
@@ -343,7 +339,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// </summary>
         private async Task<int> SettleRatingsAsync(DateTimeOffset now, CancellationToken ct)
         {
-            var window = RatingWindow(_configuration);
+            var window = RatingWindow;
             var since = now - LookBack - window;
             var contextIds = await _context.FairPlayRatings.AsNoTracking()
                 .Where(r => !r.IsDeleted && r.CreatedAt > since
@@ -422,7 +418,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     && !_context.FairPlayAdjustments.Any(x => x.UserId == a.Id && x.Source == FairPlayRules.SourceRecovery && x.CreatedAt > dayAgo))
                 .Select(a => a.Id).Take(500).ToListAsync(ct);
             foreach (var id in userIds)
-                await FairPlayRules.ApplyAsync(_context, id, FairPlayRules.RecoveryPerDay, FairPlayRules.SourceRecovery, "Tự hồi điểm mỗi ngày (tối đa 40)", maxScore: FairPlayRules.RecoveryCap);
+                await FairPlayRules.ApplyAsync(_context, id, FairPlayRules.RecoveryPerDay, FairPlayRules.SourceRecovery, $"Tự hồi điểm mỗi ngày (tối đa {FairPlayRules.RecoveryCap:0})", maxScore: FairPlayRules.RecoveryCap);
             if (userIds.Count > 0) await _context.SaveChangesAsync(ct);
             return userIds.Count;
         }

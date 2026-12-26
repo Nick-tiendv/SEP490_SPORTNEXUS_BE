@@ -39,7 +39,7 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
 
         /// <summary>
         /// Lịch sử các đợt thông báo: số người nhận, số đã đọc, tỷ lệ đọc. Lọc status (SCHEDULED | SENT | CANCELLED | RECALLED),
-        /// keyword (tiêu đề / nội dung), target (ALL | PLAYER | OWNER | USERS), fromDate / toDate (ngày tạo, giờ VN)
+        /// keyword (tiêu đề / nội dung), target (ALL | EVERYONE | PLAYER | OWNER | USERS), fromDate / toDate (ngày tạo, giờ VN)
         /// </summary>
         [HttpGet("broadcasts")]
         public async Task<IActionResult> GetBroadcasts([FromQuery] BroadcastFilterRequest filter)

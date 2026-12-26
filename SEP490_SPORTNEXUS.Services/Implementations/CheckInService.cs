@@ -668,7 +668,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Chỉ đánh giá trong hạn: từ giờ bắt đầu trận tới khi hết hạn đánh giá; sau đó điểm của trận đã được chốt
             var now = DateTimeOffset.UtcNow;
             if (now < ctx.Value.Start) return new ApiResponse<object?> { StatusCode = 400, Message = "Trận chưa bắt đầu, chưa thể đánh giá." };
-            if (now > ctx.Value.End + FairPlayService.RatingWindow(_configuration)
+            if (now > ctx.Value.End + FairPlayService.RatingWindow
                 || await _context.FairPlayContextSettlements.AnyAsync(s => s.ContextId == contextId && s.RatingsSettledAt != null))
                 return new ApiResponse<object?> { StatusCode = 400, Message = "Đã hết hạn đánh giá cho trận này." };
 
@@ -698,7 +698,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (DateTimeOffset.UtcNow <= startTime + FairPlayRules.LateAfter) return "";
             var target = LfgRules.Representative(sideSize, userId, invitedById);
             var applied = await FairPlayRules.ApplyAsync(context, target, FairPlayRules.LatePenalty, FairPlayRules.SourceLate,
-                target == userId ? "Check-in kèo LFG trễ quá 15 phút" : "Người trong nhóm bạn đại diện check-in kèo LFG trễ quá 15 phút", cardId);
+                (target == userId ? "Check-in kèo LFG trễ quá" : "Người trong nhóm bạn đại diện check-in kèo LFG trễ quá") + $" {FairPlayRules.LateAfter.TotalMinutes:0} phút", cardId);
             return applied == 0 ? "" : $" Người chơi đến trễ quá {FairPlayRules.LateAfter.TotalMinutes:0} phút nên bị trừ {Math.Abs(applied):0.##} điểm Fair Play.";
         }
     }

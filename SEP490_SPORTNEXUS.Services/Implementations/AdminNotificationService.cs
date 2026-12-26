@@ -26,7 +26,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private const int MaxTargetUsers = 1000;
         private const int MaxScheduleDays = 30;
         private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
-        private static readonly string[] Targets = { "ALL", "PLAYER", "OWNER", "USERS" };
+        private static readonly string[] Targets = { "ALL", NotificationBroadcast.TargetEveryone, "PLAYER", "OWNER", "USERS" };
         private static readonly string[] ReferenceTypes =
         {
             NotificationReferenceTypes.Booking, NotificationReferenceTypes.LfgCard, NotificationReferenceTypes.Team,
@@ -77,7 +77,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var target = (request.Target ?? "ALL").Trim().ToUpperInvariant();
             if (!Targets.Contains(target))
-                return (Fail<BroadcastResponse?>(400, "target chỉ nhận: ALL, PLAYER, OWNER, USERS."), null);
+                return (Fail<BroadcastResponse?>(400, "target chỉ nhận: ALL, EVERYONE, PLAYER, OWNER, USERS."), null);
 
             var userIds = (request.UserIds ?? new List<Guid>()).Where(id => id != Guid.Empty).Distinct().ToList();
             if (target == "USERS")
@@ -236,7 +236,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return Fail<PagedResponse<BroadcastResponse>?>(400, "status chỉ nhận: SCHEDULED, SENT, CANCELLED, RECALLED.");
             string? target = string.IsNullOrWhiteSpace(filter.Target) ? null : filter.Target.Trim().ToUpperInvariant();
             if (target != null && !Targets.Contains(target))
-                return Fail<PagedResponse<BroadcastResponse>?>(400, "target chỉ nhận: ALL, PLAYER, OWNER, USERS.");
+                return Fail<PagedResponse<BroadcastResponse>?>(400, "target chỉ nhận: ALL, EVERYONE, PLAYER, OWNER, USERS.");
             if (filter.FromDate.HasValue && filter.ToDate.HasValue && filter.FromDate.Value.Date > filter.ToDate.Value.Date)
                 return Fail<PagedResponse<BroadcastResponse>?>(400, "Ngày bắt đầu không được sau ngày kết thúc.");
 
@@ -433,6 +433,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 "PLAYER" => recipients.Where(a => a.RoleId == RoleIds.Player),
                 "OWNER" => recipients.Where(a => a.RoleId == RoleIds.Owner),
                 "USERS" => recipients.Where(a => broadcast.TargetUserIds.Contains(a.Id)),
+                NotificationBroadcast.TargetEveryone => recipients.Where(a => a.Id != broadcast.CreatedById),
                 _ => recipients.Where(a => a.RoleId == RoleIds.Player || a.RoleId == RoleIds.Owner)
             };
             var recipientIds = await recipients.Select(a => a.Id).ToListAsync();

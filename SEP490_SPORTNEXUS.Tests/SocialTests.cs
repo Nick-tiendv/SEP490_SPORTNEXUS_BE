@@ -339,7 +339,7 @@ public class AdminNotificationServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("CreateBroadcastAsync", 'A', "", "Title rỗng", "400", "Vui lòng nhập tiêu đề và nội dung.")]
     public async Task CreateBroadcastAsync_03() { var a = await User("Admin"); Is(await S.CreateBroadcastAsync(a.Id, new() { Title = "", Body = "B" }), 400, "tiêu đề"); }
 
-    [Fact, UT("CreateBroadcastAsync", 'A', "", "Target = \"GUEST\"", "400", "target chỉ nhận: ALL, PLAYER, OWNER, USERS.")]
+    [Fact, UT("CreateBroadcastAsync", 'A', "", "Target = \"GUEST\"", "400", "target chỉ nhận: ALL, EVERYONE, PLAYER, OWNER, USERS.")]
     public async Task CreateBroadcastAsync_04() { var a = await User("Admin"); Is(await S.CreateBroadcastAsync(a.Id, new() { Title = "T", Body = "B", Target = "GUEST" }), 400, "target"); }
 
     [Fact, UT("CreateBroadcastAsync", 'B', "", "Target = USERS, UserIds rỗng", "400", "Vui lòng chọn ít nhất 1 người nhận (userIds).")]

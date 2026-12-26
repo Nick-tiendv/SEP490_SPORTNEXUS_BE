@@ -19,7 +19,10 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.System
         [Required]
         public string Body { get; set; } = null!;
 
-        /// <summary>ALL | PLAYER | OWNER | USERS (danh sách cụ thể trong TargetUserIds)</summary>
+        /// <summary>Mọi tài khoản kể cả các Admin khác, trừ người tạo đợt</summary>
+        public const string TargetEveryone = "EVERYONE";
+
+        /// <summary>ALL (người chơi + chủ sân) | EVERYONE | PLAYER | OWNER | USERS (danh sách cụ thể trong TargetUserIds)</summary>
         [Required]
         [MaxLength(20)]
         public string Target { get; set; } = "ALL";

@@ -93,7 +93,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             try
             {
-                var expiresAt = DateTimeOffset.UtcNow.Add(DepositLifetime(_configuration));
+                var expiresAt = DateTimeOffset.UtcNow.Add(DepositLifetime);
                 var link = await _payOs.CreatePaymentLinkAsync(orderCode, (int)request.Amount, $"NAP VI {orderCode % 1_000_000:D6}", expiresAt,
                     returnUrl, cancelUrl);
                 return new ApiResponse<object?>
@@ -112,9 +112,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
         }
 
-        /// <summary>Thời gian giữ link nạp tiền PayOS: PayOS:DepositExpireMinutes (mặc định 15 phút)</summary>
-        internal static TimeSpan DepositLifetime(IConfiguration configuration) =>
-            TimeSpan.FromMinutes(int.TryParse(configuration["PayOS:DepositExpireMinutes"], out var m) && m >= 1 && m <= 1440 ? m : 15);
+        /// <summary>Thời gian giữ link nạp tiền PayOS (Admin cấu hình, mặc định 15 phút)</summary>
+        internal static TimeSpan DepositLifetime => RuntimeSettings.Minutes(SettingKeys.WalletDepositExpireMinutes);
 
         /// <summary>Chờ thêm sau khi link hết hạn rồi mới đánh dấu EXPIRED (phòng webhook đến trễ)</summary>
         private static readonly TimeSpan ExpireGrace = TimeSpan.FromMinutes(10);
@@ -142,7 +141,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var tx = await _context.Transactions.AsNoTracking()
                 .FirstOrDefaultAsync(t => t.ExternalRef == orderCode && t.Type == TransactionType.DEPOSIT && t.Wallet.UserId == userId);
             if (tx == null) return new ApiResponse<object?> { StatusCode = 404, Message = "Không tìm thấy yêu cầu nạp tiền", Data = null };
-            DateTimeOffset? expiresAt = tx.Status == PaymentService.PendingStatus ? tx.CreatedAt.Add(DepositLifetime(_configuration)) : null;
+            DateTimeOffset? expiresAt = tx.Status == PaymentService.PendingStatus ? tx.CreatedAt.Add(DepositLifetime) : null;
             return new ApiResponse<object?> { StatusCode = 200, Message = "Success", Data = new { orderCode, amount = tx.Amount, status = tx.Status, createdAt = tx.CreatedAt, expiresAt } };
         }
 
@@ -161,7 +160,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Đánh dấu EXPIRED các lệnh nạp quá hạn chưa thanh toán và báo cho người dùng; trả về số lệnh đã xử lý</summary>
         public async Task<int> ExpirePendingDepositsAsync(DateTimeOffset now, System.Threading.CancellationToken ct = default)
         {
-            var cutoff = now - DepositLifetime(_configuration) - ExpireGrace;
+            var cutoff = now - DepositLifetime - ExpireGrace;
             var expired = await _context.Transactions.AsNoTracking()
                 .Where(t => t.Type == TransactionType.DEPOSIT && t.Status == PaymentService.PendingStatus && t.CreatedAt < cutoff)
                 .Select(t => new { t.Id, t.Amount, t.ExternalRef, t.Wallet.UserId, WalletId = t.WalletId })

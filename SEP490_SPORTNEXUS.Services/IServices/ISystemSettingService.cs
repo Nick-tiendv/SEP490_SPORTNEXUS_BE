@@ -11,5 +11,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
     {
         Task<ApiResponse<List<SystemSettingGroupResponse>?>> GetAllAsync();
         Task<ApiResponse<List<SystemSettingGroupResponse>?>> UpdateAsync(Guid adminId, UpdateSystemSettingsRequest? request);
+        /// <summary>Giá trị đang áp dụng của các quy tắc công khai (key → giá trị) để FE hiển thị và chặn nhập đúng như BE</summary>
+        ApiResponse<Dictionary<string, decimal>> GetPublicRules();
     }
 }

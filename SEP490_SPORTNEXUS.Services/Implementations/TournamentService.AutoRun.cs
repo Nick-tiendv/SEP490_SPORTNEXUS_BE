@@ -22,7 +22,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     public partial class TournamentService
     {
         /// <summary>Thu hồi lượt gọi mà không nhập số phút: Auto-Run không gọi lại trong ngần này phút</summary>
-        private const int DefaultHoldMinutes = 15;
+        private static int DefaultHoldMinutes => RuntimeSettings.Int(SettingKeys.TournamentHoldDefaultMinutes);
 
         private sealed class AutoRunState
         {

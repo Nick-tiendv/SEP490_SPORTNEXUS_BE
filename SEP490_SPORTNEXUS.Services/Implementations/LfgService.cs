@@ -34,7 +34,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private const int MaxSlots = 30;
         private const int MaxSideSize = 15;
         /// <summary>Số ca liên tiếp tối đa của 1 kèo (vd 6 ca x 2 tiếng)</summary>
-        private const int MaxLfgCourtSlots = 6;
+        private static int MaxLfgCourtSlots => RuntimeSettings.Int(SettingKeys.LfgMaxCourtSlots);
         private const int MaxFriends = 20;
         /// <summary>Thời gian bạn được mời có để tự xác nhận và trả tiền</summary>
         public static TimeSpan InviteWindow => RuntimeSettings.Hours(SettingKeys.LfgInviteWindowHours);
@@ -1227,7 +1227,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             {
                 var card = await _lfgRepo.GetLfgCardForUpdateAsync(cardId);
                 if (card == null || card.IsDeleted) return Fail<object?>(404, "Không tìm thấy kèo.");
-                if (card.HostId == userId) return Fail<object?>(400, $"Chủ kèo không thể rời kèo. Hãy hủy kèo (tiền sân hoàn theo chính sách hủy: từ 7 ngày 100%, từ 3 ngày 80%, từ 48 giờ 50%, dưới 48 giờ 0%).");
+                if (card.HostId == userId) return Fail<object?>(400, $"Chủ kèo không thể rời kèo. Hãy hủy kèo (tiền sân hoàn theo chính sách hủy: {BookingCancelPolicy.TiersLabel}).");
 
                 var participant = await _context.LfgParticipants.FirstOrDefaultAsync(p => p.LfgCardId == cardId && p.UserId == userId && !p.IsDeleted);
                 if (participant == null || (participant.Status != LfgParticipantStatus.ACCEPTED && participant.Status != LfgParticipantStatus.PENDING && participant.Status != LfgParticipantStatus.INVITED))
