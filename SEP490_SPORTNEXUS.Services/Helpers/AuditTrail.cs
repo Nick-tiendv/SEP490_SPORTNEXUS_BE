@@ -26,6 +26,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const string UpdateSportFormat = "UPDATE_SPORT_FORMAT";
         public const string DeleteSportFormat = "DELETE_SPORT_FORMAT";
         public const string RestoreSport = "RESTORE_SPORT";
+        public const string CreatePolicyDocument = "CREATE_POLICY_DOCUMENT";
+        public const string UpdatePolicyDocument = "UPDATE_POLICY_DOCUMENT";
+        public const string DeletePolicyDocument = "DELETE_POLICY_DOCUMENT";
         public const string CreateAmenity = "CREATE_AMENITY";
         public const string UpdateAmenity = "UPDATE_AMENITY";
         public const string DeleteAmenity = "DELETE_AMENITY";

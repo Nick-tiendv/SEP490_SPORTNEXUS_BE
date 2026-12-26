@@ -230,7 +230,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 400, Message = facility.IsLocked ? "Cơ sở đang bị khóa, không thể tạo giải đấu." : "Cơ sở chưa được Quản trị viên duyệt, không thể tạo giải đấu." };
             }
             if (facility.IsSuspended)
-                return new ApiResponse<object?> { StatusCode = 400, Message = "Cơ sở đang tạm ngưng do có khiếu nại quá 48 giờ chưa được chủ sân phản hồi, chưa thể tạo giải đấu." };
+                return new ApiResponse<object?> { StatusCode = 400, Message = $"Cơ sở đang tạm ngưng do có khiếu nại quá {FacilitySuspensionRules.OwnerResponseHours} giờ chưa được chủ sân phản hồi, chưa thể tạo giải đấu." };
             // Chủ sân bị Admin khóa: cơ sở không nhận giải đấu mới
             if (!await _context.Accounts.AnyAsync(a => a.Id == facility.OwnerId && a.IsActive))
                 return new ApiResponse<object?> { StatusCode = 400, Message = OwnerLockedTournamentMessage };
@@ -523,12 +523,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public static decimal MinOrganizerFairPlay => FairPlayRules.MinOrganizerScore;
 
         /// <summary>Buổi thi đấu và khung giờ hiển thị (giờ Việt Nam)</summary>
-        public static readonly IReadOnlyDictionary<string, (TimeSpan Start, TimeSpan End)> ScheduleSessions = new Dictionary<string, (TimeSpan, TimeSpan)>
+        public static IReadOnlyDictionary<string, (TimeSpan Start, TimeSpan End)> ScheduleSessions => new Dictionary<string, (TimeSpan, TimeSpan)>
         {
-            ["MORNING"] = (TimeSpan.FromHours(6), TimeSpan.FromHours(12)),
-            ["AFTERNOON"] = (TimeSpan.FromHours(12), TimeSpan.FromHours(18)),
-            ["EVENING"] = (TimeSpan.FromHours(18), TimeSpan.FromHours(22)),
-            ["FULL_DAY"] = (TimeSpan.FromHours(6), TimeSpan.FromHours(22))
+            ["MORNING"] = (RuntimeSettings.Hours(SettingKeys.TournamentMorningStartHour), RuntimeSettings.Hours(SettingKeys.TournamentAfternoonStartHour)),
+            ["AFTERNOON"] = (RuntimeSettings.Hours(SettingKeys.TournamentAfternoonStartHour), RuntimeSettings.Hours(SettingKeys.TournamentEveningStartHour)),
+            ["EVENING"] = (RuntimeSettings.Hours(SettingKeys.TournamentEveningStartHour), RuntimeSettings.Hours(SettingKeys.TournamentEveningEndHour)),
+            ["FULL_DAY"] = (RuntimeSettings.Hours(SettingKeys.TournamentMorningStartHour), RuntimeSettings.Hours(SettingKeys.TournamentEveningEndHour))
         };
 
         private static string? ValidateRulesFile(string? url)

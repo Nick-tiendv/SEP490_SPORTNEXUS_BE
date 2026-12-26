@@ -36,8 +36,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private const long MaxAvatarBytes = 5 * 1024 * 1024;
 
-        private const string ForgotPasswordSentMessage = "Nếu thông tin khớp với một tài khoản, mã OTP đặt lại mật khẩu đã được gửi về email (hoặc số điện thoại) của tài khoản đó. Mã có hiệu lực trong 5 phút.";
-        private const int MaxOtpFailedAttempts = 5;
+        private static string ForgotPasswordSentMessage => $"Nếu thông tin khớp với một tài khoản, mã OTP đặt lại mật khẩu đã được gửi về email (hoặc số điện thoại) của tài khoản đó. Mã có hiệu lực trong {PhoneOtpMinutes} phút.";
+        private static int MaxOtpFailedAttempts => RuntimeSettings.Int(SettingKeys.OtpMaxFailedAttempts);
+        /// <summary>Hiệu lực mã xác thực SĐT và mã quên mật khẩu</summary>
+        private static int PhoneOtpMinutes => RuntimeSettings.Int(SettingKeys.OtpPhoneMinutes);
+        private static int EmailOtpMinutes => RuntimeSettings.Int(SettingKeys.OtpEmailMinutes);
+        /// <summary>Chờ tối thiểu giữa 2 lần gửi mã (chống spam)</summary>
+        private static int OtpResendSeconds => RuntimeSettings.Int(SettingKeys.OtpResendSeconds);
 
         /// <summary>
         /// Trả mã OTP trong response (devOtp) để test khi chưa có cổng SMS / email. Chỉ bật khi Auth:ExposeDevOtp = true
@@ -399,9 +404,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 if (!userExists) return ForgotPasswordSent(null);
             }
 
-            // Chống spam: Giới hạn tối thiểu 60 giây giữa 2 lần gửi OTP
+            // Chống spam: Giới hạn thời gian tối thiểu giữa 2 lần gửi OTP
             var recentOtp = await _context.OtpVerifications
-                .Where(o => o.PhoneNumber == cleanPhone && o.Type == type && o.CreatedAt >= DateTimeOffset.UtcNow.AddSeconds(-60))
+                .Where(o => o.PhoneNumber == cleanPhone && o.Type == type && o.CreatedAt >= DateTimeOffset.UtcNow.AddSeconds(-OtpResendSeconds))
                 .FirstOrDefaultAsync();
 
             if (recentOtp != null)
@@ -410,7 +415,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 429,
-                    Message = "Vui lòng chờ ít nhất 60 giây trước khi yêu cầu mã OTP mới.",
+                    Message = $"Vui lòng chờ ít nhất {OtpResendSeconds} giây trước khi yêu cầu mã OTP mới.",
                     Data = null
                 };
             }
@@ -434,7 +439,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Email = email,
                 OtpCode = otpCode,
                 Type = type,
-                ExpiredAt = DateTimeOffset.UtcNow.AddMinutes(5),
+                ExpiredAt = DateTimeOffset.UtcNow.AddMinutes(PhoneOtpMinutes),
                 IsUsed = false,
                 CreatedAt = DateTimeOffset.UtcNow
             };
@@ -447,7 +452,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     try
                     {
                         await _emailSender.SendAsync(email, "Mã xác thực số điện thoại Sport Nexus",
-                            $"<p>Mã xác thực số điện thoại {cleanPhone} của bạn là <b style=\"font-size:20px\">{otpCode}</b>.</p><p>Mã có hiệu lực trong 5 phút. Không chia sẻ mã này cho bất kỳ ai. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>");
+                            $"<p>Mã xác thực số điện thoại {cleanPhone} của bạn là <b style=\"font-size:20px\">{otpCode}</b>.</p><p>Mã có hiệu lực trong {PhoneOtpMinutes} phút. Không chia sẻ mã này cho bất kỳ ai. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>");
                     }
                     catch (Exception ex)
                     {
@@ -459,8 +464,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?>
                 {
                     StatusCode = 200,
-                    Message = $"Mã xác thực số điện thoại đã được gửi đến {MaskEmail(email)}. Mã có hiệu lực trong 5 phút.",
-                    Data = new { phone = cleanPhone, email = MaskEmail(email), type, expiresInSeconds = 300, devOtp = ExposeDevOtp ? otpCode : null }
+                    Message = $"Mã xác thực số điện thoại đã được gửi đến {MaskEmail(email)}. Mã có hiệu lực trong {PhoneOtpMinutes} phút.",
+                    Data = new { phone = cleanPhone, email = MaskEmail(email), type, expiresInSeconds = PhoneOtpMinutes * 60, resendInSeconds = OtpResendSeconds, devOtp = ExposeDevOtp ? otpCode : null }
                 };
             }
             await _context.SaveChangesAsync();
@@ -474,12 +479,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = $"Mã OTP đã được gửi đến số điện thoại {cleanPhone}. Mã có hiệu lực trong 5 phút.",
+                Message = $"Mã OTP đã được gửi đến số điện thoại {cleanPhone}. Mã có hiệu lực trong {PhoneOtpMinutes} phút.",
                 Data = new
                 {
                     phone = cleanPhone,
                     type = type,
-                    expiresInSeconds = 300,
+                    expiresInSeconds = PhoneOtpMinutes * 60, resendInSeconds = OtpResendSeconds,
                     devOtp = ExposeDevOtp ? otpCode : null
                 }
             };
@@ -490,7 +495,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             StatusCode = 200,
             Message = ForgotPasswordSentMessage,
-            Data = new { expiresInSeconds = 300, devOtp = ExposeDevOtp ? otpCode : null }
+            Data = new { expiresInSeconds = PhoneOtpMinutes * 60, resendInSeconds = OtpResendSeconds, devOtp = ExposeDevOtp ? otpCode : null }
         };
 
         public async Task<ApiResponse<VerifyOtpResponse?>> VerifyOtpAsync(VerifyOtpRequest request)
@@ -1228,8 +1233,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return new ApiResponse<object?> { StatusCode = 503, Message = "Chức năng gửi email chưa được cấu hình, vui lòng thử lại sau.", Data = null };
 
             var now = DateTimeOffset.UtcNow;
-            if (await _context.OtpVerifications.AnyAsync(o => o.Email == account.Email && o.Type == EmailOtpType && o.CreatedAt >= now.AddSeconds(-60)))
-                return new ApiResponse<object?> { StatusCode = 429, Message = "Vui lòng chờ ít nhất 60 giây trước khi yêu cầu mã OTP mới.", Data = null };
+            if (await _context.OtpVerifications.AnyAsync(o => o.Email == account.Email && o.Type == EmailOtpType && o.CreatedAt >= now.AddSeconds(-OtpResendSeconds)))
+                return new ApiResponse<object?> { StatusCode = 429, Message = $"Vui lòng chờ ít nhất {OtpResendSeconds} giây trước khi yêu cầu mã OTP mới.", Data = null };
 
             foreach (var old in await _context.OtpVerifications.Where(o => o.Email == account.Email && o.Type == EmailOtpType && !o.IsUsed).ToListAsync())
                 old.IsUsed = true;
@@ -1242,7 +1247,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Email = account.Email,
                 OtpCode = otpCode,
                 Type = EmailOtpType,
-                ExpiredAt = now.AddMinutes(10),
+                ExpiredAt = now.AddMinutes(EmailOtpMinutes),
                 IsUsed = false,
                 CreatedAt = now
             });
@@ -1252,7 +1257,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 try
                 {
                     await _emailSender.SendAsync(account.Email, "Mã xác thực email Sport Nexus",
-                        $"<p>Xin chào {System.Net.WebUtility.HtmlEncode(account.FullName)},</p><p>Mã xác thực email của bạn là <b style=\"font-size:20px\">{otpCode}</b>.</p><p>Mã có hiệu lực trong 10 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>");
+                        $"<p>Xin chào {System.Net.WebUtility.HtmlEncode(account.FullName)},</p><p>Mã xác thực email của bạn là <b style=\"font-size:20px\">{otpCode}</b>.</p><p>Mã có hiệu lực trong {EmailOtpMinutes} phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>");
                 }
                 catch (Exception ex)
                 {
@@ -1265,8 +1270,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             return new ApiResponse<object?>
             {
                 StatusCode = 200,
-                Message = $"Mã xác thực đã được gửi đến {MaskEmail(account.Email)}. Mã có hiệu lực trong 10 phút.",
-                Data = new { email = MaskEmail(account.Email), expiresInSeconds = 600, devOtp = ExposeDevOtp ? otpCode : null }
+                Message = $"Mã xác thực đã được gửi đến {MaskEmail(account.Email)}. Mã có hiệu lực trong {EmailOtpMinutes} phút.",
+                Data = new { email = MaskEmail(account.Email), expiresInSeconds = EmailOtpMinutes * 60, resendInSeconds = OtpResendSeconds, devOtp = ExposeDevOtp ? otpCode : null }
             };
         }
 
@@ -1298,7 +1303,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private async Task<ApiResponse<object?>> SendForgotPasswordEmailOtpAsync(Account account)
         {
             var now = DateTimeOffset.UtcNow;
-            if (await _context.OtpVerifications.AnyAsync(o => o.Email == account.Email && o.Type == "FORGOT_PASSWORD" && o.CreatedAt >= now.AddSeconds(-60)))
+            if (await _context.OtpVerifications.AnyAsync(o => o.Email == account.Email && o.Type == "FORGOT_PASSWORD" && o.CreatedAt >= now.AddSeconds(-OtpResendSeconds)))
                 return ForgotPasswordSent(null);
 
             foreach (var old in await _context.OtpVerifications.Where(o => o.Type == "FORGOT_PASSWORD" && !o.IsUsed
@@ -1313,7 +1318,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Email = account.Email,
                 OtpCode = otpCode,
                 Type = "FORGOT_PASSWORD",
-                ExpiredAt = now.AddMinutes(5),
+                ExpiredAt = now.AddMinutes(PhoneOtpMinutes),
                 IsUsed = false,
                 CreatedAt = now
             });
@@ -1323,7 +1328,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 try
                 {
                     await _emailSender.SendAsync(account.Email, "Mã đặt lại mật khẩu Sport Nexus",
-                        $"<p>Xin chào {System.Net.WebUtility.HtmlEncode(account.FullName)},</p><p>Mã đặt lại mật khẩu của bạn là <b style=\"font-size:20px\">{otpCode}</b>.</p><p>Mã có hiệu lực trong 5 phút. Không chia sẻ mã này cho bất kỳ ai. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>");
+                        $"<p>Xin chào {System.Net.WebUtility.HtmlEncode(account.FullName)},</p><p>Mã đặt lại mật khẩu của bạn là <b style=\"font-size:20px\">{otpCode}</b>.</p><p>Mã có hiệu lực trong {PhoneOtpMinutes} phút. Không chia sẻ mã này cho bất kỳ ai. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>");
                 }
                 catch (Exception ex)
                 {

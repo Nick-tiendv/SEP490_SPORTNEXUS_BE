@@ -139,7 +139,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             bool provisional = winner?.Main.Any(r => r.RatedMatches < EloRules.ProvisionalMatches) == true;
             bool upset = winner != null && !walkover && provisional && winnerGap >= EloRules.UpsetGap;
 
-            double ScaleOf(Side side) => upset && side == winner ? 1.5 : 1;
+            double ScaleOf(Side side) => upset && side == winner ? EloRules.UpsetMultiplier : 1;
             bool Skip(Side side) => walkover && side == winner;
 
             foreach (var (side, score, expected) in new[] { (a, scoreA, expectedA), (b, 1 - scoreA, 1 - expectedA) })
@@ -152,7 +152,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 double memberExpectedA = EloRules.Expected(a.MembersAverage.Value, b.MembersAverage.Value);
                 foreach (var (side, score, expected) in new[] { (a, scoreA, memberExpectedA), (b, 1 - scoreA, 1 - memberExpectedA) })
                     if (side.IsTeam && !Skip(side))
-                        foreach (var r in side.Members) AddChange(context, r, match.Id, isFinal, isGroup, score - expected, 0.5 * ScaleOf(side));
+                        foreach (var r in side.Members) AddChange(context, r, match.Id, isFinal, isGroup, score - expected, EloRules.TeamMemberScale * ScaleOf(side));
             }
 
             if (upset)

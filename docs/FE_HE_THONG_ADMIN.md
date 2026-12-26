@@ -293,3 +293,75 @@ GET /api/v1/admin/notifications/broadcasts?status=SENT&keyword=bảo trì&target
 8. Hẹn giờ 1 đợt → bấm Sửa đổi tiêu đề / giờ → lịch sử cập nhật; Sửa và bỏ hẹn giờ → gửi ngay.
 9. Cài đặt: chỉ đổi "Mở check-in trước giờ chơi" → ô ngưỡng Fair Play giữ nguyên sau khi tải lại trang.
 10. Nhập phí 60% → FE chặn trước khi gửi.
+
+---
+
+## 8. Thông báo khi Admin đổi chính sách hoạt động (BE cập nhật ngày 26/12/2026)
+
+Khi Admin lưu thay đổi ở các màn dưới đây, BE tự gửi thông báo "Cập nhật chính sách hoạt động" tới **mọi tài khoản đang hoạt động, gồm cả các Admin khác** (trừ chính Admin vừa đổi), trong vòng khoảng 1 phút.
+
+| Màn Admin | Báo khi | Nội dung |
+|---|---|---|
+| Môn thể thao | Thêm, sửa, xóa, khôi phục | "Môn Cầu lông vừa cập nhật: mô tả luật chơi, thời lượng ca 60 → 90 phút." |
+| Thể thức thi đấu | Thêm, sửa, ẩn / hiện, xóa. Thể thức đang ẩn thì không báo | "Thể thức ... vừa cập nhật: Thắng 2 trong 3 ván, mỗi ván 15 điểm... Giải đã tạo vẫn giữ luật cũ." |
+| Điều khoản và chính sách (mục 8.1, màn mới) | Thêm, đổi tên, thay file, xóa | "Điều khoản dịch vụ" vừa có bản mới. Nội dung thay đổi: ... |
+| Cấu hình hệ thống, Fair Play / check-in, hoa hồng, % voucher tự động | Có giá trị thật sự đổi | Mỗi quy tắc một dòng, giá trị cũ → mới. Nhiều hơn 5 quy tắc thì liệt kê 5, còn lại gộp số lượng |
+
+- Mỗi lần bấm lưu là 1 thông báo. Lưu mà không đổi gì thì không gửi.
+- Không gửi khi đổi: tiện ích, gói đẩy tin, từng mã voucher, câu hỏi khảo sát.
+- Thông báo là `type = SYSTEM`, có `broadcastId`. Người dùng không tắt được nhóm này. Riêng thông báo thêm / sửa văn bản chính sách có `referenceType = "POLICY"`, `referenceId` = id văn bản; các loại khác không có `referenceType`.
+- Các đợt này nằm trong lịch sử `GET /admin/notifications/broadcasts` với `target = EVERYONE`. Admin thu hồi được như đợt thường.
+
+**`target` có thêm giá trị `EVERYONE`** (người chơi, chủ sân và các Admin khác), dùng được ở `POST` / `PUT broadcast` và bộ lọc. `ALL` giữ nghĩa cũ: chỉ người chơi và chủ sân.
+
+### 8.1 API điều khoản và chính sách (mới, cần chạy migration `PolicyDocuments`)
+
+Trước đây điều khoản là file PDF nằm trong FE (`/legal/*.pdf`) nên BE không biết lúc nào file đổi. Giờ Admin quản lý ở BE, lưu là tự gửi thông báo.
+
+| Chức năng | API | Ai gọi được |
+|---|---|---|
+| Danh sách đang áp dụng | `GET /api/v1/master-data/policies` | Mọi người, không cần đăng nhập |
+| Thêm | `POST /api/v1/admin/master-data/policies` | Admin |
+| Sửa (gửi đủ `title` và `fileUrl`) | `PUT /api/v1/admin/master-data/policies/{id}` | Admin |
+| Xóa | `DELETE /api/v1/admin/master-data/policies/{id}` | Admin |
+
+Body thêm / sửa:
+
+```json
+{ "type": "TERMS", "title": "Điều khoản dịch vụ", "fileUrl": "https://res.cloudinary.com/.../dieu-khoan.pdf", "changeNote": "Hoàn tiền trong 3 ngày làm việc" }
+```
+
+Mỗi văn bản trả về: `{ id, type, title, fileUrl, updatedAt }`, thứ tự TERMS, PRIVACY, rồi OTHER.
+
+- `type`: `TERMS` (điều khoản dịch vụ), `PRIVACY` (chính sách bảo mật), `OTHER` (quy định khác, mặc định). Khi sửa có thể bỏ trống, không đổi được loại.
+- `fileUrl`: tải file trước bằng `POST /api/v1/uploads/documents` (PDF, tối đa 5MB) rồi gửi `url` nhận được. Chỉ nhận link https tới file `.pdf`.
+- `changeNote`: tóm tắt thay đổi, không bắt buộc, tối đa 500 ký tự. BE đưa vào thông báo và không lưu trong văn bản.
+- Lưu mà tên và file không đổi: 200 "Không có gì thay đổi", không gửi thông báo.
+
+| Lỗi | Mã |
+|---|---|
+| Thiếu tên, thiếu file, file không phải PDF, `type` lạ, đổi loại khi sửa | 400 |
+| Thêm `TERMS` / `PRIVACY` khi đã có | 409, hãy sửa văn bản đang có |
+| Xóa `TERMS` / `PRIVACY` | 400, màn đăng ký cần 2 văn bản này nên chỉ thay bản mới |
+| Văn bản không tồn tại hoặc đã xóa | 404 |
+
+### 8.2 FE cần làm
+
+- [ ] Màn Admin "Điều khoản và chính sách": danh sách, thêm, sửa, xóa. Form gồm tên, chọn file PDF, ô "Tóm tắt thay đổi". Trước khi lưu nên hỏi lại: "Mọi tài khoản sẽ nhận thông báo".
+- [ ] `Register.jsx`: lấy link từ `GET /api/v1/master-data/policies` (`TERMS`, `PRIVACY`). Chưa có thì dùng tạm file `/legal/*.pdf` như hiện nay.
+- [ ] Bấm thông báo `referenceType = "POLICY"`: tìm văn bản có `id = referenceId` trong danh sách rồi mở `fileUrl`. Không thấy (đã xóa) thì báo "Văn bản không còn áp dụng". Mobile làm tương tự.
+- [ ] `notificationHelpers.js`: thêm `EVERYONE: 'Tất cả tài khoản (kể cả Admin)'` vào `targetLabels`. Chưa thêm thì bảng lịch sử hiện nguyên mã `EVERYONE`.
+- [ ] **Admin chưa có chỗ đọc thông báo**: chuông ở `AdminHeader.jsx` chỉ hiện "Việc cần xử lý". Thêm danh sách từ `GET /api/v1/notifications` (API này Admin gọi được).
+- [ ] Nội dung có xuống dòng (`\n`): thêm `white-space: pre-line` ở chỗ hiện nội dung thông báo.
+
+---
+
+## 9. Mở thêm 57 quy tắc cho Admin sửa (BE cập nhật ngày 26/12/2026)
+
+Bản đầy đủ kèm hình thiết kế: `docs/FE_CAU_HINH_QUY_TAC_ADMIN.docx`.
+
+- `GET / PUT /api/v1/admin/system-settings` giữ nguyên cách gọi, tăng từ 73 lên 130 quy tắc, thêm 3 nhóm `FAIR_PLAY`, `ELO`, `ACCOUNT`. Màn hiện tại tự hiện thêm.
+- Mỗi quy tắc có thêm `isPublic`. `false` là quy tắc nội bộ: đổi không gửi thông báo tới mọi tài khoản.
+- API mới `GET /api/v1/master-data/rules` (không cần đăng nhập): `data` là object `{ key: value }` của các quy tắc công khai. Web và app dùng thay cho số viết sẵn trong code.
+- `send-otp`, `forgot-password`, `me/email/send-otp` trả thêm `resendInSeconds`: dùng cho đồng hồ "Gửi lại mã" thay cho 60 giây cố định.
+- **Hoàn tiền khi khách hủy sân (chốt 26/12/2026)**: theo bậc của BE (7 ngày 100%, 3 ngày 80%, 48 giờ 50%, dưới 48 giờ 0%), Admin chỉnh được 5 key `BookingCancel...`. Web và mobile đang ghi "từ 48 giờ 100%", cần sửa: lấy số từ `GET /api/v1/bookings/{bookingId}/cancel-preview`, không tự tính.

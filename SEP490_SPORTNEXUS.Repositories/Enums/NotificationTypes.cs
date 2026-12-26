@@ -53,5 +53,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Enums
         public const string Promotion = "PROMOTION";
         /// <summary>Elo / khảo sát trình độ: ReferenceId = SportCategoryId (FE mở màn trình độ / khảo sát của môn đó)</summary>
         public const string SportRating = "SPORT_RATING";
+        /// <summary>Văn bản chính sách vừa đổi: ReferenceId = PolicyDocument.Id (FE mở file trong GET /api/v1/master-data/policies)</summary>
+        public const string Policy = "POLICY";
     }
 }

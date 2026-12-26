@@ -31,6 +31,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public async Task<ApiResponse<List<SystemSettingGroupResponse>?>> GetAllAsync() =>
             new() { StatusCode = 200, Message = "Lấy cấu hình hệ thống thành công", Data = await BuildAsync() };
 
+        public ApiResponse<Dictionary<string, decimal>> GetPublicRules() =>
+            new() { StatusCode = 200, Message = "Lấy quy tắc hệ thống thành công", Data = RuntimeSettings.Definitions.Where(d => d.IsPublic).ToDictionary(d => d.Key, d => RuntimeSettings.Get(d.Key)) };
+
         public async Task<ApiResponse<List<SystemSettingGroupResponse>?>> UpdateAsync(Guid adminId, UpdateSystemSettingsRequest? request)
         {
             if (request?.Values == null || request.Values.Count == 0)
@@ -56,6 +59,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             AuditTrail.Add(_context, adminId, UpdateAction, "SystemSettings",
                 changed.ToDictionary(kv => kv.Key, kv => Current(kv.Key)), changed);
+            PolicyNotice.AddSettings(_context, adminId, changed.Select(kv => (kv.Key, Current(kv.Key), kv.Value)).ToArray());
             var now = DateTimeOffset.UtcNow;
             foreach (var (key, value) in changed)
             {
@@ -94,7 +98,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     {
                         Key = d.Key, Label = d.Label, Unit = d.Unit,
                         Value = stored ?? RuntimeSettings.DefaultOf(d.Key), DefaultValue = RuntimeSettings.DefaultOf(d.Key),
-                        Min = d.Min, Max = d.Max, IsInteger = d.IsInteger,
+                        Min = d.Min, Max = d.Max, IsInteger = d.IsInteger, IsPublic = d.IsPublic,
                         UpdatedAt = stored.HasValue ? row!.UpdatedAt : null, UpdatedById = stored.HasValue ? row!.UpdatedById : null
                     };
                 }).ToList()

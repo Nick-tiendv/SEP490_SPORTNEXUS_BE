@@ -17,12 +17,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     /// <summary>
     /// Gợi ý kèo theo khảo sát người chơi + hành vi (không phát cho toàn hệ thống; Elo chỉ dùng để loại kèo người chơi không nhận được):
     /// - Người chơi xem danh sách kèo phù hợp nhất kèm lý do
-    /// - Tạo kèo xong chỉ gửi thông báo cho tối đa 20 người phù hợp nhất
+    /// - Tạo kèo xong chỉ gửi thông báo cho những người phù hợp nhất (tối đa RecommendNotifyLimit, mặc định 20)
     /// </summary>
     public partial class LfgService
     {
-        public const int RecommendNotifyLimit = 20;
-        public const int RecommendNotifyMinScore = 50;
+        public static int RecommendNotifyLimit => RuntimeSettings.Int(SettingKeys.LfgRecommendNotifyLimit);
+        public static int RecommendNotifyMinScore => RuntimeSettings.Int(SettingKeys.LfgRecommendNotifyMinScore);
         private static readonly TimeSpan RecommendHorizon = TimeSpan.FromDays(30);
 
         private async Task<LfgMatchScore.PlayerInfo> LoadPlayerAsync(Guid userId)

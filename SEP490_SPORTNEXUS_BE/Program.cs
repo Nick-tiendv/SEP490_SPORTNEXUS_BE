@@ -200,6 +200,7 @@ builder.Services.AddScoped<IAdminLfgService, AdminLfgService>();
 builder.Services.AddScoped<ILfgSettlementService, LfgSettlementService>();
 builder.Services.AddScoped<IVoucherService, VoucherService>();
 builder.Services.AddScoped<ISystemSettingService, SystemSettingService>();
+builder.Services.AddScoped<IPolicyDocumentService, PolicyDocumentService>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.LfgEscrowReleaseWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.NotificationBroadcastWorker>();
 builder.Services.AddHostedService<SEP490_SPORTNEXUS_BE.API.BackgroundJobs.BookingReminderWorker>();

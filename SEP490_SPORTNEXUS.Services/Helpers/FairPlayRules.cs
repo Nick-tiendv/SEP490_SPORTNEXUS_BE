@@ -11,7 +11,8 @@ using System.Threading.Tasks;
 namespace SEP490_SPORTNEXUS_BE.Services.Helpers
 {
     /// <summary>
-    /// Điểm Fair Play thang 0-100 (tài khoản mới 100), tính theo sự kiện; mọi lần cộng / trừ đều ghi vào FairPlayAdjustments (lịch sử điểm):
+    /// Điểm Fair Play thang 0-100 (tài khoản mới 100), tính theo sự kiện; mọi lần cộng / trừ đều ghi vào FairPlayAdjustments (lịch sử điểm).
+    /// Các số dưới đây là mặc định, Admin chỉnh trong cấu hình hệ thống (RuntimeSettings, nhóm FAIR_PLAY):
     /// - Dưới mức tối thiểu (mặc định 30) thì không được tạo / nhận suất LFG.
     /// - Dưới 40: mỗi ngày tự hồi 1 điểm cho tới 40. Trên 40 chỉ tăng nhờ được người chơi khác đánh giá tốt.
     /// - Sau mỗi trận (hết hạn đánh giá), cộng điểm từng phiếu: 1★ -3, 2★ -1, 3★ 0, 4★ +1, 5★ +2. Phiếu của tài khoản mới (chơi dưới 5 trận)
@@ -26,24 +27,25 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const decimal DefaultMinClaimScore = 30m;
         public const decimal MaxScore = 100m;
         /// <summary>Điểm tự hồi tối đa tới mức này</summary>
-        public const decimal RecoveryCap = 40m;
-        public const decimal RecoveryPerDay = 1m;
-        public const decimal NoShowPenalty = -10m;
-        public const decimal LatePenalty = -10m;
-        public const decimal LateCancelPenalty = -10m;
-        public const decimal HostCancelPenalty = -10m;
-        /// <summary>Chủ sân hủy đơn của khách với lý do chính đáng, dưới 48 giờ trước giờ chơi</summary>
-        public const decimal OwnerLateCancelPenalty = -10m;
-        /// <summary>Chủ sân hủy đơn của khách với lý do không chính đáng, dưới 48 giờ trước giờ chơi</summary>
-        public const decimal OwnerUnjustifiedLateCancelPenalty = -20m;
-        /// <summary>Chủ sân hủy đơn của khách với lý do không chính đáng, từ 48 giờ trước giờ chơi</summary>
-        public const decimal OwnerUnjustifiedCancelPenalty = -10m;
+        public static decimal RecoveryCap => RuntimeSettings.Get(SettingKeys.FairPlayRecoveryCap);
+        public static decimal RecoveryPerDay => RuntimeSettings.Get(SettingKeys.FairPlayRecoveryPerDay);
+        // Mức phạt: Admin nhập số dương, ở đây trả số âm để cộng thẳng vào điểm
+        public static decimal NoShowPenalty => -RuntimeSettings.Get(SettingKeys.FairPlayNoShowPenalty);
+        public static decimal LatePenalty => -RuntimeSettings.Get(SettingKeys.FairPlayLatePenalty);
+        public static decimal LateCancelPenalty => -RuntimeSettings.Get(SettingKeys.FairPlayLfgLateCancelPenalty);
+        public static decimal HostCancelPenalty => -RuntimeSettings.Get(SettingKeys.FairPlayLfgHostCancelPenalty);
+        /// <summary>Chủ sân hủy muộn đơn của khách với lý do chính đáng</summary>
+        public static decimal OwnerLateCancelPenalty => -RuntimeSettings.Get(SettingKeys.FairPlayOwnerLateCancelPenalty);
+        /// <summary>Chủ sân hủy muộn đơn của khách với lý do không chính đáng</summary>
+        public static decimal OwnerUnjustifiedLateCancelPenalty => -RuntimeSettings.Get(SettingKeys.FairPlayOwnerUnjustifiedLateCancelPenalty);
+        /// <summary>Chủ sân hủy sớm (trước mốc hủy muộn) đơn của khách với lý do không chính đáng</summary>
+        public static decimal OwnerUnjustifiedCancelPenalty => -RuntimeSettings.Get(SettingKeys.FairPlayOwnerUnjustifiedCancelPenalty);
         /// <summary>Ban tổ chức tự hủy giải đã duyệt và đã có người đăng ký</summary>
-        public const decimal OrganizerCancelPenalty = -20m;
+        public static decimal OrganizerCancelPenalty => -RuntimeSettings.Get(SettingKeys.FairPlayOrganizerCancelPenalty);
         /// <summary>Điểm Fair Play tối thiểu để được tạo giải đấu mới</summary>
         public static decimal MinOrganizerScore => RuntimeSettings.Get(SettingKeys.TournamentMinOrganizerFairPlay);
         /// <summary>Check-in sau giờ bắt đầu quá khoảng này tính là trễ</summary>
-        public static readonly TimeSpan LateAfter = TimeSpan.FromMinutes(15);
+        public static TimeSpan LateAfter => RuntimeSettings.Minutes(SettingKeys.FairPlayLateMinutes);
 
         // Nguồn của một lần cộng / trừ điểm
         public const string SourceAdmin = "ADMIN";
@@ -56,17 +58,24 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const string SourceRedCard = "RED_CARD";
 
         /// <summary>Điểm cộng / trừ của 1 phiếu đánh giá theo số sao</summary>
-        public static decimal VoteDelta(int score) => score switch { <= 1 => -3m, 2 => -1m, 3 => 0m, 4 => 1m, _ => 2m };
+        public static decimal VoteDelta(int score) => score switch
+        {
+            <= 1 => -RuntimeSettings.Get(SettingKeys.FairPlayVote1Penalty),
+            2 => -RuntimeSettings.Get(SettingKeys.FairPlayVote2Penalty),
+            3 => 0m,
+            4 => RuntimeSettings.Get(SettingKeys.FairPlayVote4Bonus),
+            _ => RuntimeSettings.Get(SettingKeys.FairPlayVote5Bonus)
+        };
 
         /// <summary>Người đánh giá chơi dưới số trận này (lượt check-in) là tài khoản mới: phiếu chỉ có sức nặng NewReviewerWeight</summary>
-        public const int NewReviewerMatchThreshold = 5;
-        public const decimal NewReviewerWeight = 1m / 3m;
+        public static int NewReviewerMatchThreshold => RuntimeSettings.Int(SettingKeys.FairPlayNewReviewerMatches);
+        public static decimal NewReviewerWeight => 1m / RuntimeSettings.Get(SettingKeys.FairPlayNewReviewerDivisor);
 
         /// <summary>Trọng số phiếu theo số trận người đánh giá đã chơi</summary>
         public static decimal VoteWeight(int reviewerMatches) => reviewerMatches < NewReviewerMatchThreshold ? NewReviewerWeight : 1m;
 
         /// <summary>Rớt quá số điểm này trong 1 trận (chỉ tính phần đánh giá) thì treo lại, tạo ticket cho Admin xem xét</summary>
-        public const decimal ReviewBombingThreshold = 10m;
+        public static decimal ReviewBombingThreshold => RuntimeSettings.Get(SettingKeys.FairPlayReviewBombingThreshold);
 
         /// <summary>Lý do bắt buộc khi đánh giá 1-2 sao</summary>
         public const int OtherReasonId = 4;
@@ -141,7 +150,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             }
             var min = await GetMinClaimScoreAsync(context);
             if (user.FairPlayScore < min)
-                return $"Điểm Fair Play của bạn ({user.FairPlayScore:0.##}) thấp hơn mức tối thiểu {min:0.##} để tham gia ghép kèo. Điểm sẽ tự hồi 1 điểm mỗi ngày tới {RecoveryCap:0}.";
+                return $"Điểm Fair Play của bạn ({user.FairPlayScore:0.##}) thấp hơn mức tối thiểu {min:0.##} để tham gia ghép kèo. Điểm sẽ tự hồi {RecoveryPerDay:0} điểm mỗi ngày tới {RecoveryCap:0}.";
             return null;
         }
     }

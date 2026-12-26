@@ -33,10 +33,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         public const string VerdictAccurate = "ACCURATE";
         public const string VerdictHigher = "HIGHER";
 
-        public const int FeedbackThreshold = 3;
-        public const int FeedbackAdjustment = 50;
-        public const decimal MinReviewerFairPlay = 50m;
-        public const decimal MisrepresentationPenalty = -20m;
+        public static int FeedbackThreshold => RuntimeSettings.Int(SettingKeys.SkillFeedbackThreshold);
+        public static int FeedbackAdjustment => RuntimeSettings.Int(SettingKeys.SkillFeedbackAdjustment);
+        public static decimal MinReviewerFairPlay => RuntimeSettings.Get(SettingKeys.SkillFeedbackMinReviewerFairPlay);
+        public static decimal MisrepresentationPenalty => -RuntimeSettings.Get(SettingKeys.FairPlaySkillMisrepresentationPenalty);
         public static TimeSpan FeedbackWindow => RuntimeSettings.Hours(SettingKeys.SkillFeedbackHours);
 
         private readonly ApplicationDbContext _context;

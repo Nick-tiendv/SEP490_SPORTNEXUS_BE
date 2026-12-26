@@ -705,7 +705,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static string? ValidatePhone(string? phone) =>
             phone != null && !PhoneRegex.IsMatch(phone.Replace(" ", "").Replace(".", "")) ? "Số điện thoại không hợp lệ" : null;
 
-        private const int MaxRecurringDiscountPercent = 50;
+        private static int MaxRecurringDiscountPercent => RuntimeSettings.Int(SettingKeys.RecurringDiscountMaxPercent);
         /// <summary>Mức giảm khi FE cũ chỉ gửi IsBulkDiscountEnabled = true</summary>
         private const int LegacyBulkDiscountPercent = 10;
 
@@ -718,7 +718,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static int ResolveRecurringDiscount(int? percent, bool? legacyEnabled, int current) =>
             percent ?? legacyEnabled switch
             {
-                true => current > 0 ? current : LegacyBulkDiscountPercent,
+                true => current > 0 ? current : Math.Min(LegacyBulkDiscountPercent, MaxRecurringDiscountPercent),
                 false => 0,
                 null => current
             };

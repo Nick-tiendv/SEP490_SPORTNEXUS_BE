@@ -116,7 +116,7 @@ Tỉnh / phường xã chỉ đọc, Admin không quản lý.
 
 | Chức năng | API |
 |---|---|
-| Gửi / hẹn giờ | `POST /admin/notifications/broadcast` body `{ title, body, target(ALL\|PLAYER\|OWNER\|USERS), userIds?, referenceType?, referenceId?, scheduledAt? }` |
+| Gửi / hẹn giờ | `POST /admin/notifications/broadcast` body `{ title, body, target(ALL\|EVERYONE\|PLAYER\|OWNER\|USERS), userIds?, referenceType?, referenceId?, scheduledAt? }` |
 | Lịch sử đợt | `GET /admin/notifications/broadcasts?status(SCHEDULED\|SENT\|CANCELLED\|RECALLED)&page&pageSize` |
 | Chi tiết đợt | `GET /admin/notifications/broadcasts/{id}` |
 | Hủy hẹn giờ / thu hồi | `DELETE /admin/notifications/broadcasts/{id}` |
@@ -129,6 +129,7 @@ Tỉnh / phường xã chỉ đọc, Admin không quản lý.
   - Không có `scheduledAt` → gửi ngay trong request (`DispatchAsync`), trả 201 "Đã gửi thông báo tới N người".
   - Có `scheduledAt` (sau hiện tại ≥ 1 phút, tối đa 30 ngày) → `NotificationBroadcastWorker` quét mỗi 60 giây (`Notification:BroadcastIntervalSeconds`) và gửi các đợt đến hạn.
 - **Gửi** (`DispatchAsync`, 1 transaction): đổi `SCHEDULED → SENT` **có điều kiện** (chống gửi trùng khi nhiều tiến trình), tính người nhận **tại thời điểm gửi**: tài khoản `IsActive && !IsDeleted`; `ALL` = Player + Owner (không gồm Admin); `PLAYER`; `OWNER`; `USERS` = danh sách chọn. Tạo 1 `NotificationLog` / người (`Type = SYSTEM`, `BroadcastId`), lưu `RecipientCount`. Sau commit: đẩy SignalR (`NotificationReceived`) + FCM (theo lô 500, xóa token hỏng). Nhóm `SYSTEM` là bắt buộc, người dùng không tắt được.
+- **Tự động báo khi đổi chính sách** (`PolicyNotice`): Admin thêm / sửa / xóa môn, thể thức, hoặc đổi quy tắc trong cấu hình hệ thống, hoặc đổi văn bản chính sách (`PolicyDocumentService`: điều khoản, bảo mật, quy định khác) thì 1 đợt `target = EVERYONE` được lưu cùng transaction với thay đổi, worker gửi ở lượt quét kế tiếp. `EVERYONE` = mọi tài khoản đang hoạt động kể cả Admin khác, trừ người tạo đợt.
 - **Hủy / thu hồi** (cùng 1 API `DELETE`):
   - `SCHEDULED` → `CANCELLED` (UPDATE có điều kiện, nếu worker vừa gửi xong thì chuyển sang nhánh thu hồi).
   - `SENT` → xóa mềm toàn bộ `NotificationLog` của đợt (ẩn khỏi hộp thư) + `RECALLED`.
@@ -155,7 +156,7 @@ Tỉnh / phường xã chỉ đọc, Admin không quản lý.
 | # | Tình huống | Đã xử lý | Kết quả |
 |---|---|---|---|
 | N9 | Thiếu tiêu đề / nội dung, tiêu đề > 255, nội dung > 2000 | Có | 400 |
-| N10 | `target` sai | Có | 400 "target chỉ nhận: ALL, PLAYER, OWNER, USERS." |
+| N10 | `target` sai | Có | 400 "target chỉ nhận: ALL, EVERYONE, PLAYER, OWNER, USERS." |
 | N11 | `USERS` mà không chọn ai / > 1000 người | Có | 400 |
 | N12 | `USERS` có 1 người không tồn tại / bị khóa | Có | 400 "Một hoặc nhiều người nhận không tồn tại hoặc đã bị khóa." (từ chối **cả đợt**, không nói người nào) |
 | N13 | `referenceType` sai / có type mà thiếu id (hoặc ngược lại) | Có | 400 |
@@ -206,6 +207,8 @@ Không áp dụng (chưa có chức năng). Menu đang khóa nên người dùng
 ---
 
 ## 5. Cài đặt hệ thống
+
+> **Cập nhật 26/12/2026.** Mục này mô tả bản cũ (3 ô). Hiện Admin sửa **130 quy tắc** ở 11 nhóm qua `GET / PUT /api/v1/admin/system-settings` (`AdminSystemSettingController`), mỗi lần lưu ghi `AuditLogs` với giá trị cũ / mới. Chi tiết: `docs/FE_CAU_HINH_QUY_TAC_ADMIN.docx`. Các API riêng bên dưới vẫn chạy và sửa cùng giá trị.
 
 ### 5.1 API
 

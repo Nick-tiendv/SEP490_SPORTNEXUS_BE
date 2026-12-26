@@ -73,6 +73,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Thể thức thi đấu mẫu của môn (cầu lông, tennis, pickleball, bóng đá, bóng rổ), Admin sửa tiếp ở /sports/{id}/formats
             _context.SportFormats.AddRange(SportFormatRules.Defaults(sport.Id, SportScoringRules.EffectiveRule(rule, name)));
             AuditTrail.Add(_context, adminId, AuditTrail.CreateSport, "SportCategories", null, SportAudit(sport));
+            PolicyNotice.Add(_context, adminId, $"Hệ thống vừa thêm môn thể thao mới: {sport.Name}.");
             await _context.SaveChangesAsync();
             return new ApiResponse<AdminSportCategoryResponse?> { StatusCode = 201, Message = "Đã thêm môn thể thao", Data = WithScoring(await SportQuery().FirstAsync(c => c.Id == sport.Id)) };
         }
@@ -108,6 +109,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             var before = SportAudit(sport);
             bool slotChanged = slotMinutes != sport.DefaultSlotMinutes;
+            var changes = new List<string>();
+            if (name != sport.Name) changes.Add($"tên môn (trước là {sport.Name})");
+            if (Clean(request.RulesDescription) != sport.RulesDescription) changes.Add("mô tả luật chơi");
+            if (oldRule != newRule) changes.Add("cách tính điểm");
+            if (slotChanged) changes.Add($"thời lượng ca {sport.DefaultSlotMinutes} → {slotMinutes} phút");
+            if (minTeam != sport.MinTeamSize || maxTeam != sport.MaxTeamSize) changes.Add("số người mỗi đội");
+            if (changes.Count > 0) PolicyNotice.Add(_context, adminId, $"Môn {name} vừa cập nhật: {string.Join(", ", changes)}.");
             sport.Name = name;
             sport.RulesDescription = Clean(request.RulesDescription);
             sport.ScoringRule = rule;
@@ -135,6 +143,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             // Đội, Elo, giải cũ, môn yêu thích của người chơi được giữ (xóa mềm, khôi phục là dùng lại được)
             sport.IsDeleted = true;
             AuditTrail.Add(_context, adminId, AuditTrail.DeleteSport, "SportCategories", new { sport.Id, sport.Name }, null);
+            PolicyNotice.Add(_context, adminId, $"Môn {sport.Name} đã ngừng hoạt động trên hệ thống.");
             await _context.SaveChangesAsync();
             return new ApiResponse<object?> { StatusCode = 200, Message = "Đã xóa môn thể thao", Data = null };
         }
@@ -147,6 +156,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             sport.IsDeleted = false;
             AuditTrail.Add(_context, adminId, AuditTrail.RestoreSport, "SportCategories", null, new { sport.Id, sport.Name });
+            PolicyNotice.Add(_context, adminId, $"Môn {sport.Name} đã hoạt động trở lại trên hệ thống.");
             await _context.SaveChangesAsync();
             return new ApiResponse<AdminSportCategoryResponse?> { StatusCode = 200, Message = "Đã khôi phục môn thể thao", Data = WithScoring(await SportQuery().FirstAsync(c => c.Id == id)) };
         }

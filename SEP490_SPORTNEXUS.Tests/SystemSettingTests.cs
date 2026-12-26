@@ -144,7 +144,7 @@ public class SystemSettingServiceTests(DbFixture fx) : TestBase(fx)
     static UpdateSystemSettingsRequest Req(params (string Key, decimal Value)[] values) =>
         new() { Values = values.ToDictionary(v => v.Key, v => v.Value) };
 
-    [Fact, UT("GetAllAsync", 'N', "Chưa chỉnh gì", "", "200; đủ 8 nhóm, mọi key trong danh mục, giá trị = mặc định", "Lấy cấu hình hệ thống thành công")]
+    [Fact, UT("GetAllAsync", 'N', "Chưa chỉnh gì", "", "200; đủ mọi nhóm, mọi key trong danh mục, giá trị = mặc định", "Lấy cấu hình hệ thống thành công")]
     public async Task GetAll_returnsCatalog()
     {
         var r = await Settings.GetAllAsync();

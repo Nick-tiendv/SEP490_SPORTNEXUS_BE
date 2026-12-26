@@ -50,7 +50,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public string? Status { get; set; }
         /// <summary>Tìm trong tiêu đề / nội dung</summary>
         public string? Keyword { get; set; }
-        /// <summary>ALL | PLAYER | OWNER | USERS</summary>
+        /// <summary>ALL | EVERYONE | PLAYER | OWNER | USERS</summary>
         public string? Target { get; set; }
         /// <summary>Lọc theo ngày tạo (ngày Việt Nam, gồm cả 2 đầu)</summary>
         public DateTime? FromDate { get; set; }

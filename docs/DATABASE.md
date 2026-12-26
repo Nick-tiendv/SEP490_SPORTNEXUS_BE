@@ -190,7 +190,7 @@ erDiagram
 | **WithdrawalRequests** | Yêu cầu rút tiền | `Status` PENDING/COMPLETED/REJECTED/CANCELLED; thông tin ngân hàng; `BankTransactionRef`; `ProcessedById` (Admin, không FK) |
 | **PromotionPackages** | Gói đẩy tin Admin tạo | `TargetType` FACILITY / TOURNAMENT; `DurationDays`; `Price`; `IsActive` |
 | **Promotions** | Lượt mua gói của chủ sân | `TargetType` + `TargetId` (cơ sở / giải, không FK); `StartAt`, `EndAt`; index `(TargetType, TargetId, EndAt)` |
-| **SystemSettings** | Cấu hình key–value Admin chỉnh | Khóa `Key`. Key đang dùng: `BookingFeePercent`, `FairPlayMinClaimScore` |
+| **SystemSettings** | Cấu hình key–value Admin chỉnh | Khóa `Key`. 130 key trong `RuntimeSettings.Definitions`; chỉ key Admin đã sửa mới có dòng trong bảng |
 
 ### Transactions: sổ giao dịch
 
@@ -357,7 +357,8 @@ erDiagram
 | Bảng | Ý nghĩa | Cột đáng chú ý |
 |---|---|---|
 | **NotificationLogs** | Hộp thư thông báo của từng người | `Type` (BOOKING/LFG/TEAM/TOURNAMENT/REVIEW/COMMUNITY/WALLET/REPORT/SYSTEM); `ReferenceType` + `ReferenceId` (FE mở đúng màn hình); `MatchId` (trận được nhắc tới); `BroadcastId` (nếu từ đợt gửi của Admin, không FK); `IsRead`, `ReadAt`; index `(UserId, IsRead, CreatedAt)` |
-| **NotificationBroadcasts** | Đợt thông báo hệ thống Admin gửi | `Target` ALL / theo role / danh sách (`TargetUserIds` jsonb); `Status` SCHEDULED/SENT/CANCELLED/RECALLED; `ScheduledAt`, `SentAt`, `RecipientCount`, `RecalledAt` |
+| **NotificationBroadcasts** | Đợt thông báo hệ thống Admin gửi | `Target` ALL / EVERYONE (kể cả Admin khác) / theo role / danh sách (`TargetUserIds` jsonb); `Status` SCHEDULED/SENT/CANCELLED/RECALLED; `ScheduledAt`, `SentAt`, `RecipientCount`, `RecalledAt` |
+| **PolicyDocuments** | Văn bản chính sách công khai (file PDF) | `Type` TERMS / PRIVACY (mỗi loại chỉ 1, unique index có điều kiện) / OTHER; `Title`, `FileUrl`. Không FK. Link bản cũ nằm trong `AuditLogs` |
 | **SystemReports** | Khiếu nại / báo cáo | `TargetType` BOOKING/FACILITY/USER/COMMUNITY_POST; `BookingId`, `FacilityId`, `TargetUserId` (FK), `TargetObjectId` (bài viết / kèo, không FK); `RequestedRefundPercentage`; phần chủ sân: `OwnerResponse`, `OwnerEvidenceUrls`; phần Admin: `AdminNote`, `ResolvedByAdminId`, `AppliedRefundPercentage`, `RefundedAmount`; `Status` |
 | **AuditLogs** | Nhật ký thay đổi dữ liệu (tự động) | `TableName`, `Action` (Added/Modified/Deleted), `OldValues`, `NewValues` jsonb. Phần lớn `UserId` null (interceptor không biết ai thao tác); một số luồng (xử lý khiếu nại) tự ghi kèm `UserId` |
 
@@ -381,7 +382,7 @@ Các cột sau chứa Id của bảng khác nhưng **không có FK** trong DB (�
 | `Transactions.ReferenceId` | `Bookings` / `LfgCards` / `Tournaments` / `WithdrawalRequests` / `Promotions` (tùy `Type + Status`, xem mục 6) |
 | `FairPlayRatings.ContextId`, `FairPlayContextSettlements.ContextId` | `LfgCards.Id` hoặc `Bookings.Id` |
 | `FairPlayAdjustments.ReferenceId` | Kèo / đơn / báo cáo gây ra thay đổi điểm |
-| `NotificationLogs.ReferenceId` | Theo `ReferenceType` (BOOKING, LFG_CARD, TEAM, TEAM_INVITATION, TOURNAMENT, FACILITY_REVIEW, FACILITY, COMMUNITY_POST, REPORT, WALLET) |
+| `NotificationLogs.ReferenceId` | Theo `ReferenceType` (BOOKING, LFG_CARD, TEAM, TEAM_INVITATION, TOURNAMENT, FACILITY_REVIEW, FACILITY, COMMUNITY_POST, REPORT, WALLET, POLICY = `PolicyDocuments.Id`) |
 | `NotificationLogs.MatchId` | `BracketMatches.Id` (thông báo giải đấu nói về đúng 1 trận) |
 | `NotificationLogs.BroadcastId` | `NotificationBroadcasts.Id` |
 | `NotificationBroadcasts.ReferenceId` | Theo `ReferenceType` |
@@ -524,6 +525,7 @@ Các cột sau chứa Id của bảng khác nhưng **không có FK** trong DB (�
 | Cộng đồng (`CommunityService`) | G: CommunityPosts, PostComments, PostReactions · Đ: LfgCards, Tournaments, SportCategories, Accounts |
 | Thông báo (`NotificationService`) | G: NotificationLogs · Đ: Accounts (`DisabledNotificationTypes`), DeviceTokens |
 | Thông báo hệ thống (`AdminNotificationService`) | G: NotificationBroadcasts, NotificationLogs · Đ: Accounts |
+| Văn bản chính sách (`PolicyDocumentService`) | G: PolicyDocuments, NotificationBroadcasts, AuditLogs |
 | Trợ lý AI (`AiAssistantService`) | G: AiChatSessions, AiPromptLogs · Đ: Facilities, Courts, CourtSlots, SportCategories, LfgCards |
 | Dashboard Admin | Đ: hầu hết các bảng |
 | Mọi thao tác ghi | G: AuditLogs (tự động) |

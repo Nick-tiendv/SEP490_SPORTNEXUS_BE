@@ -90,6 +90,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (f.IsDefault) f.IsActive = true;
         }
 
+        /// <summary>Báo mọi tài khoản khi thể thức người dùng chọn được thay đổi; thể thức đang ẩn thì không báo</summary>
+        private void Notify(Guid? adminId, SportFormat f, SportCategory sport, bool wasActive, bool changed)
+        {
+            var name = $"\"{f.Name}\" của môn {sport.Name}";
+            if (!wasActive && f.IsActive) PolicyNotice.Add(_context, adminId, $"Có thể thức thi đấu mới {name}: {ToResponse(f, sport).Summary}.");
+            else if (wasActive && !f.IsActive) PolicyNotice.Add(_context, adminId, $"Thể thức {name} không còn dùng cho giải mới. Giải đã tạo vẫn giữ luật cũ.");
+            else if (f.IsActive && changed) PolicyNotice.Add(_context, adminId, $"Thể thức {name} vừa cập nhật: {ToResponse(f, sport).Summary}. Giải đã tạo vẫn giữ luật cũ.");
+        }
+
         /// <summary>Lỗi hợp lệ của thể thức (theo môn), trùng tên trong môn, null = hợp lệ</summary>
         private async Task<string?> CheckAsync(SportFormat f, SportCategory sport)
         {
@@ -132,6 +141,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await ClearOtherDefaultsAsync(f);
             _context.SportFormats.Add(f);
             AuditTrail.Add(_context, adminId, AuditTrail.CreateSportFormat, Table, null, Audit(f));
+            Notify(adminId, f, sport, wasActive: false, changed: true);
             await _context.SaveChangesAsync();
             return Res<SportFormatResponse?>(201, $"Đã thêm thể thức \"{f.Name}\" cho môn {sport.Name}", ToResponse(f, sport));
         }
@@ -143,7 +153,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (sport == null) return Res<SportFormatResponse?>(404, "Không tìm thấy môn thể thao", null);
             var f = await _context.SportFormats.FirstOrDefaultAsync(x => x.Id == formatId && x.SportCategoryId == sportId && !x.IsDeleted);
             if (f == null) return Res<SportFormatResponse?>(404, "Không tìm thấy thể thức", null);
-            bool wasDefault = f.IsDefault;
+            bool wasDefault = f.IsDefault, wasActive = f.IsActive;
             var old = Audit(f);
             Copy(request, f);
             if (wasDefault && !f.IsDefault)
@@ -153,6 +163,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             await ClearOtherDefaultsAsync(f);
             f.UpdatedAt = DateTimeOffset.UtcNow;
             AuditTrail.Add(_context, adminId, AuditTrail.UpdateSportFormat, Table, old, Audit(f));
+            Notify(adminId, f, sport, wasActive, changed: !old.Equals(Audit(f)));
             await _context.SaveChangesAsync();
             return Res<SportFormatResponse?>(200, $"Đã cập nhật thể thức \"{f.Name}\". Giải đã tạo vẫn giữ luật lúc tạo, giải mới áp dụng luật mới", ToResponse(f, sport));
         }
@@ -163,8 +174,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (f == null) return Res<object?>(404, "Không tìm thấy thể thức", null);
             if (f.IsDefault && await _context.SportFormats.AnyAsync(x => x.SportCategoryId == sportId && x.Id != f.Id && !x.IsDeleted && x.IsActive))
                 return Res<object?>(400, "Đây là thể thức mặc định của môn: hãy đặt thể thức khác làm mặc định trước khi xóa", null);
+            bool wasActive = f.IsActive;
             f.IsDeleted = true; f.IsDefault = false; f.IsActive = false; f.UpdatedAt = DateTimeOffset.UtcNow;
             AuditTrail.Add(_context, adminId, AuditTrail.DeleteSportFormat, Table, Audit(f), null);
+            if (await SportAsync(sportId) is { } sport) Notify(adminId, f, sport, wasActive, changed: true);
             await _context.SaveChangesAsync();
             return Res<object?>(200, $"Đã xóa thể thức \"{f.Name}\". Giải đã tạo với thể thức này vẫn giữ luật lúc tạo", null);
         }

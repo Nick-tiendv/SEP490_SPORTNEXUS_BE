@@ -61,7 +61,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             _walletRepo = walletRepo;
         }
 
-        private static readonly List<ReportReasonOptionResponse> _presetReasons = new()
+        private static List<ReportReasonOptionResponse> PresetReasons => new()
         {
             // BOOKING reasons
             new ReportReasonOptionResponse
@@ -135,7 +135,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 Code = "SKILL_MISREPRESENTATION",
                 TargetType = "USER",
                 Title = "Khai gian trình độ / Elo",
-                Description = "Trình độ thật khác hẳn Elo / khảo sát đã khai (khai thấp để đánh giải dưới cấp hoặc khai cao). Admin xác nhận sẽ đặt lại Elo, trừ 20 điểm Fair Play và khóa khảo sát môn đó.",
+                Description = $"Trình độ thật khác hẳn Elo / khảo sát đã khai (khai thấp để đánh giải dưới cấp hoặc khai cao). Admin xác nhận sẽ đặt lại Elo, trừ {-SkillRatingService.MisrepresentationPenalty:0} điểm Fair Play và khóa khảo sát môn đó.",
                 SuggestedRefundPercentage = null
             },
             // COMMUNITY_POST reasons
@@ -195,11 +195,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         public ApiResponse<IEnumerable<ReportReasonOptionResponse>> GetReportReasons(string? targetType)
         {
-            IEnumerable<ReportReasonOptionResponse> query = _presetReasons;
+            IEnumerable<ReportReasonOptionResponse> query = PresetReasons;
             if (!string.IsNullOrWhiteSpace(targetType))
             {
                 var normalized = targetType.Trim().ToUpperInvariant();
-                query = _presetReasons.Where(r => r.TargetType == normalized || r.TargetType == "ALL");
+                query = PresetReasons.Where(r => r.TargetType == normalized || r.TargetType == "ALL");
             }
 
             return new ApiResponse<IEnumerable<ReportReasonOptionResponse>>
@@ -324,7 +324,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 }
                 else
                 {
-                    var preset = _presetReasons.FirstOrDefault(r => r.Code.Equals(request.Reason.Trim(), StringComparison.OrdinalIgnoreCase));
+                    var preset = PresetReasons.FirstOrDefault(r => r.Code.Equals(request.Reason.Trim(), StringComparison.OrdinalIgnoreCase));
                     requestedRefundPct = preset?.SuggestedRefundPercentage ?? 100;
                 }
             }

@@ -24,7 +24,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     public class CommunityService : ICommunityService
     {
         private const int MaxMediaPerPost = 10;
-        private const int HotWindowDays = 7;
+        private static int HotWindowDays => RuntimeSettings.Int(SettingKeys.CommunityHotWindowDays);
         /// <summary>Bình luận chỉ sửa được trong 15 phút sau khi đăng</summary>
         public static TimeSpan CommentEditWindow => RuntimeSettings.Minutes(SettingKeys.CommentEditMinutes);
         private const long MaxImageBytes = 5 * 1024 * 1024;
