@@ -128,7 +128,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             bool isGroup = match.Stage == BracketStages.Group;
             bool isFinal = !isGroup && match.MatchIndex == 1;
-            // Không ra sân: bên bị xử thua vẫn bị trừ Elo, bên được xử thắng không được cộng
+            // Không ra sân (mặc định): bên bị xử thua vẫn bị trừ Elo, bên được xử thắng không được cộng
             bool walkover = match.ResultType == MatchResultTypes.Walkover;
             double scoreA = match.WinnerId == match.Participant1Id ? 1 : match.WinnerId == match.Participant2Id ? 0 : 0.5;
 
@@ -139,8 +139,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             bool provisional = winner?.Main.Any(r => r.RatedMatches < EloRules.ProvisionalMatches) == true;
             bool upset = winner != null && !walkover && provisional && winnerGap >= EloRules.UpsetGap;
 
-            double ScaleOf(Side side) => upset && side == winner ? EloRules.UpsetMultiplier : 1;
-            bool Skip(Side side) => walkover && side == winner;
+            double ScaleOf(Side side) => walkover && winner != null ? (side == winner ? EloRules.WalkoverWinnerScale : EloRules.WalkoverLoserScale)
+                : upset && side == winner ? EloRules.UpsetMultiplier : 1;
+            bool Skip(Side side) => ScaleOf(side) == 0;
 
             foreach (var (side, score, expected) in new[] { (a, scoreA, expectedA), (b, 1 - scoreA, 1 - expectedA) })
                 if (!Skip(side))
@@ -178,7 +179,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Đổi Elo ngoài trận (đánh giá trình độ, Admin), ghi lịch sử; không đổi số trận</summary>
         internal static void Adjust(ApplicationDbContext context, SportRating rating, int newRating, string source, string reason)
         {
-            newRating = Math.Max(0, newRating);
+            newRating = AboveFloor(rating.Rating, newRating);
             context.SportRatingHistories.Add(new SportRatingHistory
             {
                 Id = Guid.NewGuid(), SportRatingId = rating.Id, Source = source, Reason = reason.Length > 500 ? reason[..500] : reason,
@@ -187,6 +188,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             rating.Rating = newRating;
             rating.UpdatedAt = DateTimeOffset.UtcNow;
         }
+
+        /// <summary>Không trừ xuống dưới mức Elo thấp nhất; người đang dưới mức đó sẵn (Admin mới nâng mức) thì giữ nguyên, không tự nâng lên</summary>
+        private static int AboveFloor(int before, int after) => Math.Max(after, Math.Min(EloRules.Floor, before));
 
         internal static void Flag(SportRating rating, string reason)
         {
@@ -203,7 +207,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private static void AddChange(ApplicationDbContext context, SportRating rating, Guid matchId, bool isFinal, bool isGroup, double scoreMinusExpected, double kScale)
         {
             int k = (int)Math.Round(EloRules.KFactor(isFinal, rating.RatedMatches, isGroup) * kScale);
-            int delta = (int)Math.Round(k * scoreMinusExpected);
+            int delta = AboveFloor(rating.Rating, rating.Rating + (int)Math.Round(k * scoreMinusExpected)) - rating.Rating;
             context.SportRatingHistories.Add(new SportRatingHistory
             {
                 Id = Guid.NewGuid(), SportRatingId = rating.Id, BracketMatchId = matchId, Source = EloRules.SourceMatch,

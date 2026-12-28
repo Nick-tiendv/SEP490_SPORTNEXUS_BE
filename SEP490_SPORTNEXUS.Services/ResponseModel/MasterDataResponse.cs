@@ -11,14 +11,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public string ScoringRule { get; set; } = "GENERIC_SETS";
         /// <summary>SETS (thắng theo số ván / set) | TOTAL_SCORE (thắng theo tổng điểm)</summary>
         public string ScoringMode { get; set; } = "SETS";
+        /// <summary>TEAM (đồng đội) | RACKET (đơn / đôi) | INDIVIDUAL (cá nhân hoặc đội): loại đang áp dụng</summary>
+        public string SportType { get; set; } = "INDIVIDUAL";
         public int DefaultSlotMinutes { get; set; } = 120;
         public int? MinTeamSize { get; set; }
         public int? MaxTeamSize { get; set; }
-        /// <summary>Số người mỗi đội hợp lệ của môn: bóng đá [5, 7, 11], bóng rổ [3, 5], môn vợt [1, 2] (đơn / đôi); null = không giới hạn theo thể thức</summary>
+        /// <summary>
+        /// Số người mỗi đội hợp lệ của môn: môn vợt [1, 2] (đơn / đôi); môn đồng đội = có sẵn (bóng đá 5, 7, 11; bóng rổ 3, 5) cộng số người của
+        /// các thể thức đang bật (Admin thêm thể thức sân 8 thì có 8); null = không giới hạn theo thể thức
+        /// </summary>
         public System.Collections.Generic.IReadOnlyList<int>? AllowedTeamSizes { get; set; }
-        /// <summary>Môn đồng đội: giải chỉ thi đấu theo đội, minTeamSize = số đá chính (1 trong AllowedTeamSizes), tối đa = gấp đôi, không quá 15</summary>
+        /// <summary>Môn đồng đội: giải chỉ thi đấu theo đội, minTeamSize = số đá chính (1 trong AllowedTeamSizes), tối đa = maxTeamSize của môn, không đặt thì gấp đôi, không quá 15</summary>
         public bool IsTeamSport { get; set; }
-        /// <summary>Số thành viên tối đa của 1 đội (Team) môn này, tính cả đội trưởng: môn vợt 2, bóng đá 15, bóng rổ 10, môn khác 20</summary>
+        /// <summary>Số thành viên tối đa của 1 đội (Team) môn này, tính cả đội trưởng: môn vợt 2; môn khác = maxTeamSize của môn, không đặt thì bóng đá 15, bóng rổ 10, còn lại 20</summary>
         public int MaxTeamMembers { get; set; }
         /// <summary>Giới hạn nhập tỉ số của môn: FE đặt max / kiểm tra ô nhập điểm theo đây</summary>
         public SportScoringLimits Scoring { get; set; } = new();

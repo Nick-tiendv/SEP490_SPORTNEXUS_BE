@@ -51,16 +51,23 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
 
         /// <summary>
         /// Luật tính điểm: BADMINTON | PICKLEBALL | TABLE_TENNIS | TENNIS | VOLLEYBALL | FOOTBALL | BASKETBALL | GENERIC_SETS | GENERIC_TOTAL,
-        /// hoặc AUTO (= tự nhận theo tên môn). Thêm mới: bỏ trống = AUTO. Sửa: bỏ trống (null) = giữ nguyên
+        /// hoặc AUTO (= tự nhận theo tên môn). Thêm mới: bỏ trống = AUTO. Sửa: bỏ trống (null) = giữ nguyên.
+        /// Tên môn hệ thống không nhận ra (vd "Hockey") thì bắt buộc chọn, không dùng AUTO được
         /// </summary>
         public string? ScoringRule { get; set; }
+
+        /// <summary>
+        /// Loại môn: TEAM (đồng đội, giải chỉ theo đội) | RACKET (đơn / đôi) | INDIVIDUAL (cá nhân hoặc đội) | AUTO (suy theo luật tính điểm).
+        /// Thêm mới: bỏ trống = AUTO. Sửa: bỏ trống = giữ nguyên
+        /// </summary>
+        public string? SportType { get; set; }
 
         /// <summary>Thời lượng ca mặc định (15-480 phút). Thêm mới: bỏ trống = 120. Sửa: bỏ trống = giữ nguyên</summary>
         public int? DefaultSlotMinutes { get; set; }
 
         /// <summary>
-        /// Số người tối thiểu / tối đa một đội (1-50). Hiện CHƯA dùng ở nghiệp vụ nào (giải dùng số người của chính giải), chỉ lưu.
-        /// Sửa: bỏ trống = giữ nguyên
+        /// Số người tối thiểu / tối đa một đội (1-50). Tối đa cũng là số thành viên tối đa của đội (Team) và đội đăng ký giải (tính cả dự bị);
+        /// môn vợt không dùng (đội luôn 2 người). Sửa: bỏ trống = giữ nguyên, 0 = bỏ giới hạn (về mặc định của loại môn)
         /// </summary>
         public int? MinTeamSize { get; set; }
         public int? MaxTeamSize { get; set; }

@@ -376,12 +376,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var capError = await MaxLfgPlayersErrorAsync(slot.CourtId, 1 + friendIds.Count + strangers);
             if (capError != null) return Fail<LfgCardDetailResponse?>(400, capError);
 
-            // Kèo đối kháng Team vs Team: số người mỗi đội theo môn (bóng đá 5 / 7 / 11, bóng rổ 3 / 5 / 7) và đúng thể thức sân
+            // Kèo đối kháng Team vs Team: số người mỗi đội theo môn (SportTeamFormats.AllowedTeamSizes) và đúng thể thức sân
             if (request.SideSize.HasValue)
             {
                 var court = await _context.Courts.AsNoTracking().Where(c => c.Id == slot.CourtId)
-                    .Select(c => new { c.TeamSize, c.CategoryId, SportName = c.Category.Name, c.Category.ScoringRule }).FirstAsync();
-                var formatError = SportTeamFormats.Validate(request.SideSize.Value, court.ScoringRule, court.SportName);
+                    .Select(c => new { c.TeamSize, c.CategoryId, SportName = c.Category.Name, c.Category.ScoringRule, c.Category.SportType }).FirstAsync();
+                var sizes = await SportTeamFormats.FormatSizesAsync(_context, court.CategoryId);
+                var formatError = SportTeamFormats.Validate(request.SideSize.Value, court.ScoringRule, court.SportName, court.SportType, sizes.GetValueOrDefault(court.CategoryId));
                 if (formatError != null) return Fail<LfgCardDetailResponse?>(400, formatError);
                 if (court.TeamSize.HasValue && court.TeamSize != request.SideSize)
                     return Fail<LfgCardDetailResponse?>(400, $"Sân này là sân {court.TeamSize} người mỗi đội, không tổ chức được kèo {request.SideSize}v{request.SideSize}.");

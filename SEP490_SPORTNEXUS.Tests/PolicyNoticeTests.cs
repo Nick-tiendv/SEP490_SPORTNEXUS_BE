@@ -30,7 +30,7 @@ public class PolicyNoticeTests(DbFixture fx) : TeamBase(fx)
     public async Task NewSport_noticeToEveryAccount()
     {
         var admin = await User("Admin"); var other = await User("Admin"); var player = await User(); var owner = await Owner(); var locked = await User(active: false);
-        var name = Uniq("Môn "); Is(await Md.CreateSportAsync(new() { Name = name }, admin.Id), 201);
+        var name = Uniq("Môn "); Is(await Md.CreateSportAsync(new() { Name = name, ScoringRule = "GENERIC_SETS" }, admin.Id), 201);
         var body = Assert.Single(await Notices(admin.Id)); Assert.Equal($"Hệ thống vừa thêm môn thể thao mới: {name}.", body);
 
         await Nt.DispatchDueBroadcastsAsync(DateTimeOffset.UtcNow); await Nt.DispatchDueBroadcastsAsync(DateTimeOffset.UtcNow);
@@ -46,7 +46,7 @@ public class PolicyNoticeTests(DbFixture fx) : TeamBase(fx)
         "2 lần đầu không báo; sau đó mỗi thao tác 1 thông báo, nêu đúng phần đã đổi")]
     public async Task SportChanges_oneNoticeEach()
     {
-        var admin = await User("Admin"); var s = await Sport(); var taken = await Sport();
+        var admin = await User("Admin"); var s = await Sport(scoring: "GENERIC_SETS"); var taken = await Sport();
         Is(await Md.UpdateSportAsync(s.Id, new() { Name = s.Name, RulesDescription = s.RulesDescription }, admin.Id), 200);
         Is(await Md.UpdateSportAsync(s.Id, new() { Name = taken.Name }, admin.Id), 409);
         Assert.Empty(await Notices(admin.Id));

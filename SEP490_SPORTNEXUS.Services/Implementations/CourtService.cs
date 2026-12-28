@@ -286,8 +286,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         private async Task<string?> ValidateTeamSizeAsync(int teamSize, Guid categoryId)
         {
-            var sport = await _context.SportCategories.AsNoTracking().Where(c => c.Id == categoryId).Select(c => new { c.Name, c.ScoringRule }).FirstOrDefaultAsync();
-            return sport == null ? null : SportTeamFormats.Validate(teamSize, sport.ScoringRule, sport.Name);
+            var sport = await _context.SportCategories.AsNoTracking().Where(c => c.Id == categoryId).Select(c => new { c.Name, c.ScoringRule, c.SportType }).FirstOrDefaultAsync();
+            if (sport == null) return null;
+            var sizes = await SportTeamFormats.FormatSizesAsync(_context, categoryId);
+            return SportTeamFormats.Validate(teamSize, sport.ScoringRule, sport.Name, sport.SportType, sizes.GetValueOrDefault(categoryId));
         }
 
         private async Task<string?> ValidateCategoryAsync(Guid categoryId)

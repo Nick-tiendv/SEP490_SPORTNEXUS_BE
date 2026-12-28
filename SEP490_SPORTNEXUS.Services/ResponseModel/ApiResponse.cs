@@ -41,9 +41,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public const string AiMessageInvalid = "AI_MESSAGE_INVALID";
         /// <summary>Server chưa cấu hình Gemini</summary>
         public const string AiNotConfigured = "AI_NOT_CONFIGURED";
+        /// <summary>Admin đang tắt trợ lý AI</summary>
+        public const string AiDisabled = "AI_DISABLED";
         /// <summary>Câu trước của người dùng chưa trả lời xong → chờ rồi gửi lại</summary>
         public const string AiBusy = "AI_BUSY";
-        /// <summary>Gửi quá 5 câu / phút → ErrorDetail { retryAfterSeconds }</summary>
+        /// <summary>Gửi quá số câu mỗi phút (mặc định 5, Admin chỉnh) → ErrorDetail { retryAfterSeconds }</summary>
         public const string AiRateLimited = "AI_RATE_LIMITED";
         /// <summary>Gemini hết lượt gọi → ErrorDetail { retryAfterSeconds }</summary>
         public const string AiOverloaded = "AI_OVERLOADED";

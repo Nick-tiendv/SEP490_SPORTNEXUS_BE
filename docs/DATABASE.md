@@ -44,7 +44,7 @@ Tài liệu giải thích **ý nghĩa** từng bảng, các bảng liên kết v
 | Audit | `AuditInterceptor` tự ghi mọi INSERT / UPDATE / DELETE vào `AuditLogs` |
 | Xóa dây chuyền | Hạn chế tối đa. Bảng lịch sử (đơn, giao dịch, ca) dùng `Restrict`; chỉ các bảng con thuần túy dùng `Cascade` (thành viên đội, bình luận, lượt thích, người tham gia kèo) |
 
-Tổng: **50 bảng**.
+Database có **79 bảng**, tài liệu này mô tả 50 bảng.
 
 ---
 
@@ -132,7 +132,7 @@ erDiagram
 
 | Bảng | Ý nghĩa | Cột đáng chú ý |
 |---|---|---|
-| **SportCategories** | Danh mục môn (master data, Admin quản lý) | `DefaultSlotMinutes` (thời lượng ca mặc định), `ScoringRule` (luật tính điểm giải: BADMINTON, FOOTBALL...), `Min/MaxTeamSize` |
+| **SportCategories** | Danh mục môn (master data, Admin quản lý) | `DefaultSlotMinutes` (thời lượng ca mặc định), `ScoringRule` (luật tính điểm giải: BADMINTON, FOOTBALL...), `SportType` (TEAM / RACKET / INDIVIDUAL, null = suy theo luật tính điểm), `Min/MaxTeamSize` (null = không giới hạn) |
 | **Amenities** | Danh mục tiện ích (wifi, gửi xe...) | `IconCode` |
 | **Facilities** | Cơ sở / cụm sân của 1 chủ sân | `Location` (Point); `Province`, `District`; `OpenTime/CloseTime`; `Status` ACTIVE/INACTIVE; `ApprovalStatus` PENDING/APPROVED/REJECTED + `RejectReason`; `IsLocked` + `LockedReason` (Admin khóa); `AutoGenerateSlots` |
 | **FacilityImages** | Ảnh cơ sở | `IsThumbnail` |
@@ -190,7 +190,7 @@ erDiagram
 | **WithdrawalRequests** | Yêu cầu rút tiền | `Status` PENDING/COMPLETED/REJECTED/CANCELLED; thông tin ngân hàng; `BankTransactionRef`; `ProcessedById` (Admin, không FK) |
 | **PromotionPackages** | Gói đẩy tin Admin tạo | `TargetType` FACILITY / TOURNAMENT; `DurationDays`; `Price`; `IsActive` |
 | **Promotions** | Lượt mua gói của chủ sân | `TargetType` + `TargetId` (cơ sở / giải, không FK); `StartAt`, `EndAt`; index `(TargetType, TargetId, EndAt)` |
-| **SystemSettings** | Cấu hình key–value Admin chỉnh | Khóa `Key`. 130 key trong `RuntimeSettings.Definitions`; chỉ key Admin đã sửa mới có dòng trong bảng |
+| **SystemSettings** | Cấu hình key–value Admin chỉnh | Khóa `Key`. 152 key trong `RuntimeSettings.Definitions`; chỉ key Admin đã sửa mới có dòng trong bảng |
 
 ### Transactions: sổ giao dịch
 
@@ -369,7 +369,8 @@ erDiagram
 | Bảng | Ý nghĩa | Cột đáng chú ý |
 |---|---|---|
 | **AiChatSessions** | Phiên chat của 1 người dùng | `UserId`; `BookingId` (tùy chọn); `SessionTitle` |
-| **AiPromptLogs** | Từng tin nhắn trong phiên | `Sender` USER/BOT; `Message`; `IntentExtracted` jsonb (ý định Gemini trích ra) |
+| **AiPromptLogs** | Từng tin nhắn trong phiên | `Sender` USER/BOT; `Message`; `IntentExtracted` jsonb (ý định Gemini trích ra). Tin BOT: `IsUnanswered` (không có thông tin để trả lời), `AnswerEntryId` (câu soạn sẵn đã dùng, không FK), `Feedback` LIKE / DISLIKE, `ReviewedAt` (Admin đã xử lý) |
+| **AiKnowledgeEntries** | Nội dung Admin quản lý cho trợ lý AI | `Kind` KNOWLEDGE (kiến thức) / ANSWER (câu trả lời soạn sẵn) / GREETING (lời chào) / SUGGESTION (câu gợi ý); `Title`, `Content` (chèn số liệu bằng `{{Key}}`); `IsActive`, `DisplayOrder`; `DefaultKey` (nội dung có sẵn của hệ thống, unique). Không FK |
 
 ---
 
@@ -526,7 +527,8 @@ Các cột sau chứa Id của bảng khác nhưng **không có FK** trong DB (�
 | Thông báo (`NotificationService`) | G: NotificationLogs · Đ: Accounts (`DisabledNotificationTypes`), DeviceTokens |
 | Thông báo hệ thống (`AdminNotificationService`) | G: NotificationBroadcasts, NotificationLogs · Đ: Accounts |
 | Văn bản chính sách (`PolicyDocumentService`) | G: PolicyDocuments, NotificationBroadcasts, AuditLogs |
-| Trợ lý AI (`AiAssistantService`) | G: AiChatSessions, AiPromptLogs · Đ: Facilities, Courts, CourtSlots, SportCategories, LfgCards |
+| Trợ lý AI (`AiAssistantService`) | G: AiChatSessions, AiPromptLogs · Đ: AiKnowledgeEntries, SystemSettings, Facilities, Courts, CourtSlots, SportCategories, LfgCards |
+| Admin quản lý trợ lý AI (`AiKnowledgeService`) | G: AiKnowledgeEntries, AiPromptLogs (`ReviewedAt`), AuditLogs · Đ: SystemSettings, AiChatSessions |
 | Dashboard Admin | Đ: hầu hết các bảng |
 | Mọi thao tác ghi | G: AuditLogs (tự động) |
 

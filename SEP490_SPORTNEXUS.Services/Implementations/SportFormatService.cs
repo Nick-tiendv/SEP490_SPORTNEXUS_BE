@@ -104,6 +104,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var error = SportFormatRules.Validate(f, SportScoringRules.Resolve(sport.ScoringRule, sport.Name));
             if (error != null) return error;
+            if (f.PlayersPerSide > 2 && SportTypes.Effective(sport.SportType, sport.ScoringRule, sport.Name) == SportTypes.Racket)
+                return $"{sport.Name} là môn vợt, chỉ thi đấu đơn (1 người) hoặc đôi (2 người) mỗi bên";
             var name = f.Name.ToLower();
             if (await _context.SportFormats.AnyAsync(x => x.SportCategoryId == sport.Id && x.Id != f.Id && !x.IsDeleted && x.Name.ToLower() == name))
                 return $"Môn {sport.Name} đã có thể thức \"{f.Name}\"";
@@ -191,7 +193,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             int created = 0;
             foreach (var s in sports)
             {
-                var formats = SportFormatRules.Defaults(s.Id, SportScoringRules.EffectiveRule(s.ScoringRule, s.Name));
+                var rule = SportScoringRules.EffectiveRule(s.ScoringRule, s.Name);
+                // Môn dùng luật chung đã chạy từ trước: không tự gắn thể thức khởi đầu vì sẽ đổi cách nhập tỉ số của môn
+                if (rule is SportScoringRules.GenericSets or SportScoringRules.GenericTotal) continue;
+                var formats = SportFormatRules.Defaults(s.Id, rule);
                 _context.SportFormats.AddRange(formats);
                 created += formats.Count;
             }

@@ -314,7 +314,7 @@ Khi Admin lưu thay đổi ở các màn dưới đây, BE tự gửi thông bá
 
 **`target` có thêm giá trị `EVERYONE`** (người chơi, chủ sân và các Admin khác), dùng được ở `POST` / `PUT broadcast` và bộ lọc. `ALL` giữ nghĩa cũ: chỉ người chơi và chủ sân.
 
-### 8.1 API điều khoản và chính sách (mới, cần chạy migration `PolicyDocuments`)
+### 8.1 API điều khoản và chính sách (mới, migration `PolicyDocuments` đã chạy trên DB chung ngày 26/12/2026)
 
 Trước đây điều khoản là file PDF nằm trong FE (`/legal/*.pdf`) nên BE không biết lúc nào file đổi. Giờ Admin quản lý ở BE, lưu là tự gửi thông báo.
 

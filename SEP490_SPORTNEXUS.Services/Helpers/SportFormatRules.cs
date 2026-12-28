@@ -234,7 +234,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             return hi - lo == 2 ? null : $"{label} {n}: môn {sport} sau {target - 1} - {target - 1}, bên thắng phải hơn đúng 2 ({a} - {b}).";
         }
 
-        /// <summary>Thể thức mặc định tạo sẵn cho môn (theo luật tính điểm), rỗng nếu môn không thuộc 5 môn có mẫu</summary>
+        /// <summary>
+        /// Thể thức mẫu tạo sẵn cho môn (theo luật tính điểm). Môn dùng luật chung (GENERIC_SETS / GENERIC_TOTAL) có 1 thể thức khởi đầu
+        /// để có thời lượng trận khi xếp lịch, Admin sửa lại cho đúng môn
+        /// </summary>
         public static List<SportFormat> Defaults(Guid sportId, string rule)
         {
             SportFormat Racket(string name, int order, bool isDefault, int? players, int setsToWin, int points, int? cap, int minutes, int? deciding = null) => new()
@@ -243,7 +246,13 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
                 MinPlayersPresent = players, SetsToWin = setsToWin, PointsToWin = points, DecidingSetPoints = deciding, WinByTwo = true, PointCap = cap,
                 PeriodMinutes = minutes, BreakBetweenPeriodsMinutes = 2
             };
-            SportFormat Field(string name, int order, bool isDefault, int players, int minPresent, int periods, int minutes, int breakMinutes, int stoppage,
+            // Môn chung tính theo hiệp thắng: chỉ ghi bên nào thắng hiệp (1 - 0), không có mốc điểm
+            SportFormat WonGames(string name) => new()
+            {
+                Id = Guid.NewGuid(), SportCategoryId = sportId, Name = name, DisplayOrder = 1, IsDefault = true, SetsToWin = 2, PointsToWin = 1, WinByTwo = false,
+                PeriodMinutes = 20, BreakBetweenPeriodsMinutes = 2
+            };
+            SportFormat Field(string name, int order, bool isDefault, int? players, int? minPresent, int periods, int minutes, int breakMinutes, int stoppage,
                 int extra, int? extraMinutes, bool penalty, bool draw, int maxPoints, int win, int drawPoints) => new()
             {
                 Id = Guid.NewGuid(), SportCategoryId = sportId, Name = name, DisplayOrder = order, IsDefault = isDefault, PlayersPerSide = players,
@@ -283,6 +292,20 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
                     Field("5x5 - 4 hiệp x 10 phút, hiệp phụ 5 phút", 1, true, 5, 5, 4, 10, 2, 0, 4, 5, false, false, 100, 2, 0),
                     Field("3x3 - 1 hiệp 10 phút, hiệp phụ 3 phút", 2, false, 3, 3, 1, 10, 0, 0, 2, 3, false, false, 100, 2, 0)
                 },
+                "VOLLEYBALL" => new()
+                {
+                    Racket("6x6 - 5 set 25 điểm (set 5: 15 điểm)", 1, true, 6, 3, 25, null, 25, 15),
+                    Racket("6x6 - 3 set 25 điểm (set 3: 15 điểm)", 2, false, 6, 2, 25, null, 25, 15),
+                    Racket("Bãi biển 2x2 - 3 set 21 điểm (set 3: 15 điểm)", 3, false, 2, 2, 21, null, 20, 15)
+                },
+                "TABLE_TENNIS" => new()
+                {
+                    Racket("Đơn - 5 ván 11 điểm", 1, true, 1, 3, 11, null, 8),
+                    Racket("Đôi - 5 ván 11 điểm", 2, false, 2, 3, 11, null, 8),
+                    Racket("Đơn - 7 ván 11 điểm", 3, false, 1, 4, 11, null, 8)
+                },
+                SportScoringRules.GenericSets => new() { WonGames("Thắng 2 trong 3 hiệp (mỗi hiệp ghi 1 - 0)") },
+                SportScoringRules.GenericTotal => new() { Field("2 hiệp x 20 phút, hiệp phụ 2 x 5 phút", 1, true, null, null, 2, 20, 5, 0, 2, 5, true, true, 999, 3, 1) },
                 _ => new()
             };
         }

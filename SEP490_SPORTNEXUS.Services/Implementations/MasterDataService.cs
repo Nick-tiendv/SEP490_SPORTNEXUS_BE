@@ -23,16 +23,19 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         {
             var data = (await _repo.GetAllSportCategoriesAsync()).ToList();
             var formats = await SportFormatService.BySportAsync(_context, data.Select(x => (x.Id, x.Name, x.ScoringRule)).ToList(), includeInactive: false);
+            var sizes = await SportTeamFormats.FormatSizesAsync(_context, data.Select(x => x.Id).ToArray());
             var mapped = data.Select(x =>
             {
                 var rule = SportScoringRules.EffectiveRule(x.ScoringRule, x.Name);
+                var type = SportTypes.Effective(x.SportType, rule, x.Name);
+                var formatSizes = sizes.GetValueOrDefault(x.Id);
                 return new SportCategoryResponse
                 {
                     Id = x.Id, Name = x.Name, RulesDescription = x.RulesDescription,
-                    ScoringRule = rule, ScoringMode = SportScoringRules.ModeName(SportScoringRules.Resolve(rule, x.Name)),
+                    ScoringRule = rule, ScoringMode = SportScoringRules.ModeName(SportScoringRules.Resolve(rule, x.Name)), SportType = type,
                     DefaultSlotMinutes = x.DefaultSlotMinutes, MinTeamSize = x.MinTeamSize, MaxTeamSize = x.MaxTeamSize,
-                    AllowedTeamSizes = SportTeamFormats.AllowedTeamSizes(rule, x.Name), IsTeamSport = SportTeamFormats.IsTeamSport(rule, x.Name),
-                    MaxTeamMembers = SportTeamFormats.MaxTeamMembers(rule, x.Name),
+                    AllowedTeamSizes = SportTeamFormats.AllowedTeamSizes(rule, x.Name, type, formatSizes), IsTeamSport = type == SportTypes.Team,
+                    MaxTeamMembers = SportTeamFormats.MaxTeamMembers(rule, x.Name, type, formatSizes, x.MaxTeamSize),
                     Scoring = SportScoringRules.Limits(SportScoringRules.Resolve(rule, x.Name)),
                     Formats = formats[x.Id]
                 };

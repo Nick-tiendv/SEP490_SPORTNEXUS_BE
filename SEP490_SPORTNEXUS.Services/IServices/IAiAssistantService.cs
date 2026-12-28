@@ -18,6 +18,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<AiChatResponse?>> ChatAsync(Guid userId, Guid? sessionId, AiChatRequest request);
         /// <summary>Người dùng xác nhận đặt 1 ca trong danh sách AI vừa gợi ý (AI không tự đặt / trừ tiền)</summary>
         Task<ApiResponse<object?>> ConfirmBookingAsync(Guid userId, Guid messageId, AiConfirmBookingRequest request);
+        /// <summary>Lời chào, câu gợi ý và trạng thái bật / tắt cho màn chat</summary>
+        Task<ApiResponse<AiConfigResponse>> GetConfigAsync();
+        /// <summary>Người dùng chấm câu trả lời của trợ lý: LIKE | DISLIKE, trống = bỏ chấm</summary>
+        Task<ApiResponse<object?>> SetFeedbackAsync(Guid userId, Guid messageId, string? feedback);
+        /// <summary>Admin hỏi thử với nội dung đang bật (không lưu, không tìm sân / kèo / giải)</summary>
+        Task<ApiResponse<AiTestResponse?>> TestAsync(string? message);
         Task<ApiResponse<object?>> ConfirmLfgAsync(Guid userId, Guid messageId, AiConfirmLfgRequest request);
     }
 }

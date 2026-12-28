@@ -358,8 +358,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private async Task<int> MaxMembersAsync(Guid? sportCategoryId)
         {
             var sport = sportCategoryId == null ? null : await _context.SportCategories.AsNoTracking().Where(c => c.Id == sportCategoryId)
-                .Select(c => new { c.ScoringRule, c.Name }).FirstOrDefaultAsync();
-            return sport == null ? Helpers.SportTeamFormats.DefaultMaxTeamMembers : Helpers.SportTeamFormats.MaxTeamMembers(sport.ScoringRule, sport.Name);
+                .Select(c => new { c.Id, c.ScoringRule, c.Name, c.SportType, c.MaxTeamSize }).FirstOrDefaultAsync();
+            if (sport == null) return Helpers.SportTeamFormats.DefaultMaxTeamMembers;
+            var sizes = await Helpers.SportTeamFormats.FormatSizesAsync(_context, sport.Id);
+            return Helpers.SportTeamFormats.MaxTeamMembers(sport.ScoringRule, sport.Name, sport.SportType, sizes.GetValueOrDefault(sport.Id), sport.MaxTeamSize);
         }
 
         private async Task<string?> ValidateTeamSportAsync(Guid sportCategoryId)

@@ -170,7 +170,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (overCap && evidence.Count > 0) message += $" Điểm khảo sát tương ứng {result.ComputedRating}: Admin duyệt bằng chứng xong sẽ cập nhật.";
             else if (overCap) message += $" Điểm khảo sát tương ứng {result.ComputedRating}, cần gửi bằng chứng thành tích để được Elo khởi đầu trên {EloRules.UnverifiedCap}.";
             if (result.Flags.Count > 0) message += " Một số câu trả lời mâu thuẫn nên đã bị trừ điểm.";
-            message += " Elo còn tạm tính trong 10 trận giải đầu (5 trận đầu đổi gấp đôi).";
+            if (EloRules.ProvisionalMatches > 0) message += $" Elo còn tạm tính trong {EloRules.ProvisionalMatches} trận giải đầu nên thay đổi nhanh hơn bình thường.";
             return Res<SkillAssessmentResponse?>(201, message, ToResponse(assessment, sport.Name, null));
         }
 
@@ -450,7 +450,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             if (r == null) return Res<object?>(404, "Không tìm thấy hồ sơ Elo.", null);
             if (r.OwnerType != EloRules.OwnerUser) return Res<object?>(400, "Chỉ phạt khai gian trên Elo cá nhân.", null);
             if (string.IsNullOrWhiteSpace(request?.Reason) || request.Reason.Trim().Length > 500) return Res<object?>(400, "Vui lòng nhập lý do (tối đa 500 ký tự).", null);
-            if (request.NewRating is < 0 or > 3000) return Res<object?>(400, "Elo mới phải từ 0 đến 3000.", null);
+            if (request.NewRating < EloRules.Floor || request.NewRating > EloRules.MaxRating) return Res<object?>(400, $"Elo mới phải từ {EloRules.Floor} đến {EloRules.MaxRating}.", null);
             if (r.IsAssessmentLocked) return Res<object?>(400, "Người chơi đã bị phạt khai gian ở môn này.", null);
 
             var reason = "Khai gian trình độ: " + request.Reason.Trim();

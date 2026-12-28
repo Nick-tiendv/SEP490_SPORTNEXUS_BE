@@ -104,6 +104,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.ResponseModel
         public List<AiFacilitySuggestion> Facilities { get; set; } = new();
         public List<AiLfgSuggestion> LfgCards { get; set; } = new();
         public List<AiTournamentSuggestion> Tournaments { get; set; } = new();
+        /// <summary>Tin BOT: người dùng đã chấm LIKE | DISLIKE, null = chưa chấm</summary>
+        public string? Feedback { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
     }
 

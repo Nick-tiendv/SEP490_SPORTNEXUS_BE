@@ -107,7 +107,8 @@ public class RevenueStatsTests(DbFixture fx) : TestBase(fx)
             s => Assert.True(yoy.Data.RevenueBySource.Single(x => x.Source == s).Revenue > 0, s));
 
         // Thực nhận của chủ sân qua mọi kỳ = số dư ví (chủ sân mới, chỉ có tiền từ dữ liệu seed)
-        var all = await Owner_.GetRevenueStatsAsync(o.Id, new() { GroupBy = "year", FromDate = new DateTime(2025, 1, 1), ToDate = Today });
+        // Từ 12/2024: đơn đầu tháng 1/2025 có thể bị hủy ngay từ cuối tháng 12/2024
+        var all = await Owner_.GetRevenueStatsAsync(o.Id, new() { GroupBy = "year", FromDate = new DateTime(2024, 12, 1), ToDate = Today });
         Assert.Equal((await WalletOf(o.Id))[0], all.Data!.NetRevenue);
 
         // Admin: doanh thu nền tảng 2025 khớp thống kê dòng tiền
