@@ -40,6 +40,15 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(result.StatusCode, result);
         }
 
+        // POST: api/v1/admin/system-settings/elo-preview   body: { "values": { "EloRankSilver": 1050 } }   (chỉ key nhóm ELO, không lưu gì)
+        // data: { ranks: [{ rank, from, playersBefore, playersAfter, teamsBefore, teamsAfter }], playersChanged, teamsChanged, samples: [{ gap, favoriteWinPercent, favoriteWinDelta, underdogWinDelta }] }
+        [HttpPost("elo-preview")]
+        public async Task<IActionResult> PreviewElo([FromBody] UpdateSystemSettingsRequest? request)
+        {
+            var result = await _service.PreviewEloAsync(request);
+            return StatusCode(result.StatusCode, result);
+        }
+
         // PUT: api/v1/admin/system-settings   body: { "values": { "BookingCancelPartialRefundPercent": 70, "LfgLockMinutes": 1440 } }
         // Key không gửi giữ nguyên; áp dụng ngay cho mọi thao tác sau đó
         [HttpPut]

@@ -16,6 +16,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         /// <summary>SetNumber dùng để lưu kết quả loạt sút luân lưu trong MatchScoreDetails</summary>
         public const int TiebreakSetNumber = 99;
 
+        public const string GenericSets = "GENERIC_SETS";
+        public const string GenericTotal = "GENERIC_TOTAL";
+
         public enum ScoringMode { Sets, TotalScore }
 
         public sealed class Profile
@@ -82,6 +85,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
 
         /// <summary>Luật đang áp dụng: luật Admin đã chọn, chưa chọn thì tự nhận theo tên môn</summary>
         public static string EffectiveRule(string? rule, string? sportName) => NormalizeRule(rule) ?? ResolveByName(sportName).Key;
+
+        /// <summary>Hệ thống nhận ra cách tính điểm từ tên môn (cầu lông, bóng đá...); false = môn lạ, Admin phải tự chọn cách tính điểm</summary>
+        public static bool IsRecognized(string? sportName) => ResolveByName(sportName).Key != GenericSets;
 
         public static Profile Resolve(string? rule, string? sportName)
         {

@@ -26,17 +26,16 @@ public class SportFormatRulesTests
     static SportScoringRules.Result Eval(SportScoringRules.Profile p, int? t1, int? t2, params (int, int)[] periods) =>
         SportScoringRules.Evaluate(p, periods, t1, t2);
 
-    [Fact, UT("Defaults / Validate", 'N', "5 môn có mẫu", "", "Mọi thể thức mẫu hợp lệ, mỗi môn đúng 1 mặc định; môn khác không có mẫu")]
+    [Fact, UT("Defaults / Validate", 'N', "Mọi cách tính điểm Admin chọn được", "", "Mọi thể thức mẫu hợp lệ, mỗi cách tính điểm đúng 1 mặc định")]
     public void Defaults_valid_oneDefaultPerSport()
     {
-        foreach (var rule in Rules)
+        foreach (var rule in SportScoringRules.RuleKeys)
         {
             var formats = SportFormatRules.Defaults(Guid.NewGuid(), rule);
             Assert.NotEmpty(formats);
             Assert.Single(formats, f => f.IsDefault);
             foreach (var f in formats) Assert.Null(SportFormatRules.Validate(f, Legacy(rule)));
         }
-        Assert.Empty(SportFormatRules.Defaults(Guid.NewGuid(), "VOLLEYBALL"));
     }
 
     [Fact, UT("EstimateMinutes", 'N', "Thể thức mẫu", "Sân 7 / sân 11 / cầu lông đơn / bóng rổ 5x5",
@@ -232,7 +231,7 @@ public class SportFormatServiceTests(DbFixture fx) : TeamBase(fx)
     {
         var football = await SportWithFormats("FOOTBALL");
         var badminton = await SportWithFormats("BADMINTON");
-        var other = await Sport(scoring: "VOLLEYBALL");
+        var other = await Sport(scoring: "GENERIC_SETS");
         var hidden = (await FormatsOf(football.Id)).First(f => !f.IsDefault);
         var req = Req(hidden); req.IsActive = false;
         Is(await F.UpdateAsync(football.Id, hidden.Id, req, null), 200);

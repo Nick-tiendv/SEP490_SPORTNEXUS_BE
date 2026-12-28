@@ -43,7 +43,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         /// <summary>Thứ hạng trên bảng xếp hạng từng môn (kể cả khi không nằm trong top)</summary>
         private async Task FillPositionsAsync(IEnumerable<RatingResponse> ratings)
         {
-            foreach (var r in ratings.Where(r => r.RatedMatches > 0))
+            foreach (var r in ratings.Where(r => r.RatedMatches >= EloRules.LeaderboardMinMatches))
             {
                 var board = Board(r.SportCategoryId, r.RatingType);
                 r.Position = await board.CountAsync(x => x.Rating > r.Rating || (x.Rating == r.Rating && x.RatedMatches > r.RatedMatches)) + 1;
@@ -78,9 +78,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             };
         }
 
-        /// <summary>Bảng xếp hạng của môn: người / đội đã có ít nhất 1 trận tính Elo</summary>
-        private IQueryable<SportRating> Board(Guid sportCategoryId, string ratingType) =>
-            _context.SportRatings.AsNoTracking().Where(r => r.SportCategoryId == sportCategoryId && r.RatingType == ratingType && r.RatedMatches > 0);
+        /// <summary>Bảng xếp hạng của môn: người / đội đã đủ số trận tính Elo tối thiểu (mặc định 1)</summary>
+        private IQueryable<SportRating> Board(Guid sportCategoryId, string ratingType)
+        {
+            int minMatches = EloRules.LeaderboardMinMatches;
+            return _context.SportRatings.AsNoTracking().Where(r => r.SportCategoryId == sportCategoryId && r.RatingType == ratingType && r.RatedMatches >= minMatches);
+        }
 
         private IQueryable<RatingResponse> Project(IQueryable<SportRating> query) => query.Select(r => new RatingResponse
         {

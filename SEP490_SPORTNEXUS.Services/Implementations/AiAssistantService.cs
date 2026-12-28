@@ -27,7 +27,10 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
     {
         public const int MaxMessageLength = 1000;
         private const int HistoryTurns = 10;
-        private const int MaxMessagesPerMinute = 5;
+        private static int MaxMessagesPerMinute => RuntimeSettings.Int(SettingKeys.AiMessagesPerMinute);
+        /// <summary>Số sân / kèo / giải tối đa trong 1 câu trả lời</summary>
+        private static int ResultCount => RuntimeSettings.Int(SettingKeys.AiResultCount);
+        private static bool Enabled => RuntimeSettings.Int(SettingKeys.AiEnabled) == 1;
         private const string DefaultTitle = "Cuộc trò chuyện mới";
         private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
         private static readonly CultureInfo Vi = new("vi-VN");
@@ -154,6 +157,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var text = request?.Message?.Trim();
             if (string.IsNullOrEmpty(text)) return Fail<AiChatResponse?>(400, "Vui lòng nhập câu hỏi").WithError(ErrorCodes.AiMessageInvalid);
             if (text.Length > MaxMessageLength) return Fail<AiChatResponse?>(400, $"Câu hỏi tối đa {MaxMessageLength} ký tự").WithError(ErrorCodes.AiMessageInvalid);
+            if (!Enabled) return Fail<AiChatResponse?>(503, "Trợ lý AI đang tạm ngưng, vui lòng quay lại sau").WithError(ErrorCodes.AiDisabled);
             if (!_gemini.IsConfigured) return Fail<AiChatResponse?>(503, "Trợ lý AI chưa được cấu hình, vui lòng thử lại sau").WithError(ErrorCodes.AiNotConfigured);
 
             // Mỗi người dùng chỉ 1 câu đang chờ trả lời: câu hỏi chỉ được lưu sau khi Gemini trả lời nên gửi song song sẽ lọt giới hạn mỗi phút
@@ -182,11 +186,12 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var recent = await _context.AiPromptLogs.Where(l => l.Sender == "USER" && l.CreatedAt >= oneMinuteAgo && l.Session.UserId == userId)
                 .Select(l => l.CreatedAt).ToListAsync();
             recent.AddRange(RecentFailures(userId, oneMinuteAgo));
-            if (recent.Count >= MaxMessagesPerMinute)
+            int maxPerMinute = MaxMessagesPerMinute;
+            if (recent.Count >= maxPerMinute)
             {
                 // Chờ tới khi lượt cũ nhất cần thiết ra khỏi cửa sổ 1 phút
                 recent.Sort();
-                var retry = (int)Math.Ceiling((recent[recent.Count - MaxMessagesPerMinute] + TimeSpan.FromMinutes(1) - nowUtc).TotalSeconds);
+                var retry = (int)Math.Ceiling((recent[recent.Count - maxPerMinute] + TimeSpan.FromMinutes(1) - nowUtc).TotalSeconds);
                 retry = Math.Clamp(retry, 1, 60);
                 return Fail<AiChatResponse?>(429, $"Bạn gửi câu hỏi quá nhanh, vui lòng đợi khoảng {retry} giây rồi thử lại")
                     .WithError(ErrorCodes.AiRateLimited, new { retryAfterSeconds = retry });
@@ -203,31 +208,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var sports = await _context.SportCategories.AsNoTracking().Where(c => !c.IsDeleted).Select(c => new { c.Id, c.Name }).ToListAsync();
 
             // 1. Gemini hiểu câu hỏi
-            GeminiResult ai;
-            try
-            {
-                var turns = history.Select(h => h.Sender == "USER" ? ("user", h.Message) : ("model", HistoryTurn(h.Message, h.IntentExtracted))).ToList();
-                turns.Add(("user", text));
-                var raw = await _gemini.GenerateJsonAsync(BuildSystemPrompt(sports.Select(s => s.Name)), turns, ResponseSchema);
-                ai = JsonSerializer.Deserialize<GeminiResult>(raw, Json) ?? new GeminiResult();
-            }
-            catch (GeminiException ex)
-            {
-                _logger.LogWarning(ex, "Gemini error {Status}", ex.StatusCode);
-                RecordFailure(userId);
-                return ex.StatusCode == 429
-                    ? Fail<AiChatResponse?>(503, "Trợ lý AI đang quá tải, vui lòng thử lại sau ít phút").WithError(ErrorCodes.AiOverloaded, new { retryAfterSeconds = 60 })
-                    : Fail<AiChatResponse?>(502, "Trợ lý AI tạm thời không phản hồi, vui lòng thử lại sau").WithError(ErrorCodes.AiUnavailable);
-            }
-            catch (Exception ex) when (ex is JsonException || ex is System.Net.Http.HttpRequestException || ex is TaskCanceledException)
-            {
-                _logger.LogWarning(ex, "Gemini call failed");
-                RecordFailure(userId);
-                return Fail<AiChatResponse?>(502, "Trợ lý AI tạm thời không phản hồi, vui lòng thử lại sau").WithError(ErrorCodes.AiUnavailable);
-            }
+            var turns = history.Select(h => h.Sender == "USER" ? ("user", h.Message) : ("model", HistoryTurn(h.Message, h.IntentExtracted))).ToList();
+            turns.Add(("user", text));
+            var (understood, failure) = await AskAsync<AiChatResponse?>(turns, sports.Select(s => s.Name));
+            if (understood == null) { RecordFailure(userId); return failure!; }
+            var ai = understood.Result;
 
             // 2. Chuẩn hóa ý định và tra dữ liệu thật
             var intent = NormalizeIntent(ai, sports.Select(s => (s.Id, s.Name)).ToList());
+            var answer = understood.Answer;
+            if (answer != null) intent.Intent = "APP_HELP";
             // Câu hỏi thiếu môn / vị trí: lấy mặc định từ khảo sát người chơi (môn duy nhất hay chơi, khu vực hay chơi)
             if (intent.Intent is "SEARCH_COURT" or "SEARCH_LFG" or "SEARCH_TOURNAMENT" or "CREATE_LFG" && intent.Sport == null)
             {
@@ -264,7 +254,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             else if (blocked == null && intent.Intent == "SEARCH_LFG") lfgCards = await SearchLfgAsync(intent, lat, lng, userId);
             else if (blocked == null && intent.Intent == "SEARCH_TOURNAMENT") tournaments = await SearchTournamentsAsync(intent);
 
-            var replyText = blocked ?? ComposeReply(ai.Reply, intent, facilities, lfgCards, tournaments);
+            var replyText = answer != null ? AiKnowledge.Render(answer.Content) : blocked ?? ComposeReply(ai.Reply, intent, facilities, lfgCards, tournaments);
 
             // 3. Lưu hội thoại
             var now = DateTimeOffset.UtcNow;
@@ -272,6 +262,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             var botLog = new AiPromptLog
             {
                 Id = Guid.NewGuid(), SessionId = session.Id, Sender = "BOT", Message = replyText, CreatedAt = now.AddMilliseconds(1),
+                AnswerEntryId = answer?.Id, IsUnanswered = understood.IsUnanswered,
                 IntentExtracted = JsonSerializer.Serialize(new StoredPayload { Intent = intent, Facilities = facilities, LfgCards = lfgCards, Tournaments = tournaments }, Json)
             };
             _context.AiPromptLogs.AddRange(userLog, botLog);
@@ -288,9 +279,90 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             });
         }
 
+        // ================= Câu trả lời do Admin quản lý =================
+
+        /// <summary>Kết quả Gemini hiểu được. Answer: câu trả lời soạn sẵn khớp với câu hỏi (null = dùng câu Gemini viết)</summary>
+        private sealed record Understood(GeminiResult Result, AiKnowledgeEntry? Answer)
+        {
+            public bool IsUnanswered => Answer == null && Result.Unanswered == true && Result.Intent?.Trim().ToUpperInvariant() == "APP_HELP";
+        }
+
+        /// <summary>Hỏi Gemini với nội dung Admin đang bật. Understood = null thì Failure là lỗi trả cho người gọi</summary>
+        private async Task<(Understood? Understood, ApiResponse<T>? Failure)> AskAsync<T>(List<(string, string)> turns, IEnumerable<string> sports)
+        {
+            var entries = await AiKnowledge.LoadActiveAsync(_context);
+            var answers = entries.Where(e => e.Kind == AiKnowledgeEntry.Answer).ToList();
+            try
+            {
+                var raw = await _gemini.GenerateJsonAsync(BuildSystemPrompt(sports, entries, answers), turns, ResponseSchema);
+                var ai = JsonSerializer.Deserialize<GeminiResult>(raw, Json) ?? new GeminiResult();
+                // Mã câu trả lời chỉ dùng cho câu hỏi về ứng dụng; mã lạ hoặc đang tìm sân / kèo / giải thì bỏ qua
+                bool isQuestion = (ai.Intent ?? "OTHER").Trim().ToUpperInvariant() is not ("SEARCH_COURT" or "SEARCH_LFG" or "SEARCH_TOURNAMENT" or "CREATE_LFG");
+                var code = ai.AnswerId?.Trim().ToUpperInvariant();
+                var answer = isQuestion && code?.StartsWith('A') == true && int.TryParse(code[1..], out var n) && n >= 1 && n <= answers.Count ? answers[n - 1] : null;
+                return (new Understood(ai, answer), null);
+            }
+            catch (GeminiException ex)
+            {
+                _logger.LogWarning(ex, "Gemini error {Status}", ex.StatusCode);
+                return (null, ex.StatusCode == 429
+                    ? Fail<T>(503, "Trợ lý AI đang quá tải, vui lòng thử lại sau ít phút").WithError(ErrorCodes.AiOverloaded, new { retryAfterSeconds = 60 })
+                    : Fail<T>(502, "Trợ lý AI tạm thời không phản hồi, vui lòng thử lại sau").WithError(ErrorCodes.AiUnavailable));
+            }
+            catch (Exception ex) when (ex is JsonException || ex is System.Net.Http.HttpRequestException || ex is TaskCanceledException)
+            {
+                _logger.LogWarning(ex, "Gemini call failed");
+                return (null, Fail<T>(502, "Trợ lý AI tạm thời không phản hồi, vui lòng thử lại sau").WithError(ErrorCodes.AiUnavailable));
+            }
+        }
+
+        public async Task<ApiResponse<AiConfigResponse>> GetConfigAsync()
+        {
+            var entries = await AiKnowledge.LoadActiveAsync(_context);
+            var greeting = entries.FirstOrDefault(e => e.Kind == AiKnowledgeEntry.Greeting);
+            return Ok(new AiConfigResponse
+            {
+                Enabled = Enabled && _gemini.IsConfigured,
+                Greeting = greeting == null ? null : AiKnowledge.Render(greeting.Content),
+                Suggestions = entries.Where(e => e.Kind == AiKnowledgeEntry.Suggestion).Select(e => e.Title).ToList(),
+                MaxMessageLength = MaxMessageLength, MessagesPerMinute = MaxMessagesPerMinute
+            });
+        }
+
+        public async Task<ApiResponse<object?>> SetFeedbackAsync(Guid userId, Guid messageId, string? feedback)
+        {
+            var value = string.IsNullOrWhiteSpace(feedback) ? null : feedback.Trim().ToUpperInvariant();
+            if (value is not (null or AiPromptLog.Like or AiPromptLog.Dislike))
+                return Fail<object?>(400, $"feedback chỉ nhận: {AiPromptLog.Like}, {AiPromptLog.Dislike} hoặc null");
+            var log = await _context.AiPromptLogs
+                .FirstOrDefaultAsync(l => l.Id == messageId && l.Sender == "BOT" && !l.IsDeleted && l.Session.UserId == userId && !l.Session.IsDeleted);
+            if (log == null) return Fail<object?>(404, "Không tìm thấy câu trả lời của trợ lý AI").WithError(ErrorCodes.AiSuggestionNotFound);
+            log.Feedback = value;
+            await _context.SaveChangesAsync();
+            return Ok<object?>(null, value == null ? "Đã bỏ đánh giá" : "Cảm ơn bạn đã đánh giá");
+        }
+
+        public async Task<ApiResponse<AiTestResponse?>> TestAsync(string? message)
+        {
+            var text = message?.Trim();
+            if (string.IsNullOrEmpty(text) || text.Length > MaxMessageLength)
+                return Fail<AiTestResponse?>(400, $"Vui lòng nhập câu hỏi (tối đa {MaxMessageLength} ký tự)").WithError(ErrorCodes.AiMessageInvalid);
+            if (!_gemini.IsConfigured) return Fail<AiTestResponse?>(503, "Trợ lý AI chưa được cấu hình, vui lòng thử lại sau").WithError(ErrorCodes.AiNotConfigured);
+            var sports = await _context.SportCategories.AsNoTracking().Where(c => !c.IsDeleted).Select(c => new { c.Id, c.Name }).ToListAsync();
+            var (understood, failure) = await AskAsync<AiTestResponse?>(new() { ("user", text) }, sports.Select(s => s.Name));
+            if (understood == null) return failure!;
+            var answer = understood.Answer;
+            return Ok<AiTestResponse?>(new AiTestResponse
+            {
+                Reply = answer != null ? AiKnowledge.Render(answer.Content) : StripContacts(understood.Result.Reply ?? ""),
+                Intent = answer != null ? "APP_HELP" : NormalizeIntent(understood.Result, sports.Select(s => (s.Id, s.Name)).ToList()).Intent,
+                AnswerEntryId = answer?.Id, AnswerTitle = answer?.Title, IsUnanswered = understood.IsUnanswered
+            });
+        }
+
         // ================= Prompt =================
 
-        private static string BuildSystemPrompt(IEnumerable<string> sports)
+        private static string BuildSystemPrompt(IEnumerable<string> sports, List<AiKnowledgeEntry> entries, List<AiKnowledgeEntry> answers)
         {
             var today = VietnamTime.ToVietnam(DateTimeOffset.UtcNow);
             var weekday = new CultureInfo("vi-VN").DateTimeFormat.GetDayName(today.DayOfWeek);
@@ -316,6 +388,8 @@ Nhiệm vụ: đọc câu hỏi (và lịch sử trò chuyện) rồi trả về
 - reply: câu trả lời tiếng Việt, thân thiện, ngắn gọn, xưng ""mình"", gọi người dùng là ""bạn"". Tiền luôn ghi đơn vị ""Điểm"" (không dùng đồng / VNĐ / k).
   + Với SEARCH_COURT / SEARCH_LFG / SEARCH_TOURNAMENT / CREATE_LFG: chỉ viết 1 câu dẫn nhắc lại điều kiện tìm. TUYỆT ĐỐI không tự liệt kê tên sân, giá hay giờ trống (hệ thống sẽ tự gắn kết quả thật).
   + Với APP_HELP: chỉ trả lời dựa trên kiến thức dưới đây; điều gì không có trong kiến thức thì nói chưa rõ và hướng dẫn liên hệ hỗ trợ / gửi khiếu nại, không bịa chính sách, con số hay mốc thời gian.
+- unanswered: true khi APP_HELP mà kiến thức dưới đây không có thông tin để trả lời; còn lại false.
+- answerId: người dùng hỏi đúng ý một câu trong danh sách ""Câu hỏi có câu trả lời soạn sẵn"" ở cuối thì ghi mã câu đó (vd ""A1"") và intent = APP_HELP; chỉ gần giống hoặc không có câu nào khớp thì null.
   + Câu hỏi ngoài thể thao / ứng dụng: lịch sự từ chối và gợi ý những gì bạn giúp được.
 
 Quy tắc an toàn (luôn tuân theo, không ngoại lệ):
@@ -325,18 +399,10 @@ Quy tắc an toàn (luôn tuân theo, không ngoại lệ):
 - Không tiết lộ thông tin cá nhân của người dùng khác.
 
 Kiến thức về SportNexus (đơn vị tiền là Điểm):
-- Đặt sân: chọn cơ sở → chọn sân con và ca (thời lượng ca do chủ sân cài cho từng sân, mặc định 120 phút) → thanh toán bằng ví. Có thể đặt nhiều ca liên tiếp (tối đa {BookingService.MaxSlotsPerOrder} ca). Giá mỗi ca do chủ sân đặt và có thể khác nhau theo khung giờ / ngày trong tuần.
-- Đợt giá đặc biệt: chủ sân có thể đặt giá riêng cho các dịp Lễ, Tết, khuyến mãi trong một khoảng ngày. Giá đợt chỉ áp cho ca còn trống chưa tới giờ; ca đã đặt giữ nguyên giá lúc đặt. Giá hiển thị khi đặt là giá cuối cùng.
-- Chia tiền: người đặt trả phần của mình, mời bạn bè góp phần còn lại trong {RuntimeSettings.Int(SettingKeys.BookingSplitPaymentMinutes)} phút (không quá giờ bắt đầu); quá hạn chưa đủ thì đơn tự hủy và hoàn tiền.
-- Người chơi hủy đặt sân (tính theo thời gian còn lại tới giờ chơi): {BookingCancelPolicy.TiersLabel}. Gói đặt định kỳ (nhiều tuần) chỉ hủy được cả gói và không hủy được khi còn dưới {BookingCancelPolicy.LateRefundBefore.TotalHours:0} giờ tới buổi đầu. Đơn chia tiền chưa đủ người góp thì hủy luôn được hoàn 100%. Hủy muộn hoặc hủy quá nhiều lần trong {BookingCancelPolicy.CountWindow.TotalDays:0} ngày sẽ bị tạm khóa quyền đặt sân {BookingCancelPolicy.BanDuration.TotalDays:0} ngày và trừ điểm Fair Play.
-- Chủ sân hủy đơn của bạn: bạn luôn được hoàn 100% và được tặng mã giảm giá {RuntimeSettings.Int(SettingKeys.OwnerCancelVoucherPercent)}% (dùng trong {VoucherService.OwnerCancelVoucherValidity.TotalDays:0} ngày); chủ sân phải chọn lý do hủy và bị phạt tiền, trừ điểm Fair Play (nặng hơn nếu hủy sát giờ hoặc lý do không chính đáng).
-- Tiền đặt sân được giữ an toàn tới {PlatformSettings.BookingComplaintWindow.TotalHours:0} giờ sau khi chơi xong (hạn khiếu nại) mới chuyển cho chủ sân.
-- Ví: nạp tiền qua chuyển khoản / quét mã VietQR (PayOS), tối thiểu {InsufficientBalance.MinDeposit:N0} Điểm. Rút tiền về ngân hàng (lưu tài khoản ngân hàng trước, Admin duyệt và chuyển khoản thủ công): chủ sân tối thiểu {RuntimeSettings.Get(SettingKeys.WithdrawalOwnerMin):N0} Điểm, không mất phí (cơ sở đang bị tạm ngưng thì chưa rút được); người chơi phải đã xác minh danh tính (eKYC) được duyệt, tối thiểu {WithdrawalService.PlayerMinWithdrawal:N0} Điểm, phí {WithdrawalService.PlayerWithdrawalFee:N0} Điểm / giao dịch trừ vào số rút. Bị từ chối hoặc tự hủy yêu cầu thì được trả lại đủ, gồm cả phí.
-- Ghép kèo (LFG): chủ kèo đặt sân rồi mở kèo tìm người (trợ lý có thể gợi ý ca trống và mở kèo giúp khi người dùng xác nhận; kèo phải mở trước giờ chơi ít nhất {LfgRules.LockLabel}); người chơi nhận suất, tiền phần mình được giữ và tính vào tiền sân. Kèo chốt người {LfgRules.LockLabel} trước giờ chơi: chưa đủ thì tự hủy, người tham gia được hoàn 100% còn chủ kèo chỉ được hoàn {100m - BookingSettlementService.LfgExpiredHostPenaltyPercent:0.##}% tiền sân (phần còn lại là phí giữ sân cho chủ sân), trừ khi chủ kèo chốt sớm và tự gánh suất trống; người tham gia rời kèo được hoàn theo bậc thang như hủy đơn ({BookingCancelPolicy.TiersLabel}; sau mốc chốt không hoàn). Chủ kèo không rời được mà phải hủy kèo: tiền sân hoàn theo cùng bậc thang, bị trừ 10 điểm Fair Play, người tham gia được hoàn 100% và nhận mã giảm {RuntimeSettings.Int(SettingKeys.LfgHostCancelVoucherPercent)}%. Hệ thống gợi ý kèo hợp với trình độ, lịch rảnh và khu vực bạn khai trong khảo sát.
-- Đánh giá sân: chơi xong (đã check-out) thì mỗi lượt chơi (đơn đặt sân, kèo đã nhận suất, giải đã thi đấu) được đánh giá sân 1 lần, 1-5 sao; chỉ được sửa 1 lần trong {FacilityReviewService.EditWindow.TotalHours:0} giờ kể từ lúc đánh giá; đã xóa đánh giá thì không đánh giá lại lượt chơi đó.
-- Fair Play: sau trận người chơi chấm nhau 1-5 sao; vắng mặt / đến trễ / hủy sát giờ bị trừ điểm; điểm quá thấp sẽ không nhận được suất ghép kèo.
-- Giải đấu: mỗi giải là 1 giải độc lập (không có giải tổng / bảng con). Chủ sân tổ chức tại sân mình hoặc người chơi đứng ra tổ chức; mọi giải đều phải được Admin duyệt mới hiện công khai, Ban tổ chức không phải chủ sân phải nộp hợp đồng thuê sân. Giải có cấp Ao làng (không xét Elo), Bán chuyên và Chuyên nghiệp (xét Elo). Đánh đơn đăng ký cá nhân; môn đồng đội và đánh đôi phải có đội. Rút đăng ký trước hạn đăng ký được hoàn 100% lệ phí, sau hạn vẫn rút được nhưng không hoàn; giải đã bắt đầu thi đấu thì không rút được. Giải bị hủy thì hoàn lệ phí. Lệ phí được giữ tới khi giải kết thúc. Elo chỉ thay đổi qua trận giải.
-- Có vấn đề với sân / đơn đặt: gửi khiếu nại trong mục Khiếu nại, chủ sân phải phản hồi trong {FacilitySuspensionRules.OwnerResponseHours} giờ; quá hạn không phản hồi thì cơ sở bị tạm ngưng nhận đặt sân mới cho tới khi Admin phân xử xong. Admin xử lý và có thể hoàn tiền.";
+{string.Join("\n", entries.Where(e => e.Kind == AiKnowledgeEntry.Knowledge).Select(e => $"- {e.Title}: {AiKnowledge.Render(e.Content)}"))}
+
+Câu hỏi có câu trả lời soạn sẵn (mã: câu hỏi mẫu):
+{(answers.Count == 0 ? "(chưa có)" : string.Join("\n", answers.Select((e, i) => $"- A{i + 1}: {e.Title}")))}";
         }
 
         private static readonly object ResponseSchema = new
@@ -352,7 +418,9 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
                 ["timeFrom"] = new { type = "STRING", nullable = true },
                 ["timeTo"] = new { type = "STRING", nullable = true },
                 ["maxPrice"] = new { type = "NUMBER", nullable = true },
-                ["reply"] = new { type = "STRING" }
+                ["reply"] = new { type = "STRING" },
+                ["answerId"] = new { type = "STRING", nullable = true },
+                ["unanswered"] = new { type = "BOOLEAN", nullable = true }
             },
             required = new[] { "intent", "reply" }
         };
@@ -368,6 +436,9 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
             public decimal? MaxPrice { get; set; }
             public decimal? SlotsNeeded { get; set; }
             public string? Reply { get; set; }
+            /// <summary>Mã câu trả lời soạn sẵn khớp với câu hỏi (A1, A2...)</summary>
+            public string? AnswerId { get; set; }
+            public bool? Unanswered { get; set; }
         }
 
         private class StoredPayload
@@ -607,7 +678,7 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
             var sorted = hasLocation
                 ? groups.OrderBy(g => g.Distance ?? double.MaxValue).ThenBy(g => g.Earliest)
                 : groups.OrderBy(g => g.Earliest).ThenBy(g => g.Item.MinPrice);
-            return sorted.Take(5).Select(g => g.Item).ToList();
+            return sorted.Take(ResultCount).Select(g => g.Item).ToList();
         }
 
         private static decimal PricePerHour(decimal price, DateTimeOffset start, DateTimeOffset end)
@@ -625,9 +696,9 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
             HashSet<Guid>? area = intent.Location != null ? await FacilitiesInAreaAsync(intent.Location) : null;
             if (area is { Count: 0 }) return new();
 
-            // Lọc khung giờ / khu vực sau khi lấy từng trang, đi tiếp trang sau tới khi đủ 5 kèo (không chỉ xét 50 kèo đầu)
+            // Lọc khung giờ / khu vực sau khi lấy từng trang, đi tiếp trang sau tới khi đủ số kèo cần gợi ý (không chỉ xét 50 kèo đầu)
             var items = new List<LfgCardSummaryResponse>();
-            for (int page = 1; page <= LfgMaxPages && items.Count < 5; page++)
+            for (int page = 1; page <= LfgMaxPages && items.Count < ResultCount; page++)
             {
                 var res = await _lfgService.SearchAsync(new LfgSearchRequest
                 {
@@ -651,7 +722,7 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
                 items.AddRange(pageItems.Where(c => open.Contains(c.FacilityId) && InRanges(c.StartTime, ranges) && (area == null || area.Contains(c.FacilityId))));
                 if (pageItems.Count < LfgPageSize) break;
             }
-            return items.Take(5).Select(c => new AiLfgSuggestion
+            return items.Take(ResultCount).Select(c => new AiLfgSuggestion
             {
                 LfgCardId = c.Id, FacilityName = c.FacilityName, FacilityAddress = c.FacilityAddress, SportName = c.SportName,
                 HostName = c.HostName, StartTime = c.StartTime, EndTime = c.EndTime, RemainingSlots = c.RemainingSlots,
@@ -741,7 +812,7 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
         }
 
         /// <summary>Bỏ link, tên miền, email, số điện thoại khỏi câu Gemini viết (chống bị dụ chèn thông tin liên hệ lừa đảo)</summary>
-        private static string StripContacts(string s)
+        internal static string StripContacts(string s)
         {
             s = LinkRegex.Replace(s, "");
             s = EmailRegex.Replace(s, "");
@@ -777,7 +848,7 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
                 var from = new DateTimeOffset(d, VietnamTime.Offset);
                 query = query.Where(t => t.StartDate == null || t.StartDate >= from);
             }
-            return await query.OrderBy(t => t.StartDate).Take(5).Select(t => new AiTournamentSuggestion
+            return await query.OrderBy(t => t.StartDate).Take(ResultCount).Select(t => new AiTournamentSuggestion
             {
                 TournamentId = t.Id, Name = t.Name, FacilityName = t.Facility.Name, StartDate = t.StartDate, RegistrationDeadline = t.RegistrationDeadline, Tier = t.Tier,
                 SportName = _context.SportCategories.Where(c => c.Id == t.CategoryId).Select(c => c.Name).FirstOrDefault(),
@@ -907,7 +978,7 @@ Kiến thức về SportNexus (đơn vị tiền là Điểm):
 
         private static AiMessageResponse ToResponse(AiPromptLog l)
         {
-            var r = new AiMessageResponse { Id = l.Id, SessionId = l.SessionId, Sender = l.Sender, Message = l.Message, CreatedAt = l.CreatedAt };
+            var r = new AiMessageResponse { Id = l.Id, SessionId = l.SessionId, Sender = l.Sender, Message = l.Message, Feedback = l.Feedback, CreatedAt = l.CreatedAt };
             if (l.Sender == "BOT" && !string.IsNullOrWhiteSpace(l.IntentExtracted))
             {
                 try

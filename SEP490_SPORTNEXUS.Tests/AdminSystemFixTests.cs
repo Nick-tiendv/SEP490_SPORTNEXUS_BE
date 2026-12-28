@@ -38,13 +38,13 @@ public class AdminSystemFixTests(DbFixture fx) : TeamBase(fx)
         Assert.Equal("Luật mới", after.RulesDescription);
     }
 
-    [Fact, UT("UpdateSportAsync", 'N', "Môn đang chọn luật TENNIS", "scoringRule = \"AUTO\"", "200; luật lưu null (tự nhận theo tên)")]
+    [Fact, UT("UpdateSportAsync", 'N', "Môn tên Tennis đang chọn luật GENERIC_SETS", "scoringRule = \"AUTO\"", "200; luật lưu null (tự nhận theo tên: TENNIS)")]
     public async Task UpdateSport_autoRule_clears()
     {
-        var s = await Sport(scoring: "TENNIS");
+        var s = await Sport(Uniq("Tennis "), scoring: "GENERIC_SETS");
         var r = await Md.UpdateSportAsync(s.Id, new() { Name = s.Name, ScoringRule = "AUTO" }); Is(r, 200);
         Assert.Null((await SportOf(s.Id)).ScoringRule);
-        Assert.True(r.Data!.ScoringRuleAuto);
+        Assert.True(r.Data!.ScoringRuleAuto); Assert.Equal("TENNIS", r.Data.ScoringRule);
     }
 
     [Fact, UT("UpdateSportAsync", 'A', "Môn tồn tại", "scoringRule = \"CHESS\"", "400", "Luật tính điểm chỉ nhận: AUTO, ...")]
@@ -63,11 +63,11 @@ public class AdminSystemFixTests(DbFixture fx) : TeamBase(fx)
         Assert.Equal(120, (await SportOf(s.Id)).DefaultSlotMinutes);
     }
 
-    [Fact, UT("UpdateSportAsync", 'N', "Môn có minTeamSize = 1", "maxTeamSize = 0 (không gửi min)", "400 (kiểm tra trên giá trị sau khi ghép với giá trị cũ)", "Số người tối đa mỗi đội phải từ 1 đến 50")]
+    [Fact, UT("UpdateSportAsync", 'N', "Môn có maxTeamSize = 11", "minTeamSize = 12 (không gửi max)", "400 (kiểm tra trên giá trị sau khi ghép với giá trị cũ)", "Số người tối thiểu không được lớn hơn số người tối đa mỗi đội")]
     public async Task UpdateSport_teamSizeMergedValidation()
     {
         var s = await Sport();
-        Is(await Md.UpdateSportAsync(s.Id, new() { Name = s.Name, MaxTeamSize = 0 }), 400, "tối đa");
+        Is(await Md.UpdateSportAsync(s.Id, new() { Name = s.Name, MinTeamSize = 12 }), 400, "không được lớn hơn");
     }
 
     // ---------------- DM-2: không đổi luật khi giải đang diễn ra
@@ -104,7 +104,7 @@ public class AdminSystemFixTests(DbFixture fx) : TeamBase(fx)
     public async Task SportCrud_writesAudit()
     {
         var admin = await User("Admin");
-        var r = await Md.CreateSportAsync(new() { Name = Uniq("Môn ") }, admin.Id); Is(r, 201);
+        var r = await Md.CreateSportAsync(new() { Name = Uniq("Môn "), ScoringRule = "GENERIC_SETS" }, admin.Id); Is(r, 201);
         var id = r.Data!.Id;
         Is(await Md.UpdateSportAsync(id, new() { Name = r.Data.Name + "x" }, admin.Id), 200);
         Is(await Md.DeleteSportAsync(id, admin.Id), 200);

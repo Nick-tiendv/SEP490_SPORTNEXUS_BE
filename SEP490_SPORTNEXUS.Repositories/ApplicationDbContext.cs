@@ -55,6 +55,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
         public DbSet<FairPlayContextSettlement> FairPlayContextSettlements { get; set; }
         public DbSet<AiChatSession> AiChatSessions { get; set; }
         public DbSet<AiPromptLog> AiPromptLogs { get; set; }
+        public DbSet<AiKnowledgeEntry> AiKnowledgeEntries { get; set; }
         public DbSet<PaymentGatewayLog> PaymentGatewayLogs { get; set; }
         public DbSet<SystemSetting> SystemSettings { get; set; }
         public DbSet<UserSportProfile> UserSportProfiles { get; set; }
@@ -129,6 +130,7 @@ namespace SEP490_SPORTNEXUS_BE.Repositories
                 .HasIndex(b => new { b.Status, b.ScheduledAt });
 
             // Điều khoản dịch vụ và chính sách bảo mật mỗi loại chỉ có 1 văn bản
+            modelBuilder.Entity<AiKnowledgeEntry>().HasIndex(e => e.DefaultKey).IsUnique();
             modelBuilder.Entity<PolicyDocument>().HasIndex(d => d.Type).IsUnique().HasFilter("\"Type\" <> 'OTHER' AND \"IsDeleted\" = false");
 
             modelBuilder.Entity<Account>()

@@ -19,6 +19,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<List<FlaggedRatingResponse>>> GetFlaggedAsync(Guid? sportCategoryId = null, int page = 1, int pageSize = 200);
         Task<ApiResponse<object?>> ClearFlagAsync(Guid adminId, Guid ratingId, ClearRatingFlagRequest? request);
         Task<ApiResponse<object?>> PenalizeAsync(Guid adminId, Guid ratingId, PenalizeSkillRequest request);
+        Task<ApiResponse<PagedResponse<AdminRatingResponse>?>> GetRatingsAsync(string? search, Guid? sportCategoryId, string? ownerType, int page = 1, int pageSize = 20);
+        Task<ApiResponse<PagedResponse<RatingHistoryResponse>?>> GetRatingHistoryAsync(Guid ratingId, int page = 1, int pageSize = 20);
+        Task<ApiResponse<AdminRatingResponse?>> SetRatingAsync(Guid adminId, Guid ratingId, SetRatingRequest? request);
         Task<ApiResponse<object?>> RevokePenaltyAsync(Guid adminId, Guid ratingId, RevokeSkillPenaltyRequest request);
 
         Task<ApiResponse<SkillQuestionListResponse?>> GetQuestionsAsync(string? scoringRule);

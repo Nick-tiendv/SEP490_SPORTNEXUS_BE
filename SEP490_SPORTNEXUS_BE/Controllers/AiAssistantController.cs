@@ -101,6 +101,23 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Lời chào, câu hỏi gợi ý, trạng thái bật / tắt và giới hạn của trợ lý. Gọi khi mở màn chat</summary>
+        [HttpGet("config")]
+        public async Task<IActionResult> GetConfig()
+        {
+            var res = await _service.GetConfigAsync();
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Chấm câu trả lời của trợ lý: { feedback: "LIKE" | "DISLIKE" | null }. null = bỏ chấm</summary>
+        [HttpPut("messages/{messageId:guid}/feedback")]
+        public async Task<IActionResult> SetFeedback(Guid messageId, [FromBody] AiFeedbackRequest? request)
+        {
+            if (!TryGetUserId(out var userId)) return Unauthorized();
+            var res = await _service.SetFeedbackAsync(userId, messageId, request?.Feedback);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Xóa một cuộc trò chuyện</summary>
         [HttpDelete("sessions/{id:guid}")]
         public async Task<IActionResult> DeleteSession(Guid id)

@@ -232,6 +232,7 @@ builder.Services.AddScoped<IFacilityReviewService, FacilityReviewService>();
 builder.Services.AddScoped<IOwnerFacilityReviewService, OwnerFacilityReviewService>();
 builder.Services.AddScoped<IAdminFacilityReviewService, AdminFacilityReviewService>();
 builder.Services.AddScoped<IAiAssistantService, AiAssistantService>();
+builder.Services.AddScoped<IAiKnowledgeService, AiKnowledgeService>();
 builder.Services.AddHttpClient<IPayOsClient, PayOsClient>();
 builder.Services.AddHttpClient<IPayOsPayoutClient, PayOsPayoutClient>(c => c.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddHttpClient<IGeminiClient, GeminiClient>(c => c.Timeout = TimeSpan.FromSeconds(40));
@@ -343,6 +344,16 @@ using (var scope = app.Services.CreateScope())
     catch (Exception ex)
     {
         app.Logger.LogError(ex, "Không tạo được thể thức thi đấu mẫu lúc khởi động");
+    }
+
+    // Nội dung có sẵn của trợ lý AI để Admin sửa tiếp (Admin đã sửa / xóa thì giữ nguyên)
+    try
+    {
+        await scope.ServiceProvider.GetRequiredService<IAiKnowledgeService>().EnsureDefaultsAsync();
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(ex, "Không tạo được nội dung có sẵn của trợ lý AI lúc khởi động");
     }
 }
 

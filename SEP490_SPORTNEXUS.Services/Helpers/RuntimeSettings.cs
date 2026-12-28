@@ -140,6 +140,28 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const string EloUpsetMultiplier = "EloUpsetMultiplier";
         public const string EloTeamMemberPercent = "EloTeamMemberPercent";
         public const string EloUnverifiedCap = "EloUnverifiedCap";
+        public const string AiEnabled = "AiEnabled";
+        public const string AiMessagesPerMinute = "AiMessagesPerMinute";
+        public const string AiResultCount = "AiResultCount";
+        public const string EloScale = "EloScale";
+        public const string EloStartMin = "EloStartMin";
+        public const string EloStartMax = "EloStartMax";
+        public const string EloFloor = "EloFloor";
+        public const string EloRankSilver = "EloRankSilver";
+        public const string EloRankGold = "EloRankGold";
+        public const string EloRankPlatinum = "EloRankPlatinum";
+        public const string EloRankDiamond = "EloRankDiamond";
+        public const string EloWalkoverWinnerPercent = "EloWalkoverWinnerPercent";
+        public const string EloWalkoverLoserPercent = "EloWalkoverLoserPercent";
+        public const string EloLeaderboardMinMatches = "EloLeaderboardMinMatches";
+        public const string EloSemiProMinRating = "EloSemiProMinRating";
+        public const string EloSemiProMinMatches = "EloSemiProMinMatches";
+        public const string EloProMinRating = "EloProMinRating";
+        public const string EloProMinMatches = "EloProMinMatches";
+        public const string SkillOverclaimTechniquePercent = "SkillOverclaimTechniquePercent";
+        public const string SkillPerfectTechniquePercent = "SkillPerfectTechniquePercent";
+        public const string SkillOverclaimLevelMaxPoints = "SkillOverclaimLevelMaxPoints";
+        public const string SkillOverclaimResultMaxPoints = "SkillOverclaimResultMaxPoints";
         public const string SkillFeedbackThreshold = "SkillFeedbackThreshold";
         public const string SkillFeedbackAdjustment = "SkillFeedbackAdjustment";
         public const string SkillFeedbackMinReviewerFairPlay = "SkillFeedbackMinReviewerFairPlay";
@@ -188,6 +210,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
         public const string GroupFinance = "FINANCE";
         public const string GroupCommunity = "COMMUNITY";
         public const string GroupAccount = "ACCOUNT";
+        public const string GroupAi = "AI";
 
         public static readonly IReadOnlyDictionary<string, string> GroupLabels = new Dictionary<string, string>
         {
@@ -201,7 +224,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             [GroupElo] = "Elo và trình độ",
             [GroupFinance] = "Tài chính",
             [GroupCommunity] = "Cộng đồng, đánh giá, đội",
-            [GroupAccount] = "Mã xác thực tài khoản"
+            [GroupAccount] = "Mã xác thực tài khoản",
+            [GroupAi] = "Trợ lý AI"
         };
 
         private const decimal MaxMoney = 1_000_000_000m;
@@ -323,7 +347,26 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             new(SettingKeys.EloUpsetGap, GroupElo, "Chênh Elo để coi là thắng bất ngờ (người Elo tạm tính: cộng nhiều hơn và báo Admin)", "Elo", 300, 50, 3000),
             new(SettingKeys.EloUpsetMultiplier, GroupElo, "Nhân K khi thắng bất ngờ", "lần", 1.5m, 1, 5, IsInteger: false),
             new(SettingKeys.EloTeamMemberPercent, GroupElo, "Trận theo đội, Elo cá nhân thành viên đổi theo % hệ số K", "%", 50, 0, 100),
-            new(SettingKeys.EloUnverifiedCap, GroupElo, "Elo khởi đầu tối đa khi chưa duyệt bằng chứng thành tích", "Elo", 1400, EloRules.MinRating, EloRules.MaxStartingRating),
+            new(SettingKeys.EloUnverifiedCap, GroupElo, "Elo khởi đầu tối đa khi chưa duyệt bằng chứng thành tích", "Elo", 1400, 0, EloRules.MaxRating),
+            new(SettingKeys.EloScale, GroupElo, "Độ nhạy theo chênh lệch Elo (bên hơn đúng số này có 91% cơ hội thắng)", "Elo", 400, 100, 2000),
+            new(SettingKeys.EloStartMin, GroupElo, "Elo khởi đầu thấp nhất (khảo sát 0 điểm)", "Elo", 1000, 0, EloRules.MaxRating),
+            new(SettingKeys.EloStartMax, GroupElo, "Elo khởi đầu cao nhất (khảo sát 100 điểm)", "Elo", 1600, 0, EloRules.MaxRating),
+            new(SettingKeys.EloFloor, GroupElo, "Elo không bị trừ xuống dưới", "Elo", 0, 0, EloRules.MaxRating),
+            new(SettingKeys.EloRankSilver, GroupElo, "Hạng Bạc từ", "Elo", 1100, 1, EloRules.MaxRating),
+            new(SettingKeys.EloRankGold, GroupElo, "Hạng Vàng từ", "Elo", 1300, 1, EloRules.MaxRating),
+            new(SettingKeys.EloRankPlatinum, GroupElo, "Hạng Bạch kim từ", "Elo", 1500, 1, EloRules.MaxRating),
+            new(SettingKeys.EloRankDiamond, GroupElo, "Hạng Kim cương từ", "Elo", 1700, 1, EloRules.MaxRating),
+            new(SettingKeys.EloWalkoverWinnerPercent, GroupElo, "Đối thủ không ra sân: bên được xử thắng cộng Elo theo % hệ số K (0 = không cộng)", "%", 0, 0, 100),
+            new(SettingKeys.EloWalkoverLoserPercent, GroupElo, "Không ra sân: bên bị xử thua trừ Elo theo % hệ số K (0 = không trừ)", "%", 100, 0, 100),
+            new(SettingKeys.EloLeaderboardMinMatches, GroupElo, "Số trận giải tối thiểu để lên bảng xếp hạng", "trận", 1, 1, 100),
+            new(SettingKeys.EloSemiProMinRating, GroupElo, "Giải Bán chuyên: Elo tối thiểu khi Ban tổ chức không đặt riêng", "Elo", 1200, 0, EloRules.MaxRating),
+            new(SettingKeys.EloSemiProMinMatches, GroupElo, "Giải Bán chuyên: số trận giải tối thiểu khi Ban tổ chức không đặt riêng", "trận", 3, 0, 100),
+            new(SettingKeys.EloProMinRating, GroupElo, "Giải Chuyên nghiệp: Elo tối thiểu khi Ban tổ chức không đặt riêng", "Elo", 1500, 0, EloRules.MaxRating),
+            new(SettingKeys.EloProMinMatches, GroupElo, "Giải Chuyên nghiệp: số trận giải tối thiểu khi Ban tổ chức không đặt riêng", "trận", 10, 0, 100),
+            new(SettingKeys.SkillOverclaimTechniquePercent, GroupElo, "Khảo sát mâu thuẫn (kỹ thuật cao nhưng mới chơi / ít chơi): giữ lại % điểm kỹ thuật", "%", 50, 0, 100, IsPublic: false),
+            new(SettingKeys.SkillPerfectTechniquePercent, GroupElo, "Khảo sát tự chấm tối đa mọi kỹ thuật: giữ lại % điểm kỹ thuật", "%", 80, 0, 100, IsPublic: false),
+            new(SettingKeys.SkillOverclaimLevelMaxPoints, GroupElo, "Khảo sát tự nhận khá / giỏi nhưng chưa đánh giải hoặc mới chơi: điểm tối đa câu tự đánh giá", "điểm", 3, 0, 100, IsPublic: false),
+            new(SettingKeys.SkillOverclaimResultMaxPoints, GroupElo, "Khảo sát khai thành tích cấp tỉnh trở lên nhưng mới chơi: điểm tối đa câu thành tích", "điểm", 1, 0, 100, IsPublic: false),
             new(SettingKeys.SkillFeedbackThreshold, GroupElo, "Số người cùng nhận xét sai trình độ để tự chỉnh Elo", "người", 3, 1, 50, IsPublic: false),
             new(SettingKeys.SkillFeedbackAdjustment, GroupElo, "Mức Elo tự chỉnh theo nhận xét trình độ", "Elo", 50, 1, 500),
             new(SettingKeys.SkillFeedbackMinReviewerFairPlay, GroupElo, "Điểm Fair Play tối thiểu để được nhận xét trình độ người khác", "điểm", 50, 0, 100),
@@ -347,7 +390,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             new(SettingKeys.OtpPhoneMinutes, GroupAccount, "Mã xác thực số điện thoại / quên mật khẩu có hiệu lực", "phút", 5, 2, 30, IsPublic: false),
             new(SettingKeys.OtpEmailMinutes, GroupAccount, "Mã xác thực email có hiệu lực", "phút", 10, 2, 60, IsPublic: false),
             new(SettingKeys.OtpResendSeconds, GroupAccount, "Chờ giữa 2 lần gửi mã", "giây", 60, 30, 120, IsPublic: false),
-            new(SettingKeys.OtpMaxFailedAttempts, GroupAccount, "Nhập sai số lần này thì mã bị hủy", "lần", 5, 3, 10, IsPublic: false)
+            new(SettingKeys.OtpMaxFailedAttempts, GroupAccount, "Nhập sai số lần này thì mã bị hủy", "lần", 5, 3, 10, IsPublic: false),
+
+            new(SettingKeys.AiEnabled, GroupAi, "Trợ lý AI đang hoạt động", "bật/tắt", 1, 0, 1, IsPublic: false),
+            new(SettingKeys.AiMessagesPerMinute, GroupAi, "Số câu hỏi tối đa mỗi phút của 1 người", "câu", 5, 1, 60, IsPublic: false),
+            new(SettingKeys.AiResultCount, GroupAi, "Số sân / kèo / giải tối đa trong 1 câu trả lời", "kết quả", 5, 1, 10, IsPublic: false)
         };
 
         public static readonly IReadOnlyDictionary<string, SettingDefinition> ByKey = Definitions.ToDictionary(d => d.Key);
@@ -430,6 +477,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
                 return "Phiếu 1 sao phải trừ ít nhất bằng phiếu 2 sao, phiếu 5 sao phải cộng ít nhất bằng phiếu 4 sao.";
             if (get(SettingKeys.EloEarlyMatches) > get(SettingKeys.EloProvisionalMatches))
                 return "Số trận đầu nhân hệ số cao nhất không được nhiều hơn số trận Elo còn tạm tính.";
+            if (EloRules.RankKeys.Zip(EloRules.RankKeys.Skip(1)).Any(p => get(p.First) >= get(p.Second)))
+                return "Mốc hạng Elo phải tăng dần: Bạc < Vàng < Bạch kim < Kim cương.";
+            if (get(SettingKeys.EloStartMin) >= get(SettingKeys.EloStartMax))
+                return "Elo khởi đầu thấp nhất phải nhỏ hơn Elo khởi đầu cao nhất.";
+            if (get(SettingKeys.EloUnverifiedCap) < get(SettingKeys.EloStartMin) || get(SettingKeys.EloUnverifiedCap) > get(SettingKeys.EloStartMax))
+                return "Elo khởi đầu tối đa khi chưa duyệt bằng chứng phải nằm trong khoảng Elo khởi đầu thấp nhất - cao nhất.";
+            if (get(SettingKeys.EloFloor) > get(SettingKeys.EloStartMin))
+                return "Mức Elo thấp nhất không được lớn hơn Elo khởi đầu thấp nhất.";
+            if (get(SettingKeys.EloSemiProMinRating) > get(SettingKeys.EloProMinRating) || get(SettingKeys.EloSemiProMinMatches) > get(SettingKeys.EloProMinMatches))
+                return "Điều kiện giải Chuyên nghiệp (Elo, số trận) không được thấp hơn giải Bán chuyên.";
             return null;
         }
 

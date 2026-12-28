@@ -22,6 +22,12 @@ public abstract class TeamBase(DbFixture fx) : TestBase(fx)
     protected async Task<SportCategory> TeamSport() => _sport ??= await Sport();
     /// <summary>Dùng môn s cho đội và giải trong test (vd môn bóng đá)</summary>
     protected void UseSport(SportCategory s) => _sport = s;
+    /// <summary>Môn trong test không bị Admin giới hạn số người mỗi đội: đội theo mặc định 20 người</summary>
+    protected async Task NoSportTeamLimit()
+    {
+        var id = (await TeamSport()).Id; await using var db = Db();
+        await db.SportCategories.Where(s => s.Id == id).ExecuteUpdateAsync(x => x.SetProperty(s => s.MaxTeamSize, (int?)null));
+    }
 
     /// <summary>Đội do cap làm đội trưởng; mỗi người trong members được mời và đã chấp nhận.</summary>
     protected async Task<(Account cap, Guid team)> Team(params Account[] members)
@@ -126,10 +132,10 @@ public class TeamServiceTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("CreateTeamAsync", 'A', "", "creatorUserId không tồn tại", "404", "Người dùng không tồn tại.")]
     public async Task CreateTeamAsync_04() => Is(await S.CreateTeamAsync(Guid.NewGuid(), new() { Name = "Đội X", SportCategoryId = (await TeamSport()).Id, SkillLevel = "BEGINNER" }), 404);
 
-    [Fact, UT("CreateTeamAsync", 'B', "Có 20 người chơi", "MemberAccountIds = 20 người (+ đội trưởng = 21)", "400", "Đội chỉ được tối đa 20 thành viên (bao gồm đội trưởng).")]
+    [Fact, UT("CreateTeamAsync", 'B', "Có 20 người chơi; Admin không giới hạn số người mỗi đội của môn", "MemberAccountIds = 20 người (+ đội trưởng = 21)", "400", "Đội chỉ được tối đa 20 thành viên (bao gồm đội trưởng).")]
     public async Task CreateTeamAsync_05()
     {
-        var u = await User(); var ids = new List<Guid>(); for (int i = 0; i < 20; i++) ids.Add((await User()).Id);
+        await NoSportTeamLimit(); var u = await User(); var ids = new List<Guid>(); for (int i = 0; i < 20; i++) ids.Add((await User()).Id);
         Is(await S.CreateTeamAsync(u.Id, new() { Name = Uniq("Đội "), SportCategoryId = (await TeamSport()).Id, SkillLevel = "BEGINNER", MemberAccountIds = ids }), 400, "tối đa 20");
     }
 

@@ -66,6 +66,15 @@ namespace SEP490_SPORTNEXUS_BE.Services.RequestModel
         public Guid? ReportId { get; set; }
     }
 
+    /// <summary>Admin đặt lại Elo của 1 người chơi / đội (không phải phạt)</summary>
+    public class SetRatingRequest
+    {
+        /// <summary>Elo mới, từ mức thấp nhất trong cấu hình (EloFloor) đến 3000</summary>
+        public int? Rating { get; set; }
+        /// <summary>Lý do (bắt buộc, tối đa 500 ký tự), người chơi thấy trong thông báo</summary>
+        public string? Reason { get; set; }
+    }
+
     public class ClearRatingFlagRequest
     {
         public string? Note { get; set; }

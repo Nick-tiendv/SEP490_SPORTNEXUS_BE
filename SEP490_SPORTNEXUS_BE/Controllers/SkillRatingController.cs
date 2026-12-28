@@ -143,6 +143,31 @@ namespace SEP490_SPORTNEXUS_BE.API.Controllers
             return StatusCode(res.StatusCode, res);
         }
 
+        /// <summary>Danh sách Elo người chơi / đội (Elo cao trước). search: tên, email hoặc tên đội; ownerType: USER | TEAM; pageSize tối đa 100</summary>
+        [HttpGet]
+        public async Task<IActionResult> Ratings([FromQuery] string? search, [FromQuery] Guid? sportCategoryId, [FromQuery] string? ownerType,
+            [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+        {
+            var res = await _service.GetRatingsAsync(search, sportCategoryId, ownerType, page, pageSize);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Lịch sử thay đổi của 1 Elo (trận giải, nhận xét trình độ, Admin, khảo sát), mới nhất trước</summary>
+        [HttpGet("{ratingId:guid}/history")]
+        public async Task<IActionResult> History(Guid ratingId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+        {
+            var res = await _service.GetRatingHistoryAsync(ratingId, page, pageSize);
+            return StatusCode(res.StatusCode, res);
+        }
+
+        /// <summary>Đặt lại Elo của 1 người chơi / đội: { rating, reason }. Không phải phạt (không trừ Fair Play); người chơi nhận thông báo</summary>
+        [HttpPut("{ratingId:guid}")]
+        public async Task<IActionResult> SetRating(Guid ratingId, [FromBody] SetRatingRequest? request)
+        {
+            var res = await _service.SetRatingAsync(AdminId, ratingId, request);
+            return StatusCode(res.StatusCode, res);
+        }
+
         /// <summary>Hồ sơ Elo bị gắn cờ nghi khai sai trình độ; lọc theo môn, phân trang page / pageSize (tối đa 200)</summary>
         [HttpGet("flagged")]
         public async Task<IActionResult> Flagged([FromQuery] Guid? sportCategoryId, [FromQuery] int page = 1, [FromQuery] int pageSize = 200)

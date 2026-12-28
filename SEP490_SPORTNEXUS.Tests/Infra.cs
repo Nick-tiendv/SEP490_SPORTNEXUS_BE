@@ -181,6 +181,7 @@ public static class TestHost
         s.AddScoped<IOwnerFacilityReviewService, OwnerFacilityReviewService>();
         s.AddScoped<IAdminFacilityReviewService, AdminFacilityReviewService>();
         s.AddScoped<IAiAssistantService, AiAssistantService>();
+        s.AddScoped<IAiKnowledgeService, AiKnowledgeService>();
         s.AddScoped<IPaymentService, PaymentService>();
         s.AddScoped<INotificationService, NotificationService>();
         s.AddScoped<IAdminNotificationService, AdminNotificationService>();
@@ -529,7 +530,12 @@ public abstract class TestBase(DbFixture fx) : IClassFixture<DbFixture>
 
     protected async Task<SportCategory> Sport(string? name = null, int slotMinutes = 60, string? scoring = null)
     {
-        var sport = await Add(new SportCategory { Id = Guid.NewGuid(), Name = name ?? Uniq("Môn "), DefaultSlotMinutes = slotMinutes, ScoringRule = scoring, MinTeamSize = 1, MaxTeamSize = 11 });
+        // Bóng đá, bóng rổ không đặt số người mỗi đội (như dữ liệu thật): lấy theo thể thức của môn
+        bool byFormat = scoring is "FOOTBALL" or "BASKETBALL";
+        var sport = await Add(new SportCategory
+        {
+            Id = Guid.NewGuid(), Name = name ?? Uniq("Môn "), DefaultSlotMinutes = slotMinutes, ScoringRule = scoring, MinTeamSize = byFormat ? null : 1, MaxTeamSize = byFormat ? null : 11
+        });
         // Người dùng tạo trước môn này cũng mặc định đã có Elo cá nhân của môn
         await using var db = Db();
         foreach (var userId in await db.Accounts.Where(a => !db.SportRatings.Any(r => r.OwnerId == a.Id && r.SportCategoryId == sport.Id)).Select(a => a.Id).ToListAsync())

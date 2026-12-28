@@ -101,7 +101,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
         /// <summary>
         /// Cấp độ giải và điều kiện Elo. Ao làng: không xét Elo. Bán chuyên / Chuyên nghiệp: mặc định Elo ≥ 1200 / 1500 và đã thi đấu
-        /// ≥ 3 / 10 trận giải, Ban tổ chức ghi đè được. Mục đích phát triển chuyên môn phải từ Bán chuyên trở lên
+        /// ≥ 3 / 10 trận giải (Admin chỉnh trong cấu hình hệ thống, nhóm ELO), Ban tổ chức ghi đè được. Mục đích phát triển chuyên môn phải từ Bán chuyên trở lên
         /// </summary>
         private static string? ResolveRatingLimits(string tier, string purpose, CreateTournamentRequest request, out int? minRating, out int? maxRating, out int? minMatches)
         {
@@ -114,9 +114,9 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                 return "Giải phát triển chuyên môn phải từ cấp Bán chuyên (SEMI_PRO) trở lên.";
             if (tier == TournamentTiers.Amateur) return null;
 
-            minRating = request.MinRating ?? (tier == TournamentTiers.Pro ? 1500 : 1200);
+            minRating = request.MinRating ?? RuntimeSettings.Int(tier == TournamentTiers.Pro ? SettingKeys.EloProMinRating : SettingKeys.EloSemiProMinRating);
             maxRating = request.MaxRating;
-            minMatches = request.MinRatedMatches ?? (tier == TournamentTiers.Pro ? 10 : 3);
+            minMatches = request.MinRatedMatches ?? RuntimeSettings.Int(tier == TournamentTiers.Pro ? SettingKeys.EloProMinMatches : SettingKeys.EloSemiProMinMatches);
             if (minRating < 0 || maxRating < 0 || minMatches < 0) return "Điều kiện Elo / số trận không được âm.";
             if (maxRating.HasValue && maxRating < minRating) return "Elo tối đa không được nhỏ hơn Elo tối thiểu.";
             return null;
@@ -249,10 +249,11 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
 
             // Luật theo môn: môn đồng đội chỉ thi đấu theo đội; môn vợt thi đấu đơn (cá nhân) hoặc đôi (đội 2 người)
             var sport = await _context.SportCategories.AsNoTracking().Where(c => c.Id == request.CategoryId && !c.IsDeleted)
-                .Select(c => new { c.Name, c.ScoringRule }).FirstOrDefaultAsync();
+                .Select(c => new { c.Name, c.ScoringRule, c.SportType, c.MinTeamSize, c.MaxTeamSize }).FirstOrDefaultAsync();
             var sportRule = sport == null ? null : SportScoringRules.EffectiveRule(sport.ScoringRule, sport.Name);
-            bool teamSport = sportRule is "FOOTBALL" or "BASKETBALL";
-            bool racketSport = sportRule is "BADMINTON" or "TENNIS" or "PICKLEBALL";
+            var sportType = sport == null ? null : SportTypes.Effective(sport.SportType, sport.ScoringRule, sport.Name);
+            bool teamSport = sportType == SportTypes.Team;
+            bool racketSport = sportType == SportTypes.Racket;
             if (teamSport && request.CategoryType != TournamentCategoryType.PREMADE_TEAMS)
                 return new ApiResponse<object?> { StatusCode = 400, Message = $"{sport!.Name} là môn đồng đội, chỉ thi đấu theo đội (PREMADE_TEAMS)." };
 
@@ -304,13 +305,16 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
             }
             if (teamSport)
             {
-                // minTeamSize = số đá chính (bóng đá 5 / 7 / 11, bóng rổ 3 / 5), bỏ trống = nhỏ nhất; tối đa tự tính = gấp đôi (tính cả dự bị)
-                var allowed = SportTeamFormats.AllowedTeamSizes(sport!.ScoringRule, sport.Name)!;
-                int starters = request.MinTeamSize ?? allowed.Min();
-                if (!allowed.Contains(starters))
-                    return new ApiResponse<object?> { StatusCode = 400, Message = $"{sport.Name}: số người đá chính mỗi đội (minTeamSize) chỉ nhận {string.Join(", ", allowed)}." };
+                // minTeamSize = số đá chính (có sẵn: bóng đá 5 / 7 / 11, bóng rổ 3 / 5; cộng số người của các thể thức Admin đang bật), bỏ trống = nhỏ nhất.
+                // Tối đa tự tính: Admin đặt cho môn, không đặt thì gấp đôi (tính cả dự bị)
+                var sizes = (await SportTeamFormats.FormatSizesAsync(_context, request.CategoryId)).GetValueOrDefault(request.CategoryId);
+                var allowed = SportTeamFormats.AllowedTeamSizes(sport!.ScoringRule, sport.Name, sport.SportType, sizes);
+                if ((request.MinTeamSize ?? allowed?.Min() ?? sport.MinTeamSize) is not int starters)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"{sport.Name}: vui lòng nhập số người thi đấu chính mỗi đội (minTeamSize)." };
+                if (allowed != null ? !allowed.Contains(starters) : starters is < 1 or > SportTeamFormats.MaxTeamSize)
+                    return new ApiResponse<object?> { StatusCode = 400, Message = $"{sport.Name}: số người đá chính mỗi đội (minTeamSize) chỉ nhận {(allowed != null ? string.Join(", ", allowed) : $"từ 1 đến {SportTeamFormats.MaxTeamSize}")}." };
                 request.MinTeamSize = starters;
-                request.MaxTeamSize = SportTeamFormats.MaxSquadSize(starters);
+                request.MaxTeamSize = SportTeamFormats.MaxSquadSize(starters, sport.MaxTeamSize);
             }
             if (racketSport && request.CategoryType == TournamentCategoryType.PREMADE_TEAMS)
             {
@@ -1494,7 +1498,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
                     return new ApiResponse<object?> { StatusCode = 404, Message = "Giải đấu không tồn tại." };
 
                 var category = await _context.SportCategories.FirstOrDefaultAsync(c => c.Id == tour.CategoryId);
-                var teamLimits = SportTeamFormats.TournamentLimits(tour.MinTeamSize, tour.MaxTeamSize, category?.MinTeamSize, category?.MaxTeamSize, category?.ScoringRule, category?.Name);
+                var teamLimits = SportTeamFormats.TournamentLimits(tour.MinTeamSize, tour.MaxTeamSize, category?.MinTeamSize, category?.MaxTeamSize, category?.ScoringRule, category?.Name, category?.SportType);
 
                 var currentParticipants = await _context.TournamentParticipants
                     .CountAsync(p => p.TournamentId == tour.Id && !p.IsDeleted);
@@ -2888,8 +2892,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Implementations
         private async Task<string?> TeamSizeErrorAsync(Tournament tour, Team team)
         {
             var sport = await _context.SportCategories.AsNoTracking()
-                .Where(c => c.Id == tour.CategoryId).Select(c => new { c.Name, c.ScoringRule, c.MinTeamSize, c.MaxTeamSize }).FirstOrDefaultAsync();
-            var (min, max) = SportTeamFormats.TournamentLimits(tour.MinTeamSize, tour.MaxTeamSize, sport?.MinTeamSize, sport?.MaxTeamSize, sport?.ScoringRule, sport?.Name);
+                .Where(c => c.Id == tour.CategoryId).Select(c => new { c.Name, c.ScoringRule, c.SportType, c.MinTeamSize, c.MaxTeamSize }).FirstOrDefaultAsync();
+            var (min, max) = SportTeamFormats.TournamentLimits(tour.MinTeamSize, tour.MaxTeamSize, sport?.MinTeamSize, sport?.MaxTeamSize, sport?.ScoringRule, sport?.Name, sport?.SportType);
             if (min == null && max == null) return null;
 
             var memberIds = await _context.TeamMembers.AsNoTracking()

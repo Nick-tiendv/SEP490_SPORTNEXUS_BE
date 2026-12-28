@@ -33,7 +33,7 @@ public class MasterDataServiceTests(DbFixture fx) : TestBase(fx)
 public class AdminMasterDataServiceTests(DbFixture fx) : TestBase(fx)
 {
     IAdminMasterDataService S => Svc<IAdminMasterDataService>();
-    static SportCategoryRequest Sp(string? name = null) => new() { Name = name ?? "Môn " + Guid.NewGuid().ToString("N")[..6], DefaultSlotMinutes = 60, MinTeamSize = 1, MaxTeamSize = 2 };
+    static SportCategoryRequest Sp(string? name = null) => new() { Name = name ?? "Môn " + Guid.NewGuid().ToString("N")[..6], DefaultSlotMinutes = 60, MinTeamSize = 1, MaxTeamSize = 2, ScoringRule = "GENERIC_SETS" };
 
     [Fact, UT("MergeCourtSlotsToSportLengthAsync", 'N', "Môn ca 120 phút, sân có 5 ca 60 phút sắp tới: 8-9, 9-10 trống, 10-11 đã đặt, 11-12, 12-13 trống", "Chạy gộp", "200; gộp thành 8-10 và 11-13 (giá = tổng), ca 10-11 giữ nguyên; chạy lại không gộp thêm")]
     public async Task MergeCourtSlotsToSportLengthAsync_01()
@@ -89,8 +89,8 @@ public class AdminMasterDataServiceTests(DbFixture fx) : TestBase(fx)
     [Fact, UT("CreateSportAsync", 'A', "", "MinTeamSize = 5 > MaxTeamSize = 2", "400", "Số người tối thiểu không được lớn hơn số người tối đa mỗi đội")]
     public async Task CreateSportAsync_09() { var r = Sp(); r.MinTeamSize = 5; Is(await S.CreateSportAsync(r), 400, "không được lớn hơn"); }
 
-    [Fact, UT("CreateSportAsync", 'B', "", "MinTeamSize = 0", "400", "Số người tối thiểu mỗi đội phải từ 1 đến 50")]
-    public async Task CreateSportAsync_10() { var r = Sp(); r.MinTeamSize = 0; Is(await S.CreateSportAsync(r), 400, "tối thiểu"); }
+    [Fact, UT("CreateSportAsync", 'B', "", "MinTeamSize = -1 / 0", "400 / 201 (0 = không giới hạn)", "Số người tối thiểu mỗi đội phải từ 1 đến 50")]
+    public async Task CreateSportAsync_10() { var r = Sp(); r.MinTeamSize = -1; Is(await S.CreateSportAsync(r), 400, "tối thiểu"); r.MinTeamSize = 0; var ok = await S.CreateSportAsync(r); Is(ok, 201); Assert.Null(ok.Data!.MinTeamSize); }
 
     [Fact, UT("UpdateSportAsync", 'N', "Môn tồn tại", "Đổi tên + ca 90 phút", "200", "Đã cập nhật môn thể thao")]
     public async Task UpdateSportAsync_01() { var s = await Sport(); var r = Sp(); r.DefaultSlotMinutes = 90; Is(await S.UpdateSportAsync(s.Id, r), 200); }

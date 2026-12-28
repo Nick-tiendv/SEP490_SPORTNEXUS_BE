@@ -19,10 +19,20 @@ namespace SEP490_SPORTNEXUS_BE.Repositories.Entities.MasterData
         [MaxLength(30)]
         public string? ScoringRule { get; set; }
 
+        /// <summary>
+        /// Loại môn: TEAM (đồng đội, giải chỉ thi đấu theo đội) | RACKET (đơn / đôi) | INDIVIDUAL (cá nhân hoặc đội tùy giải).
+        /// null = tự suy theo luật tính điểm
+        /// </summary>
+        [MaxLength(20)]
+        public string? SportType { get; set; }
+
         /// <summary>Thời lượng một ca mặc định khi chủ sân sinh ca (phút), mặc định 120 (1 ca = 2 tiếng)</summary>
         public int DefaultSlotMinutes { get; set; } = 120;
 
-        /// <summary>Số người tối thiểu / tối đa của một đội khi đăng ký giải đấu đội (null = không giới hạn)</summary>
+        /// <summary>
+        /// Số người tối thiểu / tối đa của một đội (null = theo mặc định của loại môn). MaxTeamSize cũng là số thành viên tối đa của Team
+        /// và số người đăng ký giải (tính cả dự bị). Môn vợt không dùng: đội luôn 2 người
+        /// </summary>
         public int? MinTeamSize { get; set; }
         public int? MaxTeamSize { get; set; }
     }

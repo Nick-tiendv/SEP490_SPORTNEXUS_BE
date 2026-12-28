@@ -110,6 +110,7 @@ public class TeamFlowFixTests(DbFixture fx) : TeamBase(fx)
     [Fact, UT("AcceptInvitationAsync", 'B', "Đội 18 người gửi 2 lời mời, sau đó thêm 1 người (19 người, 2 lời mời PENDING)", "2 người chấp nhận cùng lúc", "Chỉ 1 người vào; đội đúng 20 người", "Đội đã đủ tối đa 20 thành viên của môn.")]
     public async Task Accept_concurrentAtLimit()
     {
+        await NoSportTeamLimit();
         var cap = await User(); var t = await NewTeam(cap);
         await using (var db = Db())
         {

@@ -13,5 +13,7 @@ namespace SEP490_SPORTNEXUS_BE.Services.IServices
         Task<ApiResponse<List<SystemSettingGroupResponse>?>> UpdateAsync(Guid adminId, UpdateSystemSettingsRequest? request);
         /// <summary>Giá trị đang áp dụng của các quy tắc công khai (key → giá trị) để FE hiển thị và chặn nhập đúng như BE</summary>
         ApiResponse<Dictionary<string, decimal>> GetPublicRules();
+        /// <summary>Xem trước ảnh hưởng của cấu hình Elo chưa lưu (chỉ nhận key nhóm ELO)</summary>
+        Task<ApiResponse<EloPreviewResponse?>> PreviewEloAsync(UpdateSystemSettingsRequest? request);
     }
 }

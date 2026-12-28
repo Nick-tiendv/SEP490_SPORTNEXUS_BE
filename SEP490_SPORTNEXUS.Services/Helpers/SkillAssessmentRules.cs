@@ -7,8 +7,8 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
     /// <summary>
     /// Khảo sát toàn diện quy ra Elo khởi đầu. 9 câu chung (kinh nghiệm, tần suất, thời lượng, môi trường chơi, học bài bản,
     /// cấp giải cao nhất, thành tích, số giải 12 tháng, tự đánh giá) + 5 kỹ thuật riêng của môn (tự chấm 1 - 5).
-    /// Tổng 100 điểm, Elo = 1000 + điểm × 6 (1000 - 1600). Câu trả lời mâu thuẫn bị trừ điểm và gắn cờ.
-    /// Elo khởi đầu tối đa 1400 nếu chưa có bằng chứng thành tích được Admin duyệt
+    /// Tổng 100 điểm, quy đều ra khoảng Elo khởi đầu (mặc định 1000 - 1600, Admin chỉnh được). Câu trả lời mâu thuẫn bị trừ điểm và gắn cờ.
+    /// Elo khởi đầu tối đa 1400 (mặc định) nếu chưa có bằng chứng thành tích được Admin duyệt
     /// </summary>
     public static class SkillAssessmentRules
     {
@@ -160,35 +160,38 @@ namespace SEP490_SPORTNEXUS_BE.Services.Helpers
             double average = scores.Count == 0 ? 0 : scores.Average();
             double techniquePoints = scales.Sum(q => (techniques[q.Code] - 1) / 4.0 * q.MaxPoints);
 
+            static double Percent(string key) => (double)RuntimeSettings.Get(key) / 100;
+            void CapPoints(string code, string key) => points[code] = Math.Min(points[code], (double)RuntimeSettings.Get(key));
+
             bool newPlayer = Get("YEARS") is "UNDER_6M" or "6M_1Y";
             if (scores.Count > 0 && average >= 4 && newPlayer)
             {
-                techniquePoints /= 2;
+                techniquePoints *= Percent(SettingKeys.SkillOverclaimTechniquePercent);
                 result.Flags.Add("Tự chấm kỹ thuật cao nhưng mới chơi dưới 1 năm");
             }
             else if (scores.Count > 0 && average >= 4 && Get("FREQUENCY") == "RARELY")
             {
-                techniquePoints /= 2;
+                techniquePoints *= Percent(SettingKeys.SkillOverclaimTechniquePercent);
                 result.Flags.Add("Tự chấm kỹ thuật cao nhưng chơi dưới 1 buổi / tuần");
             }
             if (scores.Count > 0 && scores.All(s => s == 5))
             {
-                techniquePoints *= 0.8;
+                techniquePoints *= Percent(SettingKeys.SkillPerfectTechniquePercent);
                 result.Flags.Add("Tự chấm tối đa mọi kỹ thuật");
             }
             if (Get("SELF_LEVEL") is "ADVANCED" or "PROFESSIONAL" && Get("TOURNAMENT_LEVEL") == "NONE")
             {
-                points["SELF_LEVEL"] = Math.Min(points["SELF_LEVEL"], 3);
+                CapPoints("SELF_LEVEL", SettingKeys.SkillOverclaimLevelMaxPoints);
                 result.Flags.Add("Tự nhận trình độ khá / giỏi nhưng chưa từng đánh giải");
             }
             if (Get("SELF_LEVEL") == "PROFESSIONAL" && newPlayer)
             {
-                points["SELF_LEVEL"] = Math.Min(points["SELF_LEVEL"], 3);
+                CapPoints("SELF_LEVEL", SettingKeys.SkillOverclaimLevelMaxPoints);
                 result.Flags.Add("Tự nhận trình độ giỏi nhưng mới chơi dưới 1 năm");
             }
             if (Get("BEST_RESULT") is "RUNNER_UP" or "CHAMPION" && Get("TOURNAMENT_LEVEL") is "PROVINCE" or "NATIONAL" && newPlayer)
             {
-                points["BEST_RESULT"] = 1;
+                CapPoints("BEST_RESULT", SettingKeys.SkillOverclaimResultMaxPoints);
                 result.Flags.Add("Khai thành tích cấp tỉnh trở lên nhưng mới chơi dưới 1 năm");
             }
 
